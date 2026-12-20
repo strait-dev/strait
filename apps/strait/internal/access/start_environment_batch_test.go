@@ -238,6 +238,33 @@ func TestCheckPipelineRunsReadsManyWorkflowsInFixedStatements_ACC154(t *testing.
 	assert.Zero(t, fake.single)
 }
 
+func TestREST567_CheckRunReadIsTheReadCheckOfAPipelineRun(t *testing.T) {
+	t.Parallel()
+
+	actor := Actor{Kind: KindAPIKey, EnvironmentID: "env-a"}
+	targets := StartTargets{Store: batchCheckFixture()}
+	for _, run := range []*domain.PipelineRun{
+		{PipelineID: "local", PipelineVersion: 1},
+		{PipelineID: "mixed", PipelineVersion: 1},
+		{PipelineID: "mixed", PipelineVersion: 1, EnvironmentID: "env-a"},
+		{PipelineID: "local", PipelineVersion: 1, EnvironmentID: "env-b"},
+	} {
+		got := targets.CheckRunRead(context.Background(), actor, &domain.Run{
+			Kind: domain.RunKindPipeline, EnvironmentID: run.EnvironmentID,
+			Target: domain.RunTarget{ID: run.PipelineID, Version: run.PipelineVersion},
+		})
+		want := targets.CheckPipelineRunRead(context.Background(), actor, run)
+		assert.Equal(t, want == nil, got == nil, "%+v", run)
+	}
+
+	for _, kind := range []domain.RunKind{domain.RunKindJob, domain.RunKindWorkflow} {
+		require.NoError(t, targets.CheckRunRead(context.Background(), actor, &domain.Run{Kind: kind, EnvironmentID: "env-a"}))
+		require.ErrorIs(t, targets.CheckRunRead(context.Background(), actor, &domain.Run{Kind: kind}), ErrForbidden)
+		require.ErrorIs(t, targets.CheckRunRead(context.Background(), actor, &domain.Run{Kind: kind, EnvironmentID: "env-b"}), ErrForbidden)
+		require.NoError(t, targets.CheckRunRead(context.Background(), Actor{Kind: KindAPIKey}, &domain.Run{Kind: kind}))
+	}
+}
+
 func TestCheckPipelineRunsFallsBackToSingleChecks(t *testing.T) {
 	t.Parallel()
 

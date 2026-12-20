@@ -49,7 +49,7 @@ hooks.
 ## Edges
 
 Imports no other internal package. Imported by `cache`, `pubsub`, `ratelimit`, `usage`, `webhook`,
-`api` and `cmd/strait`.
+`rest` and `cmd/strait`.
 
 ## Data
 

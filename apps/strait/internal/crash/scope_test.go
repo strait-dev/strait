@@ -112,9 +112,13 @@ func sweepServerStatements(t *testing.T, maxConns string) {
 	})
 
 	ids := map[string]string{
-		"jobID": jobID, "runID": runID, "pipelineID": pipeline.ID, "pipelineRunID": pipelineRunID,
-		"projectID": s.ProjectID(), "orgID": "org-" + s.ProjectID(),
+		"job_id": jobID, "run_id": runID, "pipeline_id": pipeline.ID,
+		"project_id": s.ProjectID(), "organization_id": "org-" + s.ProjectID(),
 	}
+	ofPipelineRun := maps.Clone(ids)
+	ofPipelineRun["run_id"] = pipelineRunID
+	const document, instanceDocument = "/reference/openapi.json", "/reference/instance-openapi.json"
+	runTokenRoute := func(path string) bool { return strings.HasPrefix(path, "/v2/sdk/") }
 
 	t.Run("DB-025 the run token routes", func(t *testing.T) {
 		heldRun, err := s.TriggerRun(ctx, heldJob, "scope-held")
@@ -127,16 +131,23 @@ func sweepServerStatements(t *testing.T, maxConns string) {
 		}
 		defer close(release)
 		heldIDs := maps.Clone(ids)
-		heldIDs["runID"] = heldRun
-		calls := s.sweepOperations(ctx, t, heldIDs, func(path string) bool { return strings.HasPrefix(path, "/sdk/") },
-			http.Header{"Authorization": {"Bearer " + token}})
-		assert.Positive(t, calls)
+		heldIDs["run_id"] = heldRun
+		// What ends the run comes last: after it every other call is refused.
+		ends := func(path string) bool {
+			return strings.HasSuffix(path, "/complete") || strings.HasSuffix(path, "/fail") || strings.HasSuffix(path, "/continue")
+		}
+		header := http.Header{"Authorization": {"Bearer " + token}}
+		used := s.sweepOperations(ctx, t, document, heldIDs, func(path string) bool { return runTokenRoute(path) && !ends(path) }, header)
+		assert.Contains(t, used, "run_id")
+		used = s.sweepOperations(ctx, t, document, heldIDs, func(path string) bool { return runTokenRoute(path) && ends(path) }, header)
+		assert.Contains(t, used, "run_id")
 	})
 
 	t.Run("DB-025 every operation for each kind of caller", func(t *testing.T) {
 		key, err := s.CreateAPIKey(ctx, "scope-sweep", []string{"*"})
 		require.NoError(t, err)
-		api := func(path string) bool { return !strings.HasPrefix(path, "/sdk/") }
+		api := func(path string) bool { return !runTokenRoute(path) }
+		ofARun := func(path string) bool { return api(path) && strings.Contains(path, "{run_id}") }
 		for _, caller := range []struct {
 			name   string
 			header http.Header
@@ -148,9 +159,16 @@ func sweepServerStatements(t *testing.T, maxConns string) {
 			{name: "internal secret alone", header: http.Header{"X-Internal-Secret": {s.internalSecret}}},
 		} {
 			t.Run(caller.name, func(t *testing.T) {
-				assert.Positive(t, s.sweepOperations(ctx, t, ids, api, caller.header))
+				// An id that no path takes is a parameter that got another name.
+				used := s.sweepOperations(ctx, t, document, ids, api, caller.header)
+				assert.ElementsMatch(t, slices.Collect(maps.Keys(ids)), used)
+				s.sweepOperations(ctx, t, document, ofPipelineRun, ofARun, caller.header)
 			})
 		}
+		t.Run("the operator of the instance", func(t *testing.T) {
+			used := s.sweepOperations(ctx, t, instanceDocument, ids, api, http.Header{"X-Internal-Secret": {s.internalSecret}})
+			assert.ElementsMatch(t, []string{"project_id", "organization_id"}, used)
+		})
 	})
 
 	// Long enough for the periodic loops to pass over the seeded rows.
@@ -164,10 +182,10 @@ func sweepServerStatements(t *testing.T, maxConns string) {
 
 var pathParam = regexp.MustCompile(`\{([A-Za-z_]+)\}`)
 
-// sweepOperations calls every operation of the served API description that match
-// accepts, reads before writes before deletes, and returns how many it called.
+// sweepOperations calls every operation of the API description served at document that match
+// accepts, reads before writes before deletes, and returns which of ids the paths took.
 // The answers do not matter here, only the statements they cause.
-func (s *Stack) sweepOperations(ctx context.Context, t *testing.T, ids map[string]string, match func(string) bool, header http.Header) int {
+func (s *Stack) sweepOperations(ctx context.Context, t *testing.T, document string, ids map[string]string, match func(string) bool, header http.Header) []string {
 	t.Helper()
 	p := s.apiProcess()
 	require.NotNil(t, p)
@@ -175,14 +193,15 @@ func (s *Stack) sweepOperations(ctx context.Context, t *testing.T, ids map[strin
 	spec := struct {
 		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}{}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+"/reference/openapi.json", http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+document, http.NoBody)
 	require.NoError(t, err)
+	req.Header.Set("X-Internal-Secret", s.internalSecret)
 	resp, err := s.http.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&spec))
 
-	called := 0
+	used := map[string]bool{}
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		for _, path := range slices.Sorted(maps.Keys(spec.Paths)) {
 			if _, ok := spec.Paths[path][strings.ToLower(method)]; !ok || !match(path) {
@@ -193,7 +212,9 @@ func (s *Stack) sweepOperations(ctx context.Context, t *testing.T, ids map[strin
 				continue
 			}
 			target := pathParam.ReplaceAllStringFunc(path, func(param string) string {
-				if id, ok := ids[param[1:len(param)-1]]; ok {
+				name := param[1 : len(param)-1]
+				if id, ok := ids[name]; ok {
+					used[name] = true
 					return id
 				}
 				return uuid.Must(uuid.NewV7()).String()
@@ -218,8 +239,7 @@ func (s *Stack) sweepOperations(ctx context.Context, t *testing.T, ids map[strin
 				}
 			}
 			cancel()
-			called++
 		}
 	}
-	return called
+	return slices.Collect(maps.Keys(used))
 }

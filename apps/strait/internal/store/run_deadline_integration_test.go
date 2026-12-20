@@ -212,9 +212,9 @@ func TestRunsPastTheirRunTimeout(t *testing.T) {
 		grandchild := newRun(t, domain.RunStateQueued, child.ID)
 		require.NoError(t, q.UpdateRunStatus(ctx, child.ID, domain.RunStateRunning, domain.RunStateCompleted, nil))
 
-		canceled, err := q.CancelRunDescendants(ctx, parent.ID, time.Now(), "parent run timed out")
+		canceled, err := q.CancelDescendantsOfRuns(ctx, []string{parent.ID}, time.Now(), "parent run timed out")
 		require.NoError(t, err)
-		assert.EqualValues(t, 1, canceled)
+		assert.EqualValues(t, 1, canceled.Count)
 
 		got, err := q.GetRun(ctx, grandchild.ID)
 		require.NoError(t, err)

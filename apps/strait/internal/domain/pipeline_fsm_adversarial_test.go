@@ -81,30 +81,30 @@ func FuzzPipelineFSMTransition(f *testing.F) {
 	})
 }
 
-func TestValidateScopes_EmptySlice(t *testing.T) {
+func TestValidatePermissions_EmptySlice(t *testing.T) {
 	t.Parallel()
 
-	err := ValidateScopes([]string{})
+	err := ValidatePermissions([]string{})
 	require.NoError(t, err)
 
-	err = ValidateScopes(nil)
+	err = ValidatePermissions(nil)
 	require.NoError(t, err)
 }
 
-func TestValidateScopes_DuplicateScopes(t *testing.T) {
+func TestValidatePermissions_DuplicateScopes(t *testing.T) {
 	t.Parallel()
 
 	// Duplicate valid scopes should still pass.
-	err := ValidateScopes([]string{ScopeJobsRead, ScopeJobsRead, ScopeJobsRead})
+	err := ValidatePermissions([]string{PermissionJobsRead, PermissionJobsRead, PermissionJobsRead})
 	require.NoError(t, err)
 
 	// Duplicate invalid scopes should fail.
-	err = ValidateScopes([]string{"fake:scope", "fake:scope"})
+	err = ValidatePermissions([]string{"fake:scope", "fake:scope"})
 	require.Error(t,
 		err)
 }
 
-func FuzzValidateScopesAdversarial(f *testing.F) {
+func FuzzValidatePermissionsAdversarial(f *testing.F) {
 	f.Add("jobs:read")
 	f.Add("*")
 	f.Add("")
@@ -115,7 +115,7 @@ func FuzzValidateScopesAdversarial(f *testing.F) {
 
 	f.Fuzz(func(_ *testing.T, scope string) {
 		// Must not panic.
-		_ = ValidateScopes([]string{scope})
-		_ = HasScope([]string{scope}, ScopeJobsRead)
+		_ = ValidatePermissions([]string{scope})
+		_ = HasScope([]string{scope}, PermissionJobsRead)
 	})
 }

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+
+	"github.com/google/uuid"
 )
 
 // UsageLimitKey names one per-project limit in config.
@@ -194,13 +196,38 @@ const usageLimitsProjectsKey = "projects"
 
 // ParseUsageLimits reads the usage limits config:
 //
-//	{"default": {"runs_per_month": 100000}, "projects": {"<project id>": {"jobs": 20}}}
+//	{"default": {"runs_per_month": 100000}, "projects": {"prj_01ma47ahe7fhfrztc0j3r8me8g": {"jobs": 20}}}
 //
-// A value is a positive integer or the word "unlimited". Empty input sets nothing, which
-// leaves the built-in limits.
-// Any unknown key, zero, negative, fractional, or non-numeric value returns a
+// A project is named by its public id, as the API shows it. A value is a positive integer or the word
+// "unlimited". Empty input sets nothing, which leaves the built-in limits.
+// Any text that is no project id, unknown key, zero, negative, fractional, or non-numeric value returns a
 // *ConfigError whose Field names the key, and nothing is applied (USE-127).
 func ParseUsageLimits(raw string) (*UsageLimits, error) {
+	return parseUsageLimits(raw, storedProjectID)
+}
+
+// ParseUsageLimitsByStoredID is ParseUsageLimits for limits whose projects are named as the database names them. It
+// checks no id, so nothing that an operator writes is to be read with it.
+func ParseUsageLimitsByStoredID(raw string) (*UsageLimits, error) {
+	return parseUsageLimits(raw, func(id string) (string, error) { return id, nil })
+}
+
+// storedProjectID reads the public id of a project as the id the database has. A limit under any other text would
+// limit nothing, so it is refused.
+func storedProjectID(text string) (string, error) {
+	id, err := ParseID(IDPrefixProject, text)
+	if err == nil && id != uuid.Nil {
+		return id.String(), nil
+	}
+	if bare, parseErr := uuid.Parse(text); parseErr == nil {
+		if public, encodeErr := EncodeID(IDPrefixProject, bare); encodeErr == nil && bare != uuid.Nil {
+			return "", fmt.Errorf("names a project by its bare UUID, write its public id %s", public)
+		}
+	}
+	return "", errors.New("is not a project id, which the API shows as prj_ and 26 characters")
+}
+
+func parseUsageLimits(raw string, readProject func(string) (string, error)) (*UsageLimits, error) {
 	out := NoUsageLimits()
 	if len(bytes.TrimSpace([]byte(raw))) == 0 {
 		return out, nil
@@ -219,7 +246,7 @@ func ParseUsageLimits(raw string) (*UsageLimits, error) {
 			}
 			out.defaults = set
 		case usageLimitsProjectsKey:
-			if err := out.parseProjects(body); err != nil {
+			if err := out.parseProjects(body, readProject); err != nil {
 				return nil, err
 			}
 		default:
@@ -229,17 +256,21 @@ func ParseUsageLimits(raw string) (*UsageLimits, error) {
 	return out, nil
 }
 
-// parseProjects reads the per-project limits.
-func (l *UsageLimits) parseProjects(body json.RawMessage) error {
+// parseProjects reads the per-project limits. readProject gives the id that the database has for a key.
+func (l *UsageLimits) parseProjects(body json.RawMessage, readProject func(string) (string, error)) error {
 	var projects map[string]json.RawMessage
 	if err := decodeUsageJSON(body, &projects); err != nil {
 		return &ConfigError{Field: usageLimitsProjectsKey, Message: "must be an object keyed by project id"}
 	}
-	for projectID, projectBody := range projects {
-		if projectID == "" {
+	for name, projectBody := range projects {
+		if name == "" {
 			return &ConfigError{Field: usageLimitsProjectsKey, Message: "project id must not be empty"}
 		}
-		set, err := parseUsageLimitSet("projects."+projectID, projectBody)
+		projectID, err := readProject(name)
+		if err != nil {
+			return &ConfigError{Field: "projects." + name, Message: err.Error()}
+		}
+		set, err := parseUsageLimitSet("projects."+name, projectBody)
 		if err != nil {
 			return err
 		}

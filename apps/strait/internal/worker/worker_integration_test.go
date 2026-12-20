@@ -20,6 +20,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/events"
+	"strait/internal/publicid"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -514,7 +515,7 @@ func TestDispatchWithRealQueue(t *testing.T) {
 
 	var receivedRunIDs sync.Map
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		runID := r.Header.Get("X-Run-ID")
+		runID := publicid.UUID(r.Header.Get("X-Run-ID"))
 		receivedRunIDs.Store(runID, true)
 		w.WriteHeader(http.StatusOK)
 	}))

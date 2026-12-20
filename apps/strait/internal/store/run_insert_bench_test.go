@@ -64,13 +64,13 @@ func TestRunInsertSQLMemoMatchesTheBuilder(t *testing.T) {
 		{
 			"plain", func(*domain.JobRun) {}, 0, nil,
 			[]string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard, runInsertChildDeadline, runChildStartEffect, runSlotTakeEffect},
-			42,
+			44,
 		},
 		{
 			"keyed", func(run *domain.JobRun) { run.IdempotencyKey = "key-1" }, runInsertKeyed,
 			[]string{runInsertIdempotencyGuard},
 			[]string{runInsertParentDeadlineGuard, runChildStartEffect, runSlotTakeEffect},
-			42,
+			44,
 		},
 		{
 			"spawned", func(run *domain.JobRun) {
@@ -79,7 +79,7 @@ func TestRunInsertSQLMemoMatchesTheBuilder(t *testing.T) {
 			}, runInsertSpawned | runInsertLinked,
 			[]string{runInsertParentDeadlineGuard, runInsertChildDeadline, runChildStartEffect},
 			[]string{runInsertIdempotencyGuard, runSlotTakeEffect},
-			42,
+			44,
 		},
 		{
 			"keyed and spawned", func(run *domain.JobRun) {
@@ -89,19 +89,19 @@ func TestRunInsertSQLMemoMatchesTheBuilder(t *testing.T) {
 			}, runInsertKeyed | runInsertSpawned | runInsertLinked,
 			[]string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard, runChildStartEffect},
 			[]string{runSlotTakeEffect},
-			42,
+			44,
 		},
 		{
 			"continuation", func(run *domain.JobRun) { run.ContinuationOf = parent }, runInsertLinked,
 			[]string{runChildStartEffect},
 			[]string{runInsertParentDeadlineGuard, runSlotTakeEffect},
-			42,
+			44,
 		},
 		{
 			"running", func(run *domain.JobRun) { run.Status = domain.RunStateRunning }, runInsertRunning,
 			[]string{runSlotTakeEffect},
 			[]string{runChildStartEffect},
-			43,
+			45,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

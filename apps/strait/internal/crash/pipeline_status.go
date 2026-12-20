@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/publicid"
 )
 
 // AtPipelineStatusWrite holds the transaction that moves a pipeline run to the
@@ -55,8 +56,8 @@ func (s *Stack) ListenToPipelines(ctx context.Context) (*PipelineListener, error
 	}))
 	s.addCloser(receiver.Close)
 	if err := s.relayExec(ctx, `
-		INSERT INTO webhook_subscriptions (project_id, webhook_url, event_types, secret)
-		VALUES ($1, $2, ARRAY['pipeline.completed'], 'whsec_crash')`, s.projectID, receiver.URL); err != nil {
+		INSERT INTO webhook_subscriptions (project_id, webhook_url, event_types, kinds, secret)
+		VALUES ($1, $2, ARRAY['run.completed'], ARRAY['pipeline'], 'whsec_crash')`, s.projectID, receiver.URL); err != nil {
 		return nil, fmt.Errorf("add a webhook subscription: %w", err)
 	}
 	feed, err := s.watchLive(ctx, domain.RealtimeChannel(s.projectID, domain.RealtimePipelineRuns))
@@ -69,10 +70,11 @@ func (s *Stack) ListenToPipelines(ctx context.Context) (*PipelineListener, error
 
 // Received returns the delivered bodies that name the pipeline run.
 func (l *PipelineListener) Received(pipelineRunID string) []string {
+	public := publicid.Encode(domain.IDPrefixRun, pipelineRunID)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.DeleteFunc(slices.Clone(l.bodies), func(body string) bool {
-		return !strings.Contains(body, pipelineRunID)
+		return !strings.Contains(body, public)
 	})
 }
 

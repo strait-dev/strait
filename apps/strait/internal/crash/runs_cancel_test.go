@@ -53,7 +53,7 @@ func TestRunsCancelKilledBetweenParentAndChildren(t *testing.T) {
 	body := map[string]any{"run_ids": tree[:1]}
 	wg := tasks.New(t)
 	var killedErr error
-	wg.Go(func() { _, killedErr = s.post(ctx, "/v1/runs/bulk-cancel", "", body, nil) })
+	wg.Go(func() { _, killedErr = s.post(ctx, "/v2/runs/bulk-cancel", "", body, nil) })
 	const held = `FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'`
 	require.Eventually(t, func() bool {
 		var sleeping int
@@ -76,7 +76,7 @@ func TestRunsCancelKilledBetweenParentAndChildren(t *testing.T) {
 	scheduled, canceled := domain.RunStateScheduled, domain.RunStateCanceled
 	assert.Equal(t, []domain.RunStateName{scheduled, scheduled, scheduled}, states(), "RUNS-476 nothing of the killed cancel stands")
 
-	code, err := s.post(ctx, "/v1/runs/bulk-cancel", "", body, nil)
+	code, err := s.post(ctx, "/v2/runs/bulk-cancel", "", body, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, code)
 	assert.Equal(t, []domain.RunStateName{canceled, canceled, canceled}, states(), "RUNS-476 the cancel sent again ends the whole tree")

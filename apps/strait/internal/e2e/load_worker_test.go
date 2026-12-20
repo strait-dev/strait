@@ -23,7 +23,7 @@ func TestLoadWorker_BulkTriggerThroughput(t *testing.T) {
 	projectID := testutil.ID("proj-lw-bulk-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume()
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"worker-bulk","slug":"worker-bulk-%d","endpoint_url":"https://example.com/bulk","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
@@ -35,7 +35,7 @@ func TestLoadWorker_BulkTriggerThroughput(t *testing.T) {
 
 	start := time.Now()
 	for i := range volume {
-		resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
+		resp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger",
 			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 		require.Equal(t, 201,
 
@@ -50,7 +50,7 @@ func TestLoadWorker_ConcurrentTriggers(t *testing.T) {
 	mustClean(t)
 	projectID := testutil.ID("proj-lw-conc-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"worker-conc","slug":"worker-conc-%d","endpoint_url":"https://example.com/conc","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
@@ -69,7 +69,7 @@ func TestLoadWorker_ConcurrentTriggers(t *testing.T) {
 	for range workers {
 		wg.Go(func() {
 			for i := range perWorker {
-				resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
+				resp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger",
 					fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 				if resp.Code == 201 {
 					successes.Add(1)
@@ -97,7 +97,7 @@ func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 	ctx := context.Background()
 	projectID := testutil.ID("proj-lw-hb-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"worker-hb","slug":"worker-hb-%d","endpoint_url":"https://example.com/hb","max_attempts":1,"timeout_secs":60}`,
 		projectID, time.Now().UnixNano(),
 	))
@@ -107,7 +107,7 @@ func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 
 	jobID := asString(t, mustDecodeObject(t, w), "id")
 
-	trigResp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger", `{"payload":{}}`)
+	trigResp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger", `{"payload":{}}`)
 	require.Equal(t, 201,
 
 		trigResp.
@@ -131,7 +131,7 @@ func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 	for range workers {
 		wg.Go(func() {
 			for range heartbeats / workers {
-				resp := doSDKRequest(t, "POST", "/sdk/v1/runs/"+runID+"/heartbeat", runToken, "")
+				resp := doSDKRequest(t, "POST", "/v2/sdk/runs/"+runID+"/heartbeat", runToken, "")
 				if resp.Code == 200 {
 					successes.Add(1)
 				}
@@ -150,7 +150,7 @@ func TestLoadWorker_RunCreationAndListing(t *testing.T) {
 	projectID := testutil.ID("proj-lw-list-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume()
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"worker-list","slug":"worker-list-%d","endpoint_url":"https://example.com/list","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
@@ -161,7 +161,7 @@ func TestLoadWorker_RunCreationAndListing(t *testing.T) {
 	jobID := asString(t, mustDecodeObject(t, w), "id")
 
 	for i := range volume {
-		doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger", fmt.Sprintf(`{"payload":{"i":%d}}`, i))
+		doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger", fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 	}
 
 	start := time.Now()
@@ -169,7 +169,7 @@ func TestLoadWorker_RunCreationAndListing(t *testing.T) {
 	var requests int
 	cursor := ""
 	for {
-		path := "/v1/runs/?limit=100"
+		path := "/v2/runs/?limit=100"
 		if cursor != "" {
 			path += "&cursor=" + cursor
 		}

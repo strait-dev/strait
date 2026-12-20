@@ -90,7 +90,7 @@ func (c AnomalyConfig) Severity(ratio float64) AnomalySeverity {
 // AnomalyAlert describes a detected spending anomaly for an organization. SpikeRatio,
 // TopContributor, and Severity are about the amount Kind names.
 type AnomalyAlert struct {
-	OrgID          string          `json:"org_id"`
+	OrgID          string          `json:"organization_id"`
 	Kind           AnomalyKind     `json:"kind" enum:"spend,reported_cost" doc:"Which amount spiked: spend (run cost) or reported_cost (what runs reported they spent themselves)."`
 	TodaySpend     int64           `json:"today_spend"`
 	Avg7dSpend     int64           `json:"avg_7d_spend"`

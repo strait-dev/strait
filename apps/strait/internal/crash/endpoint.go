@@ -11,10 +11,12 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"strait/internal/publicid"
 )
 
 // KeyHeader is the request header the recorders and the endpoint ledger key
-// calls on: the run ID, which every attempt of one run carries.
+// calls on: the run ID, which every attempt of one run carries. They keep its UUID, as the database has it.
 const KeyHeader = "X-Run-Id"
 
 // IdempotencyHeader carries the key the engine gives a customer to dedupe by.
@@ -87,7 +89,7 @@ func (e *Endpoint) serve(w http.ResponseWriter, r *http.Request) {
 	// Reading the body to its end lets the server notice a caller that goes
 	// away, so a held call of a killed process ends with Status 0.
 	_, _ = io.Copy(io.Discard, r.Body)
-	key := r.Header.Get(KeyHeader)
+	key := publicid.UUID(r.Header.Get(KeyHeader))
 	attempt, _ := strconv.Atoi(r.Header.Get("X-Attempt"))
 	i := e.begin(Call{
 		Key: key, IdempotencyKey: r.Header.Get(IdempotencyHeader), Attempt: attempt, At: time.Now(),

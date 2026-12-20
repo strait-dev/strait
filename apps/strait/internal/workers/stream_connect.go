@@ -17,6 +17,7 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 func apiKeyRevokedChannel(apiKeyID string) string {
@@ -337,14 +338,11 @@ func (s *workerService) registerWorkerStream(
 }
 
 func workerRegistrationFromFirstMessage(msg *workerv1.WorkerMessage) (*workerv1.WorkerRegistration, error) {
-	if msg == nil {
+	reg := msg.GetRegistration()
+	if reg == nil || protocol.OnWorkerMessage(protocol.StateConnecting, string(workerMessageKindOf(msg))) != protocol.ActionHandle {
 		return nil, errFirstMessageNotRegistration
 	}
-	regPayload, ok := msg.GetPayload().(*workerv1.WorkerMessage_Registration)
-	if !ok || regPayload.Registration == nil {
-		return nil, errFirstMessageNotRegistration
-	}
-	return regPayload.Registration, nil
+	return reg, nil
 }
 
 func (s *workerService) apiKeyLookupResolver() apiKeyResolver {

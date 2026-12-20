@@ -43,6 +43,24 @@ lives next to the Go that calls it.
   on the attempt), and `MoveRuns(ctx, []RunMove)`, which applies a batch as one statement and answers each
   move alone. `WithRunClaim` puts the claim generation a mover holds on the context; `HoldRunClaim` keeps a
   run's claim for a transaction. A move is checked against `domain.TransitionRun`.
+- **Runs of every kind** (`runs_any_kind.go`): `ListRunsOfAnyKind(ctx, scope, RunFilter)`, `GetRunOfAnyKind(ctx, scope, id,
+  reaches)` and `GetRunKinds(ctx, scope, ids)` return `domain.Run`, what a caller is shown of a job, pipeline or
+  workflow run. They leave out hidden dead letters and the runs of another environment. `reaches` decides for a key of
+  one environment about a pipeline run that is pinned to none; with no `reaches` the answer is `ErrRunNotFound`.
+- **Events and waits read back** (`events_read.go`, `event_triggers.go`): `ListStoredEvents` (by source, key and time) and `GetStoredEvent` say what
+  came in and what it did: the outcome for each target and the waits it ended. `ListRunWaits` and `GetRunWait`
+  (`run_waits_read.go`) have the waits of runs of every kind: of a workflow run those for an event, whose payload stays
+  with the event. `ListEventTriggersByProjectScoped` has no waits of workflow runs. A scope of one environment sees the events sent from it and those for every environment, and no
+  run of another one.
+- **Filtered lists**: `ListDeadLetters(ctx, scope, DeadLetterFilter)` takes a target, kinds, failure reasons and the time of
+  creation, `ListWebhookDeliveriesFiltered` takes a status and a subscription, and `RunFilter` also takes a schedule.
+- **Review of webhook URLs** (`webhook_url_review.go`): the id of a review is a UUID of version 8 made from the project and
+  the URL. No row holds it, and `ApproveWebhookURL` finds the URL by it only among the waiting deliveries of the project.
+- **Limits of workflow runs** (`project_settings.go`, `workflow_branches.go`): `WorkflowRunLimits` reads the steps, branches
+  and cleanup time a project set, and `CountWorkflowBranches` counts the branches a run has in each group. The cleanup
+  time is used by the trigger `workflow_run_cleanup`, which creates the cleanup run.
+- **Worker lists in pages** (`workers.go`): `ListWorkersPage` and `ListWorkerTasksPage` page by keyset. `ListWorkersScoped` and
+  `ListWorkerTasksByWorkerScoped` still page by offset, which repeats and skips rows while others are added.
 - **Locks:** `RunWithAdvisoryLock(ctx, id, fn)` runs a leader pass on a pinned session with a lease and a
   ping (`LockSessionLiveness`); `EnterLeaderPass` refuses a nested leader lock (`ErrNestedLeaderLock`).
   `LeadTimers`, `LeadDueRuns` and `DialOutboxListener` open the timer, due-run and outbox sessions.
@@ -86,7 +104,7 @@ created by Strait v1 is refused.
    timer and background pools connect with the platform scope as a startup parameter; the API, trigger and
    analytics pools have none.
 3. A state move is one compare-and-set statement: `WHERE state = from AND claim matches`, with the side rows
-   (deliveries, circuit close, dead-letter trim, cost) written by the same statement. `MoveRuns` sends a batch
+   (the job's webhook, circuit close, dead-letter trim, cost) written by the same statement. `MoveRuns` sends a batch
    as one statement over `moveRunsSQL`, fencing each row on its own.
 4. A claim of rows without `SKIP LOCKED` (webhook and notification deliveries, log drains, audit dead
    letters, worker task results) follows [rowclaim](../../specs/rowclaim/README.md): read the free rows with no
@@ -136,7 +154,7 @@ created by Strait v1 is refused.
   `environment_isolation_integration_test.go` drives every table with the column from a second environment,
   or names why a bound key never reads it. Which table takes its value from where is in
   [data and tenancy](../../docs/architecture/data-and-tenancy.md#project-and-environment). An event
-  subscription has no column: a bound scope filters it by the job or pipeline it starts
+  subscription has no column: a bound scope filters it by the job, pipeline or workflow it starts
   (`subscriptionTarget`).
 - **A write that carries its project in a struct** binds it with `q.forRecord(ctx, record.ProjectID)`, which
   compares it with the project the context names and refuses a mismatch with `ErrScopeMismatch` before the
@@ -151,7 +169,8 @@ created by Strait v1 is refused.
   run and repeats until it reads no unfinished run, because a child may start a run while the statement waits for
   that child (`specs/cancel-tree`). `CancelDescendantsOfRunsScoped` stays in one project. A caller that cancels
   the runs above in the same transaction calls `LockRunTreesScoped` first, so that it cannot deadlock with the end of
-  an awaited child (`specs/lockorder`).
+  an awaited child (`specs/lockorder`), or `LockRunTreesToCancel` when workflow runs are among them, whose cancel goes
+  into other projects. Each cancel returns the jobs it ended runs of: the caller releases what waits for them.
 - **Every statement that ends a run records its cost** (`run_charge.go`): the move of one run, the batch and
   the set cancels, so a caller cannot leave it out. A run that made a call is charged once, however it ends,
   with the ledger row when no budget or reservation applies and a debt row otherwise (`RunMove.Charge` reports
@@ -163,12 +182,15 @@ created by Strait v1 is refused.
   transaction: a database crash can lose the record and with it that run's charge, never the run.
   `run_charge_writers_test.go` lists every statement that writes `runs`; a new one states its cost decision
   there.
+- **The end of a job run writes the job's webhook** (`runJobWebhookEffect`), whoever ends it, with the attempts of
+  `SetWebhookMaxAttempts`. A `Queries` that can end a run is given them, or uses 3. The row has no secret: the delivery
+  worker signs it with `OpenProjectWebhookSecrets`, where a secret that does not decrypt is an error and never none.
 - **A run statement carries only the effects a row of it can have.** Each data-modifying CTE costs the
   statement the setup of its table and fires that table's statement triggers even when it writes no row, so
-  the run insert (`runInsertStatements`, 16 shapes by key, spawn, running and link), the claim
-  (`RunClaimEffects`) and the batch of moves (`runBatchStatements`, 16 shapes by deliveries, circuits, a final
-  move and a move into running) leave out the slot, attempt, child count, delivery, circuit and cost effects that
-  none of their rows can have. A parameter only some shapes use is the last one (the insert's heartbeat), so
+  the run insert (`runInsertStatements`, 32 shapes by key, spawn, running, link and who asked), the claim
+  (`RunClaimEffects`) and the batch of moves (`runBatchStatements`, 16 shapes by circuits, a final move,
+  a move into running and a move with no fence) leave out the slot, attempt, child count, job webhook, circuit and cost effects that
+  none of their rows can have. A parameter only some shapes use comes last (the insert's heartbeat, then who asked), so
   the statement never leaves a gap in its numbering. A new effect on these statements joins a shape, and
   `run_slim_statements_test.go` and `TestRunInsertSQLMemoMatchesTheBuilder` fix which shapes carry which.
 - **The run intake inserts any number of runs with one statement** (`run_intake.go`). One body has two
@@ -191,6 +213,10 @@ created by Strait v1 is refused.
   write all the indexes again.
 - **`runs` has one `CHECK`.** Each one is planned again by every statement that writes a run, so a new rule
   goes into the function `run_rules_hold` and not into a check of its own.
+- **A step's job run has no `parent_run_id`.** A parent waits for its children and ends them, which the pipeline does for
+  its steps. `runs_any_kind.go` shows the pipeline run of the step as the parent, and its filters for a parent and for
+  top level runs read both links. The step names only its last job run, so the earlier ones are found by
+  `runs.pipeline_step_run_id`.
 - **A pipeline run is a row of `runs` that the run calls do not find.** Reads, lists, exports, counts, moves,
   the retention and the dead letter calls leave out kind `pipeline`, and `GetRun` answers `ErrRunNotFound` for
   one. A count that must stay inside an index names `RunCalledIndexStates` instead of `kind`. Three things take
@@ -237,8 +263,16 @@ created by Strait v1 is refused.
   (`ShareProjectConfig`, `changeConfig` in `project_config_lock.go`), before a row and before the locks of the
   limits, the environment tree and the pipeline graph. A new write of a field that a bundle holds shares it too
   (`specs/bundle-apply`). A transaction that shares the lock cannot take it alone.
-  `ReadProjectConfig` reads everything a bundle can name, inactive subscriptions included, and is one state only
+  `ReadProjectConfig` reads everything a bundle can name, inactive subscriptions and schedules included, and is one state only
   under `LockProjectConfig`.
+- **A schedule follows its target** (`schedule_resources.go`, `schedules.go`). A create, change, pause, resume or delete
+  shares the configuration lock, locks the target and then the schedule, so the limit of 100 holds under parallel
+  creates. Whatever locks several schedules locks them in the order of their ids, after the admission lock, the settings
+  row and the targets it needs (`specs/schedule-locks`). Each of these writes changes
+  `next_fire_at` or deletes the row, and that value is the fence of a fire: `MoveSchedules` leaves a changed row alone, and
+  a pipeline or workflow run of `WithScheduleFire` is refused with `ErrScheduleChanged` (`specs/schedule-edits`). A new
+  write to a schedule that should stop a fire has to change `next_fire_at` too. A run keeps the id and the name of its
+  schedule, with no foreign key, after the schedule is gone.
 - **Session advisory locks live only where the session is kept alive.** `TestTRIG034_*` in `lock_guard_test.go` fails for a
   `pg_advisory_lock` outside `lock_session.go`, the relay and timer listeners, and the files it names.
 - **Sweeps are bounded.** Every background delete is a bounded statement in a short transaction of its own and

@@ -42,6 +42,9 @@ func newPipelineSchedule(t *testing.T, ctx context.Context, policy domain.CronOv
 }
 
 func (p pipelineSchedule) fire(ctx context.Context, at time.Time) bool {
+	if _, err := p.pool.Exec(ctx, `UPDATE schedules SET next_fire_at = $2 WHERE id = $1`, p.wf.ID, at); err != nil {
+		return false
+	}
 	cs := NewCronScheduler(p.st, p.pq, p.engine).WithPipelineCallback(p.callback)
 	return cs.startCronPipelineRun(ctx, *p.wf, cronFire{scheduledAt: at}, at)
 }
@@ -87,7 +90,7 @@ func TestTRIG032_PipelineScheduleOverlap(t *testing.T) {
 		p := newPipelineSchedule(t, ctx, domain.OverlapPolicyAllow)
 		require.True(t, p.fire(ctx, first))
 		// The scheduler that held the claim made the run and then stopped.
-		claimed, err := p.st.TryAcquireCronFire(ctx, p.wf.ProjectID, cronFireKey(p.wf.ID, second), cronPipelineFireLease)
+		claimed, err := p.st.TryAcquireCronFire(ctx, p.wf.ProjectID, cronFireKey(p.wf.ID, second), cronStartLease)
 		require.NoError(t, err)
 		require.True(t, claimed)
 		_, err = p.engine.TriggerPipeline(ctx, p.wf.ID, p.wf.ProjectID, nil, domain.TriggerCron, nil,

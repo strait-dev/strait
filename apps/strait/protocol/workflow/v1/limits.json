@@ -47,11 +47,19 @@
     },
     "steps": {
       "value": 1000,
-      "what": "The rows of one journal, a project can change it"
+      "what": "Start value of limits.steps: the rows of one journal. A project can change it"
+    },
+    "steps_max": {
+      "value": 10000,
+      "what": "The most steps a project can set"
     },
     "branches": {
       "value": 200,
-      "what": "The branches of one all, race or select, a project can change it"
+      "what": "Start value of limits.branches: the branches of one all, race or select. A project can change it"
+    },
+    "branches_max": {
+      "value": 1000,
+      "what": "The most branches a project can set"
     },
     "invoke_depth": {
       "value": 10,
@@ -99,7 +107,15 @@
     },
     "cleanup_timeout_ms": {
       "value": 300000,
-      "what": "The run timeout of a cleanup run"
+      "what": "Start value of the run timeout of a cleanup run. A project can change it"
+    },
+    "cleanup_timeout_ms_min": {
+      "value": 60000,
+      "what": "The shortest cleanup timeout a project can set"
+    },
+    "cleanup_timeout_ms_max": {
+      "value": 3600000,
+      "what": "The longest cleanup timeout a project can set"
     },
     "run_token_margin_ms": {
       "value": 60000,

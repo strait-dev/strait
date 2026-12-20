@@ -53,6 +53,15 @@ const (
 	maxChildRunsSetting    = 10000
 	maxLineageDepthSetting = 50
 
+	// The defaults of the workflow limits, and the bounds a project sets them in.
+	DefaultWorkflowMaxSteps           = 1000
+	DefaultWorkflowMaxBranches        = 200
+	DefaultWorkflowCleanupTimeoutSecs = 5 * 60
+	highestWorkflowMaxSteps           = 10000
+	highestWorkflowMaxBranches        = 1000
+	minWorkflowCleanupTimeoutSecs     = 60
+	maxWorkflowCleanupTimeoutSecs     = 60 * 60
+
 	maxHiddenFields     = 64
 	maxHiddenFieldBytes = 256
 )
@@ -102,6 +111,12 @@ type ProjectSettings struct {
 	// MaxLineageDepth is how far below the first run of its chain a run may be
 	// created.
 	MaxLineageDepth int
+	// WorkflowMaxSteps is the most steps one workflow run may save.
+	WorkflowMaxSteps int
+	// WorkflowMaxBranches is the most branches one parallel or select of a workflow may have.
+	WorkflowMaxBranches int
+	// WorkflowCleanupTimeoutSecs is how long the cleanups of one workflow run may take.
+	WorkflowCleanupTimeoutSecs int
 	// HiddenFields are the fields whose values leave a debug bundle only as a hash, each a
 	// dot-separated path of object keys. Lists on the way are passed through.
 	HiddenFields []string
@@ -121,23 +136,29 @@ func DefaultProjectSettings(projectID string) ProjectSettings {
 		MaxReportedCostPerRunMicroUSD: DefaultMaxReportedCostPerRunMicroUSD,
 		MaxChildRuns:                  DefaultMaxChildRuns,
 		MaxLineageDepth:               DefaultMaxLineageDepth,
+		WorkflowMaxSteps:              DefaultWorkflowMaxSteps,
+		WorkflowMaxBranches:           DefaultWorkflowMaxBranches,
+		WorkflowCleanupTimeoutSecs:    DefaultWorkflowCleanupTimeoutSecs,
 	}
 }
 
 // ProjectSettingsPatch changes the settings whose field is set.
 type ProjectSettingsPatch struct {
-	Timezone                *string
-	RetentionRunsDays       *int
-	RetentionDeadLetterDays *int
-	RetentionEventsDays     *int
-	RetentionRecordDays     *int
-	RetentionRecordForever  *bool
-	MinScheduleIntervalSecs *int
-	MaxKeyLifetimeDays      *int
-	MaxChildRuns            *int
-	MaxLineageDepth         *int
-	HiddenFields            *[]string
-	Preferences             *ProjectPreferences
+	Timezone                   *string
+	RetentionRunsDays          *int
+	RetentionDeadLetterDays    *int
+	RetentionEventsDays        *int
+	RetentionRecordDays        *int
+	RetentionRecordForever     *bool
+	MinScheduleIntervalSecs    *int
+	MaxKeyLifetimeDays         *int
+	MaxChildRuns               *int
+	MaxLineageDepth            *int
+	WorkflowMaxSteps           *int
+	WorkflowMaxBranches        *int
+	WorkflowCleanupTimeoutSecs *int
+	HiddenFields               *[]string
+	Preferences                *ProjectPreferences
 
 	MaxReportedCostPerRunMicroUSD *int64
 }
@@ -201,6 +222,9 @@ func (p ProjectSettingsPatch) validateRanges() error {
 		checkSettingRange("max_reported_cost_per_run_microusd", p.MaxReportedCostPerRunMicroUSD, 1, maxReportedCostPerRunMicroUSD),
 		checkSettingRange("max_child_runs", p.MaxChildRuns, 1, maxChildRunsSetting),
 		checkSettingRange("max_lineage_depth", p.MaxLineageDepth, 1, maxLineageDepthSetting),
+		checkSettingRange("workflow_max_steps", p.WorkflowMaxSteps, 1, highestWorkflowMaxSteps),
+		checkSettingRange("workflow_max_branches", p.WorkflowMaxBranches, 1, highestWorkflowMaxBranches),
+		checkSettingRange("workflow_cleanup_timeout_secs", p.WorkflowCleanupTimeoutSecs, minWorkflowCleanupTimeoutSecs, maxWorkflowCleanupTimeoutSecs),
 	)
 }
 
@@ -209,6 +233,23 @@ func checkSettingRange[T int | int64](name string, value *T, low, high T) error 
 		return nil
 	}
 	return fmt.Errorf("%w: %s must be between %d and %d", ErrInvalidProjectSettings, name, low, high)
+}
+
+// WorkflowLimits are the limits a project puts on each of its workflow runs.
+type WorkflowLimits struct {
+	// Steps is the most steps one run may save.
+	Steps int
+	// Branches is the most branches one parallel or select may have.
+	Branches int
+	// Cleanup is how long the cleanups of one run may take.
+	Cleanup time.Duration
+}
+
+// DefaultWorkflowLimits are the limits of a project that has changed none.
+func DefaultWorkflowLimits() WorkflowLimits {
+	return WorkflowLimits{
+		Steps: DefaultWorkflowMaxSteps, Branches: DefaultWorkflowMaxBranches, Cleanup: DefaultWorkflowCleanupTimeoutSecs * time.Second,
+	}
 }
 
 // ValidateTimezone accepts an IANA zone name or "UTC".

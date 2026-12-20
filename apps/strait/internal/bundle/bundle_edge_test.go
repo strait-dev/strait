@@ -20,7 +20,7 @@ func TestExportBundle_JobWithAllFields(t *testing.T) {
 			EndpointURL:         "https://api.example.com/run",
 			FallbackEndpointURL: "https://fallback.example.com/run",
 			MaxAttempts:         5, TimeoutSecs: 600, MaxConcurrency: 20,
-			Cron: "*/5 * * * *", Timezone: "America/New_York",
+			Timezone:      "America/New_York",
 			Tags:          map[string]string{"env": "prod", "team": "backend"},
 			RetryStrategy: "exponential", Enabled: true,
 			WebhookURL:    "https://hooks.example.com/notify",
@@ -153,7 +153,7 @@ func TestMarshalYAML_LargeBundle(t *testing.T) {
 
 func TestUnmarshalYAML_EmptyResources_BUN028(t *testing.T) {
 	t.Parallel()
-	data := []byte(`version: "1"
+	data := []byte(`version: "2"
 exported_at: "2026-03-18T00:00:00Z"
 source_project_id: proj-1
 resources: {}
@@ -165,7 +165,7 @@ resources: {}
 
 func TestUnmarshalYAML_PreservesAllJobFields(t *testing.T) {
 	t.Parallel()
-	data := []byte(`version: "1"
+	data := []byte(`version: "2"
 source_project_id: proj-1
 resources:
   jobs:
@@ -175,7 +175,6 @@ resources:
       max_attempts: 5
       timeout_secs: 120
       max_concurrency: 8
-      cron: "0 * * * *"
       timezone: UTC
       retry_strategy: exponential
       enabled: true
@@ -188,12 +187,12 @@ resources:
 	require.Len(t, b.Resources.Jobs, 1)
 	j := b.Resources.Jobs[0]
 	assert.Equal(t, 8, j.MaxConcurrency)
-	assert.Equal(t, "0 * * * *", j.Cron)
+	assert.Equal(t, "UTC", j.Timezone)
 	assert.Equal(t, "production", j.EnvironmentSlug)
 	assert.Equal(t, "prod", j.Tags["env"])
 }
 
 func TestVersion_Constant(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "1", Version)
+	assert.Equal(t, "2", Version)
 }

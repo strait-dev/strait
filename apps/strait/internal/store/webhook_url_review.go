@@ -2,11 +2,11 @@ package store
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -16,6 +16,13 @@ import (
 // maxWaitingWebhookURLs bounds the URLs one read of the review lists. The oldest come first, and
 // approving one makes room for the next.
 const maxWaitingWebhookURLs = 100
+
+// webhookURLReviewID is the id of the review of one URL of one project, a UUID of version 8 (RFC 9562): the first 16 bytes
+// of the SHA-256 of the two, with the bits of the version and the variant set. An approval names the URL by it, and
+// finds the URL again only among the waiting deliveries of its own project.
+const webhookURLReviewID = `(
+	SELECT encode(set_byte(set_byte(h, 6, (get_byte(h, 6) & 15) | 128), 8, (get_byte(h, 8) & 63) | 128), 'hex')::uuid
+	FROM (SELECT substr(sha256(uuid_send(project_id) || convert_to(webhook_url, 'UTF8')), 1, 16) AS h) named)`
 
 // GetWebhookURLReview returns whether the project reviews new webhook URLs, and the URLs that have
 // deliveries waiting for an approval.
@@ -35,18 +42,45 @@ func (q *Queries) GetWebhookURLReview(ctx context.Context, scope ProjectScope) (
 	}
 	review.Enabled = err == nil
 
-	rows, err := q.db.Query(ctx, `
-		SELECT encode(webhook_url_hash(webhook_url), 'hex'), webhook_url, count(*), min(created_at),
-		       (array_agg(id ORDER BY created_at, id))[1]
-		FROM webhook_deliveries
-		WHERE project_id = $1 AND waiting_for IS NOT NULL
-		GROUP BY webhook_url
-		ORDER BY min(created_at), webhook_url
-		LIMIT $2`, projectID, maxWaitingWebhookURLs)
+	if review.Waiting, err = q.listWaitingWebhookURLs(ctx, projectID, maxWaitingWebhookURLs, nil); err != nil {
+		return nil, err
+	}
+	return review, nil
+}
+
+// ListWaitingWebhookURLs returns a page of the URLs that have deliveries waiting for an approval. The URL that
+// waits longest comes first, so a cursor is its OldestAt and its ID.
+func (q *Queries) ListWaitingWebhookURLs(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.WaitingWebhookURL, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWaitingWebhookURLs")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list waiting webhook urls: %w", err)
 	}
-	review.Waiting, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.WaitingWebhookURL, error) {
+	return q.listWaitingWebhookURLs(ctx, projectID, limit, cursor)
+}
+
+func (q *Queries) listWaitingWebhookURLs(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.WaitingWebhookURL, error) {
+	args := sqlArgs{projectID}
+	rows, err := q.db.Query(ctx, `
+		SELECT id::text, webhook_url, deliveries, oldest_at, oldest_delivery_id
+		FROM (
+			SELECT `+webhookURLReviewID+` AS id, webhook_url, deliveries, oldest_at, oldest_delivery_id
+			FROM (
+				SELECT project_id, webhook_url, count(*) AS deliveries, min(created_at) AS oldest_at,
+				       (array_agg(id ORDER BY created_at, id))[1] AS oldest_delivery_id
+				FROM webhook_deliveries
+				WHERE project_id = $1 AND waiting_for IS NOT NULL AND `+liveProject("$1")+`
+				GROUP BY project_id, webhook_url
+			) urls
+		) waiting
+		WHERE true`+keysetAfter(&args, cursor, "oldest_at", "id", oldestFirst)+
+		keysetOrder("oldest_at", "id", oldestFirst)+" LIMIT "+args.add(limit), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list waiting webhook urls: %w", err)
+	}
+	urls, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.WaitingWebhookURL, error) {
 		var url domain.WaitingWebhookURL
 		err := row.Scan(&url.ID, &url.WebhookURL, &url.Deliveries, &url.OldestAt, &url.OldestDeliveryID)
 		return url, err
@@ -54,7 +88,7 @@ func (q *Queries) GetWebhookURLReview(ctx context.Context, scope ProjectScope) (
 	if err != nil {
 		return nil, fmt.Errorf("list waiting webhook urls: %w", err)
 	}
-	return review, nil
+	return urls, nil
 }
 
 // SetWebhookURLReview turns the review of new webhook URLs on or off. It reports false, and changes
@@ -164,8 +198,7 @@ func (q *Queries) ApproveWebhookURL(ctx context.Context, scope ProjectScope, id,
 	if err != nil {
 		return nil, fmt.Errorf("approve webhook url: %w", err)
 	}
-	hash, err := hex.DecodeString(id)
-	if err != nil {
+	if uuid.Validate(id) != nil {
 		return nil, ErrWebhookURLNotWaiting
 	}
 	approved := &domain.ApprovedWebhookURL{ID: id}
@@ -175,8 +208,8 @@ func (q *Queries) ApproveWebhookURL(ctx context.Context, scope ProjectScope, id,
 		}
 		err := q.db.QueryRow(ctx, `
 			SELECT webhook_url FROM webhook_deliveries
-			WHERE project_id = $1 AND waiting_for IS NOT NULL AND webhook_url_hash(webhook_url) = $2
-			ORDER BY created_at LIMIT 1`, projectID, hash).Scan(&approved.WebhookURL)
+			WHERE project_id = $1 AND waiting_for IS NOT NULL AND `+webhookURLReviewID+` = $2
+			ORDER BY created_at LIMIT 1`, projectID, id).Scan(&approved.WebhookURL)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrWebhookURLNotWaiting
 		}
@@ -185,9 +218,9 @@ func (q *Queries) ApproveWebhookURL(ctx context.Context, scope ProjectScope, id,
 		}
 		return q.releaseWaitingWebhooks(ctx, projectID, &approved.WebhookURL, func() error {
 			return q.db.QueryRow(ctx, `
-				INSERT INTO webhook_url_approvals AS a (project_id, url_hash, approved_by) VALUES ($1, $2, $3)
+				INSERT INTO webhook_url_approvals AS a (project_id, url_hash, approved_by) VALUES ($1, webhook_url_hash($2), $3)
 				ON CONFLICT (project_id, url_hash) DO UPDATE SET approved_by = a.approved_by
-				RETURNING approved_at`, projectID, hash, by).Scan(&approved.ApprovedAt)
+				RETURNING approved_at`, projectID, approved.WebhookURL, by).Scan(&approved.ApprovedAt)
 		})
 	})
 	if err != nil {

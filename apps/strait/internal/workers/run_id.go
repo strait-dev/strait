@@ -1,24 +1,15 @@
 package workers
 
 import (
-	"github.com/google/uuid"
-
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
 // publicRunID is a run id as a worker sees it, with its prefix. An id that has no public form stays as
 // it is, and internalRunID reads both.
 func publicRunID(runID string) string {
-	id, err := uuid.Parse(runID)
-	if err != nil {
-		return runID
-	}
-	public, err := domain.EncodeID(domain.IDPrefixRun, id)
-	if err != nil {
-		return runID
-	}
-	return public
+	return publicid.Encode(domain.IDPrefixRun, runID)
 }
 
 // internalRunID is the id of the run a worker names. Text that is no public run id is returned as it

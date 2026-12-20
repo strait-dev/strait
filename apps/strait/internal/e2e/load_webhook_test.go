@@ -23,7 +23,7 @@ func TestLoadWebhook_SubscriptionCRUD(t *testing.T) {
 	start := time.Now()
 	subIDs := make([]string, volume)
 	for i := range volume {
-		w := doRequest(t, "POST", "/v1/webhooks/subscriptions/", fmt.Sprintf(
+		w := doRequest(t, "POST", "/v2/webhook-subscriptions/", fmt.Sprintf(
 			`{"project_id":"%s","webhook_url":"https://example.com/wh-%d","event_types":["run.completed"]}`,
 			projectID, i,
 		))
@@ -31,17 +31,13 @@ func TestLoadWebhook_SubscriptionCRUD(t *testing.T) {
 
 			w.Code)
 
-		resp := mustDecodeObject(t, w)
-		sub, ok := resp["subscription"].(map[string]any)
-		require.True(t, ok)
-
-		subIDs[i] = asString(t, sub, "id")
+		subIDs[i] = asString(t, mustDecodeObject(t, w), "id")
 	}
 	createElapsed := time.Since(start)
 	t.Logf("Created %d subscriptions in %v (%.0f/sec)", volume, createElapsed, float64(volume)/createElapsed.Seconds())
 
 	start = time.Now()
-	listResp := doRequest(t, "GET", "/v1/webhooks/subscriptions/", "", projectID)
+	listResp := doRequest(t, "GET", "/v2/webhook-subscriptions/", "", projectID)
 	require.Equal(t, 200,
 
 		listResp.
@@ -52,7 +48,7 @@ func TestLoadWebhook_SubscriptionCRUD(t *testing.T) {
 	start = time.Now()
 	deleted := 0
 	for _, id := range subIDs {
-		w := doRequest(t, "DELETE", "/v1/webhooks/subscriptions/"+id, "")
+		w := doRequest(t, "DELETE", "/v2/webhook-subscriptions/"+id, "")
 		if w.Code == 200 || w.Code == 204 {
 			deleted++
 		}
@@ -65,7 +61,7 @@ func TestLoadWebhook_DeliveryListing(t *testing.T) {
 	mustClean(t)
 	projectID := testutil.ID("proj-lwh-del-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"wh-deliv","slug":"wh-deliv-%d","endpoint_url":"https://example.com/wh","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
@@ -76,7 +72,7 @@ func TestLoadWebhook_DeliveryListing(t *testing.T) {
 	const iterations = 100
 	start := time.Now()
 	for range iterations {
-		resp := doRequest(t, "GET", "/v1/webhooks/deliveries/", "", projectID)
+		resp := doRequest(t, "GET", "/v2/webhook-deliveries/", "", projectID)
 		require.Equal(t, 200,
 
 			resp.Code,
@@ -100,9 +96,9 @@ func TestLoadWebhook_ConcurrentSubscriptionCreation(t *testing.T) {
 		workerID := w
 		wg.Go(func() {
 			for i := range perWorker {
-				resp := doRequest(t, "POST", "/v1/webhooks/subscriptions/", fmt.Sprintf(
-					`{"project_id":"%s","webhook_url":"https://example.com/wh-w%d-%d","event_types":["run.completed"],"secret":"whsec-w%d-%d"}`,
-					projectID, workerID, i, workerID, i,
+				resp := doRequest(t, "POST", "/v2/webhook-subscriptions/", fmt.Sprintf(
+					`{"project_id":"%s","webhook_url":"https://example.com/wh-w%d-%d","event_types":["run.completed"]}`,
+					projectID, workerID, i,
 				))
 				if resp.Code == 201 {
 					successes.Add(1)

@@ -314,9 +314,9 @@ type extMockPipelineTrigger struct {
 	triggerFn func(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.PipelineRun, error)
 }
 
-func (m *extMockPipelineTrigger) TriggerPipeline(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.PipelineRun, error) {
+func (m *extMockPipelineTrigger) TriggerLoadedPipeline(ctx context.Context, wf *domain.Pipeline, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.PipelineRun, error) {
 	if m.triggerFn != nil {
-		return m.triggerFn(ctx, pipelineID, projectID, payload, triggeredBy, stepOverrides, extraTags)
+		return m.triggerFn(ctx, wf.ID, projectID, payload, triggeredBy, stepOverrides, extraTags)
 	}
 	return &domain.PipelineRun{}, nil
 }

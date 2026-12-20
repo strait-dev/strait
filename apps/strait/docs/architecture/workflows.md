@@ -77,8 +77,6 @@ A call that saved a step uses no attempt of the run. Only calls in a row that sa
 - Invoking a pipeline from a workflow: refused with `unsupported_step_type`.
 - `step.action` and `step.approval`: the protocol reserves the types, and the server answers `unsupported_step_type`.
 - A published SDK. `internal/workflowclient` is the reference client, and has no worker stream transport.
-- A server check of the branch limit: the client enforces 200 branches in one group.
-- Project settings for the step limit, the branch limit and the cleanup deadline, which is five minutes.
 
 ## Where a change goes
 

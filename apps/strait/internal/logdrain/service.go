@@ -19,6 +19,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/publicid"
 )
 
 // minRedactedSecretLen keeps very short values from blanking unrelated text.
@@ -182,8 +183,11 @@ type drainLine struct {
 }
 
 func newDrainLine(item *domain.LogDrainEvent) drainLine {
+	event := item.Event
+	event.ID = publicid.Encode(domain.IDPrefixRunEvent, event.ID)
+	event.RunID = publicid.Encode(domain.IDPrefixRun, event.RunID)
 	return drainLine{
-		RunEvent: item.Event, EventID: domain.PublicEventID(item.EventID), Seq: item.EventSeq, Version: item.EventVersion,
+		RunEvent: event, EventID: domain.PublicEventID(item.EventID), Seq: item.EventSeq, Version: item.EventVersion,
 	}
 }
 

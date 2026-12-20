@@ -25,13 +25,13 @@ import (
 
 // completeRunWithWebhook branching tests.
 
-func TestCompleteRunWithWebhook_NoTxPool_NoWebhook(t *testing.T) {
+func TestCompleteRunWithWebhook_NoTxPool(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0) // txPool is nil by default
 
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
-	job := &domain.Job{ID: "job-1", WebhookURL: ""}
+	job := &domain.Job{ID: "job-1"}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
 		domain.RunStateCompleted, map[string]any{"result": "ok"})
@@ -44,27 +44,6 @@ func TestCompleteRunWithWebhook_NoTxPool_NoWebhook(t *testing.T) {
 	require.Equal(t,
 		domain.RunStateCompleted,
 		calls[0].to)
-}
-
-func TestCompleteRunWithWebhook_NoTxPool_WithWebhook(t *testing.T) {
-	t.Parallel()
-	store := &mockExecutorStore{}
-	exec := newSnoozeTestExecutor(t, store, 0) // txPool is nil
-
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
-	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/hook"}
-
-	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.RunStateCompleted, map[string]any{"result": "ok"})
-	require.NoError(
-		t, err)
-
-	// Status update happens via plain path (no transaction).
-	calls := store.statusUpdates()
-	require.Len(t, calls,
-		1)
-
-	// Webhook is silently skipped (but warning log emitted).
 }
 
 // batchedRun returns a running run, its job with a webhook, and a store for its batched move.
@@ -87,19 +66,6 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 		return exec.completeRunWithWebhook(ctx, run, job, domain.RunStateCompleted,
 			map[string]any{"result": json.RawMessage(`{"ok":true}`)})
 	}
-
-	t.Run("EVT-137 a job with no webhook URL completes with no delivery", func(t *testing.T) {
-		t.Parallel()
-		run, job, completions := batchedRun()
-		job.WebhookURL = ""
-		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
-
-		require.NoError(t, complete(exec, context.Background(), run, job))
-
-		moves := completions.written()
-		require.Len(t, moves, 1)
-		assert.Empty(t, moves[0].Deliveries)
-	})
 
 	t.Run("USE-057 a move that wrote the cost leaves nothing for the recorder, and one that did not does", func(t *testing.T) {
 		t.Parallel()
@@ -136,7 +102,7 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 		assert.False(t, left, "nothing would consume it")
 	})
 
-	t.Run("EVT-121 EVT-136 the move carries the claim, the job webhook and the endpoint circuit", func(t *testing.T) {
+	t.Run("EVT-121 the move carries the claim and the endpoint circuit", func(t *testing.T) {
 		t.Parallel()
 		run, job, completions := batchedRun()
 		plain := &mockExecutorStore{}
@@ -152,10 +118,6 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 		assert.Equal(t, domain.RunStateCompleted, move.To)
 		assert.Equal(t, int64(7), move.Claim)
 		assert.Equal(t, dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL), move.ClosedCircuit)
-		require.Len(t, move.Deliveries, 1, "the relay writes subscription deliveries")
-		assert.Equal(t, "run.completed", move.Deliveries[0].EventType)
-		assert.Equal(t, job.WebhookURL, move.Deliveries[0].Delivery.WebhookURL)
-		assert.Equal(t, job.WebhookSecret, move.Deliveries[0].Delivery.WebhookSecret)
 		assert.Empty(t, plain.statusUpdates(), "the batch is the only write")
 	})
 
@@ -181,18 +143,6 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
 
 		require.ErrorContains(t, complete(exec, context.Background(), run, job), "db write failed")
-	})
-
-	t.Run("nothing is written when the job webhook payload cannot be built", func(t *testing.T) {
-		t.Parallel()
-		run, job, completions := batchedRun()
-		exec := newCompletionTestExecutor(t, &mockExecutorStore{}, completions)
-		broken := &domain.JobRun{ID: run.ID, JobID: run.JobID, ProjectID: run.ProjectID, Status: domain.RunStateCompleted, Result: json.RawMessage(`{`)}
-		completion := terminalRunCompletion{from: domain.RunStateRunning, to: domain.RunStateCompleted, fields: map[string]any{}, webhookRun: broken, enqueueWebhook: true}
-
-		err := exec.completeRunWithWebhookOnce(context.Background(), run, job, completion)
-		require.ErrorContains(t, err, "build run webhook delivery")
-		assert.Empty(t, completions.written())
 	})
 }
 
@@ -326,12 +276,6 @@ func TestTerminalRunCompletion_CompletedEndpointWebhook(t *testing.T) {
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	result := json.RawMessage(`{"ok":true}`)
-	run := &domain.JobRun{
-		ProjectID: testProjectID,
-		ID:        "run-1",
-		JobID:     "job-1",
-		Status:    domain.RunStateRunning,
-	}
 	job := &domain.Job{
 		ID:          "job-1",
 		ProjectID:   "project-1",
@@ -343,7 +287,7 @@ func TestTerminalRunCompletion_CompletedEndpointWebhook(t *testing.T) {
 		"result":      result,
 	}
 
-	completion := newTerminalRunCompletion(run, job, domain.RunStateCompleted, fields)
+	completion := newTerminalRunCompletion(job, domain.RunStateCompleted, fields)
 	require.Equal(t,
 		domain.RunStateRunning,
 		completion.
@@ -361,39 +305,12 @@ func TestTerminalRunCompletion_CompletedEndpointWebhook(t *testing.T) {
 	require.True(t,
 		completion.recordEndpointSuccess,
 	)
-	require.True(t,
-		completion.enqueueWebhook,
-	)
-	require.Equal(t,
-		domain.RunStateCompleted,
-		completion.
-			webhookRun.
-			Status)
-	require.Equal(t,
-		string(result),
-		string(completion.
-			webhookRun.
-			Result,
-		))
-	require.False(t,
-		completion.webhookRun.
-			FinishedAt ==
-			nil ||
-			!completion.
-				webhookRun.FinishedAt.
-				Equal(finishedAt))
 }
 
 func TestTerminalRunCompletion_FailedRunSkipsEndpointSuccess(t *testing.T) {
 	t.Parallel()
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	run := &domain.JobRun{
-		ProjectID: testProjectID,
-		ID:        "run-1",
-		JobID:     "job-1",
-		Status:    domain.RunStateRunning,
-	}
 	job := &domain.Job{
 		ID:          "job-1",
 		ProjectID:   "project-1",
@@ -404,30 +321,10 @@ func TestTerminalRunCompletion_FailedRunSkipsEndpointSuccess(t *testing.T) {
 		"error":       "failed",
 	}
 
-	completion := newTerminalRunCompletion(run, job, domain.RunStateDeadLetter, fields)
+	completion := newTerminalRunCompletion(job, domain.RunStateDeadLetter, fields)
 	require.False(t,
 		completion.recordEndpointSuccess,
 	)
-	require.False(t,
-		completion.enqueueWebhook,
-	)
-	require.Equal(t,
-		domain.RunStateDeadLetter,
-		completion.
-			webhookRun.
-			Status)
-	require.Equal(t,
-		"failed", completion.
-			webhookRun.
-			Error,
-	)
-	require.False(t,
-		completion.webhookRun.
-			FinishedAt ==
-			nil ||
-			!completion.
-				webhookRun.FinishedAt.
-				Equal(finishedAt))
 }
 
 func TestHandleSuccess_EmitsCompletedEvent(t *testing.T) {

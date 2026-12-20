@@ -4,6 +4,7 @@ package workflows
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -337,4 +338,24 @@ func TestSEC074_NewWorkflowSlugIsOneSegmentOfAPath(t *testing.T) {
 	run, _, err := w.service.Trigger(ctx, w.scope, &TriggerRequest{Slug: "old/order"})
 	require.NoError(t, err)
 	assert.Equal(t, "v2", run.CodeVersion)
+}
+
+// REC-001: a workflow trigger saves who asked in the created event of the run, and a repeat of its key saves nothing.
+func TestTrigger_REC001_TheCreatedEventSavesWhoAsked(t *testing.T) {
+	t.Parallel()
+	w := newRegisterWorld(t)
+	w.register(t, registration("v1"))
+	asked := json.RawMessage(`{"action": "workflow.triggered", "actor_id": "user-1"}`)
+	ids := make([]string, 3)
+	for i, req := range []*TriggerRequest{
+		{Slug: "order", IdempotencyKey: "once", Asked: asked}, {Slug: "order", IdempotencyKey: "once", Asked: asked}, {Slug: "order"},
+	} {
+		run, _, err := w.service.Trigger(t.Context(), w.scope, req)
+		require.NoError(t, err)
+		ids[i] = run.ID
+	}
+	require.Equal(t, ids[0], ids[1])
+	const named = `SELECT count(*) FROM event_outbox WHERE topic = 'run.created' AND aggregate_id = $1 AND payload->'asked'->>'actor_id' = 'user-1'`
+	assert.Equal(t, 1, w.count(t, named, ids[0]))
+	assert.Equal(t, 0, w.count(t, named, ids[2]))
 }

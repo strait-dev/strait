@@ -55,7 +55,7 @@ func newTimerStack(t *testing.T) *timerStack {
 	s.engine, s.callback = engine, callback
 	var err error
 	s.approvals, err = approvals.New(approvals.Config{
-		Permission: domain.ScopePipelinesWrite, Reads: s.queries, Runs: callback.ApprovalRuns(), Channels: approvals.BuiltInChannels(),
+		Permission: domain.PermissionPipelinesWrite, Reads: s.queries, Runs: callback.ApprovalRuns(), Channels: approvals.BuiltInChannels(),
 	})
 	require.NoError(t, err)
 	s.driver = pipelines.NewTimerDriver(s.queries, callback, db.Pool.Config().ConnString(), logger, s.approvals)

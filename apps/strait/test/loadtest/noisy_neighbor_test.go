@@ -79,11 +79,11 @@ func runNoisyNeighbor(t *testing.T, tier p0Tier, tc noisyCase) {
 	quiet := make([]vegeta.Target, tier.NoisyProjects)
 	for i := range quiet {
 		project := stack.inNewProject(t)
-		quiet[i] = project.triggerTarget("/v1/jobs/" + project.createHTTPJob(t, fmt.Sprintf("quiet-%d", i)) + "/trigger")
+		quiet[i] = project.triggerTarget("/v2/jobs/" + project.createHTTPJob(t, fmt.Sprintf("quiet-%d", i)) + "/trigger")
 	}
 	noisyProject := stack.inNewProject(t)
 	noisyJob := noisyProject.createJobAt(t, "noisy", "http", stack.Endpoint.delayedURL(tc.EndpointDelay))
-	noisy := noisyProject.triggerTarget("/v1/jobs/" + noisyJob + "/trigger")
+	noisy := noisyProject.triggerTarget("/v2/jobs/" + noisyJob + "/trigger")
 	quietLoad := p0Load{Name: "quiet", Rate: tc.Rate * tier.NoisyProjects, Duration: tier.NoisyDuration}
 
 	// The first runs of a server meet cold pools and caches, which would raise the solo figure.
@@ -96,7 +96,7 @@ func runNoisyNeighbor(t *testing.T, tier p0Tier, tc noisyCase) {
 	many := make([]vegeta.Target, noisyFactor)
 	for i := range many {
 		project := stack.inNewProject(t)
-		many[i] = project.triggerTarget("/v1/jobs/" + project.createJobAt(t, fmt.Sprintf("many-%d", i), "http", stack.Endpoint.delayedURL(tc.EndpointDelay)) + "/trigger")
+		many[i] = project.triggerTarget("/v2/jobs/" + project.createJobAt(t, fmt.Sprintf("many-%d", i), "http", stack.Endpoint.delayedURL(tc.EndpointDelay)) + "/trigger")
 	}
 
 	t.Logf("LOAD-027 %s %s: %d projects at %d/s each, noisy at %d/s", tier.Name, tc.Name, tier.NoisyProjects, tc.Rate, tc.Rate*noisyFactor)

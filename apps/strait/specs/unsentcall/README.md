@@ -41,7 +41,7 @@ the run agree on the attempt, and only the claim tells them apart.
 | `Beat` | `HeartbeatManager` and `BatchUpdateHeartbeat`, which skips a run of a newer claim |
 | `Reap` | `Reaper.reapStale` (`scheduler/reaper.go`) after `STALE_THRESHOLD` |
 | `Wake`, `Claim`, `Finish` | the run returns to the queue at its wake time and another executor runs it |
-| `Cancel` | `handleCancelRun` (`api/runs.go`) |
+| `Cancel` | `runs.JobKind.Cancel` |
 | `Down`, `Recover`, `Tick` | nothing in the code: the database and the clock |
 
 ## What the model leaves out

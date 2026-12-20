@@ -534,10 +534,11 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 			{name: "active runs", exists: true, active: 1, wantIs: ErrJobHasActiveRuns},
 			{name: "step of a pipeline", exists: true, used: true, wantIs: ErrJobUsedByPipeline},
 			{name: "job runs error", exists: true, failRuns: true, wantErr: "delete job runs"},
-			{name: "versions error", exists: true, failExecAt: 1, wantErr: "delete job versions"},
-			{name: "dependencies error", exists: true, failExecAt: 2, wantErr: "delete job dependencies"},
-			{name: "memory error", exists: true, failExecAt: 3, wantErr: "delete job memory"},
-			{name: "final delete error", exists: true, failExecAt: 4, wantErr: "delete job"},
+			{name: "schedules error", exists: true, failExecAt: 1, wantErr: "delete job lock schedules"},
+			{name: "versions error", exists: true, failExecAt: 2, wantErr: "delete job versions"},
+			{name: "dependencies error", exists: true, failExecAt: 3, wantErr: "delete job dependencies"},
+			{name: "memory error", exists: true, failExecAt: 4, wantErr: "delete job memory"},
+			{name: "final delete error", exists: true, failExecAt: 5, wantErr: "delete job"},
 			{name: "final delete missing", exists: true, finalTag: pgconn.NewCommandTag("DELETE 0"), wantIs: ErrJobNotFound},
 			{name: "success", exists: true, finalTag: pgconn.NewCommandTag("DELETE 1")},
 		}
@@ -575,7 +576,7 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 						if tc.failExecAt == execs {
 							return pgconn.CommandTag{}, errors.New("exec failed")
 						}
-						if execs == 4 && tc.finalTag.String() != "" {
+						if execs == 5 && tc.finalTag.String() != "" {
 							return tc.finalTag, nil
 						}
 						return pgconn.NewCommandTag("DELETE 1"), nil
@@ -720,7 +721,10 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 					*mustBe[*int](dest[12]) = 120
 					*mustBe[*int](dest[13]) = 25
 					*mustBe[*int](dest[14]) = 4
-					*mustBe[*int64](dest[15]) = 7
+					*mustBe[*int](dest[15]) = 5000
+					*mustBe[*int](dest[16]) = 300
+					*mustBe[*int](dest[17]) = 600
+					*mustBe[*int64](dest[18]) = 7
 					return nil
 				}}
 			},
@@ -734,6 +738,7 @@ func TestJobQuotaAndCountersUnit(t *testing.T) {
 		require.Equal(t, "iad", got.DefaultRegion)
 		require.Equal(t, 25, got.MaxChildRuns)
 		require.Equal(t, 4, got.MaxLineageDepth)
+		require.Equal(t, domain.WorkflowLimits{Steps: 5000, Branches: 300, Cleanup: 10 * time.Minute}, got.WorkflowLimits())
 		require.Equal(t, int64(7), got.CacheVersion)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
@@ -1024,7 +1029,7 @@ func cronLimitJobDB(t *testing.T, existingCronSchedules int, update bool) *mockD
 					return nil
 				}}
 			case 2:
-				require.Contains(t, sql, "COUNT(*) FROM jobs")
+				require.Contains(t, sql, "COUNT(*) FROM schedules")
 				return &mockRow{scanFn: func(dest ...any) error {
 					*mustBe[*int](dest[0]) = existingCronSchedules
 					return nil

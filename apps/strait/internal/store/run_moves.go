@@ -283,7 +283,8 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 		"\n\tRETURNING old.state AS from_state, r.*\n)")
 	effects := RunMoveEffects(RunNoLease)
 	if to.IsFinal() {
-		effects += ",\n" + runChargeEffect("moved m")
+		effects += ",\n" + runChargeEffect("moved m") +
+			",\n" + runJobWebhookEffect("moved m", args.add(q.jobWebhookAttempts())+"::int")
 	}
 	if to != domain.RunStateRunning && !runMoveIsFenced(generation, onSilence) {
 		effects += runLateClaimEffect
@@ -487,24 +488,26 @@ const pgLockNotAvailable = "55P03"
 // claim made running, and the slot and the attempt the claim wrote are not in the snapshot it reads
 // them from: runLateClaimEffect frees them.
 //
+// webhookAttempts is the attempts of the job webhooks of the runs it ends (jobWebhookAttempts), or movesNoJobRun.
+//
 //nolint:unparam // Every set move is a cancel today; the SET clause stays at the call site, which says what moves.
-func moveRunsSQL(candidates, set, result string) string {
-	return buildMoveRunsSQL(true, candidates, "TRUE", set, result, runLateClaimEffect)
+func moveRunsSQL(webhookAttempts int, candidates, set, result string) string {
+	return buildMoveRunsSQL(true, webhookAttempts, candidates, "TRUE", set, result, runLateClaimEffect)
 }
 
 // quietMoveRunsSQL is moveRunsSQL for a move between unfinished states, which ends no child and
 // has no parent to lock.
 func quietMoveRunsSQL(candidates, set, result string) string {
-	return buildMoveRunsSQL(false, candidates, "TRUE", set, result, runLateClaimEffect)
+	return buildMoveRunsSQL(false, movesNoJobRun, candidates, "TRUE", set, result, runLateClaimEffect)
 }
 
 // buildMoveRunsSQL builds the statement. A statement that endsChildren moves its runs into a
 // final state: it takes the locks of runChildEndLocks before it reads its candidates, and records
-// the cost of the runs it ends.
-func buildMoveRunsSQL(endsChildren bool, candidates, fence, set, result, late string, before ...string) string {
+// the cost and the job webhooks of the runs it ends.
+func buildMoveRunsSQL(endsChildren bool, webhookAttempts int, candidates, fence, set, result, late string, before ...string) string {
 	effects := RunMoveEffects(RunNoLease)
 	if endsChildren {
-		effects += ",\n" + runChargeEffect("moved m")
+		effects += ",\n" + runChargeEffect("moved m") + runJobWebhookEffectTimes("moved m", webhookAttempts)
 	}
 	return buildMoveRunsSQLWith(effects, endsChildren, candidates, fence, set, result, late, before...)
 }
@@ -585,7 +588,7 @@ func (q *Queries) BulkCancelRuns(ctx context.Context, ids []string, finishedAt t
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	query := moveRunsSQL(
+	query := moveRunsSQL(q.jobWebhookAttempts(),
 		`SELECT id FROM runs WHERE id = ANY($3::uuid[]) AND kind <> 'pipeline' AND kind <> 'workflow' AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT id, from_state FROM moved`,
@@ -679,7 +682,7 @@ func (q *Queries) BulkCancelByFilterScoped(ctx context.Context, scope TenantScop
 	args := sqlArgs{now, reason}
 	where, _ := f.where(&args, projectID, environmentID)
 
-	query := moveRunsSQL(
+	query := moveRunsSQL(q.jobWebhookAttempts(),
 		// run-kinds: job, agent, external. BulkCancelFilter.where leaves out pipeline and workflow runs.
 		`SELECT id FROM runs WHERE `+where+` ORDER BY id LIMIT `+strconv.Itoa(BulkCancelLimit)+` FOR UPDATE`,
 		runCancelSet,
@@ -713,29 +716,32 @@ type CanceledRun struct {
 
 // CancelActiveRunsForJob cancels all unfinished runs of a job.
 func (q *Queries) CancelActiveRunsForJob(ctx context.Context, jobID, reason string) ([]CanceledRun, error) {
-	return q.cancelActiveRunsForJob(ctx, jobID, "", reason)
+	return q.cancelActiveRunsForJob(ctx, jobID, nil, reason)
 }
 
 // CancelActiveRunsForJobExcept cancels all non-terminal runs for a job except
 // excludeRunID. Cron cancel_running uses this after inserting the replacement
 // run so the replacement cannot be canceled by the broad active-run update.
 func (q *Queries) CancelActiveRunsForJobExcept(ctx context.Context, jobID, excludeRunID, reason string) ([]CanceledRun, error) {
-	return q.cancelActiveRunsForJob(ctx, jobID, excludeRunID, reason)
+	return q.cancelActiveRunsForJob(ctx, jobID, []string{excludeRunID}, reason)
 }
 
-func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID, excludeRunID, reason string) ([]CanceledRun, error) {
+func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID string, keepRunIDs []string, reason string) ([]CanceledRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelActiveRunsForJob")
 	defer span.End()
 
-	query := moveRunsSQL(
+	query := moveRunsSQL(q.jobWebhookAttempts(),
 		// run-kinds: job. The statement names the job.
 		`SELECT id FROM runs WHERE definition_id = $3::uuid AND index_state IN `+runUnfinishedIndexStates+`
-		 AND ($4::text = '' OR id <> NULLIF($4::text, '')::uuid) ORDER BY id FOR UPDATE`,
+		 AND NOT (id = ANY($4::uuid[])) ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT id, definition_id, project_id, COALESCE(pipeline_step_run_id::text, ''), dispatch_mode
 		 FROM moved ORDER BY id`,
 	)
-	rows, err := q.db.Query(ctx, query, time.Now().UTC(), reason, jobID, excludeRunID)
+	if keepRunIDs == nil {
+		keepRunIDs = []string{}
+	}
+	rows, err := q.db.Query(ctx, query, time.Now().UTC(), reason, jobID, keepRunIDs)
 	if err != nil {
 		return nil, fmt.Errorf("cancel active runs for job: %w", err)
 	}
@@ -843,7 +849,7 @@ func (q *Queries) cancelJobRunsByPipelineRun(ctx context.Context, pipelineRunID 
 		within = ` AND r.project_id = $4::uuid AND ` + liveProject("$4") + ` AND ` + stepRunOfProject("$3::uuid", "$4")
 		args = append(args, projectID)
 	}
-	query := moveRunsSQL(
+	query := moveRunsSQL(q.jobWebhookAttempts(),
 		// state-ok: the steps of the pipeline run name their runs by id.
 		//
 		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.

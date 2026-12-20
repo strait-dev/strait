@@ -19,6 +19,7 @@ import (
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 )
@@ -143,8 +144,11 @@ func (t *HTTPTarget) newRequest(ctx context.Context, payload []byte, opts Option
 	if opts.PayloadRef != nil {
 		req.Header.Set("Content-Type", ValueRefContentType)
 	}
-	req.Header.Set("X-Run-Id", opts.RunID)
-	req.Header.Set("X-Job-Id", opts.JobID)
+	// The signature covers the run id as the header has it. The run token and the key are opaque to the endpoint and
+	// keep the UUID.
+	runID := publicid.Encode(domain.IDPrefixRun, opts.RunID)
+	req.Header.Set("X-Run-Id", runID)
+	req.Header.Set("X-Job-Id", publicid.Encode(domain.IDPrefixJob, opts.JobID))
 	req.Header.Set("X-Attempt", strconv.Itoa(opts.Attempt))
 	req.Header.Set(HeaderIdempotencyKey, opts.Key)
 	if opts.Deadline.IsZero() {
@@ -156,7 +160,7 @@ func (t *HTTPTarget) newRequest(ctx context.Context, payload []byte, opts Option
 	req.Header.Set(HeaderRunToken, token)
 	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 	req.Header.Set(HeaderTimestamp, timestamp)
-	req.Header.Set(HeaderSignature, straitcrypto.SignRequest([]byte(t.SigningSecret), timestamp, opts.RunID, payload))
+	req.Header.Set(HeaderSignature, straitcrypto.SignRequest([]byte(t.SigningSecret), timestamp, runID, payload))
 	addTraceHeaders(ctx, req.Header, opts.Metadata)
 	return req, nil
 }

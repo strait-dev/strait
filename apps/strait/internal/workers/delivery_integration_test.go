@@ -46,7 +46,7 @@ func (r *routing) apiKey(more ...string) {
 	r.t.Helper()
 	require.NoError(r.t, r.q.CreateAPIKey(context.Background(), &domain.APIKey{
 		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: r.projectID, Name: "workers",
-		KeyHash: hashGRPCAPIKey(deliveryRawKey), KeyPrefix: "strait", Scopes: append([]string{domain.ScopeWorkersConnect}, more...),
+		KeyHash: hashGRPCAPIKey(deliveryRawKey), KeyPrefix: "strait", Scopes: append([]string{domain.PermissionWorkersConnect}, more...),
 	}))
 }
 

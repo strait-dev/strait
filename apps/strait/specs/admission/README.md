@@ -15,7 +15,7 @@ leaves the API with its row alone and exceeds it.
 
 | Action | Code |
 |---|---|
-| `FireLock` | `lockCronAdmission` takes `pg_advisory_xact_lock` for the project |
+| `FireLock` | `lockCronAdmission` (`internal/store/schedules.go`) takes `pg_advisory_xact_lock` for the project |
 | `TriggerLockA` | `store.LockAdmission` takes the same advisory lock |
 | `TriggerLockR` | `store.LockAdmission` locks the settings row (and the job row) |
 | `Count` | `runs.Admission` counts the project's runs on the transaction |

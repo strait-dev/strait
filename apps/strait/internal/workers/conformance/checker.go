@@ -11,6 +11,8 @@ import (
 
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+
+	"strait/internal/workers/protocol"
 )
 
 // DivergenceError is the first point at which a session left its script.
@@ -38,7 +40,11 @@ type checker struct {
 	at int
 	// stream is the number of the newest stream, counted from 1. What an older one still carries is not
 	// part of the session.
-	stream   int
+	stream int
+	// state is where the current stream is in the state table of the protocol.
+	state protocol.StreamState
+	// begun says that the worker has sent its first message on the current stream.
+	begun    bool
 	vars     bindings
 	seen     []string
 	diverged *DivergenceError
@@ -55,6 +61,7 @@ func (c *checker) opened() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.stream++
+	c.state, c.begun = protocol.StateConnecting, false
 	if c.stream > 1 {
 		c.take(Step{From: SideWorker, Kind: kindReconnect}, nil)
 	}
@@ -70,9 +77,38 @@ func (c *checker) message(stream int, from Side, msg proto.Message) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if stream == c.stream {
-		c.take(Step{From: from, Kind: kind, Fields: fields}, err)
+	if stream != c.stream {
+		return
 	}
+	if err == nil {
+		err = c.enter(from, kind)
+	}
+	c.take(Step{From: from, Kind: kind, Fields: fields}, err)
+}
+
+// enter holds a message against the state table of the protocol, and takes the state it brings the
+// stream to.
+func (c *checker) enter(from Side, kind string) error {
+	if from == SideWorker {
+		state := c.state
+		if c.begun && state == protocol.StateConnecting {
+			// The gateway reads it once the stream is registered.
+			state = protocol.StateRegistered
+		}
+		c.begun = true
+		switch action := protocol.OnWorkerMessage(state, kind); action {
+		case protocol.ActionHandle, protocol.ActionIgnore:
+			return nil
+		case protocol.ActionRefuse, protocol.ActionClose, protocol.ActionUnread:
+			return fmt.Errorf("the protocol says %s for it while the stream is %s", action, state)
+		}
+	}
+	next, allowed := protocol.OnServerMessage(c.state, kind)
+	if !allowed {
+		return fmt.Errorf("the server may not send it while the stream is %s", c.state)
+	}
+	c.state = next
+	return nil
 }
 
 // closed takes the end of the worker's side of a stream.

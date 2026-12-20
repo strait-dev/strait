@@ -317,7 +317,7 @@ func TestResolveAPIKeyWithResolver_ReturnsValidatedKey(t *testing.T) {
 	want := &domain.APIKey{
 		ID:        "key-1",
 		ProjectID: "project-1",
-		Scopes:    []string{domain.ScopeWorkersConnect},
+		Scopes:    []string{domain.PermissionWorkersConnect},
 	}
 
 	got, err := resolveAPIKeyFromContextWithResolver(ctx, apiKeyResolverFunc(func(_ context.Context, keyHash string) (*domain.APIKey, error) {
@@ -445,7 +445,7 @@ func TestAPIKey_Expired(t *testing.T) {
 		ID:        "k",
 		ProjectID: "p",
 		ExpiresAt: &past,
-		Scopes:    []string{domain.ScopeWorkersConnect},
+		Scopes:    []string{domain.PermissionWorkersConnect},
 	}
 
 	err := validateWorkerAPIKey(apiKey)
@@ -467,7 +467,7 @@ func TestAPIKey_GraceExpired(t *testing.T) {
 		ID:             "k",
 		ProjectID:      "p",
 		GraceExpiresAt: &past,
-		Scopes:         []string{domain.ScopeWorkersConnect},
+		Scopes:         []string{domain.PermissionWorkersConnect},
 	}
 
 	err := validateWorkerAPIKey(apiKey)
@@ -489,7 +489,7 @@ func TestAPIKey_Revoked(t *testing.T) {
 		ID:        "k",
 		ProjectID: "p",
 		RevokedAt: &past,
-		Scopes:    []string{domain.ScopeWorkersConnect},
+		Scopes:    []string{domain.PermissionWorkersConnect},
 	}
 
 	err := validateWorkerAPIKey(apiKey)
@@ -506,7 +506,7 @@ func TestValidateWorkerAPIKey_RequiresWorkersConnectScope(t *testing.T) {
 	apiKey := &domain.APIKey{
 		ID:        "k",
 		ProjectID: "p",
-		Scopes:    []string{domain.ScopeJobsRead},
+		Scopes:    []string{domain.PermissionJobsRead},
 	}
 
 	err := validateWorkerAPIKey(apiKey)
@@ -525,7 +525,7 @@ func TestValidateWorkerAPIKey_AllowsWorkersConnectScope_WRK007(t *testing.T) {
 	apiKey := &domain.APIKey{
 		ID:        "k",
 		ProjectID: "p",
-		Scopes:    []string{domain.ScopeWorkersConnect},
+		Scopes:    []string{domain.PermissionWorkersConnect},
 	}
 	require.NoError(t, validateWorkerAPIKey(apiKey))
 }
@@ -555,17 +555,17 @@ func TestAPIKeyAllowsWorkerConnections_WRK006(t *testing.T) {
 		},
 		{
 			name:   "wrong scope",
-			apiKey: &domain.APIKey{Scopes: []string{domain.ScopeJobsRead}},
+			apiKey: &domain.APIKey{Scopes: []string{domain.PermissionJobsRead}},
 			want:   false,
 		},
 		{
 			name:   "workers connect scope",
-			apiKey: &domain.APIKey{Scopes: []string{domain.ScopeWorkersConnect}},
+			apiKey: &domain.APIKey{Scopes: []string{domain.PermissionWorkersConnect}},
 			want:   true,
 		},
 		{
 			name:   "wildcard scope",
-			apiKey: &domain.APIKey{Scopes: []string{domain.ScopeAll}},
+			apiKey: &domain.APIKey{Scopes: []string{domain.PermissionAll}},
 			want:   true,
 		},
 	}
@@ -600,7 +600,7 @@ func TestValidateWorkerAPIKey_UniformLifecycleError(t *testing.T) {
 	t.Parallel()
 
 	past := time.Now().Add(-time.Hour)
-	scopes := []string{domain.ScopeWorkersConnect}
+	scopes := []string{domain.PermissionWorkersConnect}
 	cases := []*domain.APIKey{
 		{ID: "k", Scopes: scopes, RevokedAt: &past},
 		{ID: "k", Scopes: scopes, ExpiresAt: &past},
@@ -630,7 +630,7 @@ func TestWorkerAPIKeyExpiresAt_UsesEarliestExpiryBoundary(t *testing.T) {
 		ProjectID:      "p",
 		ExpiresAt:      &expiresAt,
 		GraceExpiresAt: &graceExpiresAt,
-		Scopes:         []string{domain.ScopeWorkersConnect},
+		Scopes:         []string{domain.PermissionWorkersConnect},
 	}
 
 	got, ok := workerAPIKeyExpiresAt(apiKey)
@@ -648,7 +648,7 @@ func TestWorkerAPIKeyExpiresAt_StoresDeadlineInContext_PROTO029(t *testing.T) {
 		ID:        "k",
 		ProjectID: "p",
 		ExpiresAt: &expiresAt,
-		Scopes:    []string{domain.ScopeWorkersConnect},
+		Scopes:    []string{domain.PermissionWorkersConnect},
 	})
 
 	got, ok := APIKeyExpiresAtFromContext(ctx)
@@ -664,7 +664,7 @@ func TestWorkerAPIKeyExpiresAt_NoDeadlineForNonExpiringKey(t *testing.T) {
 	apiKey := &domain.APIKey{
 		ID:        "k",
 		ProjectID: "p",
-		Scopes:    []string{domain.ScopeWorkersConnect},
+		Scopes:    []string{domain.PermissionWorkersConnect},
 	}
 
 	if _, ok := workerAPIKeyExpiresAt(apiKey); ok {
@@ -750,7 +750,7 @@ func TestWorkerSessionScope(t *testing.T) {
 	t.Run("WRK-005 a key that names no project is refused, so no session runs unscoped", func(t *testing.T) {
 		t.Parallel()
 
-		err := validateWorkerAPIKey(&domain.APIKey{ID: "k", Scopes: []string{domain.ScopeWorkersConnect}})
+		err := validateWorkerAPIKey(&domain.APIKey{ID: "k", Scopes: []string{domain.PermissionWorkersConnect}})
 		require.Error(t, err)
 		assert.Equal(t, codes.Unauthenticated, status.Code(err))
 	})

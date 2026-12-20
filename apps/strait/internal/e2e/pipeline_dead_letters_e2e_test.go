@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/testutil"
 )
 
@@ -24,7 +25,7 @@ func projectAPIKey(t *testing.T, projectID, environmentID string, scopes ...stri
 	if environmentID != "" {
 		body["environment_id"] = environmentID
 	}
-	w := doRequest(t, http.MethodPost, "/v1/api-keys/", mustJSON(t, body), projectID)
+	w := doRequest(t, http.MethodPost, "/v2/api-keys/", mustJSON(t, body), projectID)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	return asString(t, mustDecodeObject(t, w), "key")
 }
@@ -33,7 +34,7 @@ func keyRequest(method, path, key string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, nil)
 	req.Header.Set("Authorization", "Bearer "+key)
 	w := httptest.NewRecorder()
-	testServer.ServeHTTP(w, req)
+	publicidtest.Customer(testServer).ServeHTTP(w, req)
 	return w
 }
 
@@ -46,7 +47,7 @@ func TestPipelineDeadLettersE2E(t *testing.T) {
 		for _, project := range []string{owner, other} {
 			require.NoError(t, testStore.CreateProject(ctx, &domain.Project{ID: project, OrgID: testutil.ID("dead-letter-org"), Name: project}))
 		}
-		env := doRequest(t, http.MethodPost, "/v1/environments/",
+		env := doRequest(t, http.MethodPost, "/v2/environments/",
 			fmt.Sprintf(`{"project_id":"%s","name":"staging","slug":"staging"}`, owner), owner)
 		require.Equal(t, http.StatusCreated, env.Code, env.Body.String())
 
@@ -56,14 +57,14 @@ func TestPipelineDeadLettersE2E(t *testing.T) {
 			VALUES ($1, 'sleep', $2, 11, 'dependent could not start') RETURNING id::text`,
 			owner, testutil.ID("trigger")).Scan(&id))
 
-		reader := projectAPIKey(t, owner, "", domain.ScopePipelinesRead)
-		writer := projectAPIKey(t, owner, "", domain.ScopePipelinesRead, domain.ScopePipelinesWrite)
-		stranger := projectAPIKey(t, other, "", domain.ScopePipelinesRead, domain.ScopePipelinesWrite)
+		reader := projectAPIKey(t, owner, "", domain.PermissionDeadLettersRead)
+		writer := projectAPIKey(t, owner, "", domain.PermissionDeadLettersRead, domain.PermissionDeadLettersReplay)
+		stranger := projectAPIKey(t, other, "", domain.PermissionDeadLettersRead, domain.PermissionDeadLettersReplay)
 		bound := projectAPIKey(t, owner, asString(t, mustDecodeObject(t, env), "id"),
-			domain.ScopePipelinesRead, domain.ScopePipelinesWrite)
-		replay := "/v1/pipeline-dead-letters/" + id + "/replay"
+			domain.PermissionDeadLettersRead, domain.PermissionDeadLettersReplay)
+		replay := "/v2/pipeline-dead-letters/" + id + "/replay"
 
-		listed := keyRequest(http.MethodGet, "/v1/pipeline-dead-letters", reader)
+		listed := keyRequest(http.MethodGet, "/v2/pipeline-dead-letters", reader)
 		require.Equal(t, http.StatusOK, listed.Code, listed.Body.String())
 		items, ok := mustDecodeObject(t, listed)["data"].([]any)
 		require.True(t, ok, listed.Body.String())
@@ -74,12 +75,12 @@ func TestPipelineDeadLettersE2E(t *testing.T) {
 		assert.Equal(t, "sleep", item["kind"])
 		assert.Equal(t, "dependent could not start", item["last_error"])
 
-		foreign := keyRequest(http.MethodGet, "/v1/pipeline-dead-letters", stranger)
+		foreign := keyRequest(http.MethodGet, "/v2/pipeline-dead-letters", stranger)
 		require.Equal(t, http.StatusOK, foreign.Code)
 		assert.NotContains(t, foreign.Body.String(), id)
 		assert.Equal(t, http.StatusNotFound, keyRequest(http.MethodPost, replay, stranger).Code)
 		assert.Equal(t, http.StatusForbidden, keyRequest(http.MethodPost, replay, reader).Code, "replay needs pipelines:write")
-		assert.Equal(t, http.StatusForbidden, keyRequest(http.MethodGet, "/v1/pipeline-dead-letters", bound).Code)
+		assert.Equal(t, http.StatusForbidden, keyRequest(http.MethodGet, "/v2/pipeline-dead-letters", bound).Code)
 		assert.Equal(t, http.StatusForbidden, keyRequest(http.MethodPost, replay, bound).Code)
 
 		replayed := keyRequest(http.MethodPost, replay, writer)
@@ -87,7 +88,7 @@ func TestPipelineDeadLettersE2E(t *testing.T) {
 		assert.Equal(t, id, mustDecodeObject(t, replayed)["id"])
 		assert.Equal(t, http.StatusNotFound, keyRequest(http.MethodPost, replay, writer).Code)
 		assert.Equal(t, http.StatusNotFound,
-			keyRequest(http.MethodPost, "/v1/pipeline-dead-letters/not-an-id/replay", writer).Code)
+			keyRequest(http.MethodPost, "/v2/pipeline-dead-letters/not-an-id/replay", writer).Code)
 
 		var timers int
 		require.NoError(t, testEnv.DB.Pool.QueryRow(ctx,
@@ -109,14 +110,14 @@ func TestPipelineDeadLettersE2E(t *testing.T) {
 			return id
 		}
 		letterA, letterB := insert(a), insert(b)
-		keyB := projectAPIKey(t, b, "", domain.ScopePipelinesRead, domain.ScopePipelinesWrite)
+		keyB := projectAPIKey(t, b, "", domain.PermissionDeadLettersRead, domain.PermissionDeadLettersReplay)
 
-		listed := keyRequest(http.MethodGet, "/v1/pipeline-dead-letters", keyB)
+		listed := keyRequest(http.MethodGet, "/v2/pipeline-dead-letters", keyB)
 		require.Equal(t, http.StatusOK, listed.Code, listed.Body.String())
 		assert.Contains(t, listed.Body.String(), letterB)
 		assert.NotContains(t, listed.Body.String(), letterA)
 
-		replay := keyRequest(http.MethodPost, "/v1/pipeline-dead-letters/"+letterA+"/replay", keyB)
+		replay := keyRequest(http.MethodPost, "/v2/pipeline-dead-letters/"+letterA+"/replay", keyB)
 		assert.Equal(t, http.StatusNotFound, replay.Code, replay.Body.String())
 
 		var kept, timers int

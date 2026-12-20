@@ -38,7 +38,7 @@
       "from": "client",
       "note": "The first save of a call carries met.",
       "method": "POST",
-      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
       "schema": "save-request",
       "body": {
         "met": 0,
@@ -72,7 +72,7 @@
       "from": "client",
       "note": "The next step is a wait, so the client opens it.",
       "method": "POST",
-      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
       "schema": "save-request",
       "body": {
         "steps": [
@@ -171,7 +171,7 @@
     {
       "from": "client",
       "method": "POST",
-      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
       "schema": "save-request",
       "body": {
         "met": 2,

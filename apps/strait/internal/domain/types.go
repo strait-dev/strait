@@ -17,15 +17,14 @@ const (
 )
 
 const (
-	WebhookEventRunCompleted      = "run.completed"
-	WebhookEventRunFailed         = "run.failed"
-	WebhookEventRunTimedOut       = "run.timed_out"
-	WebhookEventRunCanceled       = "run.canceled"
-	WebhookEventPipelineCompleted = "pipeline.completed"
-	WebhookEventPipelineFailed    = "pipeline.failed"
-	WebhookEventUndoCompleted     = "undo.completed"
-	WebhookEventUndoFailed        = "undo.failed"
-	WebhookEventSLOBudgetWarning  = "slo.budget_warning"
+	WebhookEventRunCompleted = "run.completed"
+	WebhookEventRunFailed    = "run.failed"
+	WebhookEventRunTimedOut  = "run.timed_out"
+	WebhookEventRunCanceled  = "run.canceled"
+
+	WebhookEventUndoCompleted    = "undo.completed"
+	WebhookEventUndoFailed       = "undo.failed"
+	WebhookEventSLOBudgetWarning = "slo.budget_warning"
 
 	WebhookEventApprovalRequested = "approval.requested"
 	WebhookEventApprovalEscalated = "approval.escalated"
@@ -36,7 +35,7 @@ const (
 
 	// WebhookEventWorkflowRunVersionHeld is a workflow run the hold policy paused because no endpoint or worker
 	// runs its code version any more. It waits for that version to be registered again, or for a person.
-	WebhookEventWorkflowRunVersionHeld = "workflow_run.version_held"
+	WebhookEventWorkflowRunVersionHeld = "run.version_held"
 
 	// WebhookEventCleanupFailed is a cleanup run that ended and left a cleanup of its workflow run undone.
 	WebhookEventCleanupFailed = "cleanup.failed"
@@ -112,6 +111,8 @@ const (
 	EventStateChange EventType = "state_changed"
 	EventError       EventType = "error"
 	EventProgress    EventType = "progress"
+	// EventAnnotation holds what the code of a run wrote about it, by key.
+	EventAnnotation EventType = "annotation"
 )
 
 // Project represents a project in the Go service database.
@@ -174,33 +175,6 @@ type TagPolicy struct {
 	TagValue     string    `json:"tag_value,omitempty"`
 	Actions      []string  `json:"actions"`
 	CreatedAt    time.Time `json:"created_at"`
-}
-
-// SystemRolePermissions defines the default permission sets for system roles.
-// Only admin manages roles and members: a role that may do so can remove the
-// admins and rewrite who holds what.
-var SystemRolePermissions = map[string][]string{
-	"admin": {"*"},
-	"operator": {
-		ScopeJobsRead, ScopeJobsWrite, ScopeJobsTrigger,
-		ScopeRunsRead, ScopeRunsWrite,
-		ScopePipelinesRead, ScopePipelinesWrite, ScopePipelinesTrigger,
-		ScopeWorkflowsRead, ScopeWorkflowsWrite, ScopeWorkflowsTrigger,
-		ScopeSecretsRead, ScopeStatsRead,
-		ScopeProjectsRead, ScopeProjectsWrite,
-		ScopeDLQRead, ScopeDLQReplay,
-	},
-	"viewer": {
-		ScopeJobsRead, ScopeRunsRead, ScopePipelinesRead, ScopeWorkflowsRead, ScopeStatsRead,
-		ScopeProjectsRead, ScopeDLQRead,
-	},
-	"triggerer": {
-		ScopeJobsRead, ScopeJobsTrigger,
-		ScopeRunsRead,
-		ScopePipelinesRead, ScopePipelinesTrigger,
-		ScopeWorkflowsRead, ScopeWorkflowsTrigger,
-		ScopeProjectsRead,
-	},
 }
 
 // KnownActor is a lightweight cache of user info from an external auth provider.
@@ -282,7 +256,7 @@ type Job struct {
 	TimeoutSecs          int               `json:"timeout_secs"`
 	MaxConcurrency       int               `json:"max_concurrency,omitempty"`
 	MaxConcurrencyPerKey int               `json:"max_concurrency_per_key,omitempty"`
-	ExecutionWindowCron  string            `json:"execution_window_cron,omitempty"`
+	ExecutionWindowCron  string            `json:"run_window_cron,omitempty"`
 	Timezone             string            `json:"timezone,omitempty"`
 	RateLimitMax         int               `json:"rate_limit_max,omitempty"`
 	RateLimitWindowSecs  int               `json:"rate_limit_window_secs,omitempty"`
@@ -314,7 +288,7 @@ type Job struct {
 	DebounceWindowSecs       int               `json:"debounce_window_secs,omitempty"`
 	BatchWindowSecs          int               `json:"batch_window_secs,omitempty"`
 	BatchMaxSize             int               `json:"batch_max_size,omitempty"`
-	ExecutionMode            ExecutionMode     `json:"execution_mode,omitempty"`
+	ExecutionMode            ExecutionMode     `json:"dispatch_mode,omitempty"`
 	Queue                    string            `json:"queue,omitempty"`
 	PreferredRegions         []string          `json:"-"`
 	EndpointSigningSecret    string            `json:"-"`
@@ -345,6 +319,9 @@ type DebouncePending struct {
 	CreatedAt time.Time     `json:"created_at"`
 	// Traceparent is the W3C traceparent of the last trigger, or empty. The run continues its trace.
 	Traceparent string `json:"-"`
+	// Asked is who sent this trigger (events.Asked), or nothing. UpsertDebouncePending writes it to an event, from
+	// which the relay writes the trigger's entry in the Record. The pending row does not keep it.
+	Asked json.RawMessage `json:"-"`
 }
 
 // BatchBufferItem represents a single trigger payload buffered for batch processing.
@@ -361,6 +338,8 @@ type BatchBufferItem struct {
 	CreatedAt   time.Time       `json:"created_at"`
 	// Traceparent is the W3C traceparent of the trigger, or empty.
 	Traceparent string `json:"-"`
+	// Asked is who sent this trigger, as for a DebouncePending. The run of the batch then has none of its own.
+	Asked json.RawMessage `json:"-"`
 }
 
 // RunState represents a mutable key-value entry scoped to a run.
@@ -510,14 +489,14 @@ type JobRun struct {
 	RetryBackoff          string          `json:"retry_backoff,omitempty"`
 	RetryInitialDelaySecs int             `json:"retry_initial_delay_secs,omitempty"`
 	RetryMaxDelaySecs     int             `json:"retry_max_delay_secs,omitempty"`
-	ExecutionTrace        *ExecutionTrace `json:"execution_trace,omitempty"`
+	ExecutionTrace        *ExecutionTrace `json:"dispatch_trace,omitempty"`
 	DebugMode             bool            `json:"debug_mode"`
 	ContinuationOf        string          `json:"continuation_of,omitempty"`
 	LineageDepth          int             `json:"lineage_depth"`
 	CreatedBy             string          `json:"created_by,omitempty"`
-	BatchID               string          `json:"batch_id,omitempty"`
+	BatchID               string          `json:"bulk_operation_id,omitempty"`
 	ConcurrencyKey        string          `json:"concurrency_key,omitempty"`
-	ExecutionMode         ExecutionMode   `json:"execution_mode,omitempty"`
+	ExecutionMode         ExecutionMode   `json:"dispatch_mode,omitempty"`
 	QueueName             string          `json:"queue_name,omitempty"`
 	// IsRollback is retained for historical run records; always false for new runs.
 	IsRollback bool `json:"is_rollback,omitempty"`
@@ -525,9 +504,15 @@ type JobRun struct {
 	ReplayOfRunID string `json:"replay_of_run_id,omitempty"`
 	// VersionNamed marks a run being created on the version its caller chose, which
 	// no job canary reroutes.
-	VersionNamed bool      `json:"-"`
-	CreatedAt    time.Time `json:"created_at"`
-	CacheVersion int64     `json:"-"`
+	VersionNamed bool `json:"-"`
+	// Asked is who asked for the run (events.Asked), or nothing for a run nobody asked for. Its created event carries
+	// it, the relay writes the trigger's entry in the Record from it, and no read returns it.
+	Asked     json.RawMessage `json:"-"`
+	CreatedAt time.Time       `json:"created_at"`
+	// ScheduleID and ScheduleName are the schedule that started the run. They stay when it is deleted.
+	ScheduleID   string `json:"-"`
+	ScheduleName string `json:"-"`
+	CacheVersion int64  `json:"-"`
 	// ClaimGeneration names the claim that handed this run to an executor. It
 	// is zero for a run that was not read by a claim. A write made on behalf of
 	// the claim is refused once the run has moved to a newer generation.
@@ -743,6 +728,29 @@ type InboundEvent struct {
 	Payload    json.RawMessage
 	Outcomes   []InboundEventOutcome
 	ReceivedAt time.Time
+	// Senders is nil when one sender reached every target and every wait.
+	Senders *EventSenders
+}
+
+// EventSenders says what the senders of one event did not reach, so that a later one that does can do it. It is never
+// answered: it names things of other environments.
+type EventSenders struct {
+	// Due are the event triggers whose target no sender reached yet.
+	Due []string `json:"due,omitempty"`
+	// Waits has one entry for each sender's reach that had the event.
+	Waits []EventWaitSender `json:"waits,omitempty"`
+	// Signature names the verified signature the event was stored under.
+	Signature string `json:"signature,omitempty"`
+}
+
+// EventWaitSender is what the first sender of one environment, or of the whole project, did for the waits it reaches.
+type EventWaitSender struct {
+	// EnvironmentID is empty for a sender that reaches every environment.
+	EnvironmentID string `json:"environment_id,omitempty"`
+	// Result is empty for a sender that had no key for the waits.
+	Result InboundEventResult `json:"result,omitempty"`
+	// Next is the last key of a page that left keys.
+	Next string `json:"next,omitempty"`
 }
 
 // KeyEvent is an event for the waits on a key.
@@ -753,6 +761,8 @@ type KeyEvent struct {
 	Payload   json.RawMessage
 	Reach     EventReach
 	SentBy    string
+	// SendKey is the dedupe key of the send, empty for one without.
+	SendKey string
 }
 
 // EventReach is which waits the sender of an event may end. It is stored with the event, whose waits
@@ -762,6 +772,9 @@ type EventReach struct {
 	// lifts that.
 	EnvironmentID  string
 	AnyEnvironment bool
+	// ExceptEnvironmentIDs are the environments AnyEnvironment leaves out, because an earlier sender of the same event
+	// decided their waits.
+	ExceptEnvironmentIDs []string
 	// Jobs and Pipelines say whose waits it reaches: those of job runs and those of pipeline steps.
 	Jobs      bool
 	Pipelines bool
@@ -968,10 +981,14 @@ type WebhookClaim struct {
 }
 
 type WebhookSubscription struct {
-	ID                   string     `json:"id"`
-	ProjectID            string     `json:"project_id"`
-	WebhookURL           string     `json:"webhook_url"`
-	EventTypes           []string   `json:"event_types"`
+	ID         string   `json:"id"`
+	ProjectID  string   `json:"project_id"`
+	WebhookURL string   `json:"webhook_url"`
+	EventTypes []string `json:"event_types"`
+	// Kinds are the kinds of run whose run.* events the subscription gets, and nil for every kind.
+	Kinds []RunKind `json:"kinds" enum:"job,workflow,pipeline" doc:"The kinds of run whose events the subscription gets. Empty is every kind."`
+	// TopLevelOnly leaves out the run.* events of runs that another run started.
+	TopLevelOnly         bool       `json:"top_level_only" doc:"Leaves out the events of runs that another run started."`
 	Secret               string     `json:"-"`
 	PreviousSecret       string     `json:"-"`
 	SecretGraceExpiresAt *time.Time `json:"-"`
@@ -1230,6 +1247,7 @@ func EventTriggerStatuses() []string {
 const (
 	EventSourcePipelineStep = "pipeline_step"
 	EventSourceJobRun       = "job_run"
+	EventSourceWorkflowRun  = "workflow_run"
 )
 
 // Trigger type constants.
@@ -1313,7 +1331,8 @@ const (
 	WebhookStatusDelivered = "delivered"
 	WebhookStatusFailed    = "failed"
 	WebhookStatusDead      = "dead"
-	// WebhookStatusCanceled is a delivery that was not sent because its subscription was deleted.
+	// WebhookStatusCanceled is a delivery that was not sent because its subscription was deleted, or was off when it
+	// was to be sent. Its last error says which. A replay sends it again once the subscription is on.
 	WebhookStatusCanceled = "canceled"
 )
 
@@ -1618,9 +1637,12 @@ func (w *Pipeline) Definition() PipelineDefinition {
 
 // PipelineRun represents an execution instance of a pipeline.
 type PipelineRun struct {
-	ID         string `json:"id"`
-	PipelineID string `json:"pipeline_id"`
-	ProjectID  string `json:"project_id"`
+	// Asked is who asked for the run (events.Asked), or nothing for a run nobody asked for. Its created event carries
+	// it, the relay writes the trigger's entry in the Record from it, and no read returns it.
+	Asked      json.RawMessage `json:"-"`
+	ID         string          `json:"id"`
+	PipelineID string          `json:"pipeline_id"`
+	ProjectID  string          `json:"project_id"`
 	// EnvironmentID pins the run to one environment; "" is the whole project.
 	EnvironmentID string            `json:"environment_id,omitempty"`
 	Tags          map[string]string `json:"tags,omitempty"`
@@ -1629,7 +1651,7 @@ type PipelineRun struct {
 	// ended. It is empty in every other status.
 	FailureReason FailureReason `json:"failure_reason,omitempty" enum:"job_error,system_error"`
 	// UndoState is empty for a run that has no undo.
-	UndoState        UndoState       `json:"undo_state,omitempty" enum:"running,done,failed"`
+	UndoState        UndoState       `json:"undo_status,omitempty" enum:"running,done,failed"`
 	TriggeredBy      string          `json:"triggered_by"`
 	PipelineVersion  int             `json:"pipeline_version"`
 	MaxParallelSteps int             `json:"max_parallel_steps,omitempty"`
@@ -1652,9 +1674,12 @@ type PipelineRun struct {
 	ExpectedCompletionAt *time.Time        `json:"expected_completion_at,omitempty"`
 	TraceContext         map[string]string `json:"trace_context,omitempty"`
 	// TraceID is read from TraceContext; the API returns it and nothing stores it.
-	TraceID      string    `json:"trace_id,omitempty" doc:"W3C trace id of the run, the same for every job run of its steps. Absent when the run started with no trace."`
-	CreatedAt    time.Time `json:"created_at"`
-	CacheVersion int64     `json:"-"`
+	TraceID   string    `json:"trace_id,omitempty" doc:"W3C trace id of the run, the same for every job run of its steps. Absent when the run started with no trace."`
+	CreatedAt time.Time `json:"created_at"`
+	// ScheduleID and ScheduleName are the schedule that started the run. They stay when it is deleted.
+	ScheduleID   string `json:"-"`
+	ScheduleName string `json:"-"`
+	CacheVersion int64  `json:"-"`
 }
 
 // Held reports whether the run is a retry that has not started because it waits for the undo of an older
@@ -1744,17 +1769,18 @@ type EventTrigger struct {
 	EventKey          string          `json:"event_key"`
 	ProjectID         string          `json:"project_id"`
 	EnvironmentID     string          `json:"environment_id,omitempty"`       // optional env binding; empty means project-wide / legacy
-	SourceType        string          `json:"source_type"`                    // "pipeline_step" or "job_run"
+	SourceType        string          `json:"source_type"`                    // "pipeline_step", "job_run" or "workflow_run"
 	PipelineRunID     string          `json:"pipeline_run_id,omitempty"`      // set if source_type = pipeline_step
 	PipelineStepRunID string          `json:"pipeline_step_run_id,omitempty"` // set if source_type = pipeline_step
 	JobRunID          string          `json:"job_run_id,omitempty"`           // set if source_type = job_run
+	WorkflowRunID     string          `json:"workflow_run_id,omitempty"`      // set if source_type = workflow_run
 	Status            string          `json:"status"`                         // waiting, received, timed_out, canceled
 	RequestPayload    json.RawMessage `json:"request_payload,omitempty"`
 	ResponsePayload   json.RawMessage `json:"response_payload,omitempty"`
 	TimeoutSecs       int             `json:"timeout_secs"`
 	RequestedAt       time.Time       `json:"requested_at"`
 	ReceivedAt        *time.Time      `json:"received_at,omitempty"`
-	ExpiresAt         time.Time       `json:"expires_at"`
+	ExpiresAt         time.Time       `json:"expires_at,omitzero"` // only the wait of a workflow run may have none
 	Error             string          `json:"error,omitempty"`
 	NotifyURL         string          `json:"notify_url,omitempty"`    // optional webhook URL to call on creation
 	NotifyStatus      string          `json:"notify_status,omitempty"` // pending, sent, failed

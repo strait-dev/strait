@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -31,15 +32,16 @@ func TestRelayLiveUpdatesNameTheirEvent(t *testing.T) {
 
 		public := domain.PublicEventID(event.ID)
 		require.NotEmpty(t, public)
+		publicRun := publicid.Encode(domain.IDPrefixRun, run)
 		require.Len(t, sinks.messages, 1)
-		wantUpdate := fmt.Sprintf(`{"id":%q,"seq":7,"topic":"run.state_changed","table":"job_runs","aggregate_id":%q,"action":"update",`+
+		wantUpdate := fmt.Sprintf(`{"id":%q,"seq":7,"topic":"run.status_changed","table":"runs","aggregate_id":%q,"action":"update",`+
 			`"record":%s,"timestamp":"2026-03-04T05:06:07Z","event_id":%q,"version":1}`,
-			event.ID, run, event.Payload, public)
+			public, publicRun, `{"from_status":"running","job_id":"job","run_id":"`+publicRun+`","status":"completed"}`, public)
 		assert.Equal(t, wantUpdate, string(sinks.messages[0].Data))
 		require.Len(t, sinks.statuses, 1)
 		wantStatus := fmt.Sprintf(`{"type":"status_change","run_id":%q,"job_id":"job","project_id":%q,"from":"running","to":"completed",`+
 			`"seq":7,"timestamp":"2026-03-04T05:06:07Z","event_id":%q,"version":1}`,
-			run, project, public)
+			publicRun, project, public)
 		assert.Equal(t, wantStatus, string(sinks.statuses[0].Data))
 	})
 }

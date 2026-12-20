@@ -35,7 +35,7 @@ func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline, steps 
 	}
 	w.Version = 1
 	if w.VersionID == "" {
-		w.VersionID = domain.NewVersionID()
+		w.VersionID = domain.NewIDString()
 	}
 	if w.VersionPolicy == "" {
 		w.VersionPolicy = domain.VersionPolicyPin
@@ -279,7 +279,7 @@ func (q *Queries) publishPipelineLocked(ctx context.Context, w *domain.Pipeline,
 		return fmt.Errorf("update pipeline: %w", err)
 	}
 
-	newVersionID := domain.NewVersionID()
+	newVersionID := domain.NewIDString()
 	if w.CronOverlapPolicy == "" {
 		w.CronOverlapPolicy = domain.OverlapPolicyAllow
 	}

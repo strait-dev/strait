@@ -23,8 +23,12 @@ the API wires to the store and its caches.
   `Actor` holds no permission, so `Authorize` refuses it everywhere; only the debug bundle route takes it.
   `HoldsSupportKey` tells such a header from an API key, and `CanGrantSupport` admits who may make a grant: a
   signed-in admin of the project.
-- `SessionVerifier` verifies the token alone, and `KeySet` fetches and caches an issuer's
-  signing keys.
+  `Projectless` lets the named routes run for a person who names no project. The token is verified before the
+  lockout of the address is read, so only refused tokens meet it and count toward it.
+- `SessionAuthenticator.Ended(ctx, session)` says whether a session that was admitted before has ended, for a
+  stream that outlives its token.
+- `SessionVerifier` verifies the token alone with its `SigningKeys`: a `KeySet`, which fetches and caches an
+  issuer's signing keys, or a `StaticKey`, the one key the configuration holds.
 - `Authorize(ctx, Permissions, Actor, Request)` checks one permission in one project.
 - `CanGrant(actor, held, requested)` refuses a grant of anything the caller does not hold.
 - `Roles` assigns and removes project roles and edits custom ones. It refuses with
@@ -49,7 +53,7 @@ the API wires to the store and its caches.
     a run (retry, replay, approve, skip, force-complete, resume, pause, cancel, compensate)
     and for each version a new canary sends traffic to.
   - `CheckStepsEnvironment(ctx, actor, steps)`: a definition about to be saved.
-  - `CheckPipelineRead`, `CheckPipelineRun(ctx, actor, run)` and `CheckPipelineRunRead`: the
+  - `CheckPipelineRead`, `CheckPipelineRun(ctx, actor, run)`, `CheckPipelineRunRead` and `CheckRunRead` (a run of any kind): the
     routes under a pipeline or a run. A read admits a row pinned to the actor's environment
     whatever it runs; a write also holds the job rule.
   - `CheckPipelineRuns(ctx, scope, actor, runs)` is that check for many runs: an optional
@@ -65,7 +69,7 @@ the API wires to the store and its caches.
 - `CanReadOrg(actor, orgID)` admits a read across an organization's projects (its project,
   run, and job lists): a key of that organization that is bound to no environment, or the
   management secret. The organization usage and anomaly reads hold the same rule in
-  `api/usage.go`. It does not look at the project a request names: the API refuses, with
+  `rest/usage.go`. It does not look at the project a request names: the API refuses, with
   `404`, a management secret whose `X-Project-Id` belongs to another organization.
 - `Actor` is the verified caller: its `Kind`, id, project, and grant.
 - Errors, matched with `errors.Is`: `ErrUnauthenticated`, `ErrForbidden`, `ErrKeyExpired`,
@@ -108,7 +112,7 @@ person's token ceiling, role, and resource policies combine.
 
 ## Edges
 
-Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `api`.
+Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `rest`.
 
 ## Data
 
@@ -148,11 +152,11 @@ seams.
 ## Testing
 
 Unit tests use fakes at each seam. Scenario ID prefix: `ACC`, and `DBG` for support grants.
-`api/tenant_route_grid_test.go` replays every route with each kind of credential and lists
+`rest/tenant_route_grid_test.go` replays every route with each kind of credential and lists
 every way one project's credential reaches another. A route that adds a way across fails it
 until the list says so.
 
 ## Changing it
 
-An interface change moves with `internal/api` (`access_bridge.go`, `middleware.go`), this
+An interface change moves with `internal/rest` (`access_bridge.go`, `middleware.go`), this
 README, `docs/architecture/security.md`, and the user docs under `apps/docs/guides/`.

@@ -13,6 +13,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/events"
+	"strait/internal/publicid"
 	"strait/internal/pubsub"
 	"strait/internal/testutil"
 )
@@ -57,7 +58,7 @@ func TestRealtimeOverRedis(t *testing.T) {
 		envelope, ok := receive(t, sub, 5*time.Second)
 
 		require.True(t, ok)
-		assert.Equal(t, run.ID, envelope.Record.RunID)
+		assert.Equal(t, run.ID, publicid.UUID(envelope.Record.RunID))
 		assert.Less(t, time.Since(started), time.Second)
 	})
 
@@ -74,7 +75,7 @@ func TestRealtimeOverRedis(t *testing.T) {
 
 		envelope, ok := receive(t, theirs, 5*time.Second)
 		require.True(t, ok)
-		assert.Equal(t, run.ID, envelope.Record.RunID)
+		assert.Equal(t, run.ID, publicid.UUID(envelope.Record.RunID))
 		_, ok = receive(t, mine, 500*time.Millisecond)
 		assert.False(t, ok)
 	})

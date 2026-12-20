@@ -91,7 +91,7 @@ func TestStoredClaimMappings(t *testing.T) {
 	project, scope := f.project(t, "org-machines")
 	other, otherScope := f.project(t, "org-machines")
 	viewer := f.roleID(t, project.ID, "viewer")
-	child := &domain.ProjectRole{ProjectID: project.ID, Name: "deployer", Permissions: []string{domain.ScopeJobsWrite}, ParentRoleID: viewer}
+	child := &domain.ProjectRole{ProjectID: project.ID, Name: "deployer", Permissions: []string{domain.PermissionJobsWrite}, ParentRoleID: viewer}
 	require.NoError(t, f.q.CreateProjectRole(ctx, child))
 
 	mapping := &domain.OIDCClaimMapping{ClaimName: "azp", ClaimValue: "deploy-bot", RoleID: child.ID}
@@ -102,8 +102,8 @@ func TestStoredClaimMappings(t *testing.T) {
 		actor, err := access.AuthenticateMachine(ctx, f.q, token, project.ID)
 
 		require.NoError(t, err)
-		assert.Contains(t, actor.Scopes, domain.ScopeJobsWrite)
-		assert.Contains(t, actor.Scopes, domain.ScopeJobsRead)
+		assert.Contains(t, actor.Scopes, domain.PermissionJobsWrite)
+		assert.Contains(t, actor.Scopes, domain.PermissionJobsRead)
 		_, err = access.AuthenticateMachine(ctx, f.q, token, other.ID)
 		require.ErrorIs(t, err, access.ErrForbidden)
 	})
@@ -154,20 +154,20 @@ func TestClaimMappingsRefusePeople(t *testing.T) {
 	require.NoError(t, authenticate("user-ada", project.ID))
 
 	t.Run("ACC-082 a member is refused, and stays refused once removed", func(t *testing.T) {
-		require.NoError(t, f.q.AddOrgMember(ctx, org, "user-ada", domain.OrgRoleMember))
+		require.NoError(t, f.q.AddOrgMember(ctx, org, "user-ada", domain.OrgRoleMember, time.Now()))
 		require.ErrorIs(t, authenticate("user-ada", project.ID), access.ErrForbidden)
 
-		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-ada"))
-		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-ada"))
+		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-ada", time.Now()))
+		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-ada", time.Now()))
 
 		require.ErrorIs(t, authenticate("user-ada", project.ID), access.ErrForbidden)
 	})
 
 	t.Run("ACC-082 a member dropped by a sync stays refused", func(t *testing.T) {
 		owner := domain.OrgMember{UserID: "user-owner", Role: domain.OrgRoleOwner}
-		_, err := f.q.SyncOrgMembers(ctx, org, []domain.OrgMember{owner, {UserID: "user-bo", Role: domain.OrgRoleMember}})
+		_, err := f.q.SyncOrgMembers(ctx, org, []domain.OrgMember{owner, {UserID: "user-bo", Role: domain.OrgRoleMember}}, time.Now())
 		require.NoError(t, err)
-		removed, err := f.q.SyncOrgMembers(ctx, org, []domain.OrgMember{owner})
+		removed, err := f.q.SyncOrgMembers(ctx, org, []domain.OrgMember{owner}, time.Now())
 		require.NoError(t, err)
 		require.Equal(t, []string{"user-bo"}, removed)
 
@@ -175,7 +175,7 @@ func TestClaimMappingsRefusePeople(t *testing.T) {
 	})
 
 	t.Run("a removal is remembered even for someone never synced", func(t *testing.T) {
-		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-early"))
+		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-early", time.Now()))
 
 		require.ErrorIs(t, authenticate("user-early", project.ID), access.ErrForbidden)
 	})

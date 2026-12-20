@@ -85,7 +85,7 @@ func (s *Stack) CreateAPIKey(ctx context.Context, name string, scopes []string) 
 		var out struct {
 			Key string `json:"key"`
 		}
-		status, err := s.post(ctx, "/v1/api-keys", "", body, &out)
+		status, err := s.post(ctx, "/v2/api-keys", "", body, &out)
 		if err == nil && (status == http.StatusCreated || status == http.StatusOK) && out.Key != "" {
 			return out.Key, nil
 		}

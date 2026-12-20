@@ -137,8 +137,8 @@ func (o Organizations) CanSelfGrant(ctx context.Context, actor Actor, projectID 
 	if !isPerson(actor) {
 		return deny(ErrForbidden, "only a signed-in person grants themselves a role")
 	}
-	if actor.Ceiling != nil && !domain.HasScope(actor.Ceiling, domain.ScopeRBACManage) {
-		return deny(ErrForbidden, "token scopes do not include "+domain.ScopeRBACManage)
+	if actor.Ceiling != nil && !domain.HasScope(actor.Ceiling, domain.PermissionRBACManage) {
+		return deny(ErrForbidden, "token scopes do not include "+domain.PermissionRBACManage)
 	}
 	membership, err := o.membership(ctx, projectID, actor.ID)
 	if err != nil {
@@ -146,6 +146,26 @@ func (o Organizations) CanSelfGrant(ctx context.Context, actor Actor, projectID 
 	}
 	if membership.Role != domain.OrgRoleOwner {
 		return deny(ErrForbidden, "only an owner of the organization grants themselves a role")
+	}
+	return nil
+}
+
+// CanDeleteProject admits a person who deletes the project they act in and hold
+// no role in: only an owner of its organization. A token limited by scopes
+// needs projects:manage among them.
+func (o Organizations) CanDeleteProject(ctx context.Context, actor Actor) error {
+	if actor.Kind != KindUser || actor.ID == "" {
+		return deny(ErrForbidden, "only a signed-in person deletes a project without a role in it")
+	}
+	if actor.Ceiling != nil && !domain.HasScope(actor.Ceiling, domain.PermissionProjectsManage) {
+		return deny(ErrForbidden, "token scopes do not include "+domain.PermissionProjectsManage)
+	}
+	membership, err := o.membership(ctx, actor.ProjectID, actor.ID)
+	if err != nil {
+		return err
+	}
+	if membership.Role != domain.OrgRoleOwner {
+		return deny(ErrForbidden, "only an owner of the organization deletes a project without a role in it")
 	}
 	return nil
 }

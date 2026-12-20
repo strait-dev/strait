@@ -24,10 +24,10 @@ const (
 	// cronOnTimeWindow is how late a fire may be and still count as on time.
 	cronOnTimeWindow = 15 * time.Second
 
-	// cronPipelineFireLease is how long a pipeline fire holds its key before
-	// the run is known to exist. A pipeline run is not created in the claiming
+	// cronStartLease is how long the fire of a pipeline or workflow holds its key before
+	// the run is known to exist. The run is not created in the claiming
 	// transaction, so a dead process must release the key for the retry.
-	cronPipelineFireLease = 2 * time.Minute
+	cronStartLease = 2 * time.Minute
 )
 
 // Run metadata keys written on a run that a schedule started.
@@ -49,9 +49,8 @@ type cronFire struct {
 	catchUp bool
 }
 
-// cronFireKey identifies one scheduled time of one schedule. A schedule is the
-// job or pipeline that carries the cron expression, so its ID also fixes the
-// environment; the claim itself is scoped by project.
+// cronFireKey identifies one scheduled time of one schedule. The schedule that follows the cron on a job or pipeline
+// has the id of its target, and a schedule keeps its id for life. The claim itself is scoped by project.
 func cronFireKey(scheduleID string, scheduledAt time.Time) string {
 	var buf [128]byte
 	b, _, _ := appendCronFireKey(buf[:0], scheduleID, scheduledAt)
@@ -211,11 +210,7 @@ func parseCronSchedule(expr, timezone string) cron.Schedule {
 }
 
 func parseCronScheduleUncached(expr, timezone string) cron.Schedule {
-	spec, err := cronExpressionWithValidatedTimezone(expr, timezone)
-	if err != nil || spec == "" {
-		return nil
-	}
-	schedule, err := newTrigDSTParser().Parse(spec)
+	schedule, err := domain.CronSchedule(expr, timezone)
 	if err != nil {
 		return nil
 	}

@@ -15,7 +15,7 @@ import (
 )
 
 // What a writer of audit events does while the database is away. The API's committer
-// (internal/api/audit_emit.go) and the worker plane's (internal/workers/audit_group.go) both keep
+// (internal/rest/audit_emit.go) and the worker plane's (internal/workers/audit_group.go) both keep
 // their events in memory, in order, and write them once the database is back.
 
 // AuditRetryDelays is the wait before each further try of an audit write. While the database is away

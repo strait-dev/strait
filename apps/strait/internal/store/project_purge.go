@@ -267,6 +267,8 @@ var purgeSteps = []purgeStep{
 	// follow.
 	purgeOrdered("webhook_deliveries", "id"),
 	purgeOwned("webhook_subscriptions"),
+	// After the deliveries that it signs, so that none is left to be sent unsigned.
+	purgeOwned("project_webhook_secrets"),
 	purgeOwned("webhook_url_approvals"),
 	purgeOwned("webhook_url_reviews"),
 	purgeOrdered("notification_deliveries", "id"),

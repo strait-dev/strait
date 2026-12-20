@@ -30,7 +30,7 @@ func TestStepWhoseOnlyApproverLeft_APPR096(t *testing.T) {
 // as a key, which is no member and cannot leave.
 func TestStepWithAnApproverLeftKeepsAdminsOut_APPR096(t *testing.T) {
 	w := newWorld(t)
-	role := w.join(t, "dee", domain.ScopePipelinesWrite)
+	role := w.join(t, "dee", domain.PermissionPipelinesWrite)
 	byRole := w.step(t, func(r *approvals.StepRequest) { r.Approvers = []string{"ana", "role:" + role} })
 	byKey := w.step(t, func(r *approvals.StepRequest) { r.Approvers = []string{"ana", "apikey:1"} })
 	w.leave(t, "ana")

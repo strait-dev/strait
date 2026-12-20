@@ -8,16 +8,16 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pipelines"
+	"strait/internal/publicid/publicidtest"
+	"strait/internal/rest"
 	"strait/internal/testutil"
 )
 
@@ -28,13 +28,13 @@ func mustCleanWf(t *testing.T) {
 	mustClean(t)
 }
 
-func wfSetup(t *testing.T) *api.Server {
+func wfSetup(t *testing.T) *rest.Server {
 	t.Helper()
 
 	engine := pipelines.NewPipelineEngine(testStore, testQueue, slog.Default())
 	callback := pipelines.NewStepCallback(testStore, engine, slog.Default())
 
-	return closeAfterTest(t, api.NewServer(api.ServerDeps{
+	return withRunControls(t, closeAfterTest(t, rest.NewServer(rest.ServerDeps{
 		Config: &config.Config{
 			InternalSecret:           "test-secret-value",
 			JWTSigningKey:            testJWTSigningKey,
@@ -51,40 +51,30 @@ func wfSetup(t *testing.T) *api.Server {
 		PipelineEngine:   engine,
 		PipelineCallback: callback,
 		Approvals:        approvalsOf(t, callback),
-	}))
+	})), testQueue, engine, callback)
 }
 
 // closeAfterTest closes a test's own server before the next test cleans the tables.
-func closeAfterTest(t *testing.T, srv *api.Server) *api.Server {
+func closeAfterTest(t *testing.T, srv *rest.Server) *rest.Server {
 	t.Helper()
 	t.Cleanup(srv.Close)
 	return srv
 }
 
-func wfDoReq(t *testing.T, srv *api.Server, method, path, body string) *httptest.ResponseRecorder {
+func wfDoReq(t *testing.T, srv *rest.Server, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	return wfProjectReq(t, srv, "", method, path, body)
 }
 
 // wfProjectReq is wfDoReq inside a project.
-func wfProjectReq(t *testing.T, srv *api.Server, projectID, method, path, body string) *httptest.ResponseRecorder {
+func wfProjectReq(t *testing.T, srv *rest.Server, projectID, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 
-	var req *http.Request
-	if body == "" {
-		req = httptest.NewRequest(method, path, nil)
-	} else {
-		req = httptest.NewRequest(method, path, strings.NewReader(body))
-	}
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
+	req := authedRequest(method, path, body, projectID)
 	req.Header.Set("X-Actor-Id", "test:e2e-actor")
-	if projectID != "" {
-		req.Header.Set("X-Project-Id", projectID)
-	}
-	req.Header.Set("Content-Type", "application/json")
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
+	publicidtest.Customer(srv).ServeHTTP(w, req)
 	return w
 }
 
@@ -107,7 +97,7 @@ func wfEnsureProject(t *testing.T, projectID string) {
 		}))
 }
 
-func wfCreateJob(t *testing.T, srv *api.Server, projectID, name, slug string) map[string]any {
+func wfCreateJob(t *testing.T, srv *rest.Server, projectID, name, slug string) map[string]any {
 	t.Helper()
 	wfEnsureProject(t, projectID)
 	body := map[string]any{
@@ -121,7 +111,7 @@ func wfCreateJob(t *testing.T, srv *api.Server, projectID, name, slug string) ma
 		"timeout_secs":   60,
 		"run_ttl_secs":   600,
 	}
-	w := wfDoReq(t, srv, http.MethodPost, "/v1/jobs/", mustJSON(t, body))
+	w := wfDoReq(t, srv, http.MethodPost, "/v2/jobs/", mustJSON(t, body))
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -130,7 +120,7 @@ func wfCreateJob(t *testing.T, srv *api.Server, projectID, name, slug string) ma
 	return mustDecodeObject(t, w)
 }
 
-func wfCreatePipeline(t *testing.T, srv *api.Server, projectID, name, slug string, steps []map[string]any) map[string]any {
+func wfCreatePipeline(t *testing.T, srv *rest.Server, projectID, name, slug string, steps []map[string]any) map[string]any {
 	t.Helper()
 	wfEnsureProject(t, projectID)
 	body := map[string]any{
@@ -139,7 +129,7 @@ func wfCreatePipeline(t *testing.T, srv *api.Server, projectID, name, slug strin
 		"slug":       slug,
 		"steps":      steps,
 	}
-	w := wfDoReq(t, srv, http.MethodPost, "/v1/pipelines/", mustJSON(t, body))
+	w := wfDoReq(t, srv, http.MethodPost, "/v2/pipelines/", mustJSON(t, body))
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -148,7 +138,7 @@ func wfCreatePipeline(t *testing.T, srv *api.Server, projectID, name, slug strin
 	return mustDecodeObject(t, w)
 }
 
-func wfTriggerPipeline(t *testing.T, srv *api.Server, pipelineID, projectID string, payload map[string]any, stepOverrides []domain.StepOverride) map[string]any {
+func wfTriggerPipeline(t *testing.T, srv *rest.Server, pipelineID, projectID string, payload map[string]any, stepOverrides []domain.StepOverride) map[string]any {
 	t.Helper()
 	body := map[string]any{"project_id": projectID}
 	if payload != nil {
@@ -158,7 +148,7 @@ func wfTriggerPipeline(t *testing.T, srv *api.Server, pipelineID, projectID stri
 		body["step_overrides"] = stepOverrides
 	}
 
-	w := wfDoReq(t, srv, http.MethodPost, "/v1/pipelines/"+pipelineID+"/trigger", mustJSON(t, body))
+	w := wfDoReq(t, srv, http.MethodPost, "/v2/pipelines/"+pipelineID+"/trigger", mustJSON(t, body))
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -228,7 +218,7 @@ func TestE2E_PipelineRetryFromFailed(t *testing.T) {
 					"finished_at": time.Now().UTC(), "error": "failed for retry test", "failure_reason": domain.FailureReasonJobError,
 				}))
 
-		retryResp := wfDoReq(t, srv, http.MethodPost, "/v1/pipeline-runs/"+originalRunID+"/retry", "")
+		retryResp := wfDoReq(t, srv, http.MethodPost, "/v2/runs/"+originalRunID+"/replay", `{"from":"unfinished"}`)
 		require.Equal(t, http.
 			StatusCreated,
 			retryResp.
@@ -244,7 +234,7 @@ func TestE2E_PipelineRetryFromFailed(t *testing.T) {
 		require.Equal(t, originalRunID,
 
 			asString(t,
-				newRun, "retry_of_run_id",
+				newRun, "replay_of_run_id",
 			))
 
 		newStepRuns, err := testStore.ListStepRunsByPipelineRun(ctx, newRunID, 10000, nil)
@@ -279,7 +269,7 @@ func TestE2E_PipelineSkipStep(t *testing.T) {
 	triggered := wfTriggerPipeline(t, srv, asString(t, wf, "id"), projectID, nil, nil)
 	runID := asString(t, triggered, "id")
 
-	skipResp := wfDoReq(t, srv, http.MethodPost, "/v1/pipeline-runs/"+runID+"/steps/A/skip", `{"reason":"testing"}`)
+	skipResp := wfDoReq(t, srv, http.MethodPost, "/v2/runs/"+runID+"/steps/A/skip", `{"reason":"testing"}`)
 	require.Equal(t, http.
 		StatusOK,
 		skipResp.Code,
@@ -317,7 +307,7 @@ func TestE2E_PipelineForceCompleteStep(t *testing.T) {
 	triggered := wfTriggerPipeline(t, srv, asString(t, wf, "id"), projectID, nil, nil)
 	runID := asString(t, triggered, "id")
 
-	forceResp := wfDoReq(t, srv, http.MethodPost, "/v1/pipeline-runs/"+runID+"/steps/A/force-complete", `{"result":{"key":"value"}}`)
+	forceResp := wfDoReq(t, srv, http.MethodPost, "/v2/runs/"+runID+"/steps/A/force-complete", `{"result":{"key":"value"}}`)
 	require.Equal(t, http.
 		StatusOK,
 		forceResp.
@@ -356,7 +346,7 @@ func TestE2E_PipelineClone(t *testing.T) {
 	originalID := asString(t, original, "id")
 
 	cloneReq := map[string]any{"name": "cloned", "slug": "cloned-slug"}
-	cloneResp := wfDoReq(t, srv, http.MethodPost, "/v1/pipelines/"+originalID+"/clone", mustJSON(t, cloneReq))
+	cloneResp := wfDoReq(t, srv, http.MethodPost, "/v2/pipelines/"+originalID+"/clone", mustJSON(t, cloneReq))
 	require.Equal(t, http.
 		StatusCreated,
 		cloneResp.
@@ -377,7 +367,7 @@ func TestE2E_PipelineClone(t *testing.T) {
 			cloned, "slug"),
 	)
 
-	wOrig := wfDoReq(t, srv, http.MethodGet, "/v1/pipelines/"+originalID+"/", "")
+	wOrig := wfDoReq(t, srv, http.MethodGet, "/v2/pipelines/"+originalID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		wOrig.Code,
@@ -385,7 +375,7 @@ func TestE2E_PipelineClone(t *testing.T) {
 
 	origBody := mustDecodeObject(t, wOrig)
 
-	wClone := wfDoReq(t, srv, http.MethodGet, "/v1/pipelines/"+clonedID+"/", "")
+	wClone := wfDoReq(t, srv, http.MethodGet, "/v2/pipelines/"+clonedID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		wClone.Code,
@@ -417,23 +407,21 @@ func TestE2E_PipelineRunLabels(t *testing.T) {
 	triggered := wfTriggerPipeline(t, srv, asString(t, wf, "id"), projectID, nil, nil)
 	runID := asString(t, triggered, "id")
 
-	emptyResp := wfDoReq(t, srv, http.MethodGet, "/v1/pipeline-runs/"+runID+"/labels", "")
+	emptyResp := wfDoReq(t, srv, http.MethodGet, "/v2/runs/"+runID, "")
 	require.Equal(t, http.
 		StatusOK,
 		emptyResp.
 			Code)
 
 	emptyLabelsBody := mustDecodeObject(t, emptyResp)
-	emptyLabels, ok := emptyLabelsBody["labels"].(map[string]any)
-	require.True(t, ok)
-	require.Empty(t, emptyLabels)
+	require.NotContains(t, emptyLabelsBody, "labels")
 	require.NoError(t, testStore.
 		CreatePipelineRunLabels(ctx, runID,
 			map[string]string{
 				"env": "test", "owner": "e2e",
 			}))
 
-	labelsResp := wfDoReq(t, srv, http.MethodGet, "/v1/pipeline-runs/"+runID+"/labels", "")
+	labelsResp := wfDoReq(t, srv, http.MethodGet, "/v2/runs/"+runID, "")
 	require.Equal(t, http.
 		StatusOK,
 		labelsResp.

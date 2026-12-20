@@ -58,16 +58,16 @@ func TestTRIG010_ScheduleFollowsItsJob(t *testing.T) {
 	assert.False(t, ok)
 
 	require.NoError(t, q.PauseJob(ctx, scopedProject(job.ProjectID), job.ID, "test"))
-	delay, found, err := q.NextScheduleDelay(ctx)
-	require.NoError(t, err)
-	assert.False(t, found, "a paused job has no schedule, got one due in %s", delay)
+	paused, ok := dueSchedule(t, ctx, q, job.ID)
+	require.True(t, ok, "the schedule of a paused job stays, and the leader refuses its times")
+	assert.True(t, paused.Job.Paused)
 
 	require.NoError(t, q.ResumeJob(ctx, scopedProject(job.ProjectID), job.ID))
 	resumed, ok := dueSchedule(t, ctx, q, job.ID)
 	require.True(t, ok)
 	assert.True(t, resumed.Watermark().After(armed.Watermark()), "times missed while paused are not replayed")
 
-	job, err = q.GetJob(ctx, job.ID)
+	job, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
 	job.Cron = ""
 	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
@@ -102,8 +102,9 @@ func TestTRIG014_PipelineScheduleFollowsItsPipeline(t *testing.T) {
 
 	pipeline.Enabled = false
 	require.NoError(t, q.UpdatePipeline(ctx, pipeline))
-	_, ok = dueSchedule(t, ctx, q, pipeline.ID)
-	assert.False(t, ok)
+	disabled, ok := dueSchedule(t, ctx, q, pipeline.ID)
+	require.True(t, ok, "the schedule of a disabled pipeline stays, and the leader refuses its times")
+	assert.False(t, disabled.Pipeline.Enabled)
 }
 
 func TestTRIG008_MoveLeavesARowThatChanged(t *testing.T) {

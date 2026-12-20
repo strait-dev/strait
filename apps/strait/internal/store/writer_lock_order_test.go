@@ -49,11 +49,11 @@ var claimedTableWriters = map[writerKey]string{
 	{"DeleteOldWebhookDeliveries", "webhook_deliveries"}:      lockOrdered,
 	{"ResetStuckWebhookDeliveries", "webhook_deliveries"}:     lockOrdered,
 	{"deleteWebhookSubscriptionLocked", "webhook_deliveries"}: lockOrdered,
+	{"moveWebhookDeliveries", "webhook_deliveries"}:           lockOrdered,
 	{"releaseWaitingWebhooksOnce", "webhook_deliveries"}:      lockOrdered,
 	{"QueueApprovalNotices", "notification_deliveries"}:       lockInsert,
-	{"EnqueueRunWebhook", "webhook_deliveries"}:               lockInsert,
 	{"ReplayWebhookDeliveryScoped", "webhook_deliveries"}:     lockInsert,
-	{"runDeliveryInsert", "webhook_deliveries"}:               lockInsert,
+	{"runJobWebhookEffect", "webhook_deliveries"}:             lockInsert,
 	{"CreateOutboxWebhookDeliveries", "webhook_deliveries"}:   lockInsert,
 	{"CreateWebhookDelivery", "webhook_deliveries"}:           lockInsert,
 

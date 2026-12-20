@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
@@ -53,7 +54,7 @@ func newEndpoint(t *testing.T) *endpoint {
 		signed := webhook.ComputeTimestampedHMACSHA256(lifecycleSecret, r.Header.Get("X-Strait-Timestamp"), body)
 		e.mu.Lock()
 		e.requests = append(e.requests, request{
-			DeliveryID: r.Header.Get("X-Strait-Delivery-Id"), Signed: r.Header.Get("X-Strait-Signature") == "v1="+signed,
+			DeliveryID: publicid.UUID(r.Header.Get("X-Strait-Delivery-Id")), Signed: r.Header.Get("X-Strait-Signature") == "v1="+signed,
 		})
 		e.mu.Unlock()
 		e.arrived <- struct{}{}

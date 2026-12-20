@@ -54,6 +54,7 @@ var environmentDriven = map[string]environmentCase{
 	"workers":                 environmentWorker,
 	"runs of pipelines":       environmentPipelineRun,
 	"pipelines":               environmentPipeline,
+	"schedules":               environmentSchedule,
 }
 
 var environmentUnread = map[string]string{
@@ -61,7 +62,7 @@ var environmentUnread = map[string]string{
 	// tests drive them.
 	"connections":        "event reads filter on the environment",
 	"run_waits":          "event reads filter on the environment",
-	"events":             "read only by the delivery, which holds each event to the environment it reaches",
+	"events":             "a bound key also reads the events for every environment: TestREST586_EventsShowWhatCameInAndWhatItDid",
 	"job_versions":       "read through the environment of the job",
 	"secrets":            "secret reads filter on the environment",
 	"api_keys":           "a bound key is refused a key of another environment",
@@ -105,7 +106,6 @@ var environmentUnread = map[string]string{
 	"batch_buffer":      "system queue",
 	"debounce_pending":  "system queue",
 	"timers":            "system queue",
-	"schedules":         "system queue",
 	"run_cost_owed":     "system queue",
 	"run_parked":        "system queue",
 	"run_slots":         "claim counters",
@@ -268,6 +268,49 @@ func environmentRun(t *testing.T, ctx context.Context, q *store.Queries, project
 			},
 		},
 		where: `id = $1`, args: []any{run.ID},
+	}
+}
+
+func environmentSchedule(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) environmentRow {
+	t.Helper()
+	job := environmentJobRow(t, ctx, q, projectID, environmentID)
+	schedule := &domain.Schedule{TargetKind: domain.ScheduleTargetJob, TargetID: job.ID, Name: "nightly", Cron: "0 3 * * *", Payload: []byte("{}")}
+	require.NoError(t, q.CreateSchedule(ctx, scopedProject(projectID), schedule))
+	return environmentRow{
+		get: func(ctx context.Context, scope store.TenantScope) (bool, error) {
+			_, err := q.GetSchedule(ctx, scope, schedule.ID)
+			return isolationSeen(err, store.ErrScheduleNotFound)
+		},
+		lists: []func(context.Context, store.TenantScope) (bool, error){
+			func(ctx context.Context, scope store.TenantScope) (bool, error) {
+				listed, err := q.ListSchedules(ctx, scope, store.ScheduleFilter{}, 100, nil)
+				return slices.ContainsFunc(listed, func(s domain.Schedule) bool { return s.ID == schedule.ID }), err
+			},
+		},
+		writes: map[string]func(context.Context, store.TenantScope) error{
+			"create": func(ctx context.Context, scope store.TenantScope) error {
+				err := q.CreateSchedule(ctx, scope, &domain.Schedule{
+					TargetKind: domain.ScheduleTargetJob, TargetID: job.ID, Name: "foreign", Cron: "@daily", Payload: []byte("{}"),
+				})
+				return isolationRefused(err, store.ErrScheduleTargetNotFound)
+			},
+			"update": func(ctx context.Context, scope store.TenantScope) error {
+				_, err := q.UpdateSchedule(ctx, scope, schedule.ID, domain.ScheduleChange{Name: new("foreign")})
+				return isolationRefused(err, store.ErrScheduleNotFound)
+			},
+			"pause": func(ctx context.Context, scope store.TenantScope) error {
+				_, err := q.PauseSchedule(ctx, scope, schedule.ID, "foreign")
+				return isolationRefused(err, store.ErrScheduleNotFound)
+			},
+			"resume": func(ctx context.Context, scope store.TenantScope) error {
+				_, err := q.ResumeSchedule(ctx, scope, schedule.ID)
+				return isolationRefused(err, store.ErrScheduleNotFound)
+			},
+			"delete": func(ctx context.Context, scope store.TenantScope) error {
+				return isolationRefused(q.DeleteSchedule(ctx, scope, schedule.ID), store.ErrScheduleNotFound)
+			},
+		},
+		where: `id = $1`, args: []any{schedule.ID},
 	}
 }
 

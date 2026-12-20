@@ -19,15 +19,15 @@ func TestMixed_ReadHeavyWorkload(t *testing.T) {
 	seedEnvironment(t, projectID)
 
 	readPaths := []string{
-		"/v1/jobs/?project_id=" + projectID,
-		"/v1/jobs/" + jobID + "/",
-		"/v1/runs/?project_id=" + projectID,
-		"/v1/pipelines/?project_id=" + projectID,
-		"/v1/pipelines/" + wfID + "/",
-		"/v1/job-groups/?project_id=" + projectID,
-		"/v1/environments/?project_id=" + projectID,
-		"/v1/roles",
-		"/v1/members",
+		"/v2/jobs/?project_id=" + projectID,
+		"/v2/jobs/" + jobID + "/",
+		"/v2/runs/?project_id=" + projectID,
+		"/v2/pipelines/?project_id=" + projectID,
+		"/v2/pipelines/" + wfID + "/",
+		"/v2/job-groups/?project_id=" + projectID,
+		"/v2/environments/?project_id=" + projectID,
+		"/v2/roles",
+		"/v2/members",
 		"/health",
 		"/health/ready",
 	}
@@ -70,19 +70,19 @@ func TestMixed_WriteHeavyWorkload(t *testing.T) {
 		case 0:
 			slug := "j-" + newID()
 			tgt.Method = "POST"
-			tgt.URL = baseURL + "/v1/jobs/"
+			tgt.URL = baseURL + "/v2/jobs/"
 			tgt.Body = fmt.Appendf(nil,
 				`{"project_id":"%s","name":"mix-%s","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":1,"timeout_secs":30}`,
 				projectID, slug, slug, slug,
 			)
 		case 1:
 			tgt.Method = "POST"
-			tgt.URL = baseURL + "/v1/jobs/" + jobID + "/trigger"
+			tgt.URL = baseURL + "/v2/jobs/" + jobID + "/trigger"
 			tgt.Body = fmt.Appendf(nil, `{"payload":{"i":%d}}`, i)
 		case 2:
 			slug := "wf-" + newID()
 			tgt.Method = "POST"
-			tgt.URL = baseURL + "/v1/pipelines/"
+			tgt.URL = baseURL + "/v2/pipelines/"
 			tgt.Body = fmt.Appendf(nil,
 				`{"project_id":"%s","name":"mix-wf-%s","slug":"%s","enabled":true}`,
 				projectID, slug, slug,
@@ -90,7 +90,7 @@ func TestMixed_WriteHeavyWorkload(t *testing.T) {
 		case 3:
 			slug := "grp-" + newID()
 			tgt.Method = "POST"
-			tgt.URL = baseURL + "/v1/job-groups/"
+			tgt.URL = baseURL + "/v2/job-groups/"
 			tgt.Body = fmt.Appendf(nil,
 				`{"project_id":"%s","name":"mix-grp-%s","slug":"%s"}`,
 				projectID, slug, slug,
@@ -132,20 +132,20 @@ func TestMixed_ReadWriteRatio(t *testing.T) {
 			switch i % 4 {
 			case 0:
 				tgt.Method = "GET"
-				tgt.URL = baseURL + "/v1/jobs/?project_id=" + projectID
+				tgt.URL = baseURL + "/v2/jobs/?project_id=" + projectID
 			case 1:
 				tgt.Method = "GET"
-				tgt.URL = baseURL + "/v1/runs/?project_id=" + projectID
+				tgt.URL = baseURL + "/v2/runs/?project_id=" + projectID
 			case 2:
 				tgt.Method = "GET"
-				tgt.URL = baseURL + "/v1/jobs/" + jobID + "/"
+				tgt.URL = baseURL + "/v2/jobs/" + jobID + "/"
 			case 3:
 				tgt.Method = "GET"
-				tgt.URL = baseURL + "/v1/pipelines/?project_id=" + projectID
+				tgt.URL = baseURL + "/v2/pipelines/?project_id=" + projectID
 			}
 		} else {
 			tgt.Method = "POST"
-			tgt.URL = baseURL + "/v1/jobs/" + jobID + "/trigger"
+			tgt.URL = baseURL + "/v2/jobs/" + jobID + "/trigger"
 			tgt.Body = fmt.Appendf(nil, `{"payload":{"rw":%d}}`, i)
 		}
 		return nil
@@ -183,18 +183,18 @@ func TestMixed_CrossModuleWorkload(t *testing.T) {
 	}
 
 	endpoints := []endpoint{
-		{"GET", "/v1/jobs/?project_id=" + projectID, ""},
-		{"GET", "/v1/jobs/" + jobID + "/", ""},
-		{"GET", "/v1/runs/?project_id=" + projectID, ""},
-		{"GET", "/v1/pipelines/" + wfID + "/", ""},
-		{"GET", "/v1/job-groups/" + groupID + "/", ""},
-		{"GET", "/v1/environments/" + envID + "/", ""},
-		{"GET", "/v1/roles", ""},
-		{"GET", "/v1/members", ""},
-		{"GET", "/v1/stats?project_id=" + projectID, ""},
+		{"GET", "/v2/jobs/?project_id=" + projectID, ""},
+		{"GET", "/v2/jobs/" + jobID + "/", ""},
+		{"GET", "/v2/runs/?project_id=" + projectID, ""},
+		{"GET", "/v2/pipelines/" + wfID + "/", ""},
+		{"GET", "/v2/job-groups/" + groupID + "/", ""},
+		{"GET", "/v2/environments/" + envID + "/", ""},
+		{"GET", "/v2/roles", ""},
+		{"GET", "/v2/members", ""},
+		{"GET", "/v2/stats?project_id=" + projectID, ""},
 		{"GET", "/health", ""},
 		{"GET", "/health/ready", ""},
-		{"POST", "/v1/jobs/" + jobID + "/trigger", `{"payload":{"cross":"module"}}`},
+		{"POST", "/v2/jobs/" + jobID + "/trigger", `{"payload":{"cross":"module"}}`},
 	}
 
 	var counter atomic.Int64
@@ -258,7 +258,7 @@ func TestMixed_Stats(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
-	tgt := newTargeter("GET", "/v1/stats?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/stats?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "stats", tgt)
@@ -280,7 +280,7 @@ func TestMixed_Stats(t *testing.T) {
 func TestMixed_Secrets(t *testing.T) {
 	projectID := newProject(t)
 
-	tgt := newTargeter("POST", "/v1/secrets/", func() []byte {
+	tgt := newTargeter("POST", "/v2/secrets/", func() []byte {
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","secret_key":"SECRET_%s","value":"supersecret-%s"}`,
 			projectID, newID(), newID(),
@@ -293,7 +293,7 @@ func TestMixed_Secrets(t *testing.T) {
 		assertSuccessRate(t, m, 0.99)
 	})
 
-	listTgt := newTargeter("GET", "/v1/secrets/?project_id="+projectID, nil)
+	listTgt := newTargeter("GET", "/v2/secrets/?project_id="+projectID, nil)
 
 	t.Run("baseline-list", func(t *testing.T) {
 		m := runBaseline(t, "list-secrets", listTgt)

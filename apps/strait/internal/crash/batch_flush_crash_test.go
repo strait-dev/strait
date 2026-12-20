@@ -42,7 +42,7 @@ func TestBatchFlushKilledBeforeCommit(t *testing.T) {
 	}
 
 	for i := range items {
-		status, err := s.post(ctx, "/v1/jobs/"+jobID+"/trigger", "", map[string]any{"payload": map[string]any{"item": i}}, nil)
+		status, err := s.post(ctx, "/v2/jobs/"+jobID+"/trigger", "", map[string]any{"payload": map[string]any{"item": i}}, nil)
 		require.NoError(t, err)
 		require.Less(t, status, http.StatusMultipleChoices)
 	}

@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
@@ -28,9 +29,11 @@ func TestOrgMemberRemovalReachesEveryProjectFromAScopedTransaction(t *testing.T)
 		name   string
 		remove func(ctx context.Context, org store.OrgScope, userID string) error
 	}{
-		{name: "DB-025 removing one member", remove: q.RemoveOrgMember},
+		{name: "DB-025 removing one member", remove: func(ctx context.Context, org store.OrgScope, userID string) error {
+			return q.RemoveOrgMember(ctx, org, userID, time.Now())
+		}},
 		{name: "DB-025 syncing the member list", remove: func(ctx context.Context, org store.OrgScope, _ string) error {
-			_, err := q.SyncOrgMembers(ctx, org, nil)
+			_, err := q.SyncOrgMembers(ctx, org, nil, time.Now())
 			return err
 		}},
 	} {
@@ -41,13 +44,13 @@ func TestOrgMemberRemovalReachesEveryProjectFromAScopedTransaction(t *testing.T)
 				require.NoError(t, owner.CreateProject(ctx, &domain.Project{ID: id, OrgID: orgID, Name: "p-" + id}))
 			}
 			org := scopedOrg(ctx, owner, orgID)
-			require.NoError(t, owner.AddOrgMember(ctx, org, userID, domain.OrgRoleMember))
+			require.NoError(t, owner.AddOrgMember(ctx, org, userID, domain.OrgRoleMember, time.Now()))
 			for _, id := range []string{mine, sibling} {
 				require.NoError(t, owner.CreateResourcePolicy(ctx, &domain.ResourcePolicy{
-					ProjectID: id, ResourceType: "job", ResourceID: newID(), UserID: userID, Actions: []string{domain.ScopeJobsRead},
+					ProjectID: id, ResourceType: "job", ResourceID: newID(), UserID: userID, Actions: []string{domain.PermissionJobsRead},
 				}))
 				require.NoError(t, owner.CreateTagPolicy(ctx, &domain.TagPolicy{
-					ProjectID: id, ResourceType: "job", UserID: userID, TagKey: "team", TagValue: "x", Actions: []string{domain.ScopeJobsRead},
+					ProjectID: id, ResourceType: "job", UserID: userID, TagKey: "team", TagValue: "x", Actions: []string{domain.PermissionJobsRead},
 				}))
 			}
 

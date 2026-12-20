@@ -58,16 +58,14 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				calls++
-				require.Contains(t, sql, "$2::uuid IS NULL OR r.definition_id = $2::uuid")
-				require.Contains(t, sql, "$3::bool IS NULL")
 				if calls == 1 {
+					require.Contains(t, sql, "r.definition_id = $2::uuid")
+					require.Contains(t, sql, "(r.visible_until IS NOT NULL) = $3")
 					require.Contains(t, sql, "r.created_at < $4")
-					require.Equal(t, []any{unitScopeProjectID, "job-1", &masked, cursor, 25}, args)
+					require.Equal(t, []any{unitScopeProjectID, "job-1", true, cursor, 25}, args)
 				} else {
 					require.NotContains(t, sql, "r.created_at <")
-					require.Nil(t, args[1])
-					require.Nil(t, args[2])
-					require.Equal(t, 50, args[3])
+					require.Equal(t, []any{unitScopeProjectID, 50}, args)
 				}
 				return &mockRows{scanFns: []func(dest ...any) error{dlqRunScanFn(now, false)}}, nil
 			},
@@ -97,9 +95,9 @@ func TestDLQListAndDepthUnit(t *testing.T) {
 			{name: "list query", queryErr: errors.New("query failed"), wantString: "list dead letter runs"},
 			{name: "list scan", scanErr: errors.New("scan failed"), wantString: "list dead letter runs scan"},
 			{name: "list rows", rowsErr: errors.New("rows failed"), wantString: "list dead letter runs rows"},
-			{name: "filtered query", filtered: true, queryErr: errors.New("query failed"), wantString: "list dead letter runs filtered"},
-			{name: "filtered scan", filtered: true, scanErr: errors.New("scan failed"), wantString: "list dead letter runs filtered scan"},
-			{name: "filtered rows", filtered: true, rowsErr: errors.New("rows failed"), wantString: "list dead letter runs filtered rows"},
+			{name: "filtered query", filtered: true, queryErr: errors.New("query failed"), wantString: "list dead letters"},
+			{name: "filtered scan", filtered: true, scanErr: errors.New("scan failed"), wantString: "list dead letters scan"},
+			{name: "filtered rows", filtered: true, rowsErr: errors.New("rows failed"), wantString: "list dead letters rows"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {

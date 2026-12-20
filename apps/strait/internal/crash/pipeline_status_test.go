@@ -53,10 +53,10 @@ func TestPipelineStatusSurvivesACrash(t *testing.T) {
 		received := listener.Received(runID)
 		require.Len(t, received, 1)
 		var body struct {
-			To string `json:"to"`
+			Status string `json:"status"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(received[0]), &body))
-		assert.Equal(t, "completed", body.To)
+		assert.Equal(t, "completed", body.Status)
 		event, err := listener.StateEvent(ctx, runID, string(domain.WfStatusCompleted))
 		require.NoError(t, err)
 		require.NoError(t, listener.Feed.Wait(ctx, relayPollBound, []string{event}))

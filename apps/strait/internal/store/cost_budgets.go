@@ -14,6 +14,8 @@ import (
 var (
 	// ErrCostBudgetNotFound means the scope has no such cost budget.
 	ErrCostBudgetNotFound = errors.New("cost budget not found")
+	// ErrCostBudgetExists means the scope already has a cost budget for the period.
+	ErrCostBudgetExists = errors.New("a cost budget of this scope and period already exists")
 	// ErrCostOrganizationNotFound means no organization has the reference the scope names.
 	ErrCostOrganizationNotFound = errors.New("organization not found")
 )
@@ -156,14 +158,14 @@ func (q *Queries) UpsertOrgCostBudget(ctx context.Context, scope OrgScope, budge
 	if _, err := bindOrgScope(scope); err != nil {
 		return domain.CostBudget{}, fmt.Errorf("upsert organization cost budget: %w", err)
 	}
-	saved, err := scanCostBudget(q.db.QueryRow(ctx, `
+	saved, err := q.writeOrgCostBudget(ctx, `
 		INSERT INTO cost_budgets AS b (org_id, scope_kind, period, limit_microusd, on_breach)
 		SELECT o.id, 'organization', $2::text, $3::bigint, $4::text
 		FROM organizations o WHERE o.external_ref = $1
 		ON CONFLICT ON CONSTRAINT cost_budgets_owner_period_key DO UPDATE
 		SET limit_microusd = EXCLUDED.limit_microusd, on_breach = EXCLUDED.on_breach, updated_at = now()
 		RETURNING `+costBudgetColumns,
-		scope.OrgID(), string(budget.Period), budget.LimitMicroUSD, string(budget.OnBreach)))
+		scope.OrgID(), string(budget.Period), budget.LimitMicroUSD, string(budget.OnBreach))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.CostBudget{}, fmt.Errorf("upsert organization cost budget: %w", ErrCostOrganizationNotFound)
 	}
@@ -199,14 +201,19 @@ func (q *Queries) DeleteOrgCostBudget(ctx context.Context, scope OrgScope, id st
 	}
 	// The owner's seed lock is taken in the statement, so that the budget goes with its counter
 	// and shards when no cost is being counted into them: costs hold it shared.
-	tag, err := q.db.Exec(ctx, `
-		WITH locked AS MATERIALIZED (SELECT pg_advisory_xact_lock(cost_budget_seed_key(org_id_of($1))))
-		DELETE FROM cost_budgets WHERE org_id = org_id_of($1) AND id = $2 AND EXISTS (SELECT 1 FROM locked)`,
-		scope.OrgID(), id)
+	var deleted int64
+	err := q.acrossOrganization(ctx, func(ctx context.Context, q *Queries) error {
+		tag, err := q.db.Exec(ctx, `
+			WITH locked AS MATERIALIZED (SELECT pg_advisory_xact_lock(cost_budget_seed_key(org_id_of($1))))
+			DELETE FROM cost_budgets WHERE org_id = org_id_of($1) AND id = $2 AND EXISTS (SELECT 1 FROM locked)`,
+			scope.OrgID(), id)
+		deleted = tag.RowsAffected()
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("delete organization cost budget: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
+	if deleted == 0 {
 		return fmt.Errorf("delete organization cost budget: %w", ErrCostBudgetNotFound)
 	}
 	return nil

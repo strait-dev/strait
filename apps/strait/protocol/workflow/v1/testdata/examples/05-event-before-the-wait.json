@@ -35,7 +35,7 @@
     {
       "from": "client",
       "method": "POST",
-      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
       "schema": "save-request",
       "body": {
         "met": 0,
@@ -68,7 +68,7 @@
     {
       "from": "client",
       "method": "POST",
-      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
       "schema": "save-request",
       "body": {
         "steps": [
@@ -105,7 +105,7 @@
       "from": "client",
       "note": "The same call goes on.",
       "method": "POST",
-      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
       "schema": "save-request",
       "body": {
         "steps": [

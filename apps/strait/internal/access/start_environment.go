@@ -130,6 +130,21 @@ func (t StartTargets) CheckPipelineRunRead(ctx context.Context, actor Actor, run
 	return t.CheckPipelineRun(ctx, actor, run)
 }
 
+// CheckRunRead is CheckPipelineRunRead for a run of any kind, and refuses a run of another kind that is outside the
+// actor's environment. store.GetRunOfAnyKind asks for it for a pipeline run that is pinned to no environment.
+func (t StartTargets) CheckRunRead(ctx context.Context, actor Actor, run *domain.Run) error {
+	if actor.EnvironmentID == "" || run.EnvironmentID == actor.EnvironmentID {
+		return nil
+	}
+	if run.Kind != domain.RunKindPipeline {
+		return startOutsideEnvironment()
+	}
+	return t.CheckPipelineRun(ctx, actor, &domain.PipelineRun{
+		ID: run.ID, PipelineID: run.Target.ID, PipelineVersion: run.Target.Version,
+		ProjectID: run.ProjectID, EnvironmentID: run.EnvironmentID,
+	})
+}
+
 // CheckPipelineRuns is CheckPipelineRun for several runs, one result per run in
 // input order. When the store supports batch reads, the pipelines, version step
 // sets, jobs and canaries the checks need are loaded once and the same walks

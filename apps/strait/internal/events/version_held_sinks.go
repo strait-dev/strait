@@ -10,7 +10,7 @@ import (
 )
 
 // A workflow run the hold policy paused writes store.TopicWorkflowRunVersionHeld in the transaction of the pause,
-// once for each hold. The relay tells the subscriptions that ask for workflow_run.version_held and every
+// once for each hold. The relay tells the subscriptions that ask for run.version_held and every
 // notification channel of the run's project: nothing moves the run until its code version is registered again or a
 // person resumes or cancels it.
 
@@ -25,16 +25,20 @@ type versionHeldPayload struct {
 // versionHeldMessage is what a subscription and a channel receive. It declares its fields in the order of their
 // keys.
 type versionHeldMessage struct {
-	CodeVersion string    `json:"code_version"`
-	EventID     string    `json:"event_id,omitempty"`
-	ProjectID   string    `json:"project_id"`
-	RunID       string    `json:"run_id"`
-	Seq         int64     `json:"seq"`
-	Timestamp   time.Time `json:"timestamp"`
-	Type        string    `json:"type"`
-	Version     int       `json:"version"`
-	VersionID   string    `json:"version_id"`
-	WorkflowID  string    `json:"workflow_id"`
+	CodeVersion string              `json:"code_version"`
+	EventID     string              `json:"event_id,omitempty"`
+	Kind        domain.RunKind      `json:"kind"`
+	ParentRunID string              `json:"parent_run_id,omitempty"`
+	ProjectID   string              `json:"project_id"`
+	RunID       string              `json:"run_id"`
+	Seq         int64               `json:"seq"`
+	Status      domain.RunStateName `json:"status"`
+	Target      runTarget           `json:"target"`
+	Timestamp   time.Time           `json:"timestamp"`
+	Type        string              `json:"type"`
+	Version     int                 `json:"version"`
+	VersionID   string              `json:"version_id"`
+	WorkflowID  string              `json:"workflow_id"`
 }
 
 // decodeVersionHeld reads the hold of a workflow run of a project. It reports false for any other event.
@@ -57,8 +61,10 @@ func (r *Relay) buildVersionHeld(e *batchEvent, due time.Time) error {
 	}
 	h := e.held
 	payload, err := json.Marshal(versionHeldMessage{
-		CodeVersion: h.CodeVersion, ProjectID: e.event.ProjectID, RunID: h.RunID, Timestamp: e.event.CreatedAt.UTC(),
-		Type: domain.WebhookEventWorkflowRunVersionHeld, VersionID: h.VersionID, WorkflowID: h.WorkflowID,
+		CodeVersion: h.CodeVersion, Kind: domain.RunKindWorkflow, ParentRunID: e.facts.ParentRunID, ProjectID: e.event.ProjectID, RunID: h.RunID,
+		Status: domain.RunStatePaused, Target: runTarget{ID: h.WorkflowID, Kind: domain.RunKindWorkflow, VersionID: h.VersionID},
+		Timestamp: e.event.CreatedAt.UTC(),
+		Type:      domain.WebhookEventWorkflowRunVersionHeld, VersionID: h.VersionID, WorkflowID: h.WorkflowID,
 		EventID: domain.PublicEventID(e.event.ID), Seq: e.event.Seq, Version: e.event.Version,
 	})
 	if err != nil {

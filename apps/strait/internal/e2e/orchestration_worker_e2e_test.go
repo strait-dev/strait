@@ -30,7 +30,7 @@ func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) 
 
 	runIDs := make(map[string]bool, runCount)
 	for i := range runCount {
-		w := doRequest(t, http.MethodPost, "/v1/jobs/"+jobID+"/trigger", fmt.Sprintf(`{"payload":{"n":%d}}`, i), projectID)
+		w := doRequest(t, http.MethodPost, "/v2/jobs/"+jobID+"/trigger", fmt.Sprintf(`{"payload":{"n":%d}}`, i), projectID)
 		require.Equal(t, http.
 			StatusCreated,
 			w.Code,

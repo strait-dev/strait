@@ -28,8 +28,8 @@ func TestRepeatedPolicyKeepsAnIDThatDeletes_ACC116(t *testing.T) {
 			require.NoError(t, f.q.CreateResourcePolicy(ctx, p))
 			return p.ID
 		}
-		first := grant(domain.ScopeJobsRead)
-		again := grant(domain.ScopeJobsRead, domain.ScopeJobsWrite)
+		first := grant(domain.PermissionJobsRead)
+		again := grant(domain.PermissionJobsRead, domain.PermissionJobsWrite)
 		assert.Equal(t, first, again, "one policy, one id")
 
 		_, user, err := f.q.DeleteResourcePolicy(ctx, project.ID, again)
@@ -46,8 +46,8 @@ func TestRepeatedPolicyKeepsAnIDThatDeletes_ACC116(t *testing.T) {
 			require.NoError(t, f.q.CreateTagPolicy(ctx, p))
 			return p.ID
 		}
-		first := grant(domain.ScopeJobsRead)
-		again := grant(domain.ScopeJobsRead, domain.ScopeJobsWrite)
+		first := grant(domain.PermissionJobsRead)
+		again := grant(domain.PermissionJobsRead, domain.PermissionJobsWrite)
 		assert.Equal(t, first, again, "one policy, one id")
 
 		_, user, err := f.q.DeleteTagPolicy(ctx, project.ID, again)
@@ -74,16 +74,16 @@ func TestRepeatedTagPolicyWithoutAValueReplacesItsActions_ACC117(t *testing.T) {
 		return actions
 	}
 	// These policies are others than the repeated ones, and they stay as they are.
-	grant("bob", "tier", "", domain.ScopeJobsRead, domain.ScopeJobsWrite)
-	grant("alice", "region", "", domain.ScopeJobsTrigger)
+	grant("bob", "tier", "", domain.PermissionJobsRead, domain.PermissionJobsWrite)
+	grant("alice", "region", "", domain.PermissionJobsTrigger)
 
 	for key, value := range map[string]string{"team": "billing", "tier": ""} {
-		grant("alice", key, value, domain.ScopeJobsRead, domain.ScopeJobsWrite)
-		grant("alice", key, value, domain.ScopeJobsRead)
-		assert.Equal(t, []string{domain.ScopeJobsRead}, held("alice", key, value),
+		grant("alice", key, value, domain.PermissionJobsRead, domain.PermissionJobsWrite)
+		grant("alice", key, value, domain.PermissionJobsRead)
+		assert.Equal(t, []string{domain.PermissionJobsRead}, held("alice", key, value),
 			"the second policy with tag value %q replaces the first", value)
 	}
 
-	assert.ElementsMatch(t, []string{domain.ScopeJobsRead, domain.ScopeJobsWrite}, held("bob", "tier", "any"))
-	assert.Equal(t, []string{domain.ScopeJobsTrigger}, held("alice", "region", "any"))
+	assert.ElementsMatch(t, []string{domain.PermissionJobsRead, domain.PermissionJobsWrite}, held("bob", "tier", "any"))
+	assert.Equal(t, []string{domain.PermissionJobsTrigger}, held("alice", "region", "any"))
 }

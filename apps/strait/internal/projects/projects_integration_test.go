@@ -87,19 +87,19 @@ func (f serviceFixture) grantEveryAccess(t *testing.T, orgID, projectID, user st
 	ctx := t.Context()
 	org, err := f.q.ResolveOrgScope(ctx, orgID)
 	require.NoError(t, err)
-	require.NoError(t, f.q.AddOrgMember(ctx, org, user, domain.OrgRoleMember))
+	require.NoError(t, f.q.AddOrgMember(ctx, org, user, domain.OrgRoleMember, time.Now()))
 	var admin string
 	require.NoError(t, f.db.Pool.QueryRow(ctx,
 		`SELECT id::text FROM project_roles WHERE project_id = $1 AND name = 'admin'`, projectID).Scan(&admin))
 	require.NoError(t, f.q.AssignMemberRole(ctx, &domain.ProjectMemberRole{ProjectID: projectID, UserID: user, RoleID: admin}))
 	require.NoError(t, f.q.CreateResourcePolicy(ctx, &domain.ResourcePolicy{
-		ProjectID: projectID, ResourceType: "job", ResourceID: testutil.ID("job"), UserID: user, Actions: []string{domain.ScopeJobsWrite},
+		ProjectID: projectID, ResourceType: "job", ResourceID: testutil.ID("job"), UserID: user, Actions: []string{domain.PermissionJobsWrite},
 	}))
 	require.NoError(t, f.q.CreateTagPolicy(ctx, &domain.TagPolicy{
-		ProjectID: projectID, ResourceType: "job", UserID: user, TagKey: "team", Actions: []string{domain.ScopeJobsWrite},
+		ProjectID: projectID, ResourceType: "job", UserID: user, TagKey: "team", Actions: []string{domain.PermissionJobsWrite},
 	}))
 	require.NoError(t, f.q.CreateAPIKey(ctx, &domain.APIKey{
-		ProjectID: projectID, Name: "key", KeyHash: crypto.HashAPIKey(uuid.NewString()), KeyPrefix: "strait_abcde", Scopes: []string{domain.ScopeJobsRead},
+		ProjectID: projectID, Name: "key", KeyHash: crypto.HashAPIKey(uuid.NewString()), KeyPrefix: "strait_abcde", Scopes: []string{domain.PermissionJobsRead},
 	}))
 	for _, query := range []string{
 		`INSERT INTO oidc_claim_mappings (project_id, claim_name, claim_value, role_id)
@@ -338,7 +338,7 @@ func TestDeleteProject(t *testing.T) {
 			assert.Zero(t, f.count(t, rows, project.ID), table)
 			assert.Equal(t, 1, f.count(t, rows, other.ID), "%s of another project", table)
 		}
-		assert.Equal(t, len(domain.SystemRolePermissions),
+		assert.Equal(t, len(domain.BuiltInRolePermissions),
 			f.count(t, `SELECT COUNT(*) FROM project_roles WHERE project_id = $1 AND is_system`, project.ID))
 	})
 

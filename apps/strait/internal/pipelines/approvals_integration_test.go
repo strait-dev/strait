@@ -38,7 +38,7 @@ func (s *timerStack) join(t *testing.T) {
 	_, err := s.db.Pool.Exec(context.Background(), `
 		WITH role AS (INSERT INTO project_roles (id, project_id, name, permissions) VALUES ($1, $2, 'reviewers', ARRAY[$3::text]) RETURNING id)
 		INSERT INTO project_member_roles (project_id, user_id, role_id) SELECT $2, $4, id FROM role`,
-		role, s.project, domain.ScopePipelinesWrite, reviewer)
+		role, s.project, domain.PermissionPipelinesWrite, reviewer)
 	require.NoError(t, err)
 }
 

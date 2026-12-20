@@ -126,7 +126,7 @@ func TestDeliveryOrderAfterARetry(t *testing.T) {
 				Status: domain.WebhookStatusPending, MaxAttempts: 5, Payload: payload,
 			}
 		}
-		worker := NewDeliveryWorker(&mockDeliveryStore{subSecret: secret}, slog.Default())
+		worker := NewDeliveryWorker(&mockDeliveryStore{subSecret: secret, subURL: server.URL}, slog.Default())
 		running, completed := delivery(7, "running"), delivery(8, "completed")
 
 		worker.attemptDelivery(context.Background(), running)

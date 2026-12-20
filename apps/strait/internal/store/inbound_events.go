@@ -48,8 +48,9 @@ func (q *Queries) ClaimEventSignature(ctx context.Context, scope ProjectScope, k
 
 // AcceptEvent stores event. When the source already holds an event with
 // the same dedupe key received less than window ago, nothing is stored: event is
-// replaced by the stored one and duplicate is true. An event without a dedupe key
-// is always new.
+// replaced by the stored one and duplicate is true. The keys of events without a source
+// are the project's own. An event without a dedupe key is always new. The environment of a sender that is bound to one is stored, so that no key of another
+// environment reads the event back.
 //
 // It must run in the transaction that dispatches the event, which holds the key
 // until it ends: a dispatch that rolls back leaves no event behind, and a
@@ -83,7 +84,7 @@ func (q *Queries) AcceptEvent(ctx context.Context, scope ProjectScope, event *do
 		// A key whose window passed names a new event.
 		if _, err := q.db.Exec(ctx, `
 			UPDATE events SET dedupe_key = NULL
-			WHERE project_id = $1 AND source_id = $2 AND dedupe_key = $3
+			WHERE project_id = $1 AND source_id IS NOT DISTINCT FROM NULLIF($2::text, '')::uuid AND dedupe_key = $3
 			  AND received_at <= NOW() - ($4::bigint * INTERVAL '1 microsecond')`,
 			projectID, event.SourceID, event.DedupeKey, window.Microseconds()); err != nil {
 			return false, fmt.Errorf("accept event: release key: %w", err)
@@ -92,12 +93,12 @@ func (q *Queries) AcceptEvent(ctx context.Context, scope ProjectScope, event *do
 
 	newID := event.ID
 	row := q.db.QueryRow(ctx, `
-		INSERT INTO events AS e (id, project_id, source_id, dedupe_key, payload)
-		VALUES ($1, $2, $3, $4, $5::jsonb)
+		INSERT INTO events AS e (id, project_id, source_id, dedupe_key, payload, environment_id)
+		VALUES ($1, $2, NULLIF($3::text, '')::uuid, $4, $5::jsonb, NULLIF($6::text, '')::uuid)
 		ON CONFLICT (project_id, source_id, dedupe_key) WHERE dedupe_key IS NOT NULL
 		DO UPDATE SET dedupe_key = e.dedupe_key
 		RETURNING `+inboundEventColumns,
-		newID, projectID, event.SourceID, nilIfEmpty(event.DedupeKey), inboundEventPayload(event.Payload))
+		newID, projectID, event.SourceID, nilIfEmpty(event.DedupeKey), inboundEventPayload(event.Payload), callerEnvironment(ctx))
 	if err := scanInboundEvent(row, event); err != nil {
 		return false, fmt.Errorf("accept event: %w", err)
 	}
@@ -132,6 +133,23 @@ func (q *Queries) SetEventOutcomes(ctx context.Context, scope ProjectScope, even
 	return nil
 }
 
+// SetEventSenders records what the senders of an event did not reach, in the transaction that accepted it.
+func SetEventSenders(ctx context.Context, tx DBTX, scope ProjectScope, eventID string, senders *domain.EventSenders) error {
+	encoded, err := json.Marshal(senders)
+	if err != nil {
+		return fmt.Errorf("set event senders: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE events SET senders = $3::jsonb WHERE project_id = $1 AND id = $2`,
+		scope.ProjectID(), eventID, string(encoded))
+	if err != nil {
+		return fmt.Errorf("set event senders: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrInboundEventNotFound
+	}
+	return nil
+}
+
 // GetInboundEvent returns one event of the scope.
 func (q *Queries) GetInboundEvent(ctx context.Context, scope ProjectScope, eventID string) (*domain.InboundEvent, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetInboundEvent")
@@ -154,12 +172,12 @@ func (q *Queries) GetInboundEvent(ctx context.Context, scope ProjectScope, event
 	return &event, nil
 }
 
-const inboundEventColumns = `e.id, e.project_id, e.source_id, e.dedupe_key, e.payload, e.outcomes, e.received_at`
+const inboundEventColumns = `e.id, e.project_id, COALESCE(e.source_id::text, ''), e.dedupe_key, e.payload, e.outcomes, e.received_at, e.senders`
 
 func scanInboundEvent(row pgx.Row, event *domain.InboundEvent) error {
 	var dedupeKey *string
-	var payload, outcomes []byte
-	if err := row.Scan(&event.ID, &event.ProjectID, &event.SourceID, &dedupeKey, &payload, &outcomes, &event.ReceivedAt); err != nil {
+	var payload, outcomes, senders []byte
+	if err := row.Scan(&event.ID, &event.ProjectID, &event.SourceID, &dedupeKey, &payload, &outcomes, &event.ReceivedAt, &senders); err != nil {
 		return err
 	}
 	event.DedupeKey = ""
@@ -169,6 +187,12 @@ func scanInboundEvent(row pgx.Row, event *domain.InboundEvent) error {
 	event.Payload = payload
 	if err := json.Unmarshal(outcomes, &event.Outcomes); err != nil {
 		return fmt.Errorf("decode outcomes: %w", err)
+	}
+	event.Senders = nil
+	if senders != nil {
+		if err := json.Unmarshal(senders, &event.Senders); err != nil {
+			return fmt.Errorf("decode senders: %w", err)
+		}
 	}
 	return nil
 }

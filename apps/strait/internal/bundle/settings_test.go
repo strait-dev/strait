@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,7 +37,7 @@ func everySetting(mark string) ExportInput {
 				Enabled: false, ExecutionMode: domain.ExecutionModeWorker, Queue: "slow",
 				EndpointURL: url("run"), FallbackEndpointURL: url("fallback"), WebhookURL: url("done"),
 				EndpointSigningSecret: "signing-" + mark, WebhookSecret: "webhook-" + mark,
-				Cron: "0 9 * * 1-5", CronOverlapPolicy: domain.OverlapPolicySkip, Timezone: "Europe/Paris", ExecutionWindowCron: "* 8-18 * * *",
+				Timezone: "Europe/Paris", ExecutionWindowCron: "* 8-18 * * *",
 				PayloadSchema: json.RawMessage(`{"type":"object"}`), ResultSchema: json.RawMessage(`{"type":"array"}`),
 				Tags: map[string]string{"team": "finance"}, DefaultRunMetadata: map[string]string{"source": "cron"},
 				MaxAttempts: 7, TimeoutSecs: 61, RunTimeoutSecs: 3600, RunTTLSecs: 600,
@@ -54,7 +55,7 @@ func everySetting(mark string) ExportInput {
 		Pipelines: []domain.Pipeline{
 			{
 				ID: "pipe-1", Slug: "nightly", Name: "Nightly", Description: "Runs at night", EnvironmentID: "env-child", Enabled: false,
-				Tags: map[string]string{"team": "ops"}, Cron: "@daily", CronTimezone: "Europe/Paris", CronOverlapPolicy: domain.OverlapPolicyCancelRunning,
+				Tags:        map[string]string{"team": "ops"},
 				TimeoutSecs: 7200, MaxConcurrentRuns: 2, MaxParallelSteps: 3, UndoOnFailure: true, VersionPolicy: domain.VersionPolicyMinor,
 			},
 			{ID: "pipe-2", Slug: "child", Name: "Child", Enabled: true},
@@ -85,8 +86,16 @@ func everySetting(mark string) ExportInput {
 		},
 		Subscriptions: []domain.WebhookSubscription{{
 			WebhookURL: url("sub"), EventTypes: []string{"run.failed"}, Secret: "sub-" + mark, PreviousSecret: "old-" + mark, Active: false,
+			Kinds: []domain.RunKind{domain.RunKindWorkflow, domain.RunKindJob}, TopLevelOnly: true,
 		}},
-		Workflows:   []domain.Workflow{{ID: "w-1", Slug: "onboarding", EnvironmentID: "env-child", Current: domain.WorkflowVersion{CodeVersion: "v1"}}},
+		Workflows: []domain.Workflow{{ID: "w-1", Slug: "onboarding", EnvironmentID: "env-child", Current: domain.WorkflowVersion{CodeVersion: "v1"}}},
+		Schedules: []domain.Schedule{
+			{
+				ID: "s-1", TargetKind: domain.ScheduleTargetWorkflow, TargetID: "w-1", Name: "nightly", Cron: "@daily", Timezone: "Europe/Paris",
+				OverlapPolicy: domain.OverlapPolicyCancelRunning, Payload: json.RawMessage(`{"day":"today"}`),
+			},
+			{ID: "s-2", TargetKind: domain.ScheduleTargetJob, TargetID: "job-2", Name: "nightly", Cron: "@daily", OverlapPolicy: domain.OverlapPolicyAllow},
+		},
 		JobIDToSlug: map[string]string{"job-1": "report", "job-2": "train"},
 	}
 }
@@ -100,6 +109,7 @@ func settingsOf(b *Bundle) map[string][]any {
 		"resources.jobs[0]":                  {&r.Jobs[0], r.Jobs[0].RetryPolicy},
 		"resources.pipelines[0]":             {&r.Pipelines[0]},
 		"resources.webhook_subscriptions[0]": {&r.WebhookSubscriptions[0]},
+		"resources.schedules[0]":             {&r.Schedules[0]},
 	}
 	for i := range r.Pipelines[0].Steps {
 		settings["resources.pipelines[0]"] = append(settings["resources.pipelines[0]"], &r.Pipelines[0].Steps[i])
@@ -115,11 +125,15 @@ func jsonName(field reflect.StructField) string {
 func TestBUN001_TheFixtureSetsEverySetting(t *testing.T) {
 	t.Parallel()
 
-	job, pipeline, step := JobSpec{}, PipelineSpec{}, PipelineStepSpec{}
+	job, pipeline, step, schedule := JobSpec{}, PipelineSpec{}, PipelineStepSpec{}, ScheduleSpec{}
 	fillJob(&job)
 	fillPipeline(&pipeline)
 	fillStep(&step)
-	defaults := map[reflect.Type]any{reflect.TypeFor[JobSpec](): job, reflect.TypeFor[PipelineSpec](): pipeline, reflect.TypeFor[PipelineStepSpec](): step}
+	fillSchedule(&schedule)
+	defaults := map[reflect.Type]any{
+		reflect.TypeFor[JobSpec](): job, reflect.TypeFor[PipelineSpec](): pipeline, reflect.TypeFor[PipelineStepSpec](): step,
+		reflect.TypeFor[ScheduleSpec](): schedule,
+	}
 
 	set, all := map[string]bool{}, map[string]bool{}
 	for _, specs := range settingsOf(mustExport(t, everySetting("secret"))) {
@@ -175,7 +189,7 @@ func otherValue(t *testing.T, name string, field reflect.Value) {
 	case "job_slug":
 		field.SetString("train")
 		return
-	case "compensation_job_slug":
+	case "undo_job_slug":
 		field.SetString("report")
 		return
 	case "sub_pipeline_slug":
@@ -193,6 +207,8 @@ func otherValue(t *testing.T, name string, field reflect.Value) {
 		*value = map[string]string{"API_TOKEN": "new-secret"}
 	case *[]string:
 		*value = append(*value, "zz-new")
+	case *[]domain.RunKind:
+		*value = (*value)[:1]
 	case *[]int:
 		*value = append(*value, 99)
 	case *string:
@@ -237,6 +253,9 @@ func TestBUN041_EachChangedSettingIsNamed(t *testing.T) {
 				name := jsonName(fields.Field(i))
 				if skipped[name] != "" {
 					continue
+				}
+				if _, ok := spec.(*ScheduleSpec); ok && slices.Contains([]string{"target_kind", "target_slug", "environment_slug", "name"}, name) {
+					continue // Together they are the identity of a schedule.
 				}
 				b, err := UnmarshalYAML(written)
 				require.NoError(t, err)
@@ -429,7 +448,7 @@ func TestBUN041_OmittedSettingsMeanTheDefault(t *testing.T) {
 		Subscriptions: []domain.WebhookSubscription{{WebhookURL: "https://h.example.com", EventTypes: []string{"run.failed"}, Active: true}},
 		JobIDToSlug:   map[string]string{"j": "a"},
 	})
-	b, err := UnmarshalYAML([]byte(`version: "1"
+	b, err := UnmarshalYAML([]byte(`version: "2"
 resources:
   jobs: [{slug: a, name: A, endpoint_url: "https://example.com"}]
   pipelines: [{slug: p, name: P, steps: [{step_ref: one, job_slug: a}]}]
@@ -522,6 +541,7 @@ func TestBUN043_SubPipelinesAndGroupsComeFirst(t *testing.T) {
 	assert.Equal(t, []string{
 		"environment staging", "environment preview", "job_group reports", "job_group other", "job report", "job train",
 		"pipeline child", "pipeline nightly", got[8], "workflow onboarding",
+		"schedule workflow/preview/onboarding/nightly", "schedule job/train/nightly",
 	}, got)
 
 	circle := []PipelineSpec{{Slug: "free"}, {Slug: "x", Steps: []PipelineStepSpec{{SubPipelineSlug: "x"}}}}
@@ -539,14 +559,12 @@ func TestBUN035_CheckReadsTheNewSettings(t *testing.T) {
 			{Slug: "policy", RetryPolicy: &RetryPolicySpec{Backoff: "never"}},
 			{Slug: "reason", RetryPolicy: &RetryPolicySpec{RetryOn: []string{"bad luck"}}},
 		},
-		Pipelines: []PipelineSpec{{Slug: "local", CronTimezone: "Local"}, {Slug: "zone", CronTimezone: "Mars/Olympus"}},
 	}})
 	found := problemsOf(t, err)
-	assert.Len(t, found, 8)
+	assert.Len(t, found, 6)
 	for _, path := range []string{
-		"resources.job_groups[1].slug", "resources.job_groups[2].slug", "resources.jobs[0].execution_window_cron",
+		"resources.job_groups[1].slug", "resources.job_groups[2].slug", "resources.jobs[0].run_window_cron",
 		"resources.jobs[1].result_schema", "resources.jobs[2].retry_policy", "resources.jobs[3].retry_policy",
-		"resources.pipelines[0].cron_timezone", "resources.pipelines[1].cron_timezone",
 	} {
 		assert.Contains(t, found, path)
 	}
@@ -593,7 +611,7 @@ func TestDiffRefusesANewReferenceToNothing(t *testing.T) {
 	assert.Len(t, found, 4)
 	for _, path := range []string{
 		"resources.jobs[0].group_slug", "resources.pipelines[0].environment_slug",
-		"resources.pipelines[0].steps[0].sub_pipeline_slug", "resources.pipelines[0].steps[0].compensation_job_slug",
+		"resources.pipelines[0].steps[0].sub_pipeline_slug", "resources.pipelines[0].steps[0].undo_job_slug",
 	} {
 		assert.Contains(t, found, path)
 	}
@@ -610,8 +628,8 @@ func TestBUN011_OneSubscriptionForEachURL(t *testing.T) {
 		{WebhookURL: "https://h/2", EventTypes: []string{"oldest"}},
 	}})
 	assert.Equal(t, []WebhookSubscriptionSpec{
-		{URL: "https://h/1", Events: []string{"live"}, Active: new(true)},
-		{URL: "https://h/2", Events: []string{"newest"}, Active: new(false)},
+		{URL: "https://h/1", Events: []string{"live"}, Enabled: new(true)},
+		{URL: "https://h/2", Events: []string{"newest"}, Enabled: new(false)},
 	}, b.Resources.WebhookSubscriptions)
 }
 
@@ -629,4 +647,46 @@ func TestBUN024_YAMLAndJSONNamesAreTheSame(t *testing.T) {
 			assert.NotEmpty(t, jsonName(field), "%s.%s", spec.Name(), field.Name)
 		}
 	}
+}
+
+// BUN-011: the filter of a subscription says which runs it hears of, so a bundle compares it by what it means.
+func TestBUN011_TheFilterOfASubscription(t *testing.T) {
+	t.Parallel()
+	stored := func(kinds ...domain.RunKind) ExportInput {
+		return ExportInput{Subscriptions: []domain.WebhookSubscription{{
+			WebhookURL: "https://h/1", EventTypes: []string{"run.failed"}, Kinds: kinds, Active: true,
+		}}}
+	}
+	desired := func(top bool, kinds ...domain.RunKind) *Bundle {
+		b := mustExport(t, stored(kinds...))
+		b.Resources.WebhookSubscriptions[0].TopLevelOnly = top
+		return b
+	}
+	for _, tc := range []struct {
+		name   string
+		bundle *Bundle
+		stored ExportInput
+		fields []string
+	}{
+		{"the order of kinds and a repeated kind are no change", desired(false, domain.RunKindWorkflow, domain.RunKindJob, domain.RunKindJob), stored(domain.RunKindJob, domain.RunKindWorkflow), nil},
+		{"every kind named is the same as none named", desired(false, domain.RunKinds()...), stored(), nil},
+		{"fewer kinds", desired(false, domain.RunKindJob), stored(), []string{"kinds"}},
+		{"only runs that nothing started", desired(true), stored(), []string{"top_level_only"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, Check(tc.bundle))
+			diff := mustDiff(t, tc.bundle, mustSnapshot(t, tc.stored))
+			require.Len(t, diff, 1)
+			assert.ElementsMatch(t, tc.fields, diff[0].Fields)
+		})
+	}
+
+	t.Run("an unknown kind is refused at its place", func(t *testing.T) {
+		t.Parallel()
+		err := Check(desired(false, domain.RunKindJob, "batch"))
+		var invalid *InvalidError
+		require.ErrorAs(t, err, &invalid)
+		assert.Contains(t, err.Error(), "resources.webhook_subscriptions[0].kinds[1]")
+	})
 }

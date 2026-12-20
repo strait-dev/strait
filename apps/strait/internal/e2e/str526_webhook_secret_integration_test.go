@@ -26,7 +26,7 @@ import (
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
-func TestSTR526CreateJobWebhookSecretPersistsEncryptedSigningSecret(t *testing.T) {
+func TestSTR526CreateJobPersistsEncryptedSigningSecret(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-str526-create-" + newID())
@@ -36,10 +36,10 @@ func TestSTR526CreateJobWebhookSecretPersistsEncryptedSigningSecret(t *testing.T
 		"name": "STR526 Create",
 		"slug": %q,
 		"endpoint_url": "https://example.com/hook",
-		"webhook_secret": %q
+		"endpoint_signing_secret": %q
 	}`, projectID, "str526-create-"+newID(), secret)
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body, projectID)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", body, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -52,33 +52,7 @@ func TestSTR526CreateJobWebhookSecretPersistsEncryptedSigningSecret(t *testing.T
 	requireCreateResponseDoesNotLeakSigningSecret(t, resp)
 }
 
-func TestSTR526CreateJobWebhookSecretWinsOverEndpointSigningSecret(t *testing.T) {
-	mustClean(t)
-
-	projectID := testutil.ID("proj-str526-conflict-" + newID())
-	webhookSecret := "sdk-supplied-secret-32-bytes-ok"
-	endpointSecret := "ignored-endpoint-secret-32-bytes"
-	body := fmt.Sprintf(`{
-		"project_id": %q,
-		"name": "STR526 Conflict",
-		"slug": %q,
-		"endpoint_url": "https://example.com/hook",
-		"endpoint_signing_secret": %q,
-		"webhook_secret": %q
-	}`, projectID, "str526-conflict-"+newID(), endpointSecret, webhookSecret)
-
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body, projectID)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
-
-	resp := mustDecodeObject(t, w)
-
-	requirePersistedEndpointSigningSecret(t, asString(t, resp, "id"), webhookSecret)
-}
-
-func TestSTR526BatchCreateJobsPersistsWebhookSecretAlias(t *testing.T) {
+func TestSTR526BulkCreateJobsPersistsSigningSecret(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-str526-batch-" + newID())
@@ -99,16 +73,12 @@ func TestSTR526BatchCreateJobsPersistsWebhookSecretAlias(t *testing.T) {
 			"name": "STR526 Batch Webhook",
 			"slug": %q,
 			"endpoint_url": "https://example.com/webhook",
-			"endpoint_signing_secret": "ignored-batch-endpoint-secret-32",
-			"webhook_secret": %q
+			"endpoint_signing_secret": %q
 		}
 	]}`, projectID, endpointSlug, endpointSecret, projectID, webhookSlug, webhookSecret)
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/batch", body, projectID)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/bulk-create", body, projectID)
+	require.Equal(t, http.StatusOK, w.Code)
 
 	scope, err := store.NewProjectScope(projectID)
 	require.NoError(t, err)
@@ -122,7 +92,7 @@ func TestSTR526BatchCreateJobsPersistsWebhookSecretAlias(t *testing.T) {
 	requirePersistedEndpointSigningSecret(t, webhookJob.ID, webhookSecret)
 }
 
-func TestSTR526UpdateJobWebhookSecretRotatesPersistedSigningSecret(t *testing.T) {
+func TestSTR526UpdateJobRotatesPersistedSigningSecret(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-str526-update-" + newID())
@@ -136,7 +106,7 @@ func TestSTR526UpdateJobWebhookSecretRotatesPersistedSigningSecret(t *testing.T)
 		"endpoint_signing_secret": %q
 	}`, projectID, "str526-update-"+newID(), initialSecret)
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body, projectID)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", body, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -144,8 +114,8 @@ func TestSTR526UpdateJobWebhookSecretRotatesPersistedSigningSecret(t *testing.T)
 
 	jobID := asString(t, mustDecodeObject(t, w), "id")
 
-	patchBody := fmt.Sprintf(`{"webhook_secret": %q}`, rotatedSecret)
-	w = doRequest(t, http.MethodPatch, "/v1/jobs/"+jobID+"/", patchBody, projectID)
+	patchBody := fmt.Sprintf(`{"endpoint_signing_secret": %q}`, rotatedSecret)
+	w = doRequest(t, http.MethodPatch, "/v2/jobs/"+jobID+"/", patchBody, projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -153,7 +123,7 @@ func TestSTR526UpdateJobWebhookSecretRotatesPersistedSigningSecret(t *testing.T)
 	requirePersistedEndpointSigningSecret(t, jobID, rotatedSecret)
 }
 
-func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret_SDK062(t *testing.T) {
+func TestSTR526HTTPExecutorSignsDispatch_SDK062(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
@@ -178,9 +148,9 @@ func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret_SDK062(t *testi
 		"name": "STR526 HTTP Dispatch",
 		"slug": %q,
 		"endpoint_url": "https://example.com/placeholder",
-		"webhook_secret": %q
+		"endpoint_signing_secret": %q
 	}`, projectID, "str526-http-dispatch-"+newID(), secret)
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", createBody, projectID)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", createBody, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -195,7 +165,7 @@ func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret_SDK062(t *testi
 	}
 
 	triggerBody := fmt.Sprintf(`{"payload": %s}`, payload)
-	w = doRequest(t, http.MethodPost, "/v1/jobs/"+jobID+"/trigger", triggerBody, projectID)
+	w = doRequest(t, http.MethodPost, "/v2/jobs/"+jobID+"/trigger", triggerBody, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -252,7 +222,7 @@ func TestSTR526HTTPExecutorSignsDispatchCreatedWithWebhookSecret_SDK062(t *testi
 	}
 }
 
-func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T) {
+func TestSTR526WorkerAssignmentSignsPayload(t *testing.T) {
 	concWG := tasks.New(t)
 	defer concWG.Wait()
 	mustClean(t)
@@ -267,11 +237,11 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 		"project_id": %q,
 		"name": "STR526 Worker Dispatch",
 		"slug": %q,
-		"execution_mode": "worker",
+		"dispatch_mode": "worker",
 		"queue_name": %q,
-		"webhook_secret": %q
+		"endpoint_signing_secret": %q
 	}`, projectID, "str526-worker-dispatch-"+newID(), queueName, secret)
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", createBody, projectID)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", createBody, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -280,7 +250,7 @@ func TestSTR526WorkerAssignmentSignsPayloadCreatedWithWebhookSecret(t *testing.T
 	jobID := asString(t, mustDecodeObject(t, w), "id")
 
 	triggerBody := fmt.Sprintf(`{"payload": %s}`, payload)
-	w = doRequest(t, http.MethodPost, "/v1/jobs/"+jobID+"/trigger", triggerBody, projectID)
+	w = doRequest(t, http.MethodPost, "/v2/jobs/"+jobID+"/trigger", triggerBody, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,

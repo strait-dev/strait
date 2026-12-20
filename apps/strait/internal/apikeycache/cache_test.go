@@ -66,15 +66,15 @@ func TestSanitizeClonesAndRemovesRotationSecret(t *testing.T) {
 	t.Parallel()
 
 	key := &domain.APIKey{
-		Scopes:                []string{domain.ScopeJobsRead},
+		Scopes:                []string{domain.PermissionJobsRead},
 		RotationWebhookSecret: []byte("secret"),
 		CacheVersion:          12,
 	}
 	got := Sanitize(key)
-	key.Scopes[0] = domain.ScopeJobsWrite
+	key.Scopes[0] = domain.PermissionJobsWrite
 
 	assert.NotSame(t, key, got)
-	assert.Equal(t, domain.ScopeJobsRead, got.Scopes[0])
+	assert.Equal(t, domain.PermissionJobsRead, got.Scopes[0])
 	assert.Empty(t, got.RotationWebhookSecret)
 	assert.Equal(t, int64(12), Version(got))
 }

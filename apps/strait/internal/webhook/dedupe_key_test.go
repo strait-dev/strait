@@ -47,7 +47,7 @@ func newRequestRecorder(t *testing.T) *requestRecorder {
 // send makes one attempt of the delivery and returns the key it carried.
 func (r *requestRecorder) send(t *testing.T, delivery domain.WebhookDelivery) string {
 	t.Helper()
-	worker := NewDeliveryWorker(&mockDeliveryStore{subSecret: "whsec_dedupe"}, slog.Default())
+	worker := NewDeliveryWorker(&mockDeliveryStore{subSecret: "whsec_dedupe", subURL: r.url}, slog.Default())
 	delivery.WebhookURL = r.url
 	delivery.Status = domain.WebhookStatusPending
 	delivery.MaxAttempts = 5

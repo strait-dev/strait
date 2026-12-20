@@ -19,24 +19,15 @@ type CanceledDescendants struct {
 	JobIDs []string
 }
 
-// CancelRunDescendants cancels every unfinished run below parentID: its children, theirs, and so
-// on, including those under a child that already finished. A child can belong to another project
-// than its parent, so the walk follows the parent link alone.
-func (q *Queries) CancelRunDescendants(ctx context.Context, parentID string, finishedAt time.Time, reason string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelRunDescendants")
-	defer span.End()
-
-	canceled, err := q.cancelDescendantsOf(ctx, []string{parentID}, finishedAt, reason, "")
-	return canceled.Count, err
-}
-
-// CancelDescendantsOfRuns is CancelRunDescendants for many parents.
-func (q *Queries) CancelDescendantsOfRuns(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
+// CancelDescendantsOfRuns cancels every unfinished run below parentIDs: their children, theirs, and so on, including
+// those under a child that already finished. A child can belong to another project than its parent, so the walk follows
+// the parent link alone. Runs may wait for an end of the jobs it returns, so the caller releases those once its
+// transaction has committed.
+func (q *Queries) CancelDescendantsOfRuns(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (CanceledDescendants, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelDescendantsOfRuns")
 	defer span.End()
 
-	canceled, err := q.cancelDescendantsOf(ctx, parentIDs, finishedAt, reason, "")
-	return canceled.Count, err
+	return q.cancelDescendantsOf(ctx, parentIDs, finishedAt, reason, "")
 }
 
 // CancelDescendantsOfRunsScoped is CancelDescendantsOfRuns within the project of the scope, whatever
@@ -79,7 +70,7 @@ func (q *Queries) cancelDescendantsOf(ctx context.Context, parentIDs []string, f
 		within, live = ` AND c.project_id = $4::uuid`, ` AND `+liveProject("$4")
 		args = append(args, projectID)
 	}
-	query := moveRunsSQL(
+	query := moveRunsSQL(q.jobWebhookAttempts(),
 		// run-kinds: job, workflow, agent, external. The walk leaves out a pipeline run.
 		`SELECT id FROM runs WHERE id IN (
 			`+runTreeSQL(`c.parent_run_id = ANY($3::uuid[])`, within)+`
@@ -116,9 +107,38 @@ func (q *Queries) LockRunTreesScoped(ctx context.Context, scope TenantScope, ids
 	if err != nil {
 		return fmt.Errorf("lock run trees: %w", err)
 	}
+	return q.lockRunTrees(ctx, runTreeSQL(`c.id = ANY($1::uuid[])`, ` AND c.project_id = $2::uuid`), ids, projectID)
+}
+
+// cancelTreeSQL selects the runs $1 of the project $2 and the runs a cancel of them reaches: every run below a workflow
+// run, in whatever project, as CancelWorkflowRun does, and the runs of the project below any other.
+const cancelTreeSQL = `WITH RECURSIVE tree AS (
+				SELECT c.id, c.kind = 'workflow' AS everywhere FROM runs c
+				WHERE c.id = ANY($1::uuid[]) AND c.project_id = $2::uuid AND c.kind <> 'pipeline'
+				UNION
+				SELECT c.id, t.everywhere FROM runs c JOIN tree t ON c.parent_run_id = t.id
+				WHERE c.kind <> 'pipeline' AND (t.everywhere OR c.project_id = $2::uuid)
+			)
+			SELECT id FROM tree`
+
+// LockRunTreesToCancel is LockRunTreesScoped for a set of job runs and workflow runs of the project that one
+// transaction cancels: below a workflow run it locks the runs of every project.
+func (q *Queries) LockRunTreesToCancel(ctx context.Context, project ProjectScope, ids []string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockRunTreesToCancel")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, project)
+	if err != nil {
+		return fmt.Errorf("lock run trees to cancel: %w", err)
+	}
+	return q.lockRunTrees(ctx, cancelTreeSQL, ids, projectID)
+}
+
+// lockRunTrees locks the unfinished runs that tree selects from the ids $1 and the project $2.
+func (q *Queries) lockRunTrees(ctx context.Context, tree string, ids []string, projectID string) error {
 	// run-kinds: job, workflow, agent, external. The walk leaves out a pipeline run.
 	query := `WITH ` + runChildEndCounters(`SELECT p.id FROM runs p WHERE p.id IN (
-			`+runTreeSQL(`c.id = ANY($1::uuid[])`, ` AND c.project_id = $2::uuid`)+`
+			`+tree+`
 		) AND p.state IN `+runUnfinishedStates) + `,
 locked AS (
 	SELECT r.id FROM runs r

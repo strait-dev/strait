@@ -19,7 +19,7 @@ type WebhookURLReview struct {
 
 // WaitingWebhookURL is a URL that nobody has approved, with the deliveries that wait for it.
 type WaitingWebhookURL struct {
-	// ID is the SHA-256 of the URL in hexadecimal.
+	// ID is a UUID made from the project and the URL, so it stays the same while the URL waits, and no row holds it.
 	ID               string
 	WebhookURL       string
 	Deliveries       int64

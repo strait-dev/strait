@@ -68,7 +68,7 @@ statement, and how a route is set up.
 
 ## Edges
 
-Imports `store`, `domain`, `dbscan`, `usage`, `wake` and `crashpoint`. Imported by `api`, `worker`,
+Imports `store`, `domain`, `dbscan`, `usage`, `wake` and `crashpoint`. Imported by `rest`, `worker`,
 `scheduler`, `pipelines`, `telemetry`, `testutil` and `cmd/strait`.
 
 ## Data

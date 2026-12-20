@@ -1,6 +1,9 @@
 package webhook
 
-import "strait/internal/domain"
+import (
+	"strait/internal/domain"
+	"strait/internal/publicid"
+)
 
 // eventIDHeader names the event a delivery announces. Every delivery of one
 // event carries the same value: to another subscription, on a retry and on a
@@ -11,4 +14,9 @@ const eventIDHeader = "X-Strait-Event-ID"
 // delivery that no event produced.
 func publicEventID(d *domain.WebhookDelivery) string {
 	return domain.PublicEventID(d.EventID)
+}
+
+// publicDeliveryID is the delivery's id as a receiver gets it. The keys made from the id use the UUID.
+func publicDeliveryID(d *domain.WebhookDelivery) string {
+	return publicid.Encode(domain.IDPrefixWebhookDelivery, d.ID)
 }

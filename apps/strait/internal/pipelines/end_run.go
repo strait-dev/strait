@@ -236,6 +236,86 @@ func (s *StepCallback) EndRuns(ctx context.Context, scope storepkg.ProjectScope,
 	return ended, nil
 }
 
+// CancelBelow cancels what is unfinished below a canceled pipeline run of the project: the job runs of its steps, the
+// child pipeline runs and the runs its steps started. A cancel ends all of them with the run, so there is nothing
+// left unless the run was canceled another way. It returns how many runs it canceled.
+func (s *StepCallback) CancelBelow(ctx context.Context, scope storepkg.ProjectScope, id string) (int64, error) {
+	var below int64
+	err := s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
+		below = 0
+		locked, err := s.store.LockPipelineRunTreesScoped(ctx, scope, []string{id})
+		if err != nil {
+			return fmt.Errorf("lock pipeline runs below a canceled one: %w", err)
+		}
+		under := runsUnderCanceled(locked, id)
+		if len(under) == 0 {
+			return nil
+		}
+		jobRuns, err := lockStepTrees(ctx, s.store, scope, lo.Map(under, func(p pendingEnd, _ int) string { return p.run.ID }))
+		if err != nil {
+			return fmt.Errorf("lock runs below a canceled pipeline run: %w", err)
+		}
+		if below, err = s.cancelUnder(ctx, scope, under, jobRuns); err != nil {
+			return fmt.Errorf("cancel runs below a canceled pipeline run: %w", err)
+		}
+		return nil
+	})
+	return below, err
+}
+
+// cancelUnder cancels the unfinished job runs of the first run of under, which is canceled, the unfinished runs among
+// the others, and the runs that jobRuns, the job runs of all their steps, started. It returns how many it canceled.
+func (s *StepCallback) cancelUnder(ctx context.Context, scope storepkg.ProjectScope, under []pendingEnd, jobRuns []string) (int64, error) {
+	now := time.Now()
+	below, err := s.store.CancelJobRunsByPipelineRunScoped(ctx, scope, under[0].run.ID, now, reasonPipelineEnded)
+	if err != nil {
+		return 0, err
+	}
+	var closed []closedRun
+	for i := range under {
+		if !under[i].end.Applies(under[i].run.Status) {
+			continue
+		}
+		one, err := closeRun(ctx, s.store, under[i].run, under[i].end)
+		if err != nil {
+			return 0, err
+		}
+		closed = append(closed, one)
+	}
+	if len(jobRuns) > 0 {
+		spawned, err := s.store.CancelDescendantsOfRunsScoped(ctx, scope, jobRuns, now, reasonPipelineEnded)
+		if err != nil {
+			return 0, err
+		}
+		below += spawned.Count
+		s.ReleaseDependents(ctx, spawned.JobIDs...)
+	}
+	for i := range closed {
+		if err := s.reportClosedRun(ctx, &closed[i]); err != nil {
+			return 0, err
+		}
+	}
+	return below + int64(len(closed)), nil
+}
+
+// runsUnderCanceled returns the canceled run id and the runs below it, parents first, with the end that cancels
+// them. It returns none when the run is not among the locked ones or not canceled.
+func runsUnderCanceled(locked []domain.PipelineRun, id string) []pendingEnd {
+	end := domain.PipelineRunEnd{Status: domain.WfStatusCanceled, Error: reasonPipelineEnded}
+	var under []pendingEnd
+	in := make(map[string]bool, len(locked))
+	// A child is locked before its parent, so parents come first from the end.
+	for i := range slices.Backward(locked) {
+		run := &locked[i]
+		self := run.ID == canonicalID(id) && run.Status == domain.WfStatusCanceled
+		if self || in[run.ParentPipelineRunID] {
+			in[run.ID] = true
+			under = append(under, pendingEnd{run: *run, end: end})
+		}
+	}
+	return under
+}
+
 // canonicalID is id as the database writes it back.
 func canonicalID(id string) string {
 	if parsed, err := uuid.Parse(id); err == nil {

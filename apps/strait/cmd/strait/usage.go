@@ -8,9 +8,9 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/queue"
+	"strait/internal/rest"
 	"strait/internal/telemetry"
 	"strait/internal/usage"
 )
@@ -155,21 +155,21 @@ func everyInterval(ctx context.Context, name string, interval time.Duration, tic
 // The helpers below return nil interfaces when usage is not wired, so the API sees a
 // nil seam instead of a typed nil that would pass its nil check.
 
-func usageProjectLimit(rt *usageRuntime) api.ProjectCreateLimit {
+func usageProjectLimit(rt *usageRuntime) rest.ProjectCreateLimit {
 	if rt == nil {
 		return nil
 	}
 	return usage.NewAPILimits(rt.svc)
 }
 
-func usagePriorityLimit(rt *usageRuntime) api.DispatchPriorityLimit {
+func usagePriorityLimit(rt *usageRuntime) rest.DispatchPriorityLimit {
 	if rt == nil {
 		return nil
 	}
 	return usage.NewAPILimits(rt.svc)
 }
 
-func usageReader(rt *usageRuntime) api.UsageReader {
+func usageReader(rt *usageRuntime) rest.UsageReader {
 	if rt == nil {
 		return nil
 	}
@@ -183,7 +183,7 @@ func usageRunAdmission(rt *usageRuntime) queue.RunAdmission {
 	return queue.UsageRunAdmission(rt.svc)
 }
 
-func usageRetentionLimit(rt *usageRuntime) api.RetentionLimit {
+func usageRetentionLimit(rt *usageRuntime) rest.RetentionLimit {
 	if rt == nil {
 		return nil
 	}
@@ -199,7 +199,7 @@ func usageRunDaysLimit(rt *usageRuntime) func(projectID string) (int, bool) {
 	}
 }
 
-func usageResourceLimit(rt *usageRuntime) api.ResourceLimit {
+func usageResourceLimit(rt *usageRuntime) rest.ResourceLimit {
 	if rt == nil {
 		return nil
 	}

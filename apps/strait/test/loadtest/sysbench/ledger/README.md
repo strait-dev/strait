@@ -98,7 +98,7 @@ scenarios run 300 triggers per second against one project and one job for 120 se
   to 8, statements 20 to 14, `set_config` calls 6 to 1. With a budget 843 to 944 costs/s before
   and 609 to 869 after at 10 round trips, 20 to 16 statements, 6 to 1 `set_config`: the budget
   case did not improve, and the budget counter row is the likely next serial point.
-- `BenchmarkTrigger` (`internal/api`, six runs each, benchstat): no significant change in
+- `BenchmarkTrigger` (`internal/rest`, six runs each, benchstat): no significant change in
   ns/op (unlimited 625.8 us to 580.1 us, quota 2.446 ms to 2.546 ms, trigger transaction
   1.574 ms to 1.631 ms, all with p above 0.1). Round trips per trigger 7.014 to 7.000 and
   statements 8.014 to 8.000 on the unlimited path, `set_config` 1.0 on both.

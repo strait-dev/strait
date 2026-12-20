@@ -13,6 +13,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/publicid"
 )
 
 // operatorResponseDrainLimit bounds what is read to reuse a connection.
@@ -54,13 +55,14 @@ func NewOperatorWebhook(endpoint string) *OperatorWebhook {
 // times. text is the field chat webhooks show.
 func (w *OperatorWebhook) ProjectDeleteRequested(ctx context.Context, deleted domain.ProjectDelete) error {
 	eraseAfter := deleted.EraseAfter().UTC().Format(time.RFC3339)
+	projectID := publicid.Encode(domain.IDPrefixProject, deleted.ProjectID)
 	body, err := json.Marshal(map[string]string{
-		"event":       domain.AuditActionProjectDeleteRequested,
-		"project_id":  deleted.ProjectID,
-		"org_id":      deleted.OrgID,
-		"deleted_at":  deleted.DeletedAt.UTC().Format(time.RFC3339),
-		"erase_after": eraseAfter,
-		"text": "Strait: project " + deleted.ProjectID + " was deleted. Its audit log can be erased after " +
+		"event":           domain.AuditActionProjectDeleteRequested,
+		"project_id":      projectID,
+		"organization_id": deleted.OrgID,
+		"deleted_at":      deleted.DeletedAt.UTC().Format(time.RFC3339),
+		"erase_after":     eraseAfter,
+		"text": "Strait: project " + projectID + " was deleted. Its audit log can be erased after " +
 			eraseAfter + " unless the project is revived or a legal hold is placed.",
 	})
 	if err != nil {

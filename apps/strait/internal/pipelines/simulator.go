@@ -60,7 +60,7 @@ type StepOutcome struct {
 type SimulationResult struct {
 	// Status is how the run would end.
 	Status            domain.PipelineRunStatus `json:"status"`
-	ExecutionPlan     []SimulatedStep          `json:"execution_plan"`
+	ExecutionPlan     []SimulatedStep          `json:"plan"`
 	DAG               SimulationDAG            `json:"dag"`
 	EstimatedDuration int                      `json:"estimated_duration_secs"`
 	EstimatedCost     int64                    `json:"estimated_cost_microusd"`
@@ -91,8 +91,41 @@ type SimulatedStep struct {
 	// Error is why the step fails.
 	Error string `json:"error,omitempty"`
 	// WouldCompensate says that the undo of the run takes the step back.
-	WouldCompensate   bool   `json:"would_compensate,omitempty"`
-	CompensationJobID string `json:"compensation_job_id,omitempty"`
+	WouldCompensate   bool   `json:"would_undo,omitempty"`
+	CompensationJobID string `json:"undo_job_id,omitempty"`
+}
+
+// UnmarshalJSON also reads a step of a simulation that was saved with the old names.
+func (s *SimulatedStep) UnmarshalJSON(data []byte) error {
+	type current SimulatedStep
+	saved := struct {
+		*current
+
+		OldWould bool   `json:"would_compensate"`
+		OldJob   string `json:"compensation_job_id"`
+	}{current: (*current)(s)}
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return err
+	}
+	s.WouldCompensate = s.WouldCompensate || saved.OldWould
+	s.CompensationJobID = cmp.Or(s.CompensationJobID, saved.OldJob)
+	return nil
+}
+
+// ReadSimulation reads the result of a simulation that was saved, also one that has the old name of plan.
+func ReadSimulation(result json.RawMessage) (*SimulationResult, error) {
+	var saved struct {
+		SimulationResult
+
+		Old []SimulatedStep `json:"execution_plan"`
+	}
+	if err := json.Unmarshal(result, &saved); err != nil {
+		return nil, fmt.Errorf("read a saved simulation: %w", err)
+	}
+	if saved.ExecutionPlan == nil {
+		saved.ExecutionPlan = saved.Old
+	}
+	return &saved.SimulationResult, nil
 }
 
 // SimulationDAG contains the DAG structure for visualization.
@@ -516,7 +549,7 @@ func unknownInjectionError(ref string) error {
 type SharedSimulation struct {
 	Mode              SimulationMode           `json:"mode"`
 	Status            domain.PipelineRunStatus `json:"status"`
-	ExecutionPlan     []SharedStep             `json:"execution_plan"`
+	ExecutionPlan     []SharedStep             `json:"plan"`
 	DAG               SimulationDAG            `json:"dag"`
 	EstimatedDuration int                      `json:"estimated_duration_secs"`
 	ConditionResults  map[string]bool          `json:"condition_results,omitempty"`

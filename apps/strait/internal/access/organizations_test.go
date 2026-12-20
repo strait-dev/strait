@@ -58,7 +58,7 @@ func person(id string) access.Actor {
 func TestWhoMayCreateAnOrganizationKey(t *testing.T) {
 	t.Parallel()
 
-	projectAdminKey := access.Actor{Kind: access.KindAPIKey, ID: "apikey:k1", ProjectID: testProject, Scopes: []string{domain.ScopeAll}}
+	projectAdminKey := access.Actor{Kind: access.KindAPIKey, ID: "apikey:k1", ProjectID: testProject, Scopes: []string{domain.PermissionAll}}
 	orgKey := projectAdminKey
 	orgKey.OrgID = testOrg
 
@@ -72,7 +72,7 @@ func TestWhoMayCreateAnOrganizationKey(t *testing.T) {
 		"a project admin outside the org roles":  {actor: person("project-admin")},
 		"a project key with every scope":         {actor: projectAdminKey},
 		"an organization key":                    {actor: orgKey},
-		"an OIDC machine":                        {actor: access.Actor{Kind: access.KindMachine, ID: "oidc:ci", Scopes: []string{domain.ScopeAll}}},
+		"an OIDC machine":                        {actor: access.Actor{Kind: access.KindMachine, ID: "oidc:ci", Scopes: []string{domain.PermissionAll}}},
 		"the management secret itself":           {actor: access.Actor{Kind: access.KindInternal}, allowed: true},
 		"the management secret for the owner":    {actor: access.Actor{Kind: access.KindInternal, ID: "owner"}, allowed: true},
 		"the management secret for a plain user": {actor: access.Actor{Kind: access.KindInternal, ID: "member"}},
@@ -119,7 +119,7 @@ func TestOrganizationOwnerWithoutAProjectRole(t *testing.T) {
 
 	t.Run("ACC-127 the owner has no permission in a project where they hold no role", func(t *testing.T) {
 		t.Parallel()
-		for permission := range domain.ValidScopes {
+		for _, permission := range domain.Permissions() {
 			err := access.Authorize(context.Background(), grants{}, person("owner"),
 				access.Request{Permission: permission, ProjectID: testProject})
 			assert.ErrorIs(t, err, access.ErrForbidden, permission)
@@ -138,7 +138,7 @@ func TestOrganizationOwnerWithoutAProjectRole(t *testing.T) {
 			person("member"),
 			person("stranger"),
 			{Kind: access.KindInternal},
-			{Kind: access.KindAPIKey, ID: "owner", ProjectID: testProject, Scopes: []string{domain.ScopeAll}},
+			{Kind: access.KindAPIKey, ID: "owner", ProjectID: testProject, Scopes: []string{domain.PermissionAll}},
 		} {
 			err := organizations.CanSelfGrant(context.Background(), actor, testProject)
 			assert.ErrorIs(t, err, access.ErrForbidden, "%s %s", actor.Kind, actor.ID)
@@ -148,7 +148,7 @@ func TestOrganizationOwnerWithoutAProjectRole(t *testing.T) {
 	t.Run("ACC-127 a scoped token without rbac:manage cannot self-grant", func(t *testing.T) {
 		t.Parallel()
 		limited := person("owner")
-		limited.Ceiling = []string{domain.ScopeJobsRead}
+		limited.Ceiling = []string{domain.PermissionJobsRead}
 
 		err := testOrganizations().CanSelfGrant(context.Background(), limited, testProject)
 
@@ -177,15 +177,15 @@ func TestParseOrganizationRole(t *testing.T) {
 
 func TestWhoMayManageAnOrganization(t *testing.T) {
 	t.Parallel()
-	orgKey := access.Actor{Kind: access.KindAPIKey, ID: "apikey:k1", ProjectID: testProject, OrgID: testOrg, Scopes: []string{domain.ScopeProjectsManage}}
+	orgKey := access.Actor{Kind: access.KindAPIKey, ID: "apikey:k1", ProjectID: testProject, OrgID: testOrg, Scopes: []string{domain.PermissionProjectsManage}}
 	envKey := orgKey
 	envKey.EnvironmentID = "env-1"
 	weakKey := orgKey
-	weakKey.Scopes = []string{domain.ScopeProjectsRead}
+	weakKey.Scopes = []string{domain.PermissionProjectsRead}
 	projectKey := orgKey
 	projectKey.OrgID = ""
 	narrowOwner := person("owner")
-	narrowOwner.Ceiling = []string{domain.ScopeProjectsRead}
+	narrowOwner.Ceiling = []string{domain.PermissionProjectsRead}
 
 	for name, tc := range map[string]struct {
 		actor   access.Actor
@@ -203,7 +203,7 @@ func TestWhoMayManageAnOrganization(t *testing.T) {
 		"an organization key without the scope":  {actor: weakKey, org: testOrg},
 		"an environment-bound organization key":  {actor: envKey, org: testOrg},
 		"a project key":                          {actor: projectKey, org: testOrg},
-		"a machine":                              {actor: access.Actor{Kind: access.KindMachine, ID: "oidc:ci", Scopes: []string{domain.ScopeAll}}, org: testOrg},
+		"a machine":                              {actor: access.Actor{Kind: access.KindMachine, ID: "oidc:ci", Scopes: []string{domain.PermissionAll}}, org: testOrg},
 		"the management secret itself":           {actor: access.Actor{Kind: access.KindInternal}, org: testOrg, allowed: true},
 		"the management secret for the owner":    {actor: access.Actor{Kind: access.KindInternal, ID: "owner"}, org: testOrg, allowed: true},
 		"the management secret for a plain user": {actor: access.Actor{Kind: access.KindInternal, ID: "member"}, org: testOrg},
@@ -211,7 +211,7 @@ func TestWhoMayManageAnOrganization(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			err := testOrganizations().CanManage(t.Context(), tc.actor, tc.org, domain.ScopeProjectsManage)
+			err := testOrganizations().CanManage(t.Context(), tc.actor, tc.org, domain.PermissionProjectsManage)
 
 			if tc.allowed {
 				require.NoError(t, err)
@@ -225,7 +225,7 @@ func TestWhoMayManageAnOrganization(t *testing.T) {
 		t.Parallel()
 		organizations := access.Organizations{Store: orgMembers{org: testOrg, err: errors.New("down")}}
 
-		err := organizations.CanManage(t.Context(), person("owner"), testOrg, domain.ScopeProjectsManage)
+		err := organizations.CanManage(t.Context(), person("owner"), testOrg, domain.PermissionProjectsManage)
 
 		require.ErrorIs(t, err, access.ErrUnavailable)
 	})

@@ -5,7 +5,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
+
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
 )
@@ -22,15 +23,7 @@ func Check(b *Bundle) error {
 	checkJobs(&problems, b.Resources.Jobs)
 	checkPipelines(&problems, b.Resources.Pipelines)
 
-	urls := make(seenNames)
-	for i := range b.Resources.WebhookSubscriptions {
-		path := indexPath(pathSubscriptions, i)
-		if b.Resources.WebhookSubscriptions[i].URL == "" {
-			problems.add(path+".url", 0, "is required")
-			continue
-		}
-		urls.add(&problems, path+".url", b.Resources.WebhookSubscriptions[i].URL)
-	}
+	checkSubscriptions(&problems, b.Resources.WebhookSubscriptions)
 
 	workflows := make(seenNames)
 	for i := range b.Resources.Workflows {
@@ -42,8 +35,29 @@ func Check(b *Bundle) error {
 		}
 		workflows.add(&problems, path, w.EnvironmentSlug+"/"+w.Slug)
 	}
+	checkSchedules(&problems, b.Resources.Schedules)
 	return problems.err()
 }
+
+func checkSubscriptions(problems *problemList, subscriptions []WebhookSubscriptionSpec) {
+	urls := make(seenNames)
+	for i := range subscriptions {
+		path := indexPath(pathSubscriptions, i)
+		for j, kind := range subscriptions[i].Kinds {
+			if !kind.Valid() {
+				problems.add(indexPath(path+".kinds", j), 0, "is not a kind of run: use "+runKindNames)
+			}
+		}
+		if subscriptions[i].URL == "" {
+			problems.add(path+".url", 0, "is required")
+			continue
+		}
+		urls.add(problems, path+".url", subscriptions[i].URL)
+	}
+}
+
+// runKindNames lists the kinds of run in an answer.
+var runKindNames = strings.Join(lo.Map(domain.RunKinds(), func(kind domain.RunKind, _ int) string { return string(kind) }), ", ")
 
 // seenNames maps each name of one kind to the path that used it first.
 type seenNames map[string]string
@@ -113,11 +127,8 @@ func checkJobFields(problems *problemList, path string, job *JobSpec) {
 			problems.add(path+"."+field, 0, err.Error())
 		}
 	}
-	if job.Cron != "" {
-		refuse("cron", domain.CheckJobCron(job.Cron))
-	}
 	if job.ExecutionWindowCron != "" {
-		refuse("execution_window_cron", domain.CheckJobCron(job.ExecutionWindowCron))
+		refuse("run_window_cron", domain.CheckJobCron(job.ExecutionWindowCron))
 	}
 	refuse("timezone", domain.CheckTimezone(job.Timezone))
 	refuse("payload_schema", domain.CheckPayloadSchema(json.RawMessage(job.PayloadSchema)))
@@ -132,27 +143,9 @@ func checkPipelines(problems *problemList, pipelines []PipelineSpec) {
 	for i := range pipelines {
 		pipeline, path := &pipelines[i], indexPath(pathPipelines, i)
 		slugs.addSlug(problems, path+".slug", pipeline.Slug, domain.MaxSlugLength)
-		checkPipelineSchedule(problems, path, pipeline)
 		checkSteps(problems, path+".steps", pipeline.Steps)
 	}
 	checkSubPipelines(problems, pipelines)
-}
-
-func checkPipelineSchedule(problems *problemList, path string, pipeline *PipelineSpec) {
-	if domain.CheckTimezone(pipeline.CronTimezone) != nil {
-		problems.add(path+".cron_timezone", 0, domain.ErrCronTimezone.Error())
-		return
-	}
-	if pipeline.Cron == "" {
-		return
-	}
-	err := domain.CheckCron(pipeline.Cron, pipeline.CronTimezone)
-	if err == nil {
-		err = domain.CheckScheduleInterval(pipeline.Cron, domain.DefaultMinScheduleIntervalSecs*time.Second)
-	}
-	if err != nil {
-		problems.add(path+".cron", 0, err.Error())
-	}
 }
 
 func checkSteps(problems *problemList, path string, steps []PipelineStepSpec) {

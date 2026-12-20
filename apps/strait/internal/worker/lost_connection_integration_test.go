@@ -112,7 +112,7 @@ func TestRunMovesSurviveACutDatabaseConnection(t *testing.T) {
 			move: func(exec *worker.Executor, run *domain.JobRun, _ *domain.Job) {
 				exec.SystemFailForTest(ctx, run, marker)
 			},
-			want: runTrace{State: domain.RunStateDeadLetter, Attempt: 1, Generation: 1, Events: 2, Changes: 2},
+			want: runTrace{State: domain.RunStateDeadLetter, Attempt: 1, Generation: 1, Events: 2, Changes: 2, Webhooks: 1},
 		},
 	} {
 		for when, cut := range cuts {

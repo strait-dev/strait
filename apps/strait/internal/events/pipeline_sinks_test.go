@@ -83,8 +83,11 @@ func TestRelayPipelineRunWebhooks(t *testing.T) {
 		sub.ID = testutil.ID("relay-wf-sub-" + label)
 		return sub
 	}
-	completedSub := subscription("completed", project, domain.WebhookEventPipelineCompleted)
-	failedSub := subscription("failed", project, domain.WebhookEventPipelineFailed)
+	completedSub := subscription("completed", project, domain.WebhookEventRunCompleted)
+	failedSub := subscription("failed", project, domain.WebhookEventRunFailed)
+	timedOutSub := subscription("timed-out", project, domain.WebhookEventRunTimedOut)
+	canceledSub := subscription("canceled", project, domain.WebhookEventRunCanceled)
+	runningSub := subscription("running", project, "run.running")
 
 	for _, tc := range []struct {
 		topic, state string
@@ -92,19 +95,19 @@ func TestRelayPipelineRunWebhooks(t *testing.T) {
 	}{
 		{"pipeline_run.state_changed", "completed", []string{completedSub.ID}},
 		{"pipeline_run.state_changed", "failed", []string{failedSub.ID}},
-		{"pipeline_run.state_changed", "timed_out", []string{failedSub.ID}},
-		{"pipeline_run.state_changed", "canceled", []string{failedSub.ID}},
-		{"pipeline_run.state_changed", "running", nil},
+		{"pipeline_run.state_changed", "timed_out", []string{timedOutSub.ID}},
+		{"pipeline_run.state_changed", "canceled", []string{canceledSub.ID}},
+		{"pipeline_run.state_changed", "running", []string{runningSub.ID}},
 		{"pipeline_run.state_changed", "paused", nil},
-		{"pipeline_run.created", "running", nil},
+		{"pipeline_run.created", "running", []string{runningSub.ID}},
 		{"pipeline_run.deleted", "completed", nil},
 	} {
 		t.Run(fmt.Sprintf("PIPE-191 %s %s", tc.topic, tc.state), func(t *testing.T) {
 			t.Parallel()
 			memory := newRelayMemory()
 			memory.subscriptions = []domain.WebhookSubscription{
-				completedSub, failedSub,
-				subscription("runs-only", project, domain.WebhookEventRunFailed, domain.WebhookEventRunCompleted),
+				completedSub, failedSub, timedOutSub, canceledSub, runningSub,
+				subscription("old-names", project, "pipeline.completed", "pipeline.failed"),
 				subscription("other-project", other, "*"),
 			}
 			memory.channels = []domain.NotificationChannel{relayChannel(project)}
@@ -150,18 +153,22 @@ func TestRelayPipelineRunWebhooks(t *testing.T) {
 			for _, delivery := range memory.webhooks {
 				subscribed = append(subscribed, delivery.SubscriptionID)
 				assert.JSONEq(t, fmt.Sprintf(`{"event_id":%q,"failure_reason":"job_error","from":"","project_id":%q,"reason":"","seq":1,"timestamp":"2026-03-04T05:06:07Z",`+
-					`"to":"failed","type":"pipeline_undo_change","undo_state":%q,"version":1,"pipeline_id":%q,"pipeline_run_id":%q}`,
+					`"to":"failed","type":"pipeline_undo_change","undo_status":%q,"version":1,"pipeline_id":%q,"pipeline_run_id":%q}`,
 					domain.PublicEventID(memory.events[0].ID), project, undo, testutil.ID("relay-pipeline"), run), string(delivery.Payload))
 			}
 			assert.Equal(t, want, subscribed, undo)
 		}
 	})
 
-	t.Run("PIPE-191 EVT-040 the delivery carries the transition and a key from the event", func(t *testing.T) {
+	t.Run("PIPE-191 EVT-040 the delivery is that of any run, with a key from the event", func(t *testing.T) {
 		t.Parallel()
 		memory := newRelayMemory()
 		memory.subscriptions = []domain.WebhookSubscription{subscription("all", project, "*")}
-		run := testutil.ID("relay-wf-run")
+		run, parent, version := testutil.ID("relay-wf-run"), testutil.ID("relay-wf-parent"), testutil.ID("relay-wf-version")
+		memory.details = map[string]store.OutboxRunDetail{run: {ProjectID: project, Result: json.RawMessage(`{"ok":true}`)}}
+		memory.facts = map[string]RunFacts{run: {
+			ProjectID: project, Kind: domain.RunKindPipeline, TargetID: testutil.ID("relay-pipeline"), VersionID: version, ParentRunID: parent,
+		}}
 		memory.events = []store.OutboxEvent{
 			relayPipelineEvent(t, 1, project, run, "pipeline_run.state_changed", "running", "completed"),
 		}
@@ -171,14 +178,15 @@ func TestRelayPipelineRunWebhooks(t *testing.T) {
 
 		require.Len(t, memory.webhooks, 1)
 		delivery := memory.webhooks[0]
-		want := fmt.Sprintf(`{"event_id":%q,"from":"running","project_id":%q,"reason":"","seq":1,"timestamp":"2026-03-04T05:06:07Z",`+
-			`"to":"completed","type":"pipeline_status_change","version":1,"pipeline_id":%q,"pipeline_run_id":%q}`,
-			domain.PublicEventID(memory.events[0].ID), project, testutil.ID("relay-pipeline"), run)
+		want := fmt.Sprintf(`{"attempt":1,"error":"","event_id":%q,"kind":"pipeline","parent_run_id":%q,"project_id":%q,"result":{"ok":true},`+
+			`"run_id":%q,"seq":1,"status":"completed","target":{"id":%q,"kind":"pipeline","version_id":%q},"timestamp":"2026-03-04T05:06:07Z",`+
+			`"type":"run.completed","version":1}`,
+			domain.PublicEventID(memory.events[0].ID), parent, project, run, testutil.ID("relay-pipeline"), version)
 		// The bytes are the contract, key order included: a receiver may hash them.
 		assert.Equal(t, want, string(delivery.Payload))
 		assert.Equal(t, "event:"+memory.events[0].ID+":"+delivery.SubscriptionID, delivery.DedupeKey)
 		assert.Equal(t, project, delivery.ProjectID)
-		assert.Empty(t, delivery.RunID)
+		assert.Equal(t, run, delivery.RunID)
 		assert.Empty(t, delivery.JobID)
 		assert.Equal(t, domain.WebhookRetryPolicyExponential, delivery.RetryPolicy)
 	})
@@ -277,10 +285,10 @@ func TestRelayPipelineSubscriptionMatch(t *testing.T) {
 		project := testutil.ID("relay-wf-match-project")
 		memory := newRelayMemory()
 		for label, types := range map[string][]string{
-			"named": {domain.WebhookEventRunFailed, domain.WebhookEventPipelineFailed},
+			"named": {domain.WebhookEventApprovalRequested, domain.WebhookEventRunFailed},
 			"every": {"*"},
-			"both":  {"*", domain.WebhookEventPipelineFailed},
-			"other": {domain.WebhookEventPipelineCompleted},
+			"both":  {"*", domain.WebhookEventRunFailed},
+			"other": {domain.WebhookEventRunCompleted},
 			"none":  {},
 		} {
 			sub := relaySubscription(project, "https://example.com/"+label, types...)

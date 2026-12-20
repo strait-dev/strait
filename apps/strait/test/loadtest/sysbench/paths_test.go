@@ -75,7 +75,7 @@ func TestRunCallbacks(t *testing.T) {
 			customer.ServeHTTP(httptest.NewRecorder(), req)
 		}
 
-		run := "/sdk/v1/runs/run-of-/delay/0/" + callbackTag
+		run := "/v2/sdk/runs/run-of-/delay/0/" + callbackTag
 		assert.Equal(t, []string{run + "/heartbeat Bearer token", run + "/checkpoint Bearer token", run + "/complete Bearer token"}, asked)
 	})
 }

@@ -48,6 +48,8 @@ type TriggerRequest struct {
 	StartWithin time.Duration
 	TriggeredBy string
 	CreatedBy   string
+	// Asked is who asked for the run, from events.Asked. Empty for a run nobody asked for.
+	Asked json.RawMessage
 	// Admit, when set, holds the limits of the project in the transaction that creates the run, as for a job
 	// run. See store.WorkflowTrigger.
 	Admit func(ctx context.Context, tx store.DBTX, projectID string) error
@@ -70,7 +72,7 @@ func (s *Service) Trigger(ctx context.Context, scope store.TenantScope, req *Tri
 		WorkflowID: req.WorkflowID, Slug: req.Slug, Payload: req.Payload, PayloadRef: req.PayloadRef, RunID: req.RunID,
 		IdempotencyKey: req.IdempotencyKey,
 		Priority:       req.Priority, ConcurrencyKey: req.ConcurrencyKey, TriggeredBy: triggeredBy, CreatedBy: req.CreatedBy,
-		StartWithin: req.StartWithin, Admit: req.Admit,
+		StartWithin: req.StartWithin, Admit: req.Admit, Asked: req.Asked,
 		CheckInput: func(versionID string, schema json.RawMessage) error {
 			return s.schemas.Check(versionID, schema, req.Payload)
 		},

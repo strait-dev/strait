@@ -50,15 +50,15 @@ A pipeline run is a row of `runs` with kind `pipeline`. The status the API shows
 | `JobFails` | `finishJobStep` and `jobStepEnd`, `internal/pipelines/callback.go`: the job run of a running step ends failed, timed out, expired or in the dead letter |
 | `JobCanceled` | `CancelJobRuns`, `internal/pipelines/job_cancel.go`, and `OnJobRunTerminal` for a canceled run: somebody cancels the job run of a step by itself. The step ends `canceled` and takes the failure policy of a failed one (`endedBadly`) |
 | `StartFailed` | `failUnstarted`, `internal/pipelines/unstartable.go`: the definition or the data of a ready step keeps it from starting, and it fails as any other step does. A pending one is held first, in the same transaction (PIPE-303) |
-| `WaitFails` | `TimerDriver.apply`, `internal/pipelines/timers.go` (`TimeOutEventWaits`), the end of an approval (`resolveApprovals`, `internal/pipelines/approvals.go`), and the event trigger cancel in `internal/api/event_triggers.go`: the step run of a waiting step fails, a move of the step table |
+| `WaitFails` | `TimerDriver.apply`, `internal/pipelines/timers.go` (`TimeOutEventWaits`), the end of an approval (`resolveApprovals`, `internal/pipelines/approvals.go`), and the event trigger cancel in `internal/rest/event_triggers.go`: the step run of a waiting step fails, a move of the step table |
 | `Check` | `checkPipelineCompletion`: with no open step left the run completes, or fails when a failed step blocks (`hasBlockingFailedStep`: any failed or canceled step whose policy is not `continue`, so a failure under `skip_dependents` ends the run failed once the other branches end) |
 | `Reconcile_` | `ReconcilePipelineRun`, `ListStalledPipelineRuns`, `internal/pipelines/callback_progression.go`, `internal/store/pipeline_runs.go`: the stalled-run pass closes a running run whose steps are all final |
-| `Pause` | `handlePausePipelineRun`, `internal/api/pipeline_runs.go` |
-| `Resume` | `handleResumePipelineRun`, `ResumePipelineRun`: paused to running, then the runnable steps start; it does not check completion |
-| `Cancel` | `handleCancelPipelineRun`, `handleBulkCancelPipelineRuns`, `StepCallback.EndRuns`, `internal/pipelines/end_run.go`: any run that is not over, and the steps still open. The child runs below it end canceled the same way; the model has one run |
+| `Pause` | `RunKind.Pause`, `internal/pipelines/run_kind.go` |
+| `Resume` | `RunKind.Resume`, `ResumePipelineRun`: paused to running, then the runnable steps start; it does not check completion |
+| `Cancel` | `RunKind.Cancel`, `RunKind.CancelAll`, `StepCallback.EndRuns`, `internal/pipelines/end_run.go`: any run that is not over, and the steps still open. The child runs below it end canceled the same way; the model has one run |
 | `Expire` | `TimerDriver.timeOutPipeline`, `internal/pipelines/timers.go`: a running or paused run past its timeout |
 | `BeginUndo`, `EndUndo` | `CheckUndoMove`, `beginUndo` and `endUndo` in `internal/pipelines/undo.go`: a run that ended without completing starts its undo, which ends done or failed. The order of the undo steps, and what they wait for, is [undo](../undo/README.md) |
-| `Retry` | `handleRetryPipelineStep`, `handleReplayPipelineSubtree`: the new linked run is a row of its own, which starts as `Init` with the steps it takes over |
+| `Retry` | `RunKind.Replay`: the new linked run is a row of its own, which starts as `Init` with the steps it takes over |
 | `Delete` | `DeleteRetainedRuns`, and the delete of a project |
 | `JobLoop` | only in a Broken configuration: a loop for job runs that does not name its kinds |
 | `LateAnswer` | `RecordLateRunResult`: the job of a step that was canceled with its run answers after all |
@@ -143,7 +143,7 @@ scripts/check-specs.sh pipelinerun
 
 The model once found three moves of the code that the tables did not list or that the code refused.
 Each fix has an integration test (`internal/pipelines/fsm_findings_integration_test.go`,
-`internal/api/pipeline_reopen_integration_test.go`).
+`internal/rest/pipeline_reopen_integration_test.go`).
 
 1. A waiting step fails when its approval or event times out: `waiting` to `failed` is now a move of
    the step table (`PipelineRunWaitTimeout.cfg`).

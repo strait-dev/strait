@@ -19,7 +19,7 @@ func TestWebhooks_ListDeliveries(t *testing.T) {
 	projectID := newProject(t)
 	seedJob(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/webhooks/deliveries/?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/webhook-deliveries/?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-webhook-deliveries", tgt)
@@ -42,7 +42,7 @@ func TestWebhooks_ListDeliveriesLegacyRoute(t *testing.T) {
 	projectID := newProject(t)
 	seedJob(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/webhook-deliveries?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/webhook-deliveries?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-webhook-deliveries-legacy", tgt)
@@ -59,10 +59,10 @@ func TestWebhooks_ListDeliveriesLegacyRoute(t *testing.T) {
 func TestWebhookSubscriptions_Create(t *testing.T) {
 	projectID := newProject(t)
 
-	tgt := newTargeter("POST", "/v1/webhooks/subscriptions/", func() []byte {
+	tgt := newTargeter("POST", "/v2/webhook-subscriptions/", func() []byte {
 		return fmt.Appendf(nil,
-			`{"project_id":"%s","webhook_url":"https://example.com/wh-%s","event_types":["run.completed","run.failed"],"secret":"whsec-%s","active":true}`,
-			projectID, newID(), newID(),
+			`{"project_id":"%s","webhook_url":"https://example.com/wh-%s","event_types":["run.completed","run.failed"]}`,
+			projectID, newID(),
 		)
 	})
 
@@ -89,7 +89,7 @@ func TestWebhookSubscriptions_List(t *testing.T) {
 		seedWebhookSubscription(t, projectID)
 	}
 
-	tgt := newTargeter("GET", "/v1/webhooks/subscriptions/?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/webhook-subscriptions/?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-webhook-subs", tgt)
@@ -121,7 +121,7 @@ func TestWebhookSubscriptions_Delete(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(subIDs))
 		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/webhooks/subscriptions/" + subIDs[pos]
+		tgt.URL = baseURL + "/v2/webhook-subscriptions/" + subIDs[pos]
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -164,7 +164,7 @@ func TestWebhooks_GetDelivery(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(deliveryIDs))
 		tgt.Method = "GET"
-		tgt.URL = baseURL + "/v1/webhooks/deliveries/" + deliveryIDs[pos]
+		tgt.URL = baseURL + "/v2/webhook-deliveries/" + deliveryIDs[pos]
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -220,7 +220,7 @@ func TestWebhooks_RetryDelivery(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(deliveryIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/webhook-deliveries/" + deliveryIDs[pos] + "/retry"
+		tgt.URL = baseURL + "/v2/webhook-deliveries/" + deliveryIDs[pos] + "/replay"
 		tgt.Header = internalHeader()
 		return nil
 	}

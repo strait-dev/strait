@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
+	"strait/internal/domain"
 	"strait/internal/usage"
 )
 
@@ -17,7 +18,7 @@ func TestNewUsageRuntime(t *testing.T) {
 	t.Run("limits and mode come from config", func(t *testing.T) {
 		t.Parallel()
 		cfg := &config.Config{
-			UsageLimits:      `{"default":{"jobs":3},"projects":{"p1":{"runs_per_month":10}}}`,
+			UsageLimits:      `{"default":{"jobs":3},"projects":{"prj_01ma47ahe7fhfrztc0j3r8me8g":{"runs_per_month":10}}}`,
 			UsageEnforcement: "warn",
 		}
 		rt, err := newUsageRuntime(cfg, nil, nil)
@@ -27,7 +28,9 @@ func TestNewUsageRuntime(t *testing.T) {
 		limit, ok := rt.svc.Limit("anyone", usage.LimitJobs)
 		require.True(t, ok)
 		assert.Equal(t, int64(3), limit)
-		assert.Equal(t, []string{"p1"}, rt.projects)
+		project, err := domain.ParseID(domain.IDPrefixProject, "prj_01ma47ahe7fhfrztc0j3r8me8g")
+		require.NoError(t, err)
+		assert.Equal(t, []string{project.String()}, rt.projects)
 	})
 
 	t.Run("no limits configured means nothing is limited", func(t *testing.T) {

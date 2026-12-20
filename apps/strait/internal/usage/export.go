@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"time"
 	"unicode"
+
+	"strait/internal/domain"
+	"strait/internal/publicid"
 )
 
 const microPerUnit = 1_000_000
@@ -59,7 +62,7 @@ func ExportCSV(ctx context.Context, store CostStore, orgID string, period Export
 		r := &records[i]
 		row := []string{
 			r.PeriodDate.Format("2006-01-02"),
-			escapeCSVFormulaCell(r.ProjectID),
+			escapeCSVFormulaCell(publicid.Encode(domain.IDPrefixProject, r.ProjectID)),
 			strconv.FormatInt(r.RunsCount, 10),
 			microToUSDString(r.ComputeCostMicro),
 			microToUSDString(r.ComputeCostMicro),

@@ -13,7 +13,7 @@ that run or make it ready: the claim, the wake of a delayed run, the release of 
 
 | Action | Code |
 |---|---|
-| `PauseStart`, `PauseCommit` | `handlePausePipelineRun` (`internal/api/pipeline_runs.go`), one transaction: `UpdatePipelineRunStatusScoped`, then `MarkJobRunsPausedByPipelineRun`, which locks the queued and running runs of the steps and reads their state again under the lock |
+| `PauseStart`, `PauseCommit` | `RunKind.Pause` (`internal/pipelines/run_kind.go`), one transaction: `UpdatePipelineRunStatusScoped`, then `MarkJobRunsPausedByPipelineRun`, which locks the queued and running runs of the steps and reads their state again under the lock |
 | `Resume` | `StepCallback.ResumePipelineRun`, over `store.RequeuePausedRuns` |
 | `Claim` | `PgQueQueue.claimBatch`. It reads no pipeline run, so the pause has to take the run from it |
 | `PutBack` | a retry, or a claimed run whose call cannot be made yet (`worker.Executor.waitRun`) |

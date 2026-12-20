@@ -13,7 +13,8 @@ import (
 )
 
 // UpsertDebouncePending stores the newest trigger of its debounce key, with the trace of the span in ctx. A
-// trigger with a Window fires that long after now on the database clock, and gets the time as its FireAt.
+// trigger with a Window fires that long after now on the database clock, and gets the time as its FireAt. One that
+// somebody asked for leaves a TopicTriggerBuffered event, also when it changes nothing about the pending row.
 func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebouncePending) error {
 	q = q.forRecord(ctx, d.ProjectID)
 	d.Traceparent = Traceparent(ctx)
@@ -47,22 +48,30 @@ func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebounceP
 			      IS DISTINCT FROM
 			      ROW(EXCLUDED.payload, EXCLUDED.tags, EXCLUDED.priority, EXCLUDED.concurrency_key, EXCLUDED.ttl_secs, EXCLUDED.triggered_by, EXCLUDED.created_by, EXCLUDED.fire_at)
 			RETURNING id, created_at, fire_at
-		)
-		SELECT id, created_at, fire_at FROM upserted
-		UNION ALL
-		SELECT id, created_at, fire_at
-		FROM debounce_pending
-		WHERE job_id = $2
-		  AND debounce_key = $4
-		  AND project_id = $3
-		  AND NOT EXISTS (SELECT 1 FROM upserted)
-		LIMIT 1`
-
-	err := q.db.QueryRow(ctx, query,
+		),
+		stored AS (
+			SELECT id, created_at, fire_at FROM upserted
+			UNION ALL
+			SELECT id, created_at, fire_at
+			FROM debounce_pending
+			WHERE job_id = $2
+			  AND debounce_key = $4
+			  AND project_id = $3
+			  AND NOT EXISTS (SELECT 1 FROM upserted)
+			LIMIT 1
+		)`
+	args := []any{
 		d.ID, d.JobID, d.ProjectID, d.DebounceKey, d.Payload, d.Tags,
 		d.Priority, nilIfEmpty(d.ConcurrencyKey), d.TTLSecs, d.TriggeredBy, nilIfEmpty(d.CreatedBy), d.FireAt, d.Window.Milliseconds(),
 		nilIfEmpty(d.Traceparent),
-	).Scan(&d.ID, &d.CreatedAt, &d.FireAt)
+	}
+	if len(d.Asked) > 0 {
+		query += triggerBufferedEffect("jsonb_build_object('debounced', true, 'fire_at', s.fire_at)", "$14", "$15")
+		args = append(args, []byte(d.Asked))
+	}
+	query += ` SELECT id, created_at, fire_at FROM stored`
+
+	err := q.db.QueryRow(ctx, query, args...).Scan(&d.ID, &d.CreatedAt, &d.FireAt)
 	if err != nil {
 		return fmt.Errorf("upsert debounce pending: %w", err)
 	}

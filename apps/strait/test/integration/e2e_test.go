@@ -79,7 +79,7 @@ type sdkClient struct {
 
 func (s *sdkClient) post(path string, body any) (status int, respBody []byte, err error) {
 	b, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, straitBase+"/sdk/v1/runs/"+s.runID+path, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, straitBase+"/v2/sdk/runs/"+s.runID+path, bytes.NewReader(b))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -95,7 +95,7 @@ func (s *sdkClient) post(path string, body any) (status int, respBody []byte, er
 }
 
 func (s *sdkClient) get(path string) (status int, respBody []byte, err error) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, straitBase+"/sdk/v1/runs/"+s.runID+path, http.NoBody)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, straitBase+"/v2/sdk/runs/"+s.runID+path, http.NoBody)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -230,9 +230,8 @@ func (ep *jobEndpoint) handleRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 10. Log
-	if code, _, err := sdk.post("/log", map[string]any{
-		"level":   "info",
-		"message": "job completed successfully",
+	if code, _, err := sdk.post("/events", map[string]any{
+		"events": []map[string]any{{"level": "info", "message": "job completed successfully"}},
 	}); err != nil || code >= 300 {
 		ep.addError(fmt.Sprintf("[%s] log failed: code=%d err=%v", runID, code, err))
 	}
@@ -281,7 +280,7 @@ func TestEndToEndJobExecution(t *testing.T) {
 
 	// Create job pointing to our local endpoint.
 	slug := fmt.Sprintf("e2e-job-%d", time.Now().UnixNano())
-	status, body, err := client.do("POST", "/v1/jobs", map[string]any{
+	status, body, err := client.do("POST", "/v2/jobs", map[string]any{
 		"project_id":   projectID,
 		"slug":         slug,
 		"name":         "E2E Test Job",
@@ -302,7 +301,7 @@ func TestEndToEndJobExecution(t *testing.T) {
 	const numRuns = 5
 	runIDs := make([]string, 0, numRuns)
 	for i := range numRuns {
-		status, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
+		status, body, err := client.do("POST", fmt.Sprintf("/v2/jobs/%s/trigger", job.ID), map[string]any{
 			"payload":    map[string]any{"iteration": i},
 			"debug_mode": true, // Resource samples are stored only in debug mode.
 		})
@@ -324,7 +323,7 @@ func TestEndToEndJobExecution(t *testing.T) {
 
 		allDone := true
 		for _, id := range runIDs {
-			_, body, err := client.do("GET", "/v1/runs/"+id, nil)
+			_, body, err := client.do("GET", "/v2/runs/"+id, nil)
 			require.NoError(t, err)
 
 			var run struct {
@@ -353,7 +352,7 @@ func TestEndToEndJobExecution(t *testing.T) {
 	completed := 0
 	failed := 0
 	for _, id := range runIDs {
-		_, body, _ := client.do("GET", "/v1/runs/"+id, nil)
+		_, body, _ := client.do("GET", "/v2/runs/"+id, nil)
 		var run struct {
 			Status string          `json:"status"`
 			Result json.RawMessage `json:"result"`
@@ -379,15 +378,15 @@ func TestEndToEndJobExecution(t *testing.T) {
 				return 0
 			}
 
-			_, resBody, _ := client.do("GET", "/v1/runs/"+id+"/resources", nil)
+			_, resBody, _ := client.do("GET", "/v2/runs/"+id+"/resource-snapshots", nil)
 			resourcesN := countItems(resBody)
 			assert.NotEqual(t, 0, resourcesN)
 
-			_, stateBody, _ := client.do("GET", "/v1/runs/"+id+"/state", nil)
+			_, stateBody, _ := client.do("GET", "/v2/runs/"+id+"/state", nil)
 			stateN := countItems(stateBody)
 			assert.NotEqual(t, 0, stateN)
 
-			_, outBody, _ := client.do("GET", "/v1/runs/"+id+"/outputs", nil)
+			_, outBody, _ := client.do("GET", "/v2/runs/"+id+"/outputs", nil)
 			outputsN := countItems(outBody)
 			assert.NotEqual(t, 0, outputsN)
 
@@ -429,7 +428,7 @@ func TestEndToEndPipelineExecution(t *testing.T) {
 	endpointURL := fmt.Sprintf("http://%s%s", ep.addr, ep.runPath)
 
 	slug := fmt.Sprintf("e2e-wf-job-%d", time.Now().UnixNano())
-	status, body, err := client.do("POST", "/v1/jobs", map[string]any{
+	status, body, err := client.do("POST", "/v2/jobs", map[string]any{
 		"project_id":   projectID,
 		"slug":         slug,
 		"name":         "E2E Pipeline Job",
@@ -445,7 +444,7 @@ func TestEndToEndPipelineExecution(t *testing.T) {
 	_ = json.Unmarshal(body, &job)
 
 	wfSlug := fmt.Sprintf("e2e-wf-%d", time.Now().UnixNano())
-	status, body, err = client.do("POST", "/v1/pipelines", map[string]any{
+	status, body, err = client.do("POST", "/v2/pipelines", map[string]any{
 		"project_id": projectID,
 		"slug":       wfSlug,
 		"name":       "E2E Pipeline",
@@ -462,7 +461,7 @@ func TestEndToEndPipelineExecution(t *testing.T) {
 	_ = json.Unmarshal(body, &wf)
 	t.Logf("Created pipeline %s with 2 steps", wf.ID)
 
-	status, body, err = client.do("POST", fmt.Sprintf("/v1/pipelines/%s/trigger", wf.ID), map[string]any{
+	status, body, err = client.do("POST", fmt.Sprintf("/v2/pipelines/%s/trigger", wf.ID), map[string]any{
 		"payload": map[string]any{"pipeline_test": true},
 	})
 	require.False(t, err != nil || status != http.StatusCreated)
@@ -479,7 +478,7 @@ func TestEndToEndPipelineExecution(t *testing.T) {
 	for {
 		require.False(t, time.Now().After(deadline))
 
-		_, body, _ := client.do("GET", "/v1/pipeline-runs/"+wfRun.ID, nil)
+		_, body, _ := client.do("GET", "/v2/runs/"+wfRun.ID, nil)
 		var run struct {
 			Status string `json:"status"`
 		}
@@ -497,7 +496,7 @@ func TestEndToEndPipelineExecution(t *testing.T) {
 	}
 
 	// Check step statuses.
-	_, stepsBody, _ := client.do("GET", "/v1/pipeline-runs/"+wfRun.ID+"/steps", nil)
+	_, stepsBody, _ := client.do("GET", "/v2/runs/"+wfRun.ID+"/steps", nil)
 	var steps struct {
 		Data []struct {
 			StepRef string `json:"step_ref"`
@@ -541,7 +540,7 @@ func TestEndToEndStressLoop(t *testing.T) {
 	endpointURL := fmt.Sprintf("http://%s%s", ep.addr, ep.runPath)
 
 	slug := fmt.Sprintf("e2e-stress-%d", time.Now().UnixNano())
-	status, body, _ := client.do("POST", "/v1/jobs", map[string]any{
+	status, body, _ := client.do("POST", "/v2/jobs", map[string]any{
 		"project_id":   projectID,
 		"slug":         slug,
 		"name":         "E2E Stress Job",
@@ -566,7 +565,7 @@ func TestEndToEndStressLoop(t *testing.T) {
 		for i := batchStart; i < batchEnd; i++ {
 			iter := i
 			wg.Go(func() {
-				status, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
+				status, body, err := client.do("POST", fmt.Sprintf("/v2/jobs/%s/trigger", job.ID), map[string]any{
 					"payload": map[string]any{"iter": iter},
 				})
 				if err != nil || status != http.StatusCreated {
@@ -582,7 +581,7 @@ func TestEndToEndStressLoop(t *testing.T) {
 				// Poll for completion with generous timeout.
 				deadline := time.Now().Add(60 * time.Second)
 				for time.Now().Before(deadline) {
-					_, b, _ := client.do("GET", "/v1/runs/"+run.ID, nil)
+					_, b, _ := client.do("GET", "/v2/runs/"+run.ID, nil)
 					var r struct {
 						Status string `json:"status"`
 					}

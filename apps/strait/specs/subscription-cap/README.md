@@ -11,7 +11,7 @@ An event source never holds more subscriptions than its project's limit, however
 
 | Action | Code |
 |---|---|
-| `Lock` | `usage.Service.AdmitSubscription`, through `AdmitResource`: `pg_advisory_xact_lock` on the project and `subscriptions_per_source`, in the request transaction of `api.handleSubscribeToEventSource` |
+| `Lock` | `usage.Service.AdmitSubscription`, through `AdmitResource`: `pg_advisory_xact_lock` on the project and `subscriptions_per_source`, in the request transaction of `rest.eventTriggersAPI.create` (POST /v2/event-triggers) |
 | `Count` | the count of `event_subscriptions` of the source, a statement of its own after the lock |
 | `Refuse` | the 409 of `api.usageAPIError`; `api.rlsTxMiddleware` rolls the transaction back |
 | `Commit` | `api.rlsTxMiddleware` commits the insert of `store.CreateEventSubscription`, which frees the lock |

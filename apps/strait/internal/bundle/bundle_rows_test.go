@@ -113,8 +113,8 @@ func TestBUN011_BundleCarriesEnvironmentsAndSubscriptions(t *testing.T) {
 	require.Len(t, b.Resources.WebhookSubscriptions, 2)
 	assert.Equal(t, "https://hooks.example.com/a", b.Resources.WebhookSubscriptions[0].URL)
 	assert.Equal(t, []string{"run.completed", "run.failed"}, b.Resources.WebhookSubscriptions[0].Events)
-	assert.True(t, b.Resources.WebhookSubscriptions[0].IsActive())
-	assert.False(t, b.Resources.WebhookSubscriptions[1].IsActive(), "an inactive subscription stays inactive")
+	assert.True(t, b.Resources.WebhookSubscriptions[0].IsEnabled())
+	assert.False(t, b.Resources.WebhookSubscriptions[1].IsEnabled(), "an inactive subscription stays inactive")
 
 	data, err := MarshalYAML(b)
 	require.NoError(t, err)

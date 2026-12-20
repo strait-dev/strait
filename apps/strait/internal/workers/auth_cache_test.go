@@ -118,7 +118,7 @@ func TestCachedAPIKeyResolver_UsesRedisL2AndSanitizesSecrets(t *testing.T) {
 		return &domain.APIKey{
 			ID:                    "key-1",
 			ProjectID:             "project-1",
-			Scopes:                []string{domain.ScopeWorkersConnect},
+			Scopes:                []string{domain.PermissionWorkersConnect},
 			RotationWebhookSecret: []byte("encrypted-secret"),
 			CacheVersion:          8,
 		}, nil
@@ -128,12 +128,12 @@ func TestCachedAPIKeyResolver_UsesRedisL2AndSanitizesSecrets(t *testing.T) {
 	first, err := resolver.LookupAPIKeyByHash(t.Context(), "hash-1")
 	require.NoError(t, err)
 
-	first.Scopes[0] = domain.ScopeRunsRead
+	first.Scopes[0] = domain.PermissionRunsRead
 	second, err := resolver.LookupAPIKeyByHash(t.Context(), "hash-1")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, lookups.Load())
 	require.Equal(
-		t, domain.ScopeWorkersConnect,
+		t, domain.PermissionWorkersConnect,
 		second.
 			Scopes[0])
 	require.Empty(t,

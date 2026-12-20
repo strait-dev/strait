@@ -15,6 +15,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/notification"
+	"strait/internal/publicid"
 	"strait/internal/testutil"
 )
 
@@ -68,7 +69,7 @@ func TestPagerDutyChannelIsSealedAndSent_EVT167(t *testing.T) {
 	require.Len(t, sent, 1)
 	event := <-sent
 	assert.Equal(t, secondKey, event["routing_key"])
-	assert.Equal(t, d.ID, event["dedup_key"])
+	assert.Equal(t, publicid.Encode(domain.IDPrefixNotificationDelivery, d.ID), event["dedup_key"])
 	deliveries, err := st.ListNotificationDeliveriesScoped(ctx, testutil.AccessProjectScope(projectID), 10, nil)
 	require.NoError(t, err)
 	require.Len(t, deliveries, 1)

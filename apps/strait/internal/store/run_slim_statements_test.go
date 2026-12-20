@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -49,27 +50,24 @@ func TestDB161_RunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
 	unfenced := runMoveRow{move: &RunMove{To: domain.RunStateTimedOut}}
 
 	for _, tc := range []struct {
-		name       string
-		rows       []runMoveRow
-		deliveries runDeliveryRows
-		want       int
+		name string
+		rows []runMoveRow
+		want int
 	}{
-		{"plain", []runMoveRow{plain, requeue}, nil, 0},
-		{"into running", []runMoveRow{plain, into}, nil, runBatchIntoRunning},
-		{"circuit", []runMoveRow{circuit}, nil, runBatchCircuits | runBatchEndings},
-		{"ends a run", []runMoveRow{plain, ends}, nil, runBatchEndings},
-		{"names no claim", []runMoveRow{plain, unfenced}, nil, runBatchEndings | runBatchUnfenced},
-		{"deliveries", []runMoveRow{plain}, runDeliveryRows{{}}, runBatchDeliveries},
+		{"plain", []runMoveRow{plain, requeue}, 0},
+		{"into running", []runMoveRow{plain, into}, runBatchIntoRunning},
+		{"circuit", []runMoveRow{circuit}, runBatchCircuits | runBatchEndings},
+		{"ends a run", []runMoveRow{plain, ends}, runBatchEndings},
+		{"names no claim", []runMoveRow{plain, unfenced}, runBatchEndings | runBatchUnfenced},
 		{
 			"all",
 			[]runMoveRow{into, circuit, ends, unfenced},
-			runDeliveryRows{{}},
 			runBatchShapes - 1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tc.want, runBatchShape(tc.rows, tc.deliveries))
+			require.Equal(t, tc.want, runBatchShape(tc.rows))
 		})
 	}
 }
@@ -77,7 +75,6 @@ func TestDB161_RunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
 func TestDB161_RunBatchStatementsWriteOnlyTheEffectsOfTheirShape(t *testing.T) {
 	t.Parallel()
 	markers := map[int]string{
-		runBatchDeliveries:  "run_deliveries AS",
 		runBatchCircuits:    "run_circuits AS",
 		runBatchEndings:     "run_charged AS",
 		runBatchIntoRunning: "run_slot_take AS",
@@ -91,8 +88,8 @@ func TestDB161_RunBatchStatementsWriteOnlyTheEffectsOfTheirShape(t *testing.T) {
 				require.NotContains(t, statement, marker, "shape %d", shape)
 			}
 		}
-		if shape&runBatchDeliveries == 0 {
-			require.NotContains(t, statement, "$2", "shape %d names no parameter it does not take", shape)
-		}
+		require.NotContains(t, statement, "$2", "shape %d takes the moves and nothing else", shape)
+		require.Equal(t, shape&runBatchEndings != 0, strings.Contains(statement, "run_job_webhooks AS"),
+			"shape %d: an end sends the webhook of its job", shape)
 	}
 }

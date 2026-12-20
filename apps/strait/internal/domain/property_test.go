@@ -59,7 +59,7 @@ func TestProperty_Scope_WildcardAlwaysTrue(t *testing.T) {
 			buf[j] = charset[rand.IntN(len(charset))]
 		}
 		required := string(buf)
-		require.True(t, HasScope([]string{ScopeAll}, required))
+		require.True(t, HasScope([]string{PermissionAll}, required))
 	}
 }
 

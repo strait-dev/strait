@@ -77,7 +77,7 @@ func limiterWithLog(t *testing.T) (*ratelimit.AuthLimiter, *miniredis.Miniredis,
 // the address has done before.
 func TestKeyAuthenticator_LockoutRoundTrips(t *testing.T) {
 	t.Parallel()
-	key := &domain.APIKey{ID: "key-1", ProjectID: testProject, Scopes: []string{domain.ScopeJobsRead}}
+	key := &domain.APIKey{ID: "key-1", ProjectID: testProject, Scopes: []string{domain.PermissionJobsRead}}
 
 	t.Run("AUTHHOT-12 a clean address sends one pipeline and no delete", func(t *testing.T) {
 		t.Parallel()

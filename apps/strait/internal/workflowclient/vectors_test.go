@@ -324,7 +324,7 @@ func TestWorkflowClientLimitsMatchLimitsJSON(t *testing.T) {
 		"save_request_steps":       maxSaveSteps,
 		"saves_in_flight":          maxSavesInFlight,
 		"call_bytes":               maxCallBytes,
-		"branches":                 maxBranches,
+		"branches_max":             maxBranches,
 		"name_characters":          maxNameRunes,
 		"branch_path_bytes":        maxBranchBytes,
 		"event_key_characters":     maxEventKeyRunes,

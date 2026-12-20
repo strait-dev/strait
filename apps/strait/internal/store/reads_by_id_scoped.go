@@ -87,17 +87,40 @@ func (q *Queries) GetWebhookSubscriptionScoped(ctx context.Context, scope Projec
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWebhookSubscriptionScoped")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
-	if err != nil {
-		return nil, fmt.Errorf("get webhook subscription: %w", err)
-	}
-	sub, err := scanWebhookSubscriptionByID(q.db.QueryRow(ctx, webhookSubscriptionSelect+`
-		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"), id, projectID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrWebhookSubscriptionNotFound
-	}
+	sub, err := q.getWebhookSubscription(ctx, scope, id, "")
 	if err != nil {
 		return nil, fmt.Errorf("get webhook subscription: %w", err)
 	}
 	return sub, nil
+}
+
+// LockWebhookSubscription is GetWebhookSubscriptionScoped that also keeps other
+// writes off the subscription until the transaction ends, for a change that
+// depends on what the subscription is.
+func (q *Queries) LockWebhookSubscription(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookSubscription, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockWebhookSubscription")
+	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("lock webhook subscription: %w", err)
+	}
+	sub, err := q.getWebhookSubscription(ctx, scope, id, " FOR UPDATE")
+	if err != nil {
+		return nil, fmt.Errorf("lock webhook subscription: %w", err)
+	}
+	return sub, nil
+}
+
+func (q *Queries) getWebhookSubscription(ctx context.Context, scope ProjectScope, id, lock string) (*domain.WebhookSubscription, error) {
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, err
+	}
+	sub, err := scanWebhookSubscriptionByID(q.db.QueryRow(ctx, webhookSubscriptionSelect+`
+		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2")+lock, id, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWebhookSubscriptionNotFound
+	}
+	return sub, err
 }

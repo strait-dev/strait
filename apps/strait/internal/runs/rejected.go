@@ -72,3 +72,36 @@ func PublishRejections(ctx context.Context, tx store.DBTX, rejections ...Rejecti
 	}
 	return nil
 }
+
+// PublishEventRejections announces in tx every event trigger that did not start a run for an event. The row of the
+// event stays locked until the commit, which orders the events of one aggregate.
+func PublishEventRejections(ctx context.Context, tx store.DBTX, event *domain.InboundEvent, rejected []domain.InboundEventOutcome) error {
+	if tx == nil || len(rejected) == 0 {
+		return nil
+	}
+	outbox, ok := tx.(store.OutboxTx)
+	if !ok {
+		return fmt.Errorf("publish rejected event triggers: %w", events.ErrNoTransaction)
+	}
+	published := make([]events.Event, 0, len(rejected))
+	for _, outcome := range rejected {
+		published = append(published, events.Event{
+			ProjectID:     event.ProjectID,
+			Topic:         domain.TriggerRejectedTopic,
+			AggregateType: "event",
+			AggregateID:   event.ID,
+			Payload: map[string]string{
+				"event_id":        event.ID,
+				"source_id":       event.SourceID,
+				"subscription_id": outcome.SubscriptionID,
+				"target_type":     outcome.TargetType,
+				"target_id":       outcome.TargetID,
+				"reason":          outcome.Reason,
+			},
+		})
+	}
+	if err := events.Publish(ctx, outbox, published...); err != nil {
+		return fmt.Errorf("publish rejected event triggers: %w", err)
+	}
+	return nil
+}

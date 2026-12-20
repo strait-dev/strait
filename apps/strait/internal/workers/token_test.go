@@ -202,7 +202,7 @@ func TestWRK012_RefreshAfterTheKeyEnded(t *testing.T) {
 		"WRK-012 deleted":       {func(s *tokenStream) { s.err = store.ErrAPIKeyNotFound }, errAPIKeyRevoked},
 		"WRK-012 expired":       {func(s *tokenStream) { s.key.ExpiresAt = past() }, errAPIKeyExpired},
 		"WRK-012 grace over":    {func(s *tokenStream) { s.key.GraceExpiresAt = past() }, errAPIKeyExpired},
-		"WRK-012 scope lost":    {func(s *tokenStream) { s.key.Scopes = []string{domain.ScopeJobsRead} }, errAPIKeyRevoked},
+		"WRK-012 scope lost":    {func(s *tokenStream) { s.key.Scopes = []string{domain.PermissionJobsRead} }, errAPIKeyRevoked},
 		"WRK-012 environment":   {func(s *tokenStream) { s.key.EnvironmentID = "env-2" }, errAPIKeyRevoked},
 		"WRK-012 whole project": {func(s *tokenStream) { s.key.EnvironmentID = "" }, errAPIKeyRevoked},
 	} {
@@ -481,7 +481,7 @@ func badWorkerKeys() map[string]keyRead {
 		return keyRead{key: key}
 	}
 	return map[string]keyRead{
-		"without the scope": with(func(k *domain.APIKey) { k.Scopes = []string{domain.ScopeJobsRead} }),
+		"without the scope": with(func(k *domain.APIKey) { k.Scopes = []string{domain.PermissionJobsRead} }),
 		"expired":           with(func(k *domain.APIKey) { k.ExpiresAt = &past }),
 		"revoked":           with(func(k *domain.APIKey) { k.RevokedAt = &past }),
 		"past its grace":    with(func(k *domain.APIKey) { k.GraceExpiresAt = &past }),

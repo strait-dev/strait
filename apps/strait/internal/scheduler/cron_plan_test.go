@@ -247,15 +247,12 @@ func planBatchBenchmarkDue(now time.Time, expr func(int) (string, string)) store
 	due := store.DueSchedules{Now: now}
 	for i := range cronBatchSize {
 		exprValue, zone := expr(i)
-		due.Schedules = append(due.Schedules, store.Schedule{
-			Key:        store.ScheduleKey{Kind: store.ScheduleKindJob, TargetID: fmt.Sprintf("00000000-0000-0000-0000-%012d", i)},
-			ProjectID:  "00000000-0000-0000-0000-000000000001",
-			NextFireAt: now.Add(-3 * time.Second).Truncate(time.Minute),
-			Job: &domain.Job{
-				ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", i), ProjectID: "00000000-0000-0000-0000-000000000001",
-				Cron: exprValue, Timezone: zone, Enabled: true,
-			},
+		schedule := scheduleOfJob(&domain.Job{
+			ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", i), ProjectID: "00000000-0000-0000-0000-000000000001",
+			Cron: exprValue, Timezone: zone, Enabled: true,
 		})
+		schedule.NextFireAt = now.Add(-3 * time.Second).Truncate(time.Minute)
+		due.Schedules = append(due.Schedules, schedule)
 	}
 	return due
 }

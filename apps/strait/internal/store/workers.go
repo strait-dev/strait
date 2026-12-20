@@ -170,11 +170,31 @@ func (q *Queries) GetWorkerScoped(ctx context.Context, scope TenantScope, worker
 	return &w, nil
 }
 
+// ListWorkersPage returns the workers the scope can see, the newest registration first, optionally of one queue.
+// A worker keeps its registered_at when it connects again, so pages neither repeat nor skip one while others
+// register.
+func (q *Queries) ListWorkersPage(ctx context.Context, scope TenantScope, queueName string, limit int, cursor *domain.PageCursor) ([]domain.Worker, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkersPage")
+	defer span.End()
+
+	return q.listWorkers(ctx, scope, queueName, func(args *sqlArgs) string {
+		return keysetAfter(args, cursor, "registered_at", "id", newestFirst) +
+			keysetOrder("registered_at", "id", newestFirst) + " LIMIT " + args.add(limit)
+	})
+}
+
 // ListWorkersScoped returns the workers the scope can see, optionally filtered by queue.
 func (q *Queries) ListWorkersScoped(ctx context.Context, scope TenantScope, queueName string, limit, offset int) ([]domain.Worker, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkersScoped")
 	defer span.End()
 
+	return q.listWorkers(ctx, scope, queueName, func(args *sqlArgs) string {
+		return " ORDER BY registered_at DESC LIMIT " + args.add(limit) + " OFFSET " + args.add(offset)
+	})
+}
+
+// listWorkers reads one page of workers. page adds its own clauses.
+func (q *Queries) listWorkers(ctx context.Context, scope TenantScope, queueName string, page func(args *sqlArgs) string) ([]domain.Worker, error) {
 	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list workers: %w", err)
@@ -186,7 +206,7 @@ func (q *Queries) ListWorkersScoped(ctx context.Context, scope TenantScope, queu
 	if queueName != "" {
 		query += " AND queue_name = " + args.add(queueName)
 	}
-	query += " ORDER BY registered_at DESC LIMIT " + args.add(limit) + " OFFSET " + args.add(offset)
+	query += page(&args)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
@@ -917,6 +937,22 @@ func (q *Queries) GetOpenWorkerTaskByRunID(ctx context.Context, workerID, projec
 	return &t, nil
 }
 
+// ListWorkerTasksPage lists the tasks of one worker the scope can see, newest first. An environment-bound scope
+// filters the tasks too, as ListWorkerTasksByWorkerScoped does.
+func (q *Queries) ListWorkerTasksPage(ctx context.Context, scope TenantScope, workerID string, status domain.WorkerTaskStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkerTask, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWorkerTasksPage")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list worker tasks: %w", err)
+	}
+	return q.listWorkerTasks(ctx, workerID, projectID, environmentID, status, func(args *sqlArgs) string {
+		return keysetAfter(args, cursor, "assigned_at", "id", newestFirst) +
+			keysetOrder("assigned_at", "id", newestFirst) + " LIMIT " + args.add(limit)
+	})
+}
+
 // ListWorkerTasksByWorkerScoped lists the tasks of one worker the scope can see,
 // newest first. A worker id can outlive the environment it was first registered
 // in, so an environment-bound scope filters the tasks as well as the worker.
@@ -928,17 +964,20 @@ func (q *Queries) ListWorkerTasksByWorkerScoped(ctx context.Context, scope Tenan
 	if err != nil {
 		return nil, fmt.Errorf("list worker tasks by worker: %w", err)
 	}
-	return q.listWorkerTasks(ctx, workerID, projectID, environmentID, status, limit, offset)
+	return q.listWorkerTasks(ctx, workerID, projectID, environmentID, status, func(args *sqlArgs) string {
+		return " ORDER BY assigned_at DESC LIMIT " + args.add(limit) + " OFFSET " + args.add(offset)
+	})
 }
 
-func (q *Queries) listWorkerTasks(ctx context.Context, workerID, projectID, environmentID string, status domain.WorkerTaskStatus, limit, offset int) ([]domain.WorkerTask, error) {
+// listWorkerTasks reads one page of tasks. page adds its own clauses.
+func (q *Queries) listWorkerTasks(ctx context.Context, workerID, projectID, environmentID string, status domain.WorkerTaskStatus, page func(args *sqlArgs) string) ([]domain.WorkerTask, error) {
 	args := sqlArgs{workerID, projectID}
 	query := `SELECT id, worker_id, run_id, project_id, attempt, status, assigned_at, accepted_at, finished_at
 	          FROM worker_tasks WHERE worker_id = $1 AND project_id = $2` + inEnvironment(&args, "environment_id", environmentID)
 	if status != "" {
 		query += " AND status = " + args.add(string(status))
 	}
-	query += " ORDER BY assigned_at DESC LIMIT " + args.add(limit) + " OFFSET " + args.add(offset)
+	query += page(&args)
 
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {

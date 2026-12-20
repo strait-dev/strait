@@ -21,7 +21,7 @@ func (f accessFixture) apiKey(t *testing.T, projectID string) *domain.APIKey {
 	key := &domain.APIKey{
 		ProjectID: projectID, Name: "key " + testutil.ID(t.Name()),
 		KeyHash: crypto.HashAPIKey(uuid.NewString()), KeyPrefix: "strait_abcde",
-		Scopes: []string{domain.ScopeJobsRead},
+		Scopes: []string{domain.PermissionJobsRead},
 	}
 	require.NoError(t, f.q.CreateAPIKey(t.Context(), key))
 	return key
@@ -105,10 +105,10 @@ func TestAccessEvents(t *testing.T) {
 	t.Run("ACC-150 role changes publish events", func(t *testing.T) {
 		f.member(t, "org-events", "user-events")
 		before := len(f.topics(t, project.ID, "role"))
-		role := &domain.ProjectRole{ProjectID: project.ID, Name: "events", Permissions: []string{domain.ScopeJobsRead}}
+		role := &domain.ProjectRole{ProjectID: project.ID, Name: "events", Permissions: []string{domain.PermissionJobsRead}}
 		require.NoError(t, f.q.CreateProjectRole(ctx, role))
 		require.NoError(t, f.q.AssignMemberRole(ctx, &domain.ProjectMemberRole{ProjectID: project.ID, UserID: "user-events", RoleID: role.ID}))
-		role.Permissions = []string{domain.ScopeJobsWrite}
+		role.Permissions = []string{domain.PermissionJobsWrite}
 		require.NoError(t, f.q.UpdateProjectRole(ctx, scope, role))
 		require.NoError(t, f.q.RemoveMemberRole(ctx, project.ID, "user-events"))
 		require.NoError(t, f.q.DeleteProjectRole(ctx, scope, role.ID))
@@ -122,7 +122,7 @@ func TestAccessEvents(t *testing.T) {
 		tx, err := f.db.Pool.Begin(ctx)
 		require.NoError(t, err)
 		require.NoError(t, store.New(tx).CreateProjectRole(ctx, &domain.ProjectRole{
-			ProjectID: project.ID, Name: "abandoned", Permissions: []string{domain.ScopeJobsRead},
+			ProjectID: project.ID, Name: "abandoned", Permissions: []string{domain.PermissionJobsRead},
 		}))
 		require.NoError(t, tx.Rollback(ctx))
 

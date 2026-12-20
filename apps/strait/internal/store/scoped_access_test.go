@@ -428,12 +428,12 @@ func TestRequestCodeCannotReachSystemAccess(t *testing.T) {
 
 	t.Run("DB-025 the API and gRPC layers never name system access", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, references(t, "../api", "NewSystemScope", "SystemScope", "CleanExpiredIdempotencyKeys"))
+		assert.Empty(t, references(t, "../rest", "NewSystemScope", "SystemScope", "CleanExpiredIdempotencyKeys"))
 	})
 
 	t.Run("DB-025 only the access module builds an organization scope", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, references(t, "../api", "ResolveOrgScope", "NewOrgScope"))
+		assert.Empty(t, references(t, "../rest", "ResolveOrgScope", "NewOrgScope"))
 		assert.Equal(t, []string{"../access/organizations.go ResolveOrgScope"},
 			references(t, "../access", "ResolveOrgScope", "NewOrgScope"))
 	})
@@ -468,22 +468,23 @@ var platformAccess = map[string]int{
 
 	// Requests: an operator or an organization route that names no project, and
 	// an organization read after its own authorization.
-	"internal/api/api_keys.go useOrgWideAPIKeyListContext": 2,
-	"internal/api/database_scope.go databaseScope":         2,
-	"internal/api/usage.go organizationReadContext":        1,
-	"internal/store/read_scope.go ContextAcrossProjects":   1,
+	"internal/rest/api_keys.go useOrgWideAPIKeyListContext": 2,
+	"internal/rest/database_scope.go databaseScope":         2,
+	"internal/rest/org_queries.go handleListOrgRuns":        1,
+	"internal/rest/usage.go organizationReadContext":        1,
+	"internal/store/read_scope.go ContextAcrossProjects":    1,
 
 	// Credentials are looked up before the caller's project is known.
-	"internal/api/auth_prefetch.go newAuthPrefetch":     1,
-	"internal/workers/auth.go queryAPIKeyResolver":      1,
-	"internal/api/middleware.go apiKeyAuth":             1,
-	"internal/api/middleware.go databaseScopeFor":       2,
-	"internal/api/middleware.go lookupAPIKeyForAuth":    2,
-	"internal/api/sdk.go admitRunToken":                 1,
-	"internal/api/support_grants.go lookupSupportGrant": 1,
+	"internal/rest/auth_prefetch.go newAuthPrefetch":     1,
+	"internal/workers/auth.go queryAPIKeyResolver":       1,
+	"internal/rest/middleware.go apiKeyAuth":             1,
+	"internal/rest/middleware.go databaseScopeFor":       2,
+	"internal/rest/middleware.go lookupAPIKeyForAuth":    2,
+	"internal/rest/sdk.go admitRunToken":                 1,
+	"internal/rest/support_grants.go lookupSupportGrant": 1,
 
 	// The audit drainer writes the entries of every project.
-	"internal/api/audit_emit.go auditWriterContext": 1,
+	"internal/rest/audit_emit.go auditWriterContext": 1,
 
 	// An engine routes the worker runs of every project, by statements that check each run's own.
 	"cmd/strait/engine_workers.go startEngineSender":               1,
@@ -529,9 +530,11 @@ var platformAccess = map[string]int{
 	"internal/store/event_outbox.go asPlatform": 1,
 	// A drop of an empty partition, so that row level security does not make a full one look empty.
 	"internal/store/partitions.go DropPartitionIfEmptyWithTimeout": 1,
-	"internal/store/org_members.go RemoveOrgMember":                1,
-	"internal/store/org_members.go SyncOrgMembers":                 1,
-	"internal/store/audit_record_retention.go inRecordChainScope":  1,
+	"internal/store/org_members.go changeOrgMembers":               1,
+	// The budget of an organization belongs to no project, and each statement names the organization.
+	"internal/store/cost_budgets_change.go writeOrgCostBudget":    1,
+	"internal/store/cost_budgets.go DeleteOrgCostBudget":          1,
+	"internal/store/audit_record_retention.go inRecordChainScope": 1,
 }
 
 // TestPlatformAccessIsListed keeps the paths that skip a project scope few and

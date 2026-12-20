@@ -29,13 +29,13 @@ type restAPI struct {
 func (a restAPI) createJob(ctx context.Context, name string, fields map[string]any) (string, error) {
 	body := map[string]any{
 		"project_id": a.server.ProjectID, "name": name, "slug": name,
-		"execution_mode": "worker", "queue_name": name,
+		"dispatch_mode": "worker", "queue_name": name,
 	}
 	maps.Copy(body, fields)
 	var job struct {
 		ID string `json:"id"`
 	}
-	if err := a.do(ctx, http.MethodPost, "/v1/jobs/", body, &job); err != nil {
+	if err := a.do(ctx, http.MethodPost, "/v2/jobs/", body, &job); err != nil {
 		return "", fmt.Errorf("create the job: %w", err)
 	}
 	return job.ID, nil
@@ -46,7 +46,7 @@ func (a restAPI) trigger(ctx context.Context, jobID string, answers []Answer) (s
 		ID string `json:"id"`
 	}
 	body := map[string]any{"payload": map[string]any{"answers": answers}}
-	if err := a.do(ctx, http.MethodPost, "/v1/jobs/"+jobID+"/trigger", body, &run); err != nil {
+	if err := a.do(ctx, http.MethodPost, "/v2/jobs/"+jobID+"/trigger", body, &run); err != nil {
 		return "", fmt.Errorf("trigger the job: %w", err)
 	}
 	return run.ID, nil

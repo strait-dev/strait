@@ -33,7 +33,7 @@ func (m *mockCallbackStore) CancelIdleJobRunsByPipelineRun(context.Context, stor
 	return 0, nil
 }
 
-func (m *mockCallbackStore) ListUndoStepWork(context.Context, store.ProjectScope, string) ([]store.UndoStepWork, error) {
+func (m *mockCallbackStore) ListUndoStepWork(context.Context, store.TenantScope, string) ([]store.UndoStepWork, error) {
 	return nil, nil
 }
 
@@ -53,7 +53,7 @@ func (m *mockCallbackStore) FailUndoStep(context.Context, store.ProjectScope, st
 	return nil
 }
 
-func (m *mockCallbackStore) ListUndoSteps(context.Context, store.ProjectScope, string) ([]domain.CompensationRun, error) {
+func (m *mockCallbackStore) ListUndoSteps(context.Context, store.TenantScope, string) ([]domain.CompensationRun, error) {
 	return nil, nil
 }
 

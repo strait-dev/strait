@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -26,24 +25,11 @@ type mockPipelineTrigger struct {
 	triggerPipelineFn func(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride) (*domain.PipelineRun, error)
 }
 
-func (m *mockPipelineTrigger) TriggerPipeline(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, _ map[string]string) (*domain.PipelineRun, error) {
+func (m *mockPipelineTrigger) TriggerLoadedPipeline(ctx context.Context, wf *domain.Pipeline, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, _ map[string]string) (*domain.PipelineRun, error) {
 	if m.triggerPipelineFn != nil {
-		return m.triggerPipelineFn(ctx, pipelineID, projectID, payload, triggeredBy, stepOverrides)
+		return m.triggerPipelineFn(ctx, wf.ID, projectID, payload, triggeredBy, stepOverrides)
 	}
 	return nil, nil
-}
-
-type transactionalCronStore struct {
-	*mockCronStore
-
-	tx *cronFakeTx
-}
-
-func (s *transactionalCronStore) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
-	if s.tx == nil {
-		s.tx = &cronFakeTx{}
-	}
-	return fn(ctx, s.tx)
 }
 
 type cronFakeTx struct {
@@ -91,14 +77,13 @@ func TestNewCronScheduler(t *testing.T) {
 	require.NotNil(t, cs)
 }
 
-func TestCronExpressionWithTimezone_TRIG001(t *testing.T) {
+func TestCronScheduleReadsItsTimezone_TRIG001(t *testing.T) {
 	t.Parallel()
 
-	got := cronExpressionWithTimezone("0 9 * * *", "America/New_York")
-	require.Equal(t, "CRON_TZ=America/New_York 0 9 * * *",
-
-		got,
-	)
+	schedule, err := domain.CronSchedule("0 9 * * *", "America/New_York")
+	require.NoError(t, err)
+	from := time.Date(2026, time.June, 1, 0, 0, 0, 0, time.UTC)
+	require.Equal(t, time.Date(2026, time.June, 1, 13, 0, 0, 0, time.UTC), schedule.Next(from).UTC())
 }
 
 func TestCronFireKey_TruncatesToMinute_TRIG023(t *testing.T) {
@@ -458,7 +443,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicyCancelRunning(t *testing.T) {
 		},
 	}
 	s := &mockCronStore{
-		cancelReplacedFn: func(_ context.Context, jobID string, _ string, reason string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, jobID string, _ []string, reason string) ([]store.CanceledRun, error) {
 			require.Equal(t, "job-1",
 				jobID)
 
@@ -497,7 +482,7 @@ func TestCronScheduler_TriggerJob_OverlapPolicyCancelRunning_CancelError(t *test
 		},
 	}
 	s := &mockCronStore{
-		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ []string, _ string) ([]store.CanceledRun, error) {
 			return nil, errors.New("cancel failed")
 		},
 	}
@@ -599,44 +584,6 @@ func TestTRIG043_ExecutingQuota(t *testing.T) {
 			assert.Equal(t, tt.want, sink.count())
 		})
 	}
-}
-
-func TestCronScheduler_TriggerJob_AdmissionGuardUsesTransactionLock(t *testing.T) {
-	t.Parallel()
-
-	s := &transactionalCronStore{mockCronStore: &mockCronStore{}}
-	enqueued := false
-	q := &mockQueue{
-		enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
-			enqueued = true
-			return nil
-		},
-	}
-
-	cs := NewCronScheduler(s, q, nil)
-	cs.triggerJob(context.Background(), domain.Job{ID: "job-tx", ProjectID: "proj-tx"})
-
-	require.True(t, enqueued)
-	require.Equal(t, []store.AdmissionLockKey{store.ProjectAdmissionLockKey("proj-tx")}, s.tx.lockIDs)
-}
-
-func TestCronScheduler_TriggerJob_OverlapCountRunsUnderTheAdmissionLock(t *testing.T) {
-	t.Parallel()
-
-	t.Run("S4 TRIG-038 the lock is held when active runs are counted", func(t *testing.T) {
-		t.Parallel()
-		s := &transactionalCronStore{mockCronStore: &mockCronStore{}}
-		var heldAtCount []store.AdmissionLockKey
-		s.countActiveRunsForJobFn = func(context.Context, string) (int, error) {
-			heldAtCount = slices.Clone(s.tx.lockIDs)
-			return 0, nil
-		}
-
-		cs := NewCronScheduler(s, &mockQueue{}, nil)
-		cs.triggerJob(context.Background(), domain.Job{ID: "job-tx", ProjectID: "proj-tx", CronOverlapPolicy: domain.OverlapPolicySkip})
-
-		require.Equal(t, []store.AdmissionLockKey{store.ProjectAdmissionLockKey("proj-tx")}, heldAtCount)
-	})
 }
 
 func TestCronScheduler_CronFireDedupeTTLCoversDailyScheduleSkew(t *testing.T) {
@@ -760,7 +707,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_EmptyResultStillEnqueues(t *test
 		},
 	}
 	s := &mockCronStore{
-		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ []string, _ string) ([]store.CanceledRun, error) {
 			return []store.CanceledRun{}, nil // empty, not nil
 		},
 	}
@@ -782,7 +729,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_NilResultStillEnqueues(t *testin
 		},
 	}
 	s := &mockCronStore{
-		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ []string, _ string) ([]store.CanceledRun, error) {
 			return nil, nil // nil slice
 		},
 	}
@@ -806,7 +753,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_ChildCancelErrorDoesNotPreventEn
 	// The store cancels the descendants with the replaced runs, so a failure to
 	// cancel a child fails the whole replacement.
 	s := &mockCronStore{
-		cancelReplacedFn: func(context.Context, string, string, string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(context.Context, string, []string, string) ([]store.CanceledRun, error) {
 			return nil, errors.New("child cancel db error")
 		},
 	}
@@ -869,7 +816,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_PipelineCallbackErrorDoesNotPrev
 		},
 	}
 	s := &mockCronStore{
-		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ []string, _ string) ([]store.CanceledRun, error) {
 			return []store.CanceledRun{
 				{ID: "run-1", ExecutionMode: domain.ExecutionModeHTTP},
 			}, nil
@@ -898,7 +845,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_NilDependenciesAreGraceful(t *te
 		},
 	}
 	s := &mockCronStore{
-		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ []string, _ string) ([]store.CanceledRun, error) {
 			return []store.CanceledRun{
 				{ID: "run-1", ExecutionMode: domain.ExecutionModeWorker},
 			}, nil
@@ -936,7 +883,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_EnqueueError(t *testing.T) {
 	t.Parallel()
 	cancelCalled := false
 	s := &mockCronStore{
-		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ []string, _ string) ([]store.CanceledRun, error) {
 			cancelCalled = true
 			return []store.CanceledRun{
 				{ID: "run-1", ExecutionMode: domain.ExecutionModeHTTP},
@@ -961,11 +908,11 @@ func TestDeepSecCronScheduler_CancelRunningCancelsOnlyAfterReplacementEnqueue(t 
 
 	var events []string
 	var replacementRunID string
-	var excludedRunID string
+	var kept []string
 	s := &mockCronStore{
-		cancelReplacedFn: func(_ context.Context, _ string, excludeRunID string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, keep []string, _ string) ([]store.CanceledRun, error) {
 			events = append(events, "cancel")
-			excludedRunID = excludeRunID
+			kept = keep
 			return []store.CanceledRun{{ID: "run-1", ExecutionMode: domain.ExecutionModeHTTP}}, nil
 		},
 	}
@@ -985,9 +932,7 @@ func TestDeepSecCronScheduler_CancelRunningCancelsOnlyAfterReplacementEnqueue(t 
 	require.NotEmpty(t,
 		replacementRunID,
 	)
-	require.Equal(t, replacementRunID,
-		excludedRunID,
-	)
+	require.Equal(t, []string{replacementRunID}, kept)
 }
 
 func TestCronOverlapPolicy_IsValid(t *testing.T) {
@@ -1024,7 +969,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_CorrectRunFields(t *testing.T) {
 		},
 	}
 	s := &mockCronStore{
-		cancelReplacedFn: func(_ context.Context, _ string, _ string, _ string) ([]store.CanceledRun, error) {
+		cancelReplacedFn: func(_ context.Context, _ string, _ []string, _ string) ([]store.CanceledRun, error) {
 			return nil, nil
 		},
 	}

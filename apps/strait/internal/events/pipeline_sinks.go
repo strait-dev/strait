@@ -6,8 +6,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/samber/lo"
-
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -24,10 +22,8 @@ const (
 	topicStepRunCreated          = "pipeline_step_run.created"
 	topicStepRunStateChanged     = "pipeline_step_run.state_changed"
 
-	// pipelineStatusType is the type a pipeline webhook payload has always had.
-	// The event type a subscription asks for is not in the payload.
-	pipelineStatusType = "pipeline_status_change"
-	// pipelineUndoType is the type of the payload that tells how an undo ended.
+	// pipelineUndoType is the type of the payload that tells how an undo ended. The event type a subscription asks
+	// for is not in the payload.
 	pipelineUndoType = "pipeline_undo_change"
 )
 
@@ -43,6 +39,8 @@ type pipelineRunPayload struct {
 	CreatedAt     *time.Time               `json:"created_at"`
 	StartedAt     *time.Time               `json:"started_at"`
 	FinishedAt    *time.Time               `json:"finished_at"`
+	// Asked is who asked for the run (Asked), on a created event only.
+	Asked json.RawMessage `json:"asked,omitempty"`
 	// undoChange says that the undo of the run moved and not the run itself.
 	undoChange bool
 }
@@ -60,11 +58,10 @@ type pipelineStepPayload struct {
 	FinishedAt    *time.Time           `json:"finished_at"`
 }
 
-// pipelineWebhookPayload declares its fields in the order of their keys, as the
-// run payloads do. Reason is kept for receivers that expect the key; the
-// transition itself is in From and To, which the end of an undo does not have: the
-// run stays as it ended.
-type pipelineWebhookPayload struct {
+// undoWebhookPayload tells how the undo of a pipeline run ended. It declares its fields in the order of their keys, as
+// the run payloads do. From and Reason are always empty and kept for receivers that expect the keys: the run stays as
+// it ended, which To says.
+type undoWebhookPayload struct {
 	EventID       string    `json:"event_id,omitempty"`
 	FailureReason string    `json:"failure_reason,omitempty"`
 	From          string    `json:"from"`
@@ -74,7 +71,7 @@ type pipelineWebhookPayload struct {
 	Timestamp     time.Time `json:"timestamp"`
 	To            string    `json:"to"`
 	Type          string    `json:"type"`
-	UndoState     string    `json:"undo_state,omitempty"`
+	UndoStatus    string    `json:"undo_status,omitempty"`
 	Version       int       `json:"version"`
 	PipelineID    string    `json:"pipeline_id"`
 	PipelineRunID string    `json:"pipeline_run_id"`
@@ -102,58 +99,48 @@ func decodePipelineRun(event store.OutboxEvent) (pipelineRunPayload, bool) {
 // ended reports whether the event is the run reaching its final state, which it does once.
 func (p pipelineRunPayload) ended() bool { return !p.undoChange && p.State.IsTerminal() }
 
-// webhookType is the event type a subscription asks for to hear of this change of a pipeline run.
-func (p pipelineRunPayload) webhookType() (string, bool) {
-	if p.undoChange {
-		switch p.UndoState {
-		case domain.UndoDone:
-			return domain.WebhookEventUndoCompleted, true
-		case domain.UndoFailed:
-			return domain.WebhookEventUndoFailed, true
-		default:
-			return "", false
-		}
-	}
-	switch p.State {
-	case domain.WfStatusCompleted:
-		return domain.WebhookEventPipelineCompleted, true
-	case domain.WfStatusFailed, domain.WfStatusTimedOut, domain.WfStatusCanceled:
-		return domain.WebhookEventPipelineFailed, true
+// undoType is the event type a subscription asks for to hear how the undo of a run ended, or "" while it goes on.
+func (p pipelineRunPayload) undoType() string {
+	switch p.UndoState {
+	case domain.UndoDone:
+		return domain.WebhookEventUndoCompleted
+	case domain.UndoFailed:
+		return domain.WebhookEventUndoFailed
 	default:
-		return "", false
+		return ""
 	}
+}
+
+// announced reports whether a subscription could ask for this change of a pipeline run.
+func (p pipelineRunPayload) announced() bool {
+	if p.undoChange {
+		return p.undoType() != ""
+	}
+	_, known := runState(string(p.State))
+	return known
 }
 
 func pipelineHooks(targets []store.OutboxWebhookTarget, run pipelineRunPayload) []hookMatch {
-	eventType, ok := run.webhookType()
-	if !ok {
-		return nil
+	if run.undoChange {
+		return typeHooks(targets, run.undoType())
 	}
-	var matches []hookMatch
-	for _, target := range targets {
-		if domain.SubscribedTo(target.EventTypes, eventType) {
-			matches = append(matches, hookMatch{target: target, eventType: eventType})
-		}
-	}
-	return matches
+	return stateHooks(targets, string(run.State))
 }
 
-// pipelineWebhookRows builds one delivery per subscription that asks to hear of
-// the pipeline run's new state or of the end of its undo.
-func (r *Relay) pipelineWebhookRows(e *batchEvent, due time.Time) ([]store.OutboxWebhookDelivery, error) {
+// undoWebhookRows builds one delivery per subscription that asks to hear how the undo of the pipeline run ended.
+func (r *Relay) undoWebhookRows(e *batchEvent, due time.Time) ([]store.OutboxWebhookDelivery, error) {
 	if len(e.hooks) == 0 {
 		return nil, nil
 	}
-	payload, err := json.Marshal(pipelineWebhookPayload{
+	payload, err := json.Marshal(undoWebhookPayload{
 		EventID:       domain.PublicEventID(e.event.ID),
 		FailureReason: string(e.pipeline.FailureReason),
-		From:          string(e.pipeline.From),
 		ProjectID:     e.event.ProjectID,
 		Seq:           e.event.Seq,
 		Timestamp:     e.event.CreatedAt.UTC(),
 		To:            string(e.pipeline.State),
-		Type:          lo.Ternary(e.pipeline.undoChange, pipelineUndoType, pipelineStatusType),
-		UndoState:     string(e.pipeline.UndoState),
+		Type:          pipelineUndoType,
+		UndoStatus:    string(e.pipeline.UndoState),
 		Version:       e.event.Version,
 		PipelineID:    e.pipeline.PipelineID,
 		PipelineRunID: e.pipeline.PipelineRunID,

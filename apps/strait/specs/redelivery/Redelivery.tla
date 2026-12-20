@@ -1,57 +1,66 @@
 ---------------------------- MODULE Redelivery ----------------------------
-(* What a redelivery of one inbound event may do to the stored outcome of   *)
-(* each target, when callers differ in what they may act on. One delivery   *)
-(* is one step: api.fanOutEvent runs in a transaction that holds the event  *)
-(* row.                                                                    *)
+(* One event that several senders send under one dedupe key, when they      *)
+(* differ in what they reach. A send is one step: triggers.Service.Send    *)
+(* runs in a transaction that holds the dedupe key.                        *)
+EXTENDS Naturals
+
 CONSTANTS
-  Targets,      \* the subscriptions and the wait of one event
-  Callers,      \* the keys that send it
-  Restricted,   \* the one caller bound to an environment or short of a scope
-  Allowed,      \* the targets that caller may act on
-  Guard         \* a refusal of the caller does not replace a failure
+  KeepsDue,     \* a target outside the reach of a sender stays due
+  OwnPayload    \* a target gets the payload of the send that starts it
 
-VARIABLES stored, outcome, lost
+Targets == {"production", "staging", "none"}
+Senders == {"project", "production", "staging"}
 
-vars == <<stored, outcome, lost>>
+\* The event triggers and waits each sender reaches. One target is in no
+\* environment, so only the sender of the project reaches it.
+Reach == [project |-> Targets, production |-> {"production"}, staging |-> {"staging"}]
 
-Outcomes == {"none", "failed", "done", "rejected"}
+VARIABLES first, outcome, runs, payload
 
-May(c, t) == c # Restricted \/ t \in Allowed
+vars == <<first, outcome, runs, payload>>
+
+Nobody == "nobody"
+Open == {"due", "failed"}
 
 TypeOK ==
-  /\ stored \in BOOLEAN
-  /\ outcome \in [Targets -> Outcomes]
-  /\ lost \in BOOLEAN
+  /\ first \in Senders \cup {Nobody}
+  /\ outcome \in [Targets -> {"none", "due", "failed", "done", "skipped"}]
+  /\ runs \in [Targets -> 0..2]
+  /\ payload \in [Targets -> Senders \cup {Nobody}]
 
 Init ==
-  /\ stored = FALSE
+  /\ first = Nobody
   /\ outcome = [t \in Targets |-> "none"]
-  /\ lost = FALSE
+  /\ runs = [t \in Targets |-> 0]
+  /\ payload = [t \in Targets |-> Nobody]
 
-\* The first delivery hands the event to every target.
-First(c) ==
-  /\ ~stored
-  /\ stored' = TRUE
-  /\ \E result \in [Targets -> {"done", "failed"}] :
-       outcome' = [t \in Targets |-> IF May(c, t) THEN result[t] ELSE "rejected"]
-  /\ UNCHANGED lost
+\* A failed target is rolled back, so it has no run. A filter may leave a
+\* target out, which decides it as well.
+Send(s) ==
+  /\ first' = IF first = Nobody THEN s ELSE first
+  /\ \E result \in [Targets -> {"done", "failed", "skipped"}] :
+       LET mine == {t \in Targets : t \in Reach[s] /\ outcome[t] \in Open \cup {"none"}}
+           started == {t \in mine : result[t] = "done"}
+       IN /\ outcome' = [t \in Targets |->
+               IF t \in mine THEN result[t]
+               ELSE IF outcome[t] = "none" THEN (IF KeepsDue THEN "due" ELSE "skipped")
+               ELSE outcome[t]]
+          /\ runs' = [t \in Targets |-> IF t \in started /\ runs[t] < 2 THEN runs[t] + 1 ELSE runs[t]]
+          /\ payload' = [t \in Targets |-> IF t \in started THEN (IF OwnPayload THEN s ELSE first') ELSE payload[t]]
 
-\* A redelivery hands it only to the targets that failed. lost records a
-\* failure that a caller with no right to the target settled.
-Again(c) ==
-  /\ stored
-  /\ \E result \in [Targets -> {"done", "failed"}] :
-       outcome' = [t \in Targets |->
-         IF outcome[t] # "failed" THEN outcome[t]
-         ELSE IF May(c, t) THEN result[t]
-         ELSE IF Guard THEN "failed" ELSE "rejected"]
-  /\ lost' = (lost \/ \E t \in Targets :
-                outcome[t] = "failed" /\ ~May(c, t) /\ outcome'[t] # "failed")
-  /\ UNCHANGED stored
-
-Next == \E c \in Callers : First(c) \/ Again(c)
+Next == \E s \in Senders : Send(s)
 
 Spec == Init /\ [][Next]_vars
 
-FailureWaitsForAnEntitledCaller == ~lost
+\* Nothing runs twice.
+Once == \A t \in Targets : runs[t] <= 1
+
+\* A target never has the payload of a sender that does not reach it.
+PayloadOfASenderThatReaches ==
+  \A t \in Targets : payload[t] # Nobody => t \in Reach[payload[t]]
+
+\* Only a sender that reaches a target decides it: what no such sender had stays open.
+OnlyReachDecides ==
+  [][\A s \in Senders : Send(s) =>
+       \A t \in Targets \ Reach[s] : outcome[t] \in Open \cup {"none"} => outcome'[t] \in Open]_vars
 =============================================================================

@@ -358,7 +358,7 @@ WfRefused(i) ==
     /\ UNCHANGED <<kind, policy, now, row, rowLock, leaderLock, claim, created,
                    active, skipped, crashes, faults, drops, overlapped>>
 
-\* CronPipelineRunExists
+\* GetCronFireRunID
 WfExists(i) ==
     /\ kind = "pipeline" /\ At(i, "exists")
     /\ Goto(i, IF created[Pass(i).t] > 0 THEN "keep"
@@ -373,7 +373,7 @@ WfCount(i) ==
     /\ UNCHANGED <<kind, policy, now, row, rowLock, leaderLock, claim, created,
                    active, skipped, crashes, faults, drops, overlapped>>
 
-\* TriggerPipeline -> CreatePipelineRunBootstrap, one transaction: it locks the
+\* TriggerLoadedPipeline -> CreatePipelineRunBootstrap, one transaction: it locks the
 \* pipeline and counts, then inserts under the unique fire key.
 WfTrigger(i) ==
     /\ kind = "pipeline" /\ At(i, "trigger")

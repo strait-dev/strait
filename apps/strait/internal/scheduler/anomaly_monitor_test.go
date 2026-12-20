@@ -718,7 +718,7 @@ func TestAnomalyMonitor_NotificationDeliveryCreated(t *testing.T) {
 		payload["project_id"])
 	assert.NotNil(t, payload["severity"])
 
-	for _, key := range []string{"org_id", "today_spend", "avg_7d_spend", "top_contributor", "spike_ratio"} {
+	for _, key := range []string{"organization_id", "today_spend", "avg_7d_spend", "top_contributor", "spike_ratio"} {
 		if _, ok := payload[key]; ok {
 			require.Failf(t, "test failure",
 
@@ -892,7 +892,7 @@ func TestAnomalyMonitor_WebhookPayload_RedactsOrgWideAnomalyData_INS082(t *testi
 			ProjectID, payload["project_id"])
 
 		for _, key := range []string{
-			"org_id", "today_spend", "avg_7d_spend", "top_contributor", "spike_ratio",
+			"organization_id", "today_spend", "avg_7d_spend", "top_contributor", "spike_ratio",
 			"reported_cost_microusd", "avg_7d_reported_cost_microusd",
 		} {
 			if _, ok := payload[key]; ok {

@@ -549,7 +549,7 @@ func TestRBACSeedProjectSystemRolesUnit(t *testing.T) {
 		},
 	}
 	require.NoError(t, New(db).SeedProjectSystemRoles(context.Background(), "project-1"))
-	require.Equal(t, len(domain.SystemRolePermissions), execs)
+	require.Equal(t, len(domain.BuiltInRolePermissions), execs)
 
 	seedErr := errors.New("seed failed")
 	db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {

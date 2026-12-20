@@ -24,7 +24,7 @@ func TestLoadStore_CreateJobThroughput(t *testing.T) {
 
 	start := time.Now()
 	for i := range volume {
-		w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+		w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 			`{"project_id":"%s","name":"store-job-%d","slug":"store-job-%d-%d","endpoint_url":"https://example.com/store","max_attempts":1,"timeout_secs":30}`,
 			projectID, i, time.Now().UnixNano(), i,
 		))
@@ -50,7 +50,7 @@ func TestLoadStore_ConcurrentJobCreation(t *testing.T) {
 		workerID := w
 		wg.Go(func() {
 			for i := range perWorker {
-				resp := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+				resp := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 					`{"project_id":"%s","name":"cc-job-w%d-%d","slug":"cc-job-%d-w%d-%d","endpoint_url":"https://example.com/cc","max_attempts":1,"timeout_secs":30}`,
 					projectID, workerID, i, time.Now().UnixNano(), workerID, i,
 				))
@@ -109,7 +109,7 @@ func TestLoadStore_RunStatusTransitions(t *testing.T) {
 	volume := loadVolume() / 5
 	projectID := testutil.ID("proj-ls-trans-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"store-trans","slug":"store-trans-%d","endpoint_url":"https://example.com/trans","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
@@ -121,7 +121,7 @@ func TestLoadStore_RunStatusTransitions(t *testing.T) {
 
 	runIDs := make([]string, volume)
 	for i := range volume {
-		resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
+		resp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger",
 			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 		if resp.Code == 201 {
 			runIDs[i] = asString(t, mustDecodeObject(t, resp), "id")
@@ -158,7 +158,7 @@ func TestLoadStore_ConcurrentStatusTransitions(t *testing.T) {
 	volume := loadVolume() / 5
 	projectID := testutil.ID("proj-ls-ctrans-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"store-ctrans","slug":"store-ctrans-%d","endpoint_url":"https://example.com/ctrans","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
@@ -170,7 +170,7 @@ func TestLoadStore_ConcurrentStatusTransitions(t *testing.T) {
 
 	runIDs := make([]string, volume)
 	for i := range volume {
-		resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
+		resp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger",
 			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 		if resp.Code == 201 {
 			runIDs[i] = asString(t, mustDecodeObject(t, resp), "id")
@@ -219,7 +219,7 @@ func TestLoadStore_ListingWithPagination(t *testing.T) {
 	volume := loadVolume()
 
 	for i := range volume {
-		doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+		doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 			`{"project_id":"%s","name":"page-job-%d","slug":"page-job-%d-%d","endpoint_url":"https://example.com/page","max_attempts":1,"timeout_secs":30}`,
 			projectID, i, time.Now().UnixNano(), i,
 		))
@@ -232,7 +232,7 @@ func TestLoadStore_ListingWithPagination(t *testing.T) {
 		total := 0
 		maxPages := 200
 		for pages < maxPages {
-			resp := doRequest(t, "GET", fmt.Sprintf("/v1/jobs/?limit=%d&offset=%d", limit, total), "", projectID)
+			resp := doRequest(t, "GET", fmt.Sprintf("/v2/jobs/?limit=%d&offset=%d", limit, total), "", projectID)
 			if resp.Code != 200 {
 				break
 			}

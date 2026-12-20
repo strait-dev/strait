@@ -22,7 +22,7 @@ func TestRuns_ListRuns(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
-	tgt := newTargeter("GET", "/v1/runs/?project_id="+projectID+"&limit=50", nil)
+	tgt := newTargeter("GET", "/v2/runs/?project_id="+projectID+"&limit=50", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-runs", tgt)
@@ -46,7 +46,7 @@ func TestRuns_ListRunsByStatus(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
-	tgt := newTargeter("GET", "/v1/runs/?project_id="+projectID+"&status=queued", nil)
+	tgt := newTargeter("GET", "/v2/runs/?project_id="+projectID+"&status=queued", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-runs-status", tgt)
@@ -70,7 +70,7 @@ func TestRuns_ListRunsPaginated(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
-	tgt := newTargeter("GET", "/v1/runs/?project_id="+projectID+"&limit=10", nil)
+	tgt := newTargeter("GET", "/v2/runs/?project_id="+projectID+"&limit=10", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-runs-paginated", tgt)
@@ -94,7 +94,7 @@ func TestRuns_GetRun(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	runID := seedRun(t, jobID)
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+runID+"/", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-run", tgt)
@@ -122,8 +122,8 @@ func TestRuns_CancelRun(t *testing.T) {
 	tgt := func(tgt *vegeta.Target) error {
 		i := idx.Add(1) - 1
 		i %= int64(len(runIDs))
-		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/runs/" + runIDs[i] + "/"
+		tgt.Method = "POST"
+		tgt.URL = baseURL + "/v2/runs/" + runIDs[i] + "/cancel"
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -157,8 +157,9 @@ func TestRuns_ReplayRun(t *testing.T) {
 		i := idx.Add(1) - 1
 		i %= int64(len(failedIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/runs/" + failedIDs[i] + "/replay"
+		tgt.URL = baseURL + "/v2/runs/" + failedIDs[i] + "/replay"
 		tgt.Header = internalHeader()
+		tgt.Body = []byte(`{"from":"start"}`)
 		return nil
 	}
 
@@ -194,7 +195,7 @@ func TestRuns_ListDLQ(t *testing.T) {
 		})
 	}
 
-	tgt := newTargeter("GET", "/v1/runs/dlq?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/dead-letters?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-dlq", tgt)
@@ -232,7 +233,7 @@ func TestRuns_BulkCancel(t *testing.T) {
 			_, _ = fmt.Fprintf(&ids, `"%s"`, runIDs[i+j])
 		}
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/runs/bulk-cancel"
+		tgt.URL = baseURL + "/v2/runs/bulk-cancel"
 		tgt.Header = internalHeader()
 		tgt.Body = fmt.Appendf(nil, `{"run_ids":[%s]}`, ids.String())
 		return nil
@@ -255,12 +256,12 @@ func TestRuns_ListRunEvents(t *testing.T) {
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	for i := range 10 {
-		httpDo(t, "POST", "/sdk/v1/runs/"+runID+"/log", fmt.Sprintf(
-			`{"type":"log","level":"info","message":"Step %d done","data":{"step":%d}}`, i, i,
+		httpDo(t, "POST", "/v2/sdk/runs/"+runID+"/events", fmt.Sprintf(
+			`{"events":[{"type":"log","level":"info","message":"Step %d done","data":{"step":%d}}]}`, i, i,
 		), http.Header{"Authorization": []string{"Bearer " + runToken}})
 	}
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/events", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+runID+"/events", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-run-events", tgt)
@@ -284,7 +285,7 @@ func TestRuns_ListChildRuns(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	runID := seedRun(t, jobID)
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/children", nil)
+	tgt := newTargeter("GET", "/v2/runs?parent_run_id="+runID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-children", tgt)
@@ -309,12 +310,12 @@ func TestRuns_ListCheckpoints(t *testing.T) {
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	for i := range 5 {
-		httpDo(t, "POST", "/sdk/v1/runs/"+runID+"/checkpoint", fmt.Sprintf(
+		httpDo(t, "POST", "/v2/sdk/runs/"+runID+"/checkpoints", fmt.Sprintf(
 			`{"state":{"step":%d,"progress":%.1f}}`, i, float64(i)*20.0,
 		), http.Header{"Authorization": []string{"Bearer " + runToken}})
 	}
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/checkpoints", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+runID+"/checkpoints", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-checkpoints", tgt)
@@ -339,12 +340,12 @@ func TestRuns_ListOutputs(t *testing.T) {
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	for i := range 3 {
-		httpDo(t, "POST", "/sdk/v1/runs/"+runID+"/output", fmt.Sprintf(
+		httpDo(t, "POST", "/v2/sdk/runs/"+runID+"/outputs", fmt.Sprintf(
 			`{"output_key":"result-%d","value":{"data":"output-%d"}}`, i, i,
 		), http.Header{"Authorization": []string{"Bearer " + runToken}})
 	}
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/outputs", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+runID+"/outputs", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-outputs", tgt)
@@ -369,18 +370,18 @@ func TestRuns_ListByMetadata(t *testing.T) {
 
 	for range 10 {
 		id, token := seedExecutingRun(t, jobID)
-		httpDo(t, "POST", "/sdk/v1/runs/"+id+"/annotate",
-			`{"annotations":{"env":"prod","region":"us-east"}}`,
+		httpDo(t, "POST", "/v2/sdk/runs/"+id+"/events",
+			`{"events":[{"annotations":{"env":"prod","region":"us-east"}}]}`,
 			http.Header{"Authorization": []string{"Bearer " + token}})
 	}
 	for range 5 {
 		id, token := seedExecutingRun(t, jobID)
-		httpDo(t, "POST", "/sdk/v1/runs/"+id+"/annotate",
-			`{"annotations":{"env":"staging"}}`,
+		httpDo(t, "POST", "/v2/sdk/runs/"+id+"/events",
+			`{"events":[{"annotations":{"env":"staging"}}]}`,
 			http.Header{"Authorization": []string{"Bearer " + token}})
 	}
 
-	tgt := newTargeter("GET", "/v1/runs/?project_id="+projectID+"&metadata_key=env&metadata_value=prod", nil)
+	tgt := newTargeter("GET", "/v2/runs/?project_id="+projectID+"&metadata_key=env&metadata_value=prod", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-by-metadata", tgt)
@@ -406,7 +407,7 @@ func TestRuns_DebugBundle(t *testing.T) {
 
 	_, key := seedAPIKey(t, projectID, []string{"runs:read"})
 
-	tgt := newBearerTargeter("GET", "/v1/runs/"+runID+"/debug-bundle", key, nil)
+	tgt := newBearerTargeter("GET", "/v2/runs/"+runID+"/debug-bundle", key, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "run-debug-bundle", tgt)
@@ -431,7 +432,7 @@ func TestRuns_SetDebugMode(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	runID := seedRun(t, jobID)
 
-	tgt := newTargeter("POST", "/v1/runs/"+runID+"/debug", func() []byte {
+	tgt := newTargeter("PATCH", "/v2/runs/"+runID, func() []byte {
 		return []byte(`{"debug_mode":true}`)
 	})
 
@@ -457,7 +458,7 @@ func TestRuns_Lineage(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	runID := seedRun(t, jobID)
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/lineage", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+runID+"/lineage", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "run-lineage", tgt)
@@ -524,23 +525,23 @@ func TestRuns_BulkDLQReplay(t *testing.T) {
 			_, _ = fmt.Fprintf(&runIDsJSON, `"%s"`, deadLetterRunIDs[i+j])
 		}
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/runs/bulk-dlq-replay"
+		tgt.URL = baseURL + "/v2/runs/bulk-replay"
 		tgt.Header = internalHeader()
-		tgt.Body = fmt.Appendf(nil, `{"run_ids":[%s]}`, runIDsJSON.String())
+		tgt.Body = fmt.Appendf(nil, `{"run_ids":[%s],"from":"start"}`, runIDsJSON.String())
 		return nil
 	}
 
 	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "bulk-dlq-replay", tgt, withRate(20))
+		m := runBaseline(t, "bulk-replay", tgt, withRate(20))
 		assertSuccessRate(t, m, 0.70)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "bulk-dlq-replay", tgt, withWorkers(10))
+		m := runStress(t, "bulk-replay", tgt, withWorkers(10))
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "bulk-dlq-replay", tgt)
+		m := runSpike(t, "bulk-replay", tgt)
 		assertNoServerErrors(t, m)
 	})
 }

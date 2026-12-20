@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // DUR-097: a daily schedule at a local time that exists on both sides of a
@@ -14,7 +16,6 @@ import (
 func TestDUR097_DailyScheduleKeepsLocalTimeAcrossDST(t *testing.T) {
 	t.Parallel()
 
-	parser := newTrigDSTParser()
 	loc, err := time.LoadLocation("America/New_York")
 	require.NoError(t, err)
 
@@ -29,7 +30,7 @@ func TestDUR097_DailyScheduleKeepsLocalTimeAcrossDST(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			schedule, err := parser.Parse("CRON_TZ=America/New_York 0 9 * * *")
+			schedule, err := domain.CronSchedule("0 9 * * *", "America/New_York")
 			require.NoError(t, err)
 
 			end := tc.start.AddDate(0, 0, tc.days)
@@ -53,7 +54,7 @@ func TestDUR097_DailyScheduleKeepsLocalTimeAcrossDST(t *testing.T) {
 func TestDUR097_RepeatedAndSkippedLocalTimes(t *testing.T) {
 	t.Parallel()
 
-	schedule, err := newTrigDSTParser().Parse("CRON_TZ=America/New_York 30 1,2 * * *")
+	schedule, err := domain.CronSchedule("CRON_TZ=America/New_York 30 1,2 * * *", "")
 	require.NoError(t, err)
 
 	cases := []struct {

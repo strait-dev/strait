@@ -5,14 +5,15 @@ import "time"
 // The limits of the protocol that a client has to keep. They are those of limits.json, and a test
 // compares the two.
 const (
-	maxInlineBytes      = 256 << 10
-	maxValueBytes       = 10 << 20
-	maxErrorBytes       = 64 << 10
-	maxSaveBytes        = 1 << 20
-	maxSaveSteps        = 100
-	maxSavesInFlight    = 8
-	maxCallBytes        = 4 << 20
-	maxBranches         = 200
+	maxInlineBytes   = 256 << 10
+	maxValueBytes    = 10 << 20
+	maxErrorBytes    = 64 << 10
+	maxSaveBytes     = 1 << 20
+	maxSaveSteps     = 100
+	maxSavesInFlight = 8
+	maxCallBytes     = 4 << 20
+	// maxBranches is the most a project may set. The limit of the project is in each call.
+	maxBranches         = 1000
 	maxNameRunes        = 255
 	maxBranchBytes      = 2048
 	maxEventKeyRunes    = 512

@@ -3,7 +3,8 @@
 Plays one scripted worker session against a running Strait and reports the first message that differs
 from the script. It is how a client of the [worker protocol](../protocol/README.md) in any language is
 tested: the worker connects to the runner, the runner passes every message on to the real gateway, and
-compares it on the way. Only tests use it.
+compares it on the way. It also holds each message against the
+[state table](../../../protocol/worker/v1/README.md) of the protocol. Only tests use it.
 
 ## Interface
 

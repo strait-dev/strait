@@ -24,15 +24,15 @@ func TestAccessQueriesKeepProjectsApartByThemselves(t *testing.T) {
 
 	const user = "user-fence"
 	f.member(t, "org-fence-a", user)
-	role := &domain.ProjectRole{ProjectID: project.ID, Name: "deployer", Permissions: []string{domain.ScopeJobsRead}}
+	role := &domain.ProjectRole{ProjectID: project.ID, Name: "deployer", Permissions: []string{domain.PermissionJobsRead}}
 	require.NoError(t, f.q.CreateProjectRole(ctx, role))
 	require.NoError(t, f.q.AssignMemberRole(ctx, &domain.ProjectMemberRole{ProjectID: project.ID, UserID: user, RoleID: role.ID}))
 	resource := &domain.ResourcePolicy{
-		ProjectID: project.ID, ResourceType: "job", ResourceID: "job-fence", UserID: user, Actions: []string{domain.ScopeJobsWrite},
+		ProjectID: project.ID, ResourceType: "job", ResourceID: "job-fence", UserID: user, Actions: []string{domain.PermissionJobsWrite},
 	}
 	require.NoError(t, f.q.CreateResourcePolicy(ctx, resource))
 	tag := &domain.TagPolicy{
-		ProjectID: project.ID, ResourceType: "job", UserID: user, TagKey: "team", TagValue: "a", Actions: []string{domain.ScopeJobsWrite},
+		ProjectID: project.ID, ResourceType: "job", UserID: user, TagKey: "team", TagValue: "a", Actions: []string{domain.PermissionJobsWrite},
 	}
 	require.NoError(t, f.q.CreateTagPolicy(ctx, tag))
 
@@ -56,7 +56,7 @@ func TestAccessQueriesKeepProjectsApartByThemselves(t *testing.T) {
 		assert.Empty(t, held)
 		held, err = f.q.GetUserPermissionsScoped(ctx, scope, user)
 		require.NoError(t, err)
-		assert.Equal(t, []string{domain.ScopeJobsRead}, held)
+		assert.Equal(t, []string{domain.PermissionJobsRead}, held)
 	})
 
 	t.Run("ACC-240 a resource policy of another project is not read or deleted", func(t *testing.T) {
@@ -70,7 +70,7 @@ func TestAccessQueriesKeepProjectsApartByThemselves(t *testing.T) {
 		assert.Empty(t, actions)
 		actions, err = f.q.GetResourcePoliciesScoped(ctx, scope, "job", "job-fence", user)
 		require.NoError(t, err)
-		assert.Equal(t, []string{domain.ScopeJobsWrite}, actions)
+		assert.Equal(t, []string{domain.PermissionJobsWrite}, actions)
 	})
 
 	t.Run("ACC-240 a tag policy of another project is not read or deleted", func(t *testing.T) {
@@ -85,6 +85,6 @@ func TestAccessQueriesKeepProjectsApartByThemselves(t *testing.T) {
 		assert.Empty(t, actions)
 		actions, err = f.q.GetTagPolicyActionsScoped(ctx, scope, "job", user, tags)
 		require.NoError(t, err)
-		assert.Equal(t, []string{domain.ScopeJobsWrite}, actions)
+		assert.Equal(t, []string{domain.PermissionJobsWrite}, actions)
 	})
 }

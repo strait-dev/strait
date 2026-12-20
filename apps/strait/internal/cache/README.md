@@ -2,7 +2,7 @@
 
 Two-level caching for reads that would otherwise hit PostgreSQL on every request: a local L1 in
 each process, an optional shared L2 in Redis, and a bus that tells other nodes what changed.
-`api`, `workers`, `worker` and `pipelines` build tiers on it, and `cmd/strait` runs the bus.
+`rest`, `workers`, `worker` and `pipelines` build tiers on it, and `cmd/strait` runs the bus.
 
 ## Interface
 
@@ -43,7 +43,7 @@ bus connection.
 ## Edges
 
 Imports `pubsub`, `redisadapter` and `store` (whether a context holds a connection, and when its
-transaction has committed). Imported by `api`, `workers`, `apikeycache`, `worker`,
+transaction has committed). Imported by `rest`, `workers`, `apikeycache`, `worker`,
 `pipelines` and `cmd/strait`.
 
 ## Data
@@ -79,11 +79,11 @@ No tables. Redis keys under the namespace of each L2, and one pub/sub channel,
   relay until Redis takes it.
 - `BarrierWriter` writes under the keys a `Tier` over `NewRedisL2` uses, `strait:cache:<namespace>:<key>`.
   A namespace it was not given a TTL for is skipped.
-- `ProjectEntries` is the only code that clears a project: `api` uses it for the server that changed a
+- `ProjectEntries` is the only code that clears a project: `rest` uses it for the server that changed a
   role, and the outbox relay for the same change, so a server that died before its clearing is
   repaired. A clearing leaves the barriers of single entries in place. When the index of a project
   is empty it looks through all of Redis, and a try that ran out of time is continued by the next.
-- The API key and permission tiers of `api` turn the L1 off when there is an L2, so a revocation
+- The API key and permission tiers of `rest` turn the L1 off when there is an L2, so a revocation
   there does not depend on the bus.
 - A shared load runs on the context of the caller that started it. `LoadOnce` starts it again for
   the others when that caller gives up, so a canceled request fails only itself.

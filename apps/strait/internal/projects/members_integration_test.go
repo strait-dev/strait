@@ -4,6 +4,7 @@ package projects_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,7 +46,7 @@ func TestProjectMembers(t *testing.T) {
 	}
 
 	t.Run("PROJ-043 a user outside the organization gets no role", func(t *testing.T) {
-		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-elsewhere"), "user-outsider", domain.OrgRoleMember))
+		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-elsewhere"), "user-outsider", domain.OrgRoleMember, time.Now()))
 
 		err := assign(first.ID, "user-outsider")
 
@@ -54,13 +55,13 @@ func TestProjectMembers(t *testing.T) {
 	})
 
 	t.Run("PROJ-044 removing a user from the organization ends their roles there only", func(t *testing.T) {
-		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-members"), "user-both", domain.OrgRoleMember))
-		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-elsewhere"), "user-both", domain.OrgRoleMember))
+		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-members"), "user-both", domain.OrgRoleMember, time.Now()))
+		require.NoError(t, f.svc.AddMember(ctx, orgScope(t, "org-elsewhere"), "user-both", domain.OrgRoleMember, time.Now()))
 		require.NoError(t, assign(first.ID, "user-both"))
 		require.NoError(t, assign(second.ID, "user-both"))
 		require.NoError(t, assign(elsewhere.ID, "user-both"))
 
-		require.NoError(t, f.svc.RemoveMember(ctx, orgScope(t, "org-members"), "user-both"))
+		require.NoError(t, f.svc.RemoveMember(ctx, orgScope(t, "org-members"), "user-both", time.Now()))
 
 		assert.Zero(t, roles(first.ID, "user-both"))
 		assert.Zero(t, roles(second.ID, "user-both"))
@@ -116,10 +117,10 @@ func TestSyncMembers(t *testing.T) {
 		{UserID: "user-owner", Role: domain.OrgRoleMember},
 		{UserID: "user-leaving", Role: domain.OrgRoleOwner},
 	}
-	removed, err := f.svc.SyncMembers(ctx, scope(t, "org-sync"), list)
+	removed, err := f.svc.SyncMembers(ctx, scope(t, "org-sync"), list, time.Now())
 	require.NoError(t, err)
 	require.Empty(t, removed)
-	_, err = f.svc.SyncMembers(ctx, scope(t, "org-apart"), apart)
+	_, err = f.svc.SyncMembers(ctx, scope(t, "org-apart"), apart, time.Now())
 	require.NoError(t, err)
 	assign(t, project.ID, "user-leaving")
 	assign(t, elsewhere.ID, "user-leaving")
@@ -128,7 +129,7 @@ func TestSyncMembers(t *testing.T) {
 		{UserID: "user-owner", Role: domain.OrgRoleAdmin},
 		{UserID: "user-new", Role: domain.OrgRoleOwner},
 	}
-	removed, err = f.svc.SyncMembers(ctx, scope(t, "org-sync"), next)
+	removed, err = f.svc.SyncMembers(ctx, scope(t, "org-sync"), next, time.Now())
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"user-leaving"}, removed)
@@ -138,14 +139,14 @@ func TestSyncMembers(t *testing.T) {
 	assert.Equal(t, map[string]string{"user-owner": "member", "user-leaving": "owner"}, members(t, "org-apart"))
 
 	events := len(f.topics(t, project.ID))
-	removed, err = f.svc.SyncMembers(ctx, scope(t, "org-sync"), next)
+	removed, err = f.svc.SyncMembers(ctx, scope(t, "org-sync"), next, time.Now())
 	require.NoError(t, err)
 	assert.Empty(t, removed)
 	assert.Equal(t, map[string]string{"user-owner": "admin", "user-new": "owner"}, members(t, "org-sync"))
 	assert.Len(t, f.topics(t, project.ID), events, "a replay publishes nothing")
 
 	t.Run("an organization with no project can be backfilled", func(t *testing.T) {
-		_, err := f.svc.SyncMembers(ctx, scope(t, "org-without-projects"), list)
+		_, err := f.svc.SyncMembers(ctx, scope(t, "org-without-projects"), list, time.Now())
 
 		require.NoError(t, err)
 		assert.Len(t, members(t, "org-without-projects"), 2)

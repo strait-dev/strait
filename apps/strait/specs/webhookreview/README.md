@@ -50,5 +50,6 @@ its decision.
 ## Left out
 
 The claim and the send, which [webhooks](../webhooks/README.md) models, the delete of the subscription, which
-cancels a waiting delivery under its row lock, and turning the review on: a delivery that is written before
+cancels a waiting delivery under its row lock, the change of its address, which moves a pending delivery and has the
+trigger look at it again as at a new one (the `Look`, `LockShared` and `Check` of a writer), and turning the review on: a delivery that is written before
 that commits does not wait, and its URL is approved with the others when it is already committed.

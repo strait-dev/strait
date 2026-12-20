@@ -31,6 +31,7 @@ var engineUnscopedReads = map[string]string{
 	"scheduler.CountProjectQueuedRuns":                      "binds the project id as a string",
 	"scheduler.CountRunningPipelineRuns":                    "keyed by a pipeline the caller already loaded",
 	"scheduler.CountRunsForJobSince":                        "keyed by a job the caller loaded through its project scope",
+	"scheduler.GetCronFireRunID":                            "filters on the project id of the schedule the leader holds",
 	"scheduler.GetJob":                                      "platform loop: the reaper and cron paths read the job of a row of any project",
 	"scheduler.GetJobHealthStatsForWindows":                 "platform loop: the SLO evaluator reads the windows of every project",
 	"scheduler.GetPlanBaseline":                             "reads no tenant row",

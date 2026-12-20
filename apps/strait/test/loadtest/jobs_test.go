@@ -17,7 +17,7 @@ import (
 func TestJobs_CreateJob(t *testing.T) {
 	projectID := newProject(t)
 
-	tgt := newTargeter("POST", "/v1/jobs/", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/", func() []byte {
 		slug := "load-" + newID()
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","name":"load-%s","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60}`,
@@ -46,7 +46,7 @@ func TestJobs_ListJobs(t *testing.T) {
 	projectID := newProject(t)
 	seedManyJobs(t, projectID, 30)
 
-	tgt := newTargeter("GET", "/v1/jobs/?project_id="+projectID+"&limit=50", nil)
+	tgt := newTargeter("GET", "/v2/jobs/?project_id="+projectID+"&limit=50", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-jobs", tgt)
@@ -69,7 +69,7 @@ func TestJobs_GetJob(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/jobs/"+jobID+"/", nil)
+	tgt := newTargeter("GET", "/v2/jobs/"+jobID+"/", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-job", tgt)
@@ -98,7 +98,7 @@ func TestJobs_UpdateJob(t *testing.T) {
 	tgt := func(tgt *vegeta.Target) error {
 		n := counter.Add(1)
 		tgt.Method = "PATCH"
-		tgt.URL = baseURL + "/v1/jobs/" + jobIDs[n%updateTargets] + "/"
+		tgt.URL = baseURL + "/v2/jobs/" + jobIDs[n%updateTargets] + "/"
 		tgt.Header = internalHeader()
 		tgt.Body = fmt.Appendf(nil, `{"name":"updated-%d"}`, n)
 		return nil
@@ -131,7 +131,7 @@ func TestJobs_DeleteJob(t *testing.T) {
 		i := idx.Add(1) - 1
 		i %= int64(len(jobIDs))
 		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/jobs/" + jobIDs[i] + "/"
+		tgt.URL = baseURL + "/v2/jobs/" + jobIDs[i] + "/"
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -155,7 +155,7 @@ func TestJobs_TriggerJob(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/trigger", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"id":"%s"}}`, newID())
 	})
 
@@ -180,7 +180,7 @@ func TestJobs_BulkTrigger(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger/bulk", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/bulk-trigger", func() []byte {
 		var items strings.Builder
 		for i := range 5 {
 			if i > 0 {
@@ -211,7 +211,7 @@ func TestJobs_BulkTrigger(t *testing.T) {
 func TestJobs_BatchCreate(t *testing.T) {
 	projectID := newProject(t)
 
-	tgt := newTargeter("POST", "/v1/jobs/batch", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/bulk-create", func() []byte {
 		var jobs strings.Builder
 		for i := range 5 {
 			if i > 0 {
@@ -247,7 +247,7 @@ func TestJobs_CloneJob(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/clone", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/clone", func() []byte {
 		slug := "clone-" + newID()
 		return fmt.Appendf(nil, `{"slug":"%s","name":"clone-%s"}`, slug, slug)
 	})
@@ -275,10 +275,10 @@ func TestJobs_ListVersions(t *testing.T) {
 
 	// Create several versions by updating the job.
 	for i := range 5 {
-		httpDo(t, "PATCH", "/v1/jobs/"+jobID+"/", fmt.Sprintf(`{"name":"ver-%d"}`, i+2), nil)
+		httpDo(t, "PATCH", "/v2/jobs/"+jobID+"/", fmt.Sprintf(`{"name":"ver-%d"}`, i+2), nil)
 	}
 
-	tgt := newTargeter("GET", "/v1/jobs/"+jobID+"/versions", nil)
+	tgt := newTargeter("GET", "/v2/jobs/"+jobID+"/versions", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-versions", tgt)
@@ -303,7 +303,7 @@ func TestJobs_GetJobHealth(t *testing.T) {
 	// Seed some runs to generate health data.
 	seedManyRuns(t, jobID, 10)
 
-	tgt := newTargeter("GET", "/v1/jobs/"+jobID+"/health", nil)
+	tgt := newTargeter("GET", "/v2/jobs/"+jobID+"/health", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "job-health", tgt)
@@ -331,7 +331,7 @@ func TestJobs_ListByTag(t *testing.T) {
 		seedJobWithTags(t, projectID, map[string]string{"team": "ops"})
 	}
 
-	tgt := newTargeter("GET", "/v1/jobs/?project_id="+projectID+"&tag_key=team&tag_value=core", nil)
+	tgt := newTargeter("GET", "/v2/jobs/?project_id="+projectID+"&tag_key=team&tag_value=core", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-by-tag", tgt)
@@ -358,7 +358,7 @@ func TestJobs_CreateDependency(t *testing.T) {
 	tgt := func(tgt *vegeta.Target) error {
 		depJobID := seedJob(t, projectID)
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/dependencies"
+		tgt.URL = baseURL + "/v2/jobs/" + jobID + "/dependencies"
 		tgt.Header = internalHeader()
 		tgt.Body = fmt.Appendf(nil, `{"depends_on_job_id":"%s"}`, depJobID)
 		return nil
@@ -386,11 +386,11 @@ func TestJobs_ListDependencies(t *testing.T) {
 	// Add some dependencies.
 	for range 5 {
 		depJobID := seedJob(t, projectID)
-		httpDo(t, "POST", "/v1/jobs/"+jobID+"/dependencies",
+		httpDo(t, "POST", "/v2/jobs/"+jobID+"/dependencies",
 			fmt.Sprintf(`{"depends_on_job_id":%q}`, depJobID), nil)
 	}
 
-	tgt := newTargeter("GET", "/v1/jobs/"+jobID+"/dependencies", nil)
+	tgt := newTargeter("GET", "/v2/jobs/"+jobID+"/dependencies", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-deps", tgt)
@@ -424,11 +424,11 @@ func TestJobs_BatchEnableDisable(t *testing.T) {
 	}
 	idsJSON.WriteString("]")
 
-	disableTgt := newTargeter("POST", "/v1/jobs/batch-disable", func() []byte {
-		return fmt.Appendf(nil, `{"ids":%s}`, idsJSON.String())
+	disableTgt := newTargeter("POST", "/v2/jobs/bulk-disable", func() []byte {
+		return fmt.Appendf(nil, `{"job_ids":%s}`, idsJSON.String())
 	})
-	enableTgt := newTargeter("POST", "/v1/jobs/batch-enable", func() []byte {
-		return fmt.Appendf(nil, `{"ids":%s}`, idsJSON.String())
+	enableTgt := newTargeter("POST", "/v2/jobs/bulk-enable", func() []byte {
+		return fmt.Appendf(nil, `{"job_ids":%s}`, idsJSON.String())
 	})
 
 	t.Run("disable/baseline", func(t *testing.T) {
@@ -460,13 +460,13 @@ func TestJobs_ConcurrentReadWrite(t *testing.T) {
 	readTgt := func(tgt *vegeta.Target) error {
 		i := readIdx.Add(1) % int64(len(jobIDs))
 		tgt.Method = "GET"
-		tgt.URL = baseURL + "/v1/jobs/" + jobIDs[i] + "/"
+		tgt.URL = baseURL + "/v2/jobs/" + jobIDs[i] + "/"
 		tgt.Header = internalHeader()
 		return nil
 	}
 
 	// Writes create new jobs.
-	writeTgt := newTargeter("POST", "/v1/jobs/", func() []byte {
+	writeTgt := newTargeter("POST", "/v2/jobs/", func() []byte {
 		slug := "rw-" + newID()
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","name":"rw-%s","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60}`,
@@ -493,7 +493,7 @@ func TestJobs_DeleteDependency(t *testing.T) {
 	depIDs := make([]string, baselineRequests())
 	for i := range depIDs {
 		dependsOnJobID := seedJob(t, projectID)
-		resp := httpDo(t, "POST", "/v1/jobs/"+jobID+"/dependencies", fmt.Sprintf(`{"depends_on_job_id":%q}`, dependsOnJobID), nil)
+		resp := httpDo(t, "POST", "/v2/jobs/"+jobID+"/dependencies", fmt.Sprintf(`{"depends_on_job_id":%q}`, dependsOnJobID), nil)
 		depID, ok := resp["id"].(string)
 		require.False(t, !ok ||
 			depID ==
@@ -508,7 +508,7 @@ func TestJobs_DeleteDependency(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(depIDs))
 		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/dependencies/" + depIDs[pos]
+		tgt.URL = baseURL + "/v2/jobs/" + jobID + "/dependencies/" + depIDs[pos]
 		tgt.Header = internalHeader()
 		return nil
 	}

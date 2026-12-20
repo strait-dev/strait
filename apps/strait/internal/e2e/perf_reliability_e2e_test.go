@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/rest"
+	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 	"strait/internal/webhook"
@@ -150,24 +152,22 @@ func TestE2E_BulkDLQReplay_MakesLinkedRuns(t *testing.T) {
 					map[string]any{"failure_reason": domain.FailureReasonJobError}))
 		}
 
-		body := fmt.Sprintf(`{"run_ids":["%s","%s"]}`, runIDs[0], runIDs[1])
-		w := doRequest(t, http.MethodPost, "/v1/runs/bulk-dlq-replay", body)
+		body := fmt.Sprintf(`{"run_ids":["%s","%s"],"from":"start"}`, runIDs[0], runIDs[1])
+		w := doRequest(t, http.MethodPost, "/v2/runs/bulk-replay", body)
 		require.Equal(t, http.
 			StatusOK,
 			w.Code)
 
-		var response struct {
-			Replayed []domain.JobRun `json:"replayed"`
-		}
+		var response rest.BulkReplayResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-		require.Len(t, response.Replayed, len(runIDs))
+		require.Equal(t, len(runIDs), response.Replayed)
 
 		for i, runID := range runIDs {
 			original, err := testStore.GetRun(context.Background(), runID)
 			require.NoError(t, err)
 			require.Equal(t, domain.RunStateDeadLetter, original.Status)
 
-			replay, err := testStore.GetRun(context.Background(), response.Replayed[i].ID)
+			replay, err := testStore.GetRun(context.Background(), response.Results[i].ReplayRunID)
 			require.NoError(t, err)
 			require.Equal(t, domain.RunStateQueued, replay.Status)
 			require.Equal(t, runID, replay.ReplayOfRunID)
@@ -240,8 +240,8 @@ func (m *mockDeliveryStoreE2E) UpdateEventTriggerNotifyStatus(context.Context, s
 	return nil
 }
 
-func (m *mockDeliveryStoreE2E) GetWebhookSubscriptionSecrets(context.Context, string) (string, string, *time.Time, error) {
-	return "", "", nil, nil
+func (m *mockDeliveryStoreE2E) GetWebhookSubscriptionSending(context.Context, string) (*store.WebhookSubscriptionSending, error) {
+	return &store.WebhookSubscriptionSending{Active: true}, nil
 }
 
 func newPendingDelivery(id, webhookURL string) domain.WebhookDelivery {

@@ -78,6 +78,8 @@ exists: the caller takes it, and checks its bytes against the result schema.
 
 ## Invariants and gotchas
 
+- **An endpoint gets public ids** in `X-Run-Id` and `X-Job-Id`, and the signature covers the run id of the header. The
+  run token and the idempotency key are made from the UUID.
 - Every call for one run carries one idempotency key: retries, the fallback, a worker
   assignment and a redelivery. Dispatch never makes a new one. The endpoint deduplicates.
 - No call leaves without a signature (HTTP) or a run token (HTTP and worker).

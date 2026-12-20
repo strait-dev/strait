@@ -56,8 +56,8 @@ func fillPipelineRunDest(dest []any, id string, createdAt time.Time) {
 	*mustBe[*[]byte](dest[20]) = []byte(`[{"step_ref":"a","enabled":false}]`)
 	*mustBe[**time.Time](dest[21]) = &expectedCompletionAt
 	*mustBe[*string](dest[22]) = "environment-1"
-	if len(dest) > 26 {
-		*mustBe[*int64](dest[26]) = 42
+	if len(dest) > 28 {
+		*mustBe[*int64](dest[28]) = 42
 	}
 }
 
@@ -97,7 +97,7 @@ func TestCreatePipelineRun(t *testing.T) {
 		require.Equal(t, 1, run.PipelineVersion)
 		require.Equal(t, createdAt, run.CreatedAt)
 		require.Equal(t, 1, queryRows)
-		require.Len(t, insertArgs, 24)
+		require.Len(t, insertArgs, 26)
 		require.Equal(t, run.ID, insertArgs[0])
 		require.Equal(t, domain.WfStatusRunning, insertArgs[3])
 		require.JSONEq(t, `{"release":"v2"}`, string(mustBe[[]byte](insertArgs[15])))
@@ -399,13 +399,13 @@ func TestCreatePipelineRunBootstrapUnit(t *testing.T) {
 		require.NoError(t, New(db).CreatePipelineRunBootstrap(context.Background(), run, stepRuns, time.Now().UTC(), 0))
 		require.Equal(t, domain.WfStatusRunning, run.Status)
 		require.NotNil(t, run.StartedAt)
-		require.Len(t, sent, 38)
-		assert.Equal(t, []string{"step-1", "step-2"}, sent[25])
-		assert.Equal(t, []*string{nil, new("run-1")}, sent[27])
-		assert.Equal(t, []string{"pending", "completed"}, sent[28])
-		assert.Equal(t, []*string{nil, new("{}")}, sent[31])
-		assert.Equal(t, []int{1, 2}, sent[35])
-		assert.Equal(t, []bool{false, true}, sent[36])
+		require.Len(t, sent, 40)
+		assert.Equal(t, []string{"step-1", "step-2"}, sent[27])
+		assert.Equal(t, []*string{nil, new("run-1")}, sent[29])
+		assert.Equal(t, []string{"pending", "completed"}, sent[30])
+		assert.Equal(t, []*string{nil, new("{}")}, sent[33])
+		assert.Equal(t, []int{1, 2}, sent[37])
+		assert.Equal(t, []bool{false, true}, sent[38])
 	})
 
 	t.Run("an insert error is wrapped", func(t *testing.T) {

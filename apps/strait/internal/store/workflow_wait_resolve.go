@@ -148,9 +148,10 @@ type WorkflowEvent struct {
 	ID         string
 	ReceivedAt time.Time
 	Payload    json.RawMessage
-	// AnyEnvironment and EnvironmentID say which runs it reaches: every environment, or that one.
-	AnyEnvironment bool
-	EnvironmentID  *string
+	// AnyEnvironment and EnvironmentID say which runs it reaches: every environment but ExceptEnvironmentIDs, or that one.
+	AnyEnvironment       bool
+	ExceptEnvironmentIDs []string
+	EnvironmentID        *string
 	// UsedBy are the runs asked about that took this event already.
 	UsedBy []string
 }
@@ -169,7 +170,7 @@ type WorkflowEventQuery struct {
 // the run, reaches it when it reaches every environment or the run's own, and is taken once in a run.
 const workflowEventCandidatesOfRunsSQL = `
 WITH page AS (
-	SELECT e.id, e.received_at, e.payload, e.any_environment, e.environment_id
+	SELECT e.id, e.received_at, e.payload, e.any_environment, e.environment_id, e.except_environment_ids
 	FROM events e
 	WHERE e.project_id = $1::uuid AND e.event_key = $2 AND e.received_at >= $3 AND e.reaches_jobs
 	  AND (e.received_at, e.id) > ($5::timestamptz, $6::uuid)
@@ -182,7 +183,8 @@ used AS (
 	WHERE u.project_id = $1::uuid AND u.run_id = ANY($4::uuid[]) AND u.matched_event_id IN (SELECT id FROM page)
 	GROUP BY u.matched_event_id
 )
-SELECT p.id::text, p.received_at, p.payload::text, p.any_environment, p.environment_id::text, COALESCE(u.runs, '{}')
+SELECT p.id::text, p.received_at, p.payload::text, p.any_environment, p.environment_id::text, p.except_environment_ids::text[],
+	COALESCE(u.runs, '{}')
 FROM page p LEFT JOIN used u ON u.id = p.id
 ORDER BY p.received_at, p.id`
 
@@ -205,7 +207,7 @@ func (q *Queries) ListWorkflowEventCandidates(ctx context.Context, query Workflo
 			e       WorkflowEvent
 			payload *string
 		)
-		err := row.Scan(&e.ID, &e.ReceivedAt, &payload, &e.AnyEnvironment, &e.EnvironmentID, &e.UsedBy)
+		err := row.Scan(&e.ID, &e.ReceivedAt, &payload, &e.AnyEnvironment, &e.EnvironmentID, &e.ExceptEnvironmentIDs, &e.UsedBy)
 		e.Payload = rawOf(payload)
 		return e, err
 	})
@@ -216,13 +218,13 @@ func (q *Queries) ListWorkflowEventCandidates(ctx context.Context, query Workflo
 }
 
 // Reaches reports whether the event may end a wait of the run: stored after the run was created, sent to every
-// environment or to the run's.
+// environment but not excepting the run's, or to the run's.
 func (e *WorkflowEvent) Reaches(wait *OpenWorkflowWait) bool {
 	if e.ReceivedAt.Before(wait.RunCreatedAt) {
 		return false
 	}
 	if e.AnyEnvironment {
-		return true
+		return wait.RunEnvironmentID == nil || !slices.Contains(e.ExceptEnvironmentIDs, *wait.RunEnvironmentID)
 	}
 	if e.EnvironmentID == nil || wait.RunEnvironmentID == nil {
 		return e.EnvironmentID == nil && wait.RunEnvironmentID == nil

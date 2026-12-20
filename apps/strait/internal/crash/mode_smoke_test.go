@@ -18,11 +18,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/testutil/tasks"
 )
 
 // probe is one request to a process's HTTP listener.
-func probe(ctx context.Context, p *Process, path, secret string) (status int, body string, err error) {
+func probe(ctx context.Context, p *Process, path, secret string, project ...string) (status int, body string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+path, http.NoBody)
 	if err != nil {
 		return 0, "", err
@@ -30,7 +31,10 @@ func probe(ctx context.Context, p *Process, path, secret string) (status int, bo
 	if secret != "" {
 		req.Header.Set("X-Internal-Secret", secret)
 	}
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	for _, id := range project {
+		req.Header.Set("X-Project-Id", id)
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second, Transport: publicidtest.Transport{}}).Do(req)
 	if err != nil {
 		return 0, "", err
 	}
@@ -68,7 +72,7 @@ func TestModeSmoke(t *testing.T) {
 			answers(t, name, "/health/ready", "", http.StatusOK)
 			answers(t, name, "/metrics", "", http.StatusUnauthorized)
 			answers(t, name, "/metrics", s.internalSecret, http.StatusOK)
-			answers(t, name, "/v1/jobs", "", http.StatusUnauthorized)
+			answers(t, name, "/v2/jobs", "", http.StatusUnauthorized)
 		}
 		for _, name := range []string{"engine", "gateway-1"} {
 			require.EventuallyWithT(t, func(c *assert.CollectT) {
@@ -80,7 +84,7 @@ func TestModeSmoke(t *testing.T) {
 			answers(t, name, "/livez", "", http.StatusOK)
 			answers(t, name, "/metrics", "", http.StatusUnauthorized)
 			answers(t, name, "/metrics", s.internalSecret, http.StatusOK)
-			answers(t, name, "/v1/jobs", s.internalSecret, http.StatusNotFound)
+			answers(t, name, "/v2/jobs", s.internalSecret, http.StatusNotFound)
 		}
 		for _, addr := range []string{splitAddrs[0], allAddrs[0]} {
 			conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", addr)
@@ -207,7 +211,7 @@ func TestModeDrain(t *testing.T) {
 		key, err := s.CreateAPIKey(ctx, "drain-worker", []string{WorkerScope})
 		require.NoError(t, err)
 		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "drain-gateway", TimeoutSecs: 60}, JobOptions{
-			Fields: map[string]any{"execution_mode": "worker", "queue_name": workerQueue},
+			Fields: map[string]any{"dispatch_mode": "worker", "queue_name": workerQueue},
 		})
 		require.NoError(t, err)
 		g := gatewayStack{Stack: s, addrs: addrs, apiKey: key, jobID: jobID}

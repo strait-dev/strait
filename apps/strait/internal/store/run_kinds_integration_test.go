@@ -302,15 +302,15 @@ func TestRunKindsMovesRefusePipelineRuns(t *testing.T) {
 			k.insert(t, "job", parent, time.Minute, domain.RunStateQueued)
 			canceled, err := q.CancelDescendantsOfRuns(ctx, []string{parent}, now, "test")
 			require.NoError(t, err)
-			assert.EqualValues(t, 1, canceled)
+			assert.EqualValues(t, 1, canceled.Count)
 		}},
 		{"RUNS-014 a cancel of descendants", func(t *testing.T) {
 			child := k.insert(t, "job", parent, time.Minute, domain.RunStateQueued)[domain.RunStateQueued]
 			between := k.insert(t, "pipeline", child, time.Minute, domain.RunStateRunning)[domain.RunStateRunning]
 			below := k.insert(t, "job", between, time.Minute, domain.RunStateQueued)[domain.RunStateQueued]
-			canceled, err := q.CancelRunDescendants(ctx, parent, now, "test")
+			canceled, err := q.CancelDescendantsOfRuns(ctx, []string{parent}, now, "test")
 			require.NoError(t, err)
-			assert.EqualValues(t, 1, canceled)
+			assert.EqualValues(t, 1, canceled.Count)
 			status, err := q.GetRunStatus(ctx, below)
 			require.NoError(t, err)
 			assert.Equal(t, domain.RunStateQueued, status, "the walk goes through a pipeline run")

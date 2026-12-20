@@ -70,8 +70,8 @@ func startExportStackAt(ctx context.Context, t *testing.T, server *testutil.Test
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "export-kills"})
 	require.NoError(t, err)
 	return exportStack{
-		relayStack: relayStack{Stack: s, a: s.Process("relay-a"), b: s.Process("relay-b")},
-		analytics:  analytics, jobID: jobID,
+		Stack: s, a: s.Process("relay-a"), b: s.Process("relay-b"),
+		analytics: analytics, jobID: jobID,
 	}
 }
 
@@ -225,7 +225,8 @@ func TestClickHouseExportStartsDuringOutage(t *testing.T) {
 		proxy.Repoint(direct)
 		s.waitExported(ctx, t)
 		s.assertExportedOnce(ctx, t, runs)
-		assert.Equal(t, starts, []int{s.a.Starts(), s.b.Starts()}, "a process was restarted")
+		assert.Equal(t, starts[0], s.a.Starts(), "relay-a was restarted")
+		assert.Equal(t, starts[1], s.b.Starts(), "relay-b was restarted")
 	})
 }
 

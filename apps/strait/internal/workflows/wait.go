@@ -26,8 +26,8 @@ const (
 	MaxWait = 30 * 24 * time.Hour
 	// MaxEventKeyRunes is the longest event key.
 	MaxEventKeyRunes = 512
-	// MaxSelectBranches is the most waits of one select.
-	MaxSelectBranches = DefaultMaxBranches
+	// MaxSelectBranches is the most waits of one select in any project. The limit of the project is checked too.
+	MaxSelectBranches = MaxRunBranches
 	maxSlugRunes      = 255
 	maxVersionRunes   = 128
 )

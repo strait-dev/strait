@@ -39,22 +39,6 @@ func completion(run *domain.JobRun, claim int64) store.RunMove {
 	}
 }
 
-func jobDelivery(run *domain.JobRun) store.RunDelivery {
-	return store.RunDelivery{
-		EventType: "run.completed",
-		Delivery: domain.WebhookDelivery{
-			RunID:         run.ID,
-			JobID:         run.JobID,
-			WebhookURL:    "https://example.com/webhook",
-			WebhookSecret: "whsec-job",
-			RetryPolicy:   domain.WebhookRetryPolicyExponential,
-			Status:        domain.WebhookStatusPending,
-			MaxAttempts:   3,
-			Payload:       json.RawMessage(`{"status":"completed"}`),
-		},
-	}
-}
-
 func deliveryCount(t *testing.T, ctx context.Context, runID string) int {
 	t.Helper()
 	var n int
@@ -167,9 +151,7 @@ func TestMoveRuns(t *testing.T) {
 		lost, lostClaim := batchRun(t, ctx, q, project)
 		require.NoError(t, q.UpdateRunStatus(ctx, lost.ID, domain.RunStateRunning, domain.RunStateQueued, nil))
 		first, second := completion(moved, movedClaim), completion(lost, lostClaim)
-		first.Deliveries = []store.RunDelivery{jobDelivery(moved)}
 		first.ClosedCircuit = "endpoint:moved"
-		second.Deliveries = []store.RunDelivery{jobDelivery(lost)}
 		second.ClosedCircuit = "endpoint:lost"
 		_, err := testDB.Pool.Exec(ctx, `
 			INSERT INTO endpoint_circuit_state (endpoint_url, state, consecutive_failures, opened_at, half_open_until)
@@ -184,16 +166,15 @@ func TestMoveRuns(t *testing.T) {
 
 		assert.Equal(t, 1, deliveryCount(t, ctx, moved.ID))
 		assert.Zero(t, deliveryCount(t, ctx, lost.ID))
-		var url, secret, eventType, projectID, status string
+		var url, eventType, projectID, status string
 		var due, created bool
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `
-			SELECT webhook_url, webhook_secret, event_type, project_id::text, status,
+			SELECT webhook_url, event_type, project_id::text, status,
 			       next_retry_at <= now(),
 			       created_at = (SELECT max(o.created_at) FROM event_outbox o WHERE o.aggregate_id = $1)
 			FROM webhook_deliveries WHERE run_id = $1::uuid`, moved.ID).
-			Scan(&url, &secret, &eventType, &projectID, &status, &due, &created))
-		assert.Equal(t, "https://example.com/webhook", url)
-		assert.Equal(t, "whsec-job", secret)
+			Scan(&url, &eventType, &projectID, &status, &due, &created))
+		assert.Equal(t, "https://example.com/job-callback", url)
 		assert.Equal(t, "run.completed", eventType)
 		assert.Equal(t, project, projectID)
 		assert.Equal(t, domain.WebhookStatusPending, status)
@@ -235,7 +216,6 @@ func TestMoveRuns(t *testing.T) {
 		mustClean(t, ctx)
 		run, claim := batchRun(t, ctx, q, testutil.ID("project-batch-repeat"))
 		move := completion(run, claim)
-		move.Deliveries = []store.RunDelivery{jobDelivery(run)}
 
 		for range 3 {
 			results, err := q.MoveRuns(ctx, []store.RunMove{move})
@@ -245,12 +225,11 @@ func TestMoveRuns(t *testing.T) {
 		assert.Equal(t, 1, deliveryCount(t, ctx, run.ID))
 	})
 
-	t.Run("EVT-136 the executor's completion after an SDK complete still writes the delivery", func(t *testing.T) {
+	t.Run("EVT-136 an SDK complete writes the delivery and the executor's completion after it no second one", func(t *testing.T) {
 		mustClean(t, ctx)
 		run, claim := batchRun(t, ctx, q, testutil.ID("project-batch-sdk"))
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil))
 		move := completion(run, claim)
-		move.Deliveries = []store.RunDelivery{jobDelivery(run)}
 
 		results, err := q.MoveRuns(ctx, []store.RunMove{move})
 		require.NoError(t, err)
@@ -308,7 +287,6 @@ func TestMoveRuns(t *testing.T) {
 		for range 20 {
 			run, claim := batchRun(t, ctx, q, project)
 			move := completion(run, claim)
-			move.Deliveries = []store.RunDelivery{jobDelivery(run)}
 			move.ClosedCircuit = "endpoint:shared"
 			moves = append(moves, move)
 		}

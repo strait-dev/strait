@@ -25,7 +25,7 @@ var _ AdminStore = (*store.Queries)(nil)
 
 // IsAdmin reports whether a caller acts with every permission of the project. held is as in CanGrant.
 func IsAdmin(actor Actor, held []string) bool {
-	return CanGrant(actor, held, []string{domain.ScopeAll}) == nil
+	return CanGrant(actor, held, []string{domain.PermissionAll}) == nil
 }
 
 // KeepAdmins runs a change made by a caller who is not an admin, and returns ErrAdminOnly when a

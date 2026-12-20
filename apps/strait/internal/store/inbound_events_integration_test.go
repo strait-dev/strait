@@ -74,6 +74,28 @@ func TestAcceptEvent_DedupesPerSourceInsideTheWindow(t *testing.T) {
 		assert.Empty(t, kept.DedupeKey)
 	})
 
+	t.Run("REST-584 the key of an event without a source is the project's own", func(t *testing.T) {
+		sent, duplicate := accept("", "k")
+		assert.False(t, duplicate, "an event of a source has the same key")
+		assert.Empty(t, sent.SourceID)
+		again, duplicate := accept("", "k")
+		assert.True(t, duplicate)
+		assert.Equal(t, sent.ID, again.ID)
+
+		_, err := testDB.Pool.Exec(ctx, `UPDATE events SET received_at = NOW() - INTERVAL '2 hours' WHERE id = $1`, sent.ID)
+		require.NoError(t, err)
+		next, duplicate := accept("", "k")
+		assert.False(t, duplicate, "the window passed")
+		assert.NotEqual(t, sent.ID, next.ID)
+
+		a, _ := accept("", "")
+		b, _ := accept("", "")
+		assert.NotEqual(t, a.ID, b.ID, "an event without a key is always new")
+		read, err := queries.GetInboundEvent(ctx, scope, a.ID)
+		require.NoError(t, err)
+		assert.Empty(t, read.SourceID)
+	})
+
 	t.Run("TRIG-067 another project cannot read the event", func(t *testing.T) {
 		foreign, err := store.NewProjectScope(testutil.ID("proj-events-foreign"))
 		require.NoError(t, err)

@@ -55,7 +55,7 @@ func connectService(key *domain.APIKey) *workerService {
 
 func liveWorkerKey() *domain.APIKey {
 	return &domain.APIKey{
-		ID: "key-1", ProjectID: "proj-1", EnvironmentID: "env-1", Scopes: []string{domain.ScopeWorkersConnect},
+		ID: "key-1", ProjectID: "proj-1", EnvironmentID: "env-1", Scopes: []string{domain.PermissionWorkersConnect},
 	}
 }
 

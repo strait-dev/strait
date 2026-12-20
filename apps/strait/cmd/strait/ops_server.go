@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"strait/internal/api"
 	"strait/internal/config"
+	"strait/internal/rest"
 )
 
 // opsShutdownTimeout bounds how long open requests of the ops listener get.
@@ -19,7 +19,7 @@ const opsShutdownTimeout = 5 * time.Second
 // opsServer is the listener that answers for a process with no HTTP API: its
 // liveness, its readiness and its metrics.
 type opsServer struct {
-	handler  *api.OpsHandler
+	handler  *rest.OpsHandler
 	server   *http.Server
 	listener net.Listener
 	serving  *loopGroup
@@ -29,7 +29,7 @@ type opsServer struct {
 // other service, so a process that is draining still answers its liveness check
 // and its metrics.
 func startOps(p *process) error {
-	ops, err := startOpsServer(p.group, config.OpsAddr(p.cfg), api.NewOpsHandler(api.OpsHandlerDeps{
+	ops, err := startOpsServer(p.group, config.OpsAddr(p.cfg), rest.NewOpsHandler(rest.OpsHandlerDeps{
 		Config:         p.cfg,
 		HealthRegistry: p.health,
 		MetricsHandler: p.metricsHandler,
@@ -47,7 +47,7 @@ func startOps(p *process) error {
 
 // startOpsServer binds addr before it returns, so a port that is taken refuses
 // the start. Readiness is refused from the moment g's context ends.
-func startOpsServer(g *serviceGroup, addr string, handler *api.OpsHandler) (*opsServer, error) {
+func startOpsServer(g *serviceGroup, addr string, handler *rest.OpsHandler) (*opsServer, error) {
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		handler.Close()

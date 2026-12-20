@@ -63,7 +63,7 @@ made to send a body it can read only once.
 
 Imports `domain` and `store`, the AWS SDK and tick. The statements that others run in their own transactions are in
 [`internal/store/bigvalue.go`](../store/bigvalue.go), because the delete of runs and the intake of a run are there.
-Built by `cmd/strait`. `api`, `worker`, `pipelines` and `scheduler` each declare the few methods they call and do not import it.
+Built by `cmd/strait`. `rest`, `worker`, `pipelines` and `scheduler` each declare the few methods they call and do not import it.
 
 ## Data
 

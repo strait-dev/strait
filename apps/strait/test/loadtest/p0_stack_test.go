@@ -35,9 +35,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 
+	"strait/internal/publicid"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/testutil"
 )
 
@@ -244,7 +247,7 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 		Endpoint:  recorder,
 		client: &http.Client{
 			Timeout:   p0AttackTimeout,
-			Transport: &http.Transport{MaxIdleConnsPerHost: 64},
+			Transport: publicidtest.Transport{Next: &http.Transport{MaxIdleConnsPerHost: 64}},
 		},
 	}
 
@@ -383,13 +386,13 @@ func (s *p0Stack) createJobAt(t *testing.T, name, mode, endpointURL string) stri
 	t.Helper()
 	slug := name + "-" + newID()
 	body := map[string]any{
-		"project_id":     s.ProjectID,
-		"name":           slug,
-		"slug":           slug,
-		"endpoint_url":   endpointURL,
-		"execution_mode": mode,
-		"max_attempts":   1,
-		"timeout_secs":   30,
+		"project_id":    s.ProjectID,
+		"name":          slug,
+		"slug":          slug,
+		"endpoint_url":  endpointURL,
+		"dispatch_mode": mode,
+		"max_attempts":  1,
+		"timeout_secs":  30,
 	}
 	if mode == "worker" {
 		body["queue_name"] = "p0-" + slug
@@ -397,7 +400,7 @@ func (s *p0Stack) createJobAt(t *testing.T, name, mode, endpointURL string) stri
 	var job struct {
 		ID string `json:"id"`
 	}
-	s.do(t, http.MethodPost, "/v1/jobs/", body, &job)
+	s.do(t, http.MethodPost, "/v2/jobs/", body, &job)
 	require.NotEmpty(t, job.ID)
 	return job.ID
 }
@@ -426,7 +429,7 @@ type attackResult struct {
 // each request is the start of the trigger to start latency.
 func (s *p0Stack) attackTriggers(t *testing.T, jobID string, load p0Load) attackResult {
 	t.Helper()
-	return s.attackPath(t, "/v1/jobs/"+jobID+"/trigger", load)
+	return s.attackPath(t, "/v2/jobs/"+jobID+"/trigger", load)
 }
 
 // attackPath is attackTriggers for any trigger route that answers with the new run's id.
@@ -437,7 +440,7 @@ func (s *p0Stack) attackPath(t *testing.T, path string, load p0Load) attackResul
 
 // attackTargets sends the trigger calls in turn, at load.Rate a second for all of them together.
 func attackTargets(targets []vegeta.Target, load p0Load) attackResult {
-	targeter := vegeta.NewStaticTargeter(targets...)
+	targeter := vegeta.NewStaticTargeter(lo.Map(targets, func(target vegeta.Target, _ int) vegeta.Target { return publicTarget(target) })...)
 	attacker := vegeta.NewAttacker(
 		vegeta.Workers(uint64(min(max(load.Rate/10, 10), 200))),
 		vegeta.MaxWorkers(p0AttackMaxWorkers),
@@ -468,7 +471,7 @@ func attackTargets(targets []vegeta.Target, load p0Load) attackResult {
 			res.Failures++
 			continue
 		}
-		res.Samples = append(res.Samples, triggerSample{RunID: run.ID, SentAt: r.Timestamp})
+		res.Samples = append(res.Samples, triggerSample{RunID: publicid.UUID(run.ID), SentAt: r.Timestamp})
 	}
 	metrics.Close()
 	res.Ended = time.Now()
@@ -550,7 +553,7 @@ func (r *startRecorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	now := time.Now()
 	_, _ = io.Copy(io.Discard, req.Body)
 	r.calls.Add(1)
-	if id := req.Header.Get("X-Run-Id"); id != "" {
+	if id := publicid.UUID(req.Header.Get("X-Run-Id")); id != "" {
 		r.mu.Lock()
 		if _, seen := r.first[id]; seen {
 			r.duplicates.Add(1)

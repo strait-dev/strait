@@ -6,8 +6,8 @@ import (
 	"strait/internal/domain"
 )
 
-// Version is the current bundle format version.
-const Version = "1"
+// Version is the one bundle format version that is read and written.
+const Version = "2"
 
 // RedactedPlaceholder replaces sensitive values in exports.
 const RedactedPlaceholder = "<REDACTED>"
@@ -31,11 +31,13 @@ type Resources struct {
 	JobGroups            []JobGroupSpec            `yaml:"job_groups,omitempty" json:"job_groups,omitempty"`
 	WebhookSubscriptions []WebhookSubscriptionSpec `yaml:"webhook_subscriptions,omitempty" json:"webhook_subscriptions,omitempty"`
 	Workflows            []WorkflowSpec            `yaml:"workflows,omitempty" json:"workflows,omitempty"`
+	Schedules            []ScheduleSpec            `yaml:"schedules,omitempty" json:"schedules,omitempty"`
 }
 
 // Count is the number of resources of every kind.
 func (r *Resources) Count() int {
-	return len(r.Jobs) + len(r.Pipelines) + len(r.Environments) + len(r.JobGroups) + len(r.WebhookSubscriptions) + len(r.Workflows)
+	return len(r.Jobs) + len(r.Pipelines) + len(r.Environments) + len(r.JobGroups) + len(r.WebhookSubscriptions) +
+		len(r.Workflows) + len(r.Schedules)
 }
 
 // JobSpec is a job in a bundle. A field has the name it has in a request, and an id is a slug.
@@ -47,29 +49,28 @@ type JobSpec struct {
 	GroupSlug       string `yaml:"group_slug,omitempty" json:"group_slug,omitempty"`
 	// Enabled is nil when the bundle does not say, which means enabled. Read it with IsEnabled.
 	Enabled             *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	ExecutionMode       string `yaml:"execution_mode,omitempty" json:"execution_mode,omitempty"`
+	ExecutionMode       string `yaml:"dispatch_mode,omitempty" json:"dispatch_mode,omitempty"`
 	QueueName           string `yaml:"queue_name,omitempty" json:"queue_name,omitempty"`
 	EndpointURL         string `yaml:"endpoint_url,omitempty" json:"endpoint_url,omitempty"`
 	FallbackEndpointURL string `yaml:"fallback_endpoint_url,omitempty" json:"fallback_endpoint_url,omitempty"`
 	WebhookURL          string `yaml:"webhook_url,omitempty" json:"webhook_url,omitempty"`
 	// These two say that the job has the secret. The secret itself never travels.
-	HasEndpointSigningSecret bool              `yaml:"has_endpoint_signing_secret,omitempty" json:"has_endpoint_signing_secret,omitempty"`
-	HasWebhookSecret         bool              `yaml:"has_webhook_secret,omitempty" json:"has_webhook_secret,omitempty"`
-	Cron                     string            `yaml:"cron,omitempty" json:"cron,omitempty"`
-	CronOverlapPolicy        string            `yaml:"cron_overlap_policy,omitempty" json:"cron_overlap_policy,omitempty"`
-	Timezone                 string            `yaml:"timezone,omitempty" json:"timezone,omitempty"`
-	ExecutionWindowCron      string            `yaml:"execution_window_cron,omitempty" json:"execution_window_cron,omitempty"`
-	PayloadSchema            JSONValue         `yaml:"payload_schema,omitempty" json:"payload_schema,omitempty"`
-	ResultSchema             JSONValue         `yaml:"result_schema,omitempty" json:"result_schema,omitempty"`
-	Tags                     map[string]string `yaml:"tags,omitempty" json:"tags,omitempty"`
-	DefaultRunMetadata       map[string]string `yaml:"default_run_metadata,omitempty" json:"default_run_metadata,omitempty"`
-	MaxAttempts              int               `yaml:"max_attempts" json:"max_attempts"`
-	TimeoutSecs              int               `yaml:"timeout_secs" json:"timeout_secs"`
-	RunTimeoutSecs           int               `yaml:"run_timeout_secs,omitempty" json:"run_timeout_secs,omitempty"`
-	RunTTLSecs               int               `yaml:"run_ttl_secs,omitempty" json:"run_ttl_secs,omitempty"`
-	RetryStrategy            string            `yaml:"retry_strategy,omitempty" json:"retry_strategy,omitempty"`
-	RetryDelaysSecs          []int             `yaml:"retry_delays_secs,omitempty" json:"retry_delays_secs,omitempty"`
-	RetryPolicy              *RetryPolicySpec  `yaml:"retry_policy,omitempty" json:"retry_policy,omitempty"`
+	HasEndpointSigningSecret bool `yaml:"has_endpoint_signing_secret,omitempty" json:"has_endpoint_signing_secret,omitempty"`
+	HasWebhookSecret         bool `yaml:"has_webhook_secret,omitempty" json:"has_webhook_secret,omitempty"`
+	// Timezone is the one of the execution window.
+	Timezone            string            `yaml:"timezone,omitempty" json:"timezone,omitempty"`
+	ExecutionWindowCron string            `yaml:"run_window_cron,omitempty" json:"run_window_cron,omitempty"`
+	PayloadSchema       JSONValue         `yaml:"payload_schema,omitempty" json:"payload_schema,omitempty"`
+	ResultSchema        JSONValue         `yaml:"result_schema,omitempty" json:"result_schema,omitempty"`
+	Tags                map[string]string `yaml:"tags,omitempty" json:"tags,omitempty"`
+	DefaultRunMetadata  map[string]string `yaml:"default_run_metadata,omitempty" json:"default_run_metadata,omitempty"`
+	MaxAttempts         int               `yaml:"max_attempts" json:"max_attempts"`
+	TimeoutSecs         int               `yaml:"timeout_secs" json:"timeout_secs"`
+	RunTimeoutSecs      int               `yaml:"run_timeout_secs,omitempty" json:"run_timeout_secs,omitempty"`
+	RunTTLSecs          int               `yaml:"run_ttl_secs,omitempty" json:"run_ttl_secs,omitempty"`
+	RetryStrategy       string            `yaml:"retry_strategy,omitempty" json:"retry_strategy,omitempty"`
+	RetryDelaysSecs     []int             `yaml:"retry_delays_secs,omitempty" json:"retry_delays_secs,omitempty"`
+	RetryPolicy         *RetryPolicySpec  `yaml:"retry_policy,omitempty" json:"retry_policy,omitempty"`
 	// RetryPriorityBoost is nil for the default, because 0 is a setting of its own.
 	RetryPriorityBoost   *int   `yaml:"retry_priority_boost,omitempty" json:"retry_priority_boost,omitempty"`
 	PoisonPillThreshold  *int   `yaml:"poison_pill_threshold,omitempty" json:"poison_pill_threshold,omitempty"`
@@ -116,9 +117,6 @@ type PipelineSpec struct {
 	// Enabled is nil when the bundle does not say, which means enabled. Read it with IsEnabled.
 	Enabled           *bool              `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 	Tags              map[string]string  `yaml:"tags,omitempty" json:"tags,omitempty"`
-	Cron              string             `yaml:"cron,omitempty" json:"cron,omitempty"`
-	CronTimezone      string             `yaml:"cron_timezone,omitempty" json:"cron_timezone,omitempty"`
-	CronOverlapPolicy string             `yaml:"cron_overlap_policy,omitempty" json:"cron_overlap_policy,omitempty"`
 	TimeoutSecs       int                `yaml:"timeout_secs,omitempty" json:"timeout_secs,omitempty"`
 	MaxConcurrentRuns int                `yaml:"max_concurrent_runs,omitempty" json:"max_concurrent_runs,omitempty"`
 	MaxParallelSteps  int                `yaml:"max_parallel_steps,omitempty" json:"max_parallel_steps,omitempty"`
@@ -162,8 +160,8 @@ type PipelineStepSpec struct {
 	CostGateTimeoutSecs       int       `yaml:"cost_gate_timeout_secs,omitempty" json:"cost_gate_timeout_secs,omitempty"`
 	CostGateDefaultAction     string    `yaml:"cost_gate_default_action,omitempty" json:"cost_gate_default_action,omitempty"`
 	StageNotifications        JSONValue `yaml:"stage_notifications,omitempty" json:"stage_notifications,omitempty"`
-	CompensationJobSlug       string    `yaml:"compensation_job_slug,omitempty" json:"compensation_job_slug,omitempty"`
-	CompensationTimeoutSecs   int       `yaml:"compensation_timeout_secs,omitempty" json:"compensation_timeout_secs,omitempty"`
+	CompensationJobSlug       string    `yaml:"undo_job_slug,omitempty" json:"undo_job_slug,omitempty"`
+	CompensationTimeoutSecs   int       `yaml:"undo_timeout_secs,omitempty" json:"undo_timeout_secs,omitempty"`
 }
 
 // EnvironmentSpec is an environment in a bundle.
@@ -179,12 +177,16 @@ type EnvironmentSpec struct {
 type WebhookSubscriptionSpec struct {
 	URL    string   `yaml:"url" json:"url"`
 	Events []string `yaml:"events" json:"events"`
-	// Active is nil when the bundle does not say, which means active. Read it with IsActive.
-	Active *bool `yaml:"active,omitempty" json:"active,omitempty"`
+	// Kinds are the kinds of run it hears of. Empty means every kind.
+	Kinds []domain.RunKind `yaml:"kinds,omitempty" json:"kinds,omitempty"`
+	// TopLevelOnly leaves out the runs that another run started.
+	TopLevelOnly bool `yaml:"top_level_only,omitempty" json:"top_level_only,omitempty"`
+	// Enabled is nil when the bundle does not say, which means enabled. Read it with IsEnabled.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 }
 
-// IsActive reports whether the subscription receives events. An omitted active means it does.
-func (s *WebhookSubscriptionSpec) IsActive() bool { return s.Active == nil || *s.Active }
+// IsEnabled reports whether the subscription receives events. An omitted enabled means it does.
+func (s *WebhookSubscriptionSpec) IsEnabled() bool { return s.Enabled == nil || *s.Enabled }
 
 // WorkflowSpec records which code-first workflow a project ran. Its code stays in the customer's
 // repository, so an import never creates or changes a workflow.

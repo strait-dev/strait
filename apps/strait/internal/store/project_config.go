@@ -21,6 +21,8 @@ type ProjectConfig struct {
 	Steps map[string][]domain.PipelineStep
 	// Subscriptions holds inactive ones too. The active ones come first, and then the newest.
 	Subscriptions []domain.WebhookSubscription
+	// Schedules are those of every target, by id.
+	Schedules []domain.Schedule
 	// Workflows have only the fields that name them and the code version that new runs start on.
 	Workflows []domain.Workflow
 }
@@ -41,6 +43,12 @@ func (q *Queries) ReadProjectConfig(ctx context.Context, scope ProjectScope) (*P
 		return nil, fmt.Errorf("read project configuration: %w", err)
 	}
 	for _, read := range []func() error{
+		func() error {
+			return streamConfig(ctx, q, "stream schedules", `
+				SELECT `+scheduleResourceColumns+`
+				FROM schedules s WHERE s.project_id = $1 AND `+liveProject("$1")+` ORDER BY s.id`,
+				projectID, scanScheduleResource, appendTo(&config.Schedules))
+		},
 		func() error { return q.StreamPipelinesScoped(ctx, scope, appendTo(&config.Pipelines)) },
 		func() error { return q.StreamJobsScoped(ctx, scope, appendTo(&config.Jobs)) },
 		func() error {
@@ -124,13 +132,37 @@ func (q *Queries) listProjectPipelineSteps(ctx context.Context, projectID string
 	return steps, nil
 }
 
-// UpdateWebhookSubscription writes the event types of a subscription and whether it is active. The URL and the
-// signing secret stay. Two active subscriptions of one URL are ErrWebhookSubscriptionDuplicate.
+// UpdateWebhookSubscription writes the event types of a subscription and whether it is active. The URL, Kinds,
+// TopLevelOnly and the signing secret stay. Two active subscriptions of one URL are ErrWebhookSubscriptionDuplicate.
 func (q *Queries) UpdateWebhookSubscription(ctx context.Context, scope ProjectScope, sub *domain.WebhookSubscription) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateWebhookSubscription")
 	defer span.End()
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update webhook subscription: %w", err)
+	}
+	return q.writeWebhookSubscription(ctx, projectID, sub, false)
+}
+
+// ChangeWebhookSubscription is UpdateWebhookSubscription with the URL, Kinds and TopLevelOnly of sub. A new URL goes
+// through the review of URLs as the URL of a new subscription does: deliveries to it wait while the project reviews and
+// nobody approved it. The pending deliveries of the subscription go to the new URL too; finished ones keep the URL they
+// were sent to.
+func (q *Queries) ChangeWebhookSubscription(ctx context.Context, scope ProjectScope, sub *domain.WebhookSubscription) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ChangeWebhookSubscription")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("update webhook subscription: %w", err)
+	}
+	return q.writeWebhookSubscription(ctx, projectID, sub, true)
+}
+
+func (q *Queries) writeWebhookSubscription(ctx context.Context, projectID string, sub *domain.WebhookSubscription, whole bool) error {
+	q = q.boundTo(projectID)
+	kinds, err := domain.NormalizeWebhookKinds(sub.Kinds)
 	if err != nil {
 		return fmt.Errorf("update webhook subscription: %w", err)
 	}
@@ -141,9 +173,12 @@ func (q *Queries) UpdateWebhookSubscription(ctx context.Context, scope ProjectSc
 			}
 		}
 		tag, err := q.db.Exec(ctx, `
-			UPDATE webhook_subscriptions SET event_types = $3, active = $4
+			UPDATE webhook_subscriptions SET event_types = $3, active = $4,
+				webhook_url = CASE WHEN $5 THEN $6 ELSE webhook_url END,
+				kinds = CASE WHEN $5 THEN $7::text[] ELSE kinds END,
+				top_level_only = CASE WHEN $5 THEN $8 ELSE top_level_only END
 			WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"),
-			sub.ID, projectID, sub.EventTypes, sub.Active)
+			sub.ID, projectID, sub.EventTypes, sub.Active, whole, sub.WebhookURL, kinds, sub.TopLevelOnly)
 		switch {
 		case violatesUnique(err, "idx_webhook_subscriptions_url_unique_active"):
 			return refusedAs(ErrWebhookSubscriptionDuplicate, err)
@@ -152,8 +187,44 @@ func (q *Queries) UpdateWebhookSubscription(ctx context.Context, scope ProjectSc
 		case tag.RowsAffected() == 0:
 			return ErrWebhookSubscriptionNotFound
 		}
+		if whole {
+			return q.moveWebhookDeliveries(ctx, projectID, sub.ID)
+		}
 		return nil
 	})
+}
+
+// moveWebhookDeliveries gives the pending deliveries of a subscription the address it has now. Each is
+// looked at by the review of URLs again: it waits when nobody approved the new address, and is due
+// when the address it waited for is gone. A claimed one keeps its address while its request may be
+// in the air; its outcome takes the new one if it stays pending.
+//
+// The subscription is locked first and its deliveries after it, in id order, as the delete takes them
+// (specs/rowclaim).
+func (q *Queries) moveWebhookDeliveries(ctx context.Context, projectID, id string) error {
+	if _, err := q.db.Exec(ctx, `
+		WITH moved AS MATERIALIZED (
+			SELECT wd.id FROM webhook_deliveries wd
+			JOIN webhook_subscriptions s ON s.id = wd.subscription_id AND s.project_id = $2
+			WHERE wd.subscription_id = $1 AND wd.status = 'pending' AND wd.claim_token IS NULL
+			  AND wd.webhook_url <> s.webhook_url
+		), locked AS MATERIALIZED (
+			SELECT l.id
+			FROM (SELECT id FROM moved ORDER BY id) m
+			CROSS JOIN LATERAL (
+				SELECT wd.id FROM webhook_deliveries wd
+				WHERE wd.id = m.id AND wd.subscription_id = $1 AND wd.status || '' = 'pending' AND wd.claim_token IS NULL
+				FOR UPDATE OF wd
+			) l
+		)
+		UPDATE webhook_deliveries wd
+		SET webhook_url = s.webhook_url, waiting_for = NULL, next_retry_at = COALESCE(wd.next_retry_at, NOW()),
+		    updated_at = NOW()
+		FROM locked, webhook_subscriptions s
+		WHERE wd.id = locked.id AND s.id = $1 AND wd.webhook_url <> s.webhook_url`, id, projectID); err != nil {
+		return fmt.Errorf("move the deliveries of the webhook subscription: %w", err)
+	}
+	return nil
 }
 
 // SetEnvironmentVariables seals and writes the given variables of an environment and leaves its other ones.

@@ -5,7 +5,7 @@ external SIEM integrations and compliance reviewers can validate exported audit 
 
 ## Interface
 
-`go run ./cmd/gen-audit-schema > internal/api/audit_schema_generated.json` from `apps/strait`. The output
+`go run ./cmd/gen-audit-schema > internal/rest/audit_schema_generated.json` from `apps/strait`. The output
 is deterministic: the same registry always gives the same bytes.
 
 ## Invariants and gotchas

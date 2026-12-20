@@ -14,7 +14,7 @@ func TestPipelineRuns_Get(t *testing.T) {
 	projectID := newProject(t)
 	pipelineRunID := seedPipelineRun(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/pipeline-runs/"+pipelineRunID+"/", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+pipelineRunID+"/", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-pipeline-run", tgt)
@@ -37,7 +37,7 @@ func TestPipelineRuns_ListSteps(t *testing.T) {
 	projectID := newProject(t)
 	pipelineRunID := seedPipelineRun(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/pipeline-runs/"+pipelineRunID+"/steps", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+pipelineRunID+"/steps", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-pipeline-run-steps", tgt)
@@ -56,29 +56,6 @@ func TestPipelineRuns_ListSteps(t *testing.T) {
 	})
 }
 
-func TestPipelineRuns_GetLabels(t *testing.T) {
-	projectID := newProject(t)
-	pipelineRunID := seedPipelineRun(t, projectID)
-
-	tgt := newTargeter("GET", "/v1/pipeline-runs/"+pipelineRunID+"/labels", nil)
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "get-pipeline-run-labels", tgt)
-		assertLatencySLA(t, m)
-		assertSuccessRate(t, m, 0.99)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "get-pipeline-run-labels", tgt)
-		assertAdmittedSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "get-pipeline-run-labels", tgt)
-		assertAdmittedSuccessRate(t, m, 0.90)
-		assertNoServerErrors(t, m)
-	})
-}
-
 func TestPipelineRuns_Cancel(t *testing.T) {
 	projectID := newProject(t)
 	pipelineRunIDs := make([]string, baselineRequests())
@@ -90,8 +67,8 @@ func TestPipelineRuns_Cancel(t *testing.T) {
 	tgt := func(tgt *vegeta.Target) error {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(pipelineRunIDs))
-		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/pipeline-runs/" + pipelineRunIDs[pos] + "/"
+		tgt.Method = "POST"
+		tgt.URL = baseURL + "/v2/runs/" + pipelineRunIDs[pos] + "/cancel"
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -123,7 +100,7 @@ func TestPipelineRuns_PauseResume(t *testing.T) {
 		i := pauseIdx.Add(1) - 1
 		pos := i % int64(len(pipelineRunIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/pipeline-runs/" + pipelineRunIDs[pos] + "/pause"
+		tgt.URL = baseURL + "/v2/runs/" + pipelineRunIDs[pos] + "/pause"
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -133,7 +110,7 @@ func TestPipelineRuns_PauseResume(t *testing.T) {
 		i := resumeIdx.Add(1) - 1
 		pos := i % int64(len(pipelineRunIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/pipeline-runs/" + pipelineRunIDs[pos] + "/resume"
+		tgt.URL = baseURL + "/v2/runs/" + pipelineRunIDs[pos] + "/resume"
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -144,7 +121,7 @@ func TestPipelineRuns_PauseResume(t *testing.T) {
 		assertNoServerErrors(t, pauseMetrics)
 
 		resumeMetrics := runBaseline(t, "resume-pipeline-run", resumeTargeter, withRate(50), withDuration(2*time.Second))
-		assertStatusCodes(t, resumeMetrics, "200", "400", "429", "503")
+		assertStatusCodes(t, resumeMetrics, "200", "409", "429", "503")
 	})
 	t.Run("stress", func(t *testing.T) {
 		pauseMetrics := runStress(t, "pause-pipeline-run", pauseTargeter, withRate(200), withWorkers(20), withDuration(3*time.Second))
@@ -152,7 +129,7 @@ func TestPipelineRuns_PauseResume(t *testing.T) {
 		assertNoServerErrors(t, pauseMetrics)
 
 		resumeMetrics := runStress(t, "resume-pipeline-run", resumeTargeter, withRate(200), withWorkers(20), withDuration(3*time.Second))
-		assertStatusCodes(t, resumeMetrics, "200", "400", "429", "503")
+		assertStatusCodes(t, resumeMetrics, "200", "409", "429", "503")
 	})
 	t.Run("spike", func(t *testing.T) {
 		pauseMetrics := runSpike(t, "pause-pipeline-run", pauseTargeter, withWorkers(20), withDuration(3*time.Second))
@@ -160,6 +137,6 @@ func TestPipelineRuns_PauseResume(t *testing.T) {
 		assertNoServerErrors(t, pauseMetrics)
 
 		resumeMetrics := runSpike(t, "resume-pipeline-run", resumeTargeter, withWorkers(20), withDuration(3*time.Second))
-		assertStatusCodes(t, resumeMetrics, "200", "400", "429", "503")
+		assertStatusCodes(t, resumeMetrics, "200", "409", "429", "503")
 	})
 }

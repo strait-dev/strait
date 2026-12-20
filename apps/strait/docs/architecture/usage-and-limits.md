@@ -21,6 +21,9 @@ modules.
 - **Gateway limits** are the worker streams of a project and of an API key, the messages of a
   stream, and the `serve()` callbacks of a project. `usage.GatewayLimits` takes each from the
   project's `project_settings` row, else `USAGE_LIMITS`, else the built-in value.
+- **Workflow limits** are settings of the project: the steps one run may save (1,000, at most 10,000), the branches
+  of one parallel or select (200, at most 1,000), and how long the cleanups of a run may take (5 minutes, from 1
+  minute to 1 hour). `store.WorkflowRunLimits` reads them, and a cached `store.ProjectQuota` has them too.
 - **Cost budgets** are set through the API and stored in `cost_budgets`. A budget caps what an
   organization, a project, or a job spends per run, per day, or per month, and says what happens
   once it is used up: `block`, `hold`, or `warn`.
@@ -80,12 +83,12 @@ one more statement with one: the budgets and the run's job are read together, an
 row, the meters, the run's debt and reservation deletes, and the counters read are one batch.
 The ledger stays the record. The organization
 cost reads (history, project costs, CSV export, anomalies) sum the `usage_daily` cost meters;
-`/v1/analytics/costs` and its trends read ClickHouse and have no Postgres form. Reported cost is a separate field
+`/v2/analytics/costs` and its trends read ClickHouse and have no Postgres form. Reported cost is a separate field
 in every one of these reads, never part of a priced total, and a spike in it raises an anomaly
 alert of its own.
 `usage.Record` adds usage that already happened in the caller's transaction, with no refusal.
 
-**A running run reports cost.** `POST /sdk/v1/runs/{runID}/cost`, authenticated by the run
+**A running run reports cost.** `POST /v2/sdk/runs/{run_id}/cost`, authenticated by the run
 token, calls `usage.Budgets.ReportRunCost` with the total this execution has spent. One
 transaction takes the run row, records the difference to what the claim has
 reported (a ledger row with `dispatch_mode` `reported`, on the `reported_cost` meter), announces
@@ -95,14 +98,14 @@ the run moved and changes nothing. A report that would take the run's reported c
 claims, past the project setting `max_reported_cost_per_run_microusd` is refused
 (`run_cost_cap_exceeded`) and records nothing.
 
-**A held run is released.** `POST /v1/cost-holds/{runID}/approve` lets the run pass the budgets
+**A held run is released.** `POST /v2/cost-holds/{run_id}/approve` lets the run pass the budgets
 that held it; a budget that blocks still applies at its next claim. A sweep in `engine` and `all`
 modes (`usage.Budgets.ReleaseHeld`, every 15 s) queues held runs whose budgets have room again,
 because a limit was raised, a budget removed, or a new period began. Either way the run is queued
 once. A run of a paused pipeline run is not queued: an approval is recorded and the resume queues the run,
 and the sweep waits for the resume (`specs/pipelinepause`).
 
-**A project is read.** `GET /v1/usage/meters?project_id=...&from=...&to=...` returns the
+**A project is read.** `GET /v2/usage/meters?project_id=...&from=...&to=...` returns the
 per-meter totals, the daily rows, and the standing against each configured limit (`usage.Report`
 and `usage.Status`). Authenticated project responses add `X-Strait-Usage-Meter`,
 `X-Strait-Usage-Limit`, `X-Strait-Usage-Remaining`, and `X-Strait-Usage-Reset` for the tightest

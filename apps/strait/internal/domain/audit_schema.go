@@ -8,7 +8,7 @@ package domain
 // if the value is empty).
 //
 // This schema is the authoritative contract for downstream consumers. The
-// tests in internal/api/audit_detail_schema_test.go enforce it.
+// tests in internal/rest/audit_detail_schema_test.go enforce it.
 type AuditActionSchema struct {
 	// Required keys that must appear in details with a non-zero value.
 	Required []string
@@ -148,6 +148,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"name", "org_id"},
 		Description: "Project created.",
 	},
+	AuditActionProjectRenamed: {
+		Required:    []string{"name"},
+		Description: "Name of a project changed.",
+	},
 	AuditActionProjectDeleted: {
 		Description: "Project deleted.",
 	},
@@ -222,8 +226,7 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Batch job disablement.",
 	},
 	AuditActionJobTriggered: {
-		Required:    []string{"run_id"},
-		Description: "Job run triggered via API (hot path, async audit).",
+		Description: "Job triggered via API (hot path, async audit). It names the run with run_id, or the batch or debounce window that will start one, which has no run yet.",
 	},
 	AuditActionJobBulkTriggered: {
 		Required:    []string{"batch_id", "total"},
@@ -237,6 +240,30 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"run_id", "workflow_id", "created"},
 		Description: "Workflow run triggered via API (hot path, async audit). created is false when an idempotency key returned an earlier run.",
 	},
+	AuditActionWorkflowUpdated: {
+		Required:    []string{"changed_fields"},
+		Description: "Workflow turned on or off.",
+	},
+	AuditActionWorkflowArchived:   {Description: "Workflow archived: it takes no trigger and its schedules do not fire."},
+	AuditActionWorkflowUnarchived: {Description: "Workflow taken back from the archive."},
+
+	// Schedules. A payload is customer data and is not recorded.
+	AuditActionScheduleCreated: {
+		Required:    []string{"target_kind", "target_id", "name", "cron"},
+		Forbidden:   []string{"payload"},
+		Description: "Schedule created for a job, a pipeline or a workflow.",
+	},
+	AuditActionScheduleUpdated: {
+		Required:    []string{"changed_fields"},
+		Forbidden:   []string{"payload"},
+		Description: "Schedule changed; records the names of the fields.",
+	},
+	AuditActionScheduleDeleted: {
+		Required:    []string{"target_kind", "target_id", "name"},
+		Description: "Schedule deleted.",
+	},
+	AuditActionSchedulePaused:  {Description: "Schedule paused, with the reason when one was given."},
+	AuditActionScheduleResumed: {Description: "Schedule resumed."},
 	AuditActionJobsExported: {
 		Required:    []string{"format", "project_id"},
 		Description: "Job definitions exported as a stream.",
@@ -566,7 +593,7 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionWebhookSubscriptionUpdated: {
 		Required:    []string{"url_host", "event_types"},
 		Forbidden:   []string{"url", "secret", "webhook_secret"},
-		Description: "Event types or state of a webhook subscription changed by the apply of a bundle.",
+		Description: "Fields of a webhook subscription changed, by a request or by the apply of a bundle.",
 	},
 	AuditActionWebhookSubscriptionDeleted: {
 		Required:    []string{"url_host"},
@@ -585,7 +612,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionWebhookURLApproved: {
 		Required:    []string{"url_host"},
 		Forbidden:   []string{"url"},
-		Description: "Webhook URL approved and its waiting deliveries released. Host only; the resource id is the SHA-256 of the URL.",
+		Description: "Webhook URL approved and its waiting deliveries released. Host only; the resource id is made from the project and the URL.",
+	},
+	AuditActionProjectWebhookSecretRotated: {
+		Description: "Webhook secret of the project made or rotated; records how long the one before it still signs, never a secret.",
 	},
 	AuditActionDeliveriesPaused: {
 		Required:    []string{"reason"},
@@ -677,6 +707,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionEventSourceDispatched: {
 		Required:    []string{"source_name", "dispatched"},
 		Description: "Event dispatched to subscribers (hot path, async audit).",
+	},
+	AuditActionEventSubscriptionUpdated: {
+		Required:    []string{"source_id", "changed_fields"},
+		Description: "Event trigger changed; records the names of the fields, and the target when it is another one.",
 	},
 	AuditActionEventSubscriptionDeleted: {
 		Required:    []string{"source_id"},

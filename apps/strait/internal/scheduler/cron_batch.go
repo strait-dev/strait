@@ -23,8 +23,8 @@ import (
 // The leader takes due schedules in batches. One transaction moves a batch to
 // its next times, claims the fire keys of its jobs, checks their limits and
 // writes their runs, so a leader that dies leaves either all of it or none. A
-// pipeline run is written by the engine in transactions of its own, so its
-// schedule moves only after the fire is decided.
+// pipeline or workflow run is written in a transaction of its own, so its
+// schedule moves only after the fire is decided (cron_start.go).
 
 const (
 	// cronBatchSize is how many due schedules one transaction takes.
@@ -54,16 +54,14 @@ type cronJobFire struct {
 	replaced []store.CanceledRun
 }
 
-func newCronJobFire(job *domain.Job, fire cronFire, now time.Time) *cronJobFire {
-	f := &cronJobFire{}
-	f.init(job, parseCronSchedule(job.Cron, job.Timezone), fire, now)
-	return f
-}
-
-// init fills one job fire from its schedule and already parsed expression.
-func (f *cronJobFire) init(job *domain.Job, schedule cron.Schedule, fire cronFire, now time.Time) {
-	runID, key, scheduledAtText := cronJobFireIdentity(job.ID, fire.scheduledAt)
+// init fills one job fire from its due schedule and the parsed expression of it. Schedules of one job share the job
+// that was read, so the fire gets a copy with the expression and policy of its own schedule. The time zone stays the
+// job's: it is the one of the job's run window.
+func (f *cronJobFire) init(s *store.Schedule, schedule cron.Schedule, fire cronFire, now time.Time) {
+	job := s.Job
+	runID, key, scheduledAtText := cronJobFireIdentity(s.Key.ID, fire.scheduledAt)
 	f.job = *job
+	f.job.Cron, f.job.CronOverlapPolicy = s.Cron, s.OverlapPolicy
 	f.fire = fire
 	f.key = key
 	f.now = now
@@ -72,15 +70,30 @@ func (f *cronJobFire) init(job *domain.Job, schedule cron.Schedule, fire cronFir
 		ID:             runID,
 		JobID:          job.ID,
 		ProjectID:      job.ProjectID,
+		Payload:        s.Payload,
 		Tags:           job.Tags,
 		TriggeredBy:    domain.TriggerCron,
 		JobVersion:     job.Version,
 		JobVersionID:   job.VersionID,
-		CreatedBy:      "system:cron",
+		CreatedBy:      cronCreatedBy,
 		ExecutionMode:  job.ExecutionMode,
 		QueueName:      job.Queue,
 		IdempotencyKey: key,
+		ScheduleID:     s.Key.ID,
+		ScheduleName:   s.Name,
 		Metadata:       cronRunMetadataAt(fire, scheduledAtText),
+	}
+}
+
+// outcome is what the schedule shows of a fire the transaction decided, or nil when an earlier one did.
+func (f *cronJobFire) outcome() *store.ScheduleOutcome {
+	switch {
+	case f.rejected != "":
+		return &store.ScheduleOutcome{ScheduledAt: f.fire.scheduledAt, RefusedReason: f.rejected}
+	case f.status == cronStatusSuccess:
+		return &store.ScheduleOutcome{ScheduledAt: f.fire.scheduledAt, RunID: f.run.ID}
+	default:
+		return nil
 	}
 }
 
@@ -90,19 +103,19 @@ type cronScheduledJob struct {
 	fire     cronJobFire
 }
 
-type cronScheduledPipeline struct {
+// cronScheduledStart is a due time of a pipeline or workflow schedule.
+type cronScheduledStart struct {
 	schedule store.Schedule
 	next     time.Time
 	fire     cronFire
-	pipeline *domain.Pipeline
 }
 
 // cronBatch is what one take of due schedules asks for.
 type cronBatch struct {
-	now       time.Time
-	taken     int
-	jobs      []cronScheduledJob
-	pipelines []cronScheduledPipeline
+	now    time.Time
+	taken  int
+	jobs   []cronScheduledJob
+	starts []cronScheduledStart
 	// moves cover the job fires and the schedules with nothing to fire.
 	moves []store.ScheduleMove
 }
@@ -113,6 +126,18 @@ func (b cronBatch) jobFires() []*cronJobFire {
 		fires[i] = &b.jobs[i].fire
 	}
 	return fires
+}
+
+// jobOutcomes keeps the moved schedules where they are and writes how their times were decided.
+func (b cronBatch) jobOutcomes() []store.ScheduleMove {
+	moves := make([]store.ScheduleMove, 0, len(b.jobs))
+	for i := range b.jobs {
+		job := &b.jobs[i]
+		if outcome := job.fire.outcome(); outcome != nil {
+			moves = append(moves, store.ScheduleMove{Key: job.schedule.Key, Seen: job.next, Next: job.next, Outcome: outcome})
+		}
+	}
+	return moves
 }
 
 func (cs *CronScheduler) batchLimit() int {
@@ -167,7 +192,7 @@ func (cs *CronScheduler) fireDueShard(ctx context.Context, shard, shards int) (i
 		span.SetAttributes(attribute.Int("schedules", batch.taken))
 		cronMetrics.batchSize.Record(ctx, int64(batch.taken))
 	}
-	cs.firePipelines(ctx, batch)
+	cs.fireStarts(ctx, batch)
 	return batch.taken, nil
 }
 
@@ -219,6 +244,9 @@ func (cs *CronScheduler) runFireTx(
 		}
 		crashpoint.Hit(crashpoint.SchedulerAfterScheduleAdvance)
 		if err := cs.fireJobsInTx(txCtx, tx, batch.jobFires()); err != nil {
+			return err
+		}
+		if err := cs.store.MoveSchedules(txCtx, batch.jobOutcomes()); err != nil {
 			return err
 		}
 		crashpoint.Hit(crashpoint.SchedulerBeforeFireCommit)
@@ -280,6 +308,8 @@ func (cs *CronScheduler) settleFailedSchedule(
 	if !cs.settleFailedJobFire(ctx, &job.fire, failure) {
 		move = deferredSchedule(job.schedule, now, job.next)
 		cronMetrics.deferred.Add(ctx, 1)
+	} else {
+		move.Outcome = job.fire.outcome()
 	}
 	if err := cs.store.MoveSchedules(ctx, []store.ScheduleMove{move}); err != nil {
 		slog.Warn("could not move schedule; it stays due", "job_id", job.fire.job.ID, "error", err)
@@ -290,21 +320,18 @@ func (cs *CronScheduler) settleFailedSchedule(
 //
 //nolint:gocognit,gocyclo,cyclop,maintidx // plan, schedule state and owned batch slices stay together
 func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
-	jobCount, pipelineCount := 0, 0
-	for _, s := range due.Schedules {
-		switch {
-		case s.Key.Kind == store.ScheduleKindJob && s.Job != nil:
+	jobCount := 0
+	for i := range due.Schedules {
+		if due.Schedules[i].Job != nil {
 			jobCount++
-		case s.Key.Kind == store.ScheduleKindPipeline && s.Pipeline != nil:
-			pipelineCount++
 		}
 	}
 	batch := cronBatch{
-		now:       due.Now,
-		taken:     len(due.Schedules),
-		jobs:      make([]cronScheduledJob, 0, jobCount),
-		pipelines: make([]cronScheduledPipeline, 0, pipelineCount),
-		moves:     make([]store.ScheduleMove, 0, len(due.Schedules)),
+		now:    due.Now,
+		taken:  len(due.Schedules),
+		jobs:   make([]cronScheduledJob, 0, jobCount),
+		starts: make([]cronScheduledStart, 0, len(due.Schedules)-jobCount),
+		moves:  make([]store.ScheduleMove, 0, len(due.Schedules)),
 	}
 	var (
 		haveSchedule bool
@@ -312,7 +339,8 @@ func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
 		lastTimezone string
 		lastSchedule cron.Schedule
 	)
-	for _, s := range due.Schedules {
+	for i := range due.Schedules {
+		s := &due.Schedules[i]
 		// A suspended project keeps its watermark: the missed time is caught up
 		// when it comes back.
 		if s.ProjectBlocked {
@@ -322,72 +350,89 @@ func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
 			})
 			continue
 		}
-		expr, timezone, active := scheduleDefinition(s)
-		if !active {
-			batch.moves = append(batch.moves, advancedSchedule(s, cronNever))
+		refused, found := scheduleTargetState(s)
+		if !found || s.Cron == "" {
+			batch.moves = append(batch.moves, advancedSchedule(*s, cronNever))
 			continue
 		}
 		schedule := lastSchedule
-		if !haveSchedule || expr != lastExpr || timezone != lastTimezone {
-			schedule = parseCronSchedule(expr, timezone)
-			haveSchedule, lastExpr, lastTimezone, lastSchedule = true, expr, timezone, schedule
+		if !haveSchedule || s.Cron != lastExpr || s.Timezone != lastTimezone {
+			schedule = parseCronSchedule(s.Cron, s.Timezone)
+			haveSchedule, lastExpr, lastTimezone, lastSchedule = true, s.Cron, s.Timezone, schedule
 		}
 		if schedule == nil {
 			slog.Warn("schedule cannot be read; it does not fire until it changes",
-				"kind", s.Key.Kind, "target_id", s.Key.TargetID, "project_id", s.ProjectID,
-				"cron", expr, "timezone", timezone)
-			batch.moves = append(batch.moves, advancedSchedule(s, cronNever))
+				"kind", s.Key.Kind, "target_id", s.Key.TargetID, "schedule_id", s.Key.ID, "project_id", s.ProjectID,
+				"cron", s.Cron, "timezone", s.Timezone)
+			batch.moves = append(batch.moves, advancedSchedule(*s, cronNever))
 			continue
 		}
 		plan := planSchedule(schedule, s.Watermark(), due.Now)
+		move := advancedSchedule(*s, plan.next)
 		switch {
 		case !plan.fires:
-			batch.moves = append(batch.moves, advancedSchedule(s, plan.next))
+			batch.moves = append(batch.moves, move)
+		case refused != "":
+			// Nothing was asked to run, so no trigger.rejected event says so: the schedule shows it.
+			move.Outcome = &store.ScheduleOutcome{ScheduledAt: plan.fire.scheduledAt, RefusedReason: refused}
+			batch.moves = append(batch.moves, move)
 		case s.Key.Kind == store.ScheduleKindJob:
-			batch.moves = append(batch.moves, advancedSchedule(s, plan.next))
-			batch.jobs = append(batch.jobs, cronScheduledJob{schedule: s, next: plan.next})
-			batch.jobs[len(batch.jobs)-1].fire.init(s.Job, schedule, plan.fire, due.Now)
-		case cs.pipelineTrigger == nil:
-			batch.moves = append(batch.moves, advancedSchedule(s, plan.next))
+			batch.moves = append(batch.moves, move)
+			batch.jobs = append(batch.jobs, cronScheduledJob{schedule: *s, next: plan.next})
+			batch.jobs[len(batch.jobs)-1].fire.init(s, schedule, plan.fire, due.Now)
+		case s.Key.Kind == store.ScheduleKindPipeline && cs.pipelineTrigger == nil:
+			batch.moves = append(batch.moves, move)
 		default:
-			batch.pipelines = append(batch.pipelines, cronScheduledPipeline{
-				schedule: s, next: plan.next, fire: plan.fire, pipeline: s.Pipeline,
-			})
+			batch.starts = append(batch.starts, cronScheduledStart{schedule: *s, next: plan.next, fire: plan.fire})
 		}
 	}
 	return batch
 }
 
-// scheduleDefinition returns the expression of a schedule, its time zone and
-// whether it may fire at all.
-func scheduleDefinition(s store.Schedule) (expr, timezone string, active bool) {
+// scheduleTargetState reports whether the target of a schedule is there, and why it refuses every fire while it is
+// turned off.
+func scheduleTargetState(s *store.Schedule) (refused string, found bool) {
 	switch {
-	case s.Key.Kind == store.ScheduleKindJob && s.Job != nil:
-		job := s.Job
-		return job.Cron, job.Timezone, job.Enabled && !job.Paused && job.Cron != ""
-	case s.Key.Kind == store.ScheduleKindPipeline && s.Pipeline != nil:
-		pipeline := s.Pipeline
-		return pipeline.Cron, pipeline.CronTimezone, pipeline.Enabled && pipeline.Cron != ""
+	case s.Job != nil:
+		switch {
+		case !s.Job.Enabled:
+			return domain.ScheduleRefusedJobDisabled, true
+		case s.Job.Paused:
+			return domain.ScheduleRefusedJobPaused, true
+		}
+	case s.Pipeline != nil:
+		if !s.Pipeline.Enabled {
+			return domain.ScheduleRefusedPipelineDisabled, true
+		}
+	case s.Workflow != nil:
+		switch {
+		case s.Workflow.Archived:
+			return domain.ScheduleRefusedWorkflowArchived, true
+		case !s.Workflow.Enabled:
+			return domain.ScheduleRefusedWorkflowDisabled, true
+		}
 	default:
-		return "", "", false
+		return "", false
 	}
+	return "", true
 }
 
-// firePipelines starts the pipeline runs of a batch and then moves their
+// fireStarts starts the pipeline and workflow runs of a batch and then moves their
 // schedules. A process that dies in between leaves the schedules due; the claim
 // and the one run per fire key keep the retry from starting a second run.
-func (cs *CronScheduler) firePipelines(ctx context.Context, batch cronBatch) {
-	if len(batch.pipelines) == 0 {
+func (cs *CronScheduler) fireStarts(ctx context.Context, batch cronBatch) {
+	if len(batch.starts) == 0 {
 		return
 	}
-	moves := make([]store.ScheduleMove, len(batch.pipelines))
-	fanOut(ctx, cs.workers(), "fire pipeline", len(batch.pipelines), func(ctx context.Context, i int) {
-		scheduled := &batch.pipelines[i]
+	moves := make([]store.ScheduleMove, len(batch.starts))
+	fanOut(ctx, cs.workers(), "start scheduled run", len(batch.starts), func(ctx context.Context, i int) {
+		scheduled := &batch.starts[i]
 		release, err := cs.takeFireSlot(ctx)
 		if err == nil {
 			defer release()
-			if cs.startCronPipelineRun(ctx, *scheduled.pipeline, scheduled.fire, batch.now) {
+			if outcome, decided := cs.startScheduledRun(ctx, &scheduled.schedule, scheduled.fire, batch.now); decided {
 				moves[i] = advancedSchedule(scheduled.schedule, scheduled.next)
+				moves[i].Outcome = outcome
 				return
 			}
 		}
@@ -395,7 +440,7 @@ func (cs *CronScheduler) firePipelines(ctx context.Context, batch cronBatch) {
 		moves[i] = deferredSchedule(scheduled.schedule, batch.now, scheduled.next)
 	})
 	if err := cs.store.MoveSchedules(ctx, moves); err != nil {
-		slog.Warn("could not move pipeline schedules; they stay due", "error", err)
+		slog.Warn("could not move schedules; they stay due", "error", err)
 	}
 }
 
@@ -405,9 +450,6 @@ func (cs *CronScheduler) firePipelines(ctx context.Context, batch cronBatch) {
 func (cs *CronScheduler) fireJobsInTx(ctx context.Context, tx store.DBTX, fires []*cronJobFire) error {
 	open, err := cs.claimCronJobFires(ctx, fires)
 	if err != nil || len(open) == 0 {
-		return err
-	}
-	if err := lockCronAdmission(ctx, tx, open); err != nil {
 		return err
 	}
 	limits, err := cs.readCronLimits(ctx, open)
@@ -463,20 +505,6 @@ func (cs *CronScheduler) claimCronJobFires(ctx context.Context, fires []*cronJob
 		open = append(open, f)
 	}
 	return open, nil
-}
-
-// lockCronAdmission takes the admission lock of every project in the batch, in
-// order, before anything is counted, so two fire transactions cannot both see no
-// active run or the same free quota.
-func lockCronAdmission(ctx context.Context, tx store.DBTX, fires []*cronJobFire) error {
-	if tx == nil {
-		return nil
-	}
-	err := store.LockProjectsAdmission(ctx, tx, lo.Map(fires, func(f *cronJobFire, _ int) string { return f.job.ProjectID }))
-	if err != nil {
-		return fmt.Errorf("acquire cron admission lock: %w", err)
-	}
-	return nil
 }
 
 // cronLimits answers the limit reads of one fire transaction from what was read
@@ -618,12 +646,29 @@ func (l *cronLimits) admitted(job *domain.Job) {
 	if n, ok := l.recent[job.ID]; ok {
 		l.recent[job.ID] = n + 1
 	}
+	if n, ok := l.active[job.ID]; ok {
+		l.active[job.ID] = n + 1
+	}
+}
+
+// payloadRefused reports whether the payload fails the schema of the job. The schedule that follows the cron on the job
+// has no payload, and fires whatever schema the job has.
+func (f *cronJobFire) payloadRefused() bool {
+	if f.run.ScheduleID == f.job.ID && len(f.run.Payload) == 0 {
+		return false
+	}
+	return !cronPayloadFits(store.ScheduleKindJob, f.job.PayloadSchema, f.run.Payload)
 }
 
 // admitCronFire applies the overlap policy and the limits to a claimed fire and
 // reports whether it gets a run.
 func (cs *CronScheduler) admitCronFire(ctx context.Context, limits *cronLimits, f *cronJobFire) (bool, error) {
 	job := &f.job
+	if f.payloadRefused() {
+		f.status, f.reason = cronStatusSkipped, "the payload does not match the schema of the job"
+		f.rejected = domain.ScheduleRefusedPayload
+		return false, nil
+	}
 	switch job.CronOverlapPolicy {
 	case "", domain.OverlapPolicyAllow, domain.OverlapPolicyCancelRunning:
 	case domain.OverlapPolicySkip:
@@ -657,15 +702,18 @@ func (cs *CronScheduler) admitCronFire(ctx context.Context, limits *cronLimits, 
 	}
 	limits.admitted(job)
 
-	// The job's time zone, else the project's, as the API trigger path does.
-	timezone := job.Timezone
-	if timezone == "" && quota != nil {
-		timezone = quota.Timezone
-	}
-	if err := cs.applyCronRunTiming(job, &f.run, timezone, f.now); err != nil {
+	if err := cs.applyCronRunTiming(job, &f.run, cronJobTimezone(job, quota), f.now); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// cronJobTimezone is the job's time zone, else the project's, as the API trigger path has it.
+func cronJobTimezone(job *domain.Job, quota *store.ProjectQuota) string {
+	if job.Timezone == "" && quota != nil {
+		return quota.Timezone
+	}
+	return job.Timezone
 }
 
 // droppedCronFires returns the rejections of the fires decided without a run.
@@ -719,30 +767,52 @@ func (cs *CronScheduler) createCronRuns(ctx context.Context, tx store.DBTX, fire
 	return nil
 }
 
+// cronReplacement is the last fire of a job in a transaction that cancels the runs before it.
+type cronReplacement struct {
+	fire *cronJobFire
+	// keep are its run and those of the later fires of the job, which it does not replace.
+	keep []string
+}
+
+func cronReplacements(fires []*cronJobFire) []cronReplacement {
+	byJob := make(map[string]int, len(fires))
+	var replacing []cronReplacement
+	for _, f := range fires {
+		at, found := byJob[f.job.ID]
+		switch {
+		case f.job.CronOverlapPolicy == domain.OverlapPolicyCancelRunning && found:
+			replacing[at] = cronReplacement{fire: f, keep: []string{f.run.ID}} //nolint:nilaway // found is true only for a job that is in replacing.
+		case f.job.CronOverlapPolicy == domain.OverlapPolicyCancelRunning:
+			byJob[f.job.ID] = len(replacing)
+			replacing = append(replacing, cronReplacement{fire: f, keep: []string{f.run.ID}})
+		case found:
+			replacing[at].keep = append(replacing[at].keep, f.run.ID) //nolint:nilaway // found is true only for a job that is in replacing.
+		}
+	}
+	return replacing
+}
+
 // cancelReplaced applies cancel_running after the new runs are written. A failed
 // cancel keeps the new run.
 func (cs *CronScheduler) cancelReplaced(ctx context.Context, fires []*cronJobFire) error {
-	replacing := lo.Filter(fires, func(f *cronJobFire, _ int) bool {
-		return f.job.CronOverlapPolicy == domain.OverlapPolicyCancelRunning
-	})
+	replacing := cronReplacements(fires)
 	// One read finds the jobs that have anything to cancel.
 	if len(replacing) > 1 {
 		others, err := cs.store.CountActiveRunsForJobs(ctx, cronLeaderScope,
-			lo.Map(replacing, func(f *cronJobFire, _ int) string { return f.job.ID }),
-			lo.Map(replacing, func(f *cronJobFire, _ int) string { return f.run.ID }))
+			lo.Map(replacing, func(r cronReplacement, _ int) string { return r.fire.job.ID }),
+			lo.FlatMap(replacing, func(r cronReplacement, _ int) []string { return r.keep }))
 		if err != nil {
 			return fmt.Errorf("count runs to replace: %w", err)
 		}
-		replacing = lo.Filter(replacing, func(f *cronJobFire, _ int) bool { return others[f.job.ID] > 0 })
+		replacing = lo.Filter(replacing, func(r cronReplacement, _ int) bool { return others[r.fire.job.ID] > 0 })
 	}
-	for _, f := range replacing {
-		replaced, err := cs.store.CancelRunsReplacedByCronFire(ctx, f.job.ID, f.run.ID,
-			"canceled by cron overlap policy: cancel_running")
+	for _, r := range replacing {
+		replaced, err := cs.store.CancelRunsReplacedByCronFire(ctx, r.fire.job.ID, r.keep, cronCancelReason)
 		if err != nil {
-			slog.Error("failed to cancel active runs for cron fire", "job_id", f.job.ID, "error", err)
+			slog.Error("failed to cancel active runs for cron fire", "job_id", r.fire.job.ID, "error", err)
 			cs.recordCronTrigger(ctx, cronStatusError)
 		}
-		f.replaced = replaced
+		r.fire.replaced = replaced
 	}
 	return nil
 }

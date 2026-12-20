@@ -473,7 +473,7 @@ func TestEngineProcessClocks(t *testing.T) {
 		var out struct {
 			ID string `json:"id"`
 		}
-		status, err := s.post(ctx, "/v1/jobs/"+p.okJob+"/trigger", "dbclock-expiry", map[string]any{"payload": map[string]any{"key": "dbclock-expiry"}, "ttl_secs": 600}, &out)
+		status, err := s.post(ctx, "/v2/jobs/"+p.okJob+"/trigger", "dbclock-expiry", map[string]any{"payload": map[string]any{"key": "dbclock-expiry"}, "ttl_secs": 600}, &out)
 		require.NoError(t, err)
 		require.Contains(t, []int{200, 201}, status)
 		require.NoError(t, s.DB.QueryRow(ctx, `

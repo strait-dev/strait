@@ -587,7 +587,7 @@ func (q *Queries) DeleteJob(ctx context.Context, scope TenantScope, id string) e
 // is what holds the delete to the tenant: every later statement is keyed by the
 // id it matched.
 //
-//nolint:maintidx // The checks and the deletes they guard stay together under the lock of the job row.
+//nolint:maintidx,gocyclo,cyclop // The checks and the deletes they guard stay together under the lock of the job row.
 func (q *Queries) deleteJobTx(ctx context.Context, projectID, environmentID, id string) error {
 	// Lock the job row first to prevent concurrent enqueues while we check and delete.
 	var exists bool
@@ -602,6 +602,11 @@ func (q *Queries) deleteJobTx(ctx context.Context, projectID, environmentID, id 
 	}
 	if !exists {
 		return ErrJobNotFound
+	}
+
+	// A fire under way holds the schedules of the job until its run is there to be counted.
+	if _, err := q.db.Exec(ctx, `SELECT lock_target_schedules($1, 'job', $2)`, projectID, id); err != nil {
+		return fmt.Errorf("delete job lock schedules: %w", err)
 	}
 
 	// Now check for active runs under the job-row lock.

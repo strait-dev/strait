@@ -24,7 +24,7 @@ Real Postgres and Redis. The customer endpoint is an `httptest` server the test 
 
 ## Edges
 
-Imports `api`, `config`, `crypto`, `domain`, `projects`, `queue`, `store`, `testutil` and `usage`. Nothing
+Imports `rest`, `config`, `crypto`, `domain`, `projects`, `queue`, `store`, `testutil` and `usage`. Nothing
 imports it.
 
 ## Data

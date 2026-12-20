@@ -52,7 +52,7 @@ scripts/check-specs.sh cancel-tree
 ## Bounds and limits
 
 Two requests and six runs, of which one is spawned during the cancel. The locks are the subject of
-[lockorder](../lockorder/README.md) (`CancelLocksTreeFirst`). The walk of a run timeout, of a cron overlap and of
+[lockorder](../lockorder/README.md) (`CancelLocksTreeFirst`). The walk of a run timeout, of a wait timeout, of a cron overlap and of
 the cancel of a workflow run is the same one without a project, so it takes `f` as well. The model does not count:
 the size of a tree is bounded by `max_child_runs` for each run and `max_lineage_depth` for a chain, and the whole tree
 is canceled in one transaction.

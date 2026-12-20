@@ -46,7 +46,7 @@ func (r *routing) workflowRun(slug, codeVersion string) *domain.JobRun {
 func routeWorkflowCall(t *testing.T) *wftrace.Recorder {
 	t.Helper()
 	r := newRouting(t)
-	r.apiKey(domain.ScopeWorkflowsWrite)
+	r.apiKey(domain.PermissionWorkflowsWrite)
 	g1 := r.liveGateway("g1")
 	old := g1.connect("w-v1", workerOptions{slots: 2, work: neverAnswers, workflows: []string{"checkout"}, codeVersion: "v1"})
 	current := g1.connect("w-v2", workerOptions{slots: 2, work: neverAnswers, workflows: []string{"checkout"}, codeVersion: "v2"})

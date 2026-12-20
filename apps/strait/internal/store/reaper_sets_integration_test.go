@@ -129,7 +129,7 @@ func TestReaperSetReads(t *testing.T) {
 		canceled, err := q.CancelDescendantsOfRuns(ctx, []string{first.ID, second.ID}, time.Now(), "parent run timed out")
 		require.NoError(t, err)
 
-		assert.EqualValues(t, 3, canceled)
+		assert.EqualValues(t, 3, canceled.Count)
 		for _, id := range children {
 			assert.Equal(t, domain.RunStateCanceled, runState(t, ctx, q, id))
 		}
@@ -137,6 +137,6 @@ func TestReaperSetReads(t *testing.T) {
 
 		canceled, err = q.CancelDescendantsOfRuns(ctx, nil, time.Now(), "parent run timed out")
 		require.NoError(t, err)
-		assert.Zero(t, canceled)
+		assert.Zero(t, canceled.Count)
 	})
 }

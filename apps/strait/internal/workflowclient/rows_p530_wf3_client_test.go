@@ -13,9 +13,9 @@ import (
 )
 
 // WFL-138: a step.all is bounded by two limits. The client refuses a group of more branches than the call allows
-// (200 by protocol 1.0, the limit the server sends in every call) with strait.invalid_step before it runs a branch
+// (200 unless the project set another limit; the server sends it in every call) with strait.invalid_step before it runs a branch
 // or saves a row; a group within it runs its branches at the concurrency asked, with each branch saved as its own
-// row. The server does not count the branches of a group: it counts the rows of the run, at most 1,000 (WFL-028).
+// row. The server counts them too (TestRunLimits_WFL138_TheServerCountsTheBranchesOfEveryConstruct).
 func TestAll_WFL138_AGroupIsRefusedOver200BranchesAndRunsAtItsConcurrencyWithin(t *testing.T) {
 	t.Parallel()
 	items := func(n int, fn func(c *Context) (any, error)) []Branch {

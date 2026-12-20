@@ -37,7 +37,7 @@ See `internal/config/config.go` for every supported env var and its default valu
 | Area | Source |
 |---|---|
 | Runtime wiring | `cmd/strait/services.go` |
-| HTTP routes and OpenAPI registration | `internal/api/routes.go`, `internal/api/huma_registry.go`, `internal/api/huma_operations.go` |
+| HTTP routes and OpenAPI registration | `internal/rest/operation.go`, `internal/rest/plane.go`, `internal/rest/routes_<area>.go` |
 | Configuration | `internal/config/config.go` |
 | Domain states and event names | `internal/domain/types.go` |
 | Database schema changes | `migrations/` |

@@ -23,7 +23,7 @@ func TestWorkerID_WRK282_AStoppedWorkerReturnsWithARotatedKey(t *testing.T) {
 			r := newDeliveryRouting(t)
 			require.NoError(t, r.q.CreateAPIKey(context.Background(), &domain.APIKey{
 				ID: testutil.ID("rotated-" + r.projectID), ProjectID: r.projectID, Name: "rotated",
-				KeyHash: hashGRPCAPIKey(rotatedKey), KeyPrefix: "strait", Scopes: []string{domain.ScopeWorkersConnect},
+				KeyHash: hashGRPCAPIKey(rotatedKey), KeyPrefix: "strait", Scopes: []string{domain.PermissionWorkersConnect},
 			}))
 			first := r.liveGateway(gateways[0])
 			second := first

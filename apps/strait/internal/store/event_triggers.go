@@ -343,9 +343,7 @@ func (q *Queries) moveEventTrigger(
 
 // ListEventTriggersByProjectScoped returns the event triggers of the project, optionally filtered by
 // status, pipeline run ID, and/or source type. A scope of one environment lists the triggers of that
-// environment only, and a soft-deleted project lists none.
-//
-//nolint:maintidx // One filtered list statement and its rows.
+// environment only, and a soft-deleted project lists none. ListRunWaits also has the waits of workflow runs.
 func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, pipelineRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListEventTriggersByProjectScoped")
 	defer span.End()
@@ -354,57 +352,15 @@ func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope Te
 	if err != nil {
 		return nil, fmt.Errorf("list event triggers by project: %w", err)
 	}
-
-	query := `
-		SELECT id, event_key, project_id, environment_id, source_type,
-		       pipeline_run_id, pipeline_step_run_id, job_run_id,
-		       status, request_payload, response_payload,
-		       timeout_secs, requested_at, received_at, expires_at, error,
-		       notify_url, notify_status, trigger_type, sent_by, filter_expr
-		FROM run_waits
-		WHERE project_id = $1 AND ` + visibleWait + ` AND ` + liveProject("$1")
-
+	filter := RunWaitFilter{Status: status, SourceType: sourceType, Limit: limit, Cursor: cursor}
 	args := sqlArgs{projectID}
-
-	if environmentID != "" {
-		query += " AND environment_id = " + args.add(environmentID)
-	}
-
-	if status != "" {
-		query += " AND status = " + args.add(status)
-	}
-
-	if pipelineRunID != "" {
-		query += " AND pipeline_run_id = " + args.add(pipelineRunID)
-	}
-
-	if sourceType != "" {
-		query += " AND source_type = " + args.add(sourceType)
-	}
-
-	query += keysetAfter(&args, cursor, "requested_at", "id", newestFirst)
-	query += keysetOrder("requested_at", "id", newestFirst) + " LIMIT " + args.add(limit)
-
+	query := `SELECT ` + eventTriggerReturning + ` FROM run_waits WHERE project_id = $1` +
+		filter.ofRunWaits(&args, environmentID, pipelineRunID) + filter.page(&args)
 	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list event triggers by project: %w", err)
 	}
-	defer rows.Close()
-
-	triggers := make([]domain.EventTrigger, 0, limit)
-	for rows.Next() {
-		trigger, scanErr := scanEventTrigger(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("scan event trigger: %w", scanErr)
-		}
-		triggers = append(triggers, *trigger)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list event triggers by project rows: %w", err)
-	}
-
-	return triggers, nil
+	return collectEventTriggers(rows, limit, func(row scanTarget) (*domain.EventTrigger, error) { return scanEventTrigger(row) })
 }
 
 // escapeLikePattern escapes LIKE wildcards (%, _, \) in a user-supplied string
@@ -617,7 +573,8 @@ func (q *Queries) DeleteEventTriggersFinishedBeforeForProject(ctx context.Contex
 	return tag.RowsAffected(), nil
 }
 
-func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
+// scanEventTrigger reads the columns of eventTriggerReturning, and then those of more.
+func scanEventTrigger(scanner scanTarget, more ...any) (*domain.EventTrigger, error) {
 	var trigger domain.EventTrigger
 	var environmentID *string
 	var pipelineRunID *string
@@ -632,7 +589,7 @@ func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 	var sentBy *string
 	var filterExpr []byte
 
-	err := scanner.Scan(
+	err := scanner.Scan(append([]any{
 		&trigger.ID,
 		&trigger.EventKey,
 		&trigger.ProjectID,
@@ -654,7 +611,7 @@ func scanEventTrigger(scanner scanTarget) (*domain.EventTrigger, error) {
 		&triggerType,
 		&sentBy,
 		&filterExpr,
-	)
+	}, more...)...)
 	if err != nil {
 		return nil, err
 	}

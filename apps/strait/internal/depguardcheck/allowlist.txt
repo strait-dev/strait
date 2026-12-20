@@ -7,23 +7,17 @@
 # `go run ./cmd/depguardcheck -write`. A new edge between modules is a change to
 # the allowed edges table, not a new line here.
 
-internal/api github.com/jackc/pgx/v5/pgconn P7 rest
-internal/api strait/internal/apikeycache P3 access
-internal/api strait/internal/cache P7 rest
-internal/api strait/internal/clickhouse P6 insights
-internal/api strait/internal/debug P7 rest
-internal/api strait/internal/eventfilter P3 triggers
-internal/api strait/internal/health P6 insights
-internal/api strait/internal/httputil P7 rest
-internal/api strait/internal/insights P7 rest
-internal/api strait/internal/logdrain P6 events
-internal/api strait/internal/notification P6 events
-internal/api strait/internal/pubsub P6 events
-internal/api strait/internal/queue P3 runs
-internal/api strait/internal/ratelimit P7 rest
-internal/api strait/internal/usage P7 rest
-internal/api strait/internal/webhook P6 events
-internal/api strait/internal/pipelines P5 pipelines
+internal/rest github.com/jackc/pgx/v5/pgconn P7 rest
+internal/rest strait/internal/apikeycache P3 access
+internal/rest strait/internal/clickhouse P6 insights
+internal/rest strait/internal/eventfilter P3 triggers
+internal/rest strait/internal/health P6 insights
+internal/rest strait/internal/httputil P7 rest
+internal/rest strait/internal/logdrain P6 events
+internal/rest strait/internal/notification P6 events
+internal/rest strait/internal/pubsub P6 events
+internal/rest strait/internal/queue P3 runs
+internal/rest strait/internal/webhook P6 events
 internal/apikeycache strait/internal/cache P3 access
 internal/cache strait/internal/pubsub P6 events
 internal/insights github.com/jackc/pgx/v5 P6 insights

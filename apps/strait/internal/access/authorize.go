@@ -94,11 +94,11 @@ func CanGrant(actor Actor, held, requested []string) error {
 		return nil
 	}
 	ceiling := actor.Ceiling
-	if slices.Contains(held, domain.ScopeAll) && ceiling == nil {
+	if slices.Contains(held, domain.PermissionAll) && ceiling == nil {
 		return nil
 	}
 	for _, permission := range requested {
-		if permission == domain.ScopeAll && !slices.Contains(held, domain.ScopeAll) {
+		if permission == domain.PermissionAll && !slices.Contains(held, domain.PermissionAll) {
 			return deny(ErrForbidden, "cannot grant wildcard permission: caller does not have wildcard scope")
 		}
 		if !domain.HasScope(held, permission) || (ceiling != nil && !domain.HasScope(ceiling, permission)) {

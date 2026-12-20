@@ -45,11 +45,11 @@ func AtWaitClosing(status string) RelayPoint {
 
 // SendEvent sends the event a wait is for.
 func (s *Stack) SendEvent(ctx context.Context, eventKey string) error {
-	status, err := s.post(ctx, "/v1/events/"+eventKey+"/send", "", map[string]any{bodyPayload: map[string]any{"ok": true}}, nil)
+	status, err := s.post(ctx, "/v2/events", "", map[string]any{"key": eventKey, bodyPayload: map[string]any{"ok": true}}, nil)
 	if err != nil {
 		return fmt.Errorf("send event %s: %w", eventKey, err)
 	}
-	if status != http.StatusOK {
+	if status != http.StatusCreated {
 		return fmt.Errorf("send event %s: status %d", eventKey, status)
 	}
 	return nil
@@ -85,7 +85,7 @@ func (s *Stack) CreateWaitPipeline(ctx context.Context, name, notifyURL string) 
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/pipelines/", "", body, &out)
+	status, err := s.post(ctx, "/v2/pipelines/", "", body, &out)
 	if err != nil {
 		return "", fmt.Errorf("create wait pipeline %s: %w", name, err)
 	}

@@ -149,7 +149,7 @@ run once before the bulk write was added.
 | `BackoffElapses` | `next_attempt_at` set by `failure`, `internal/events/relay.go` |
 | `ExportRead` | `export` and `exportBacklog`, `internal/events/export.go`; the reading transaction of `exportPass`, `writeDown` |
 | `ExportMark` | `send`, `internal/events/export.go`; the marking transaction, `closeBatch` |
-| `Applies` | `activityStreamOrder.admit`, `internal/api/activity_stream.go`; the client rule in `apps/docs/concepts/real-time.mdx` |
+| `Applies` | `activityStreamOrder.admit`, `internal/rest/activity_stream.go`; the client rule in `apps/docs/concepts/real-time.mdx` |
 | `SessionEnds` | `idle_session_timeout`, `internal/store/event_outbox_listener.go:61`, or a lost connection |
 | `TxEnds` | `idle_in_transaction_session_timeout`, `internal/store/pool.go:116`, or a lost connection |
 | `Crash`, `Freeze`, `Thaw` | the process dies, or stops running and maybe resumes |

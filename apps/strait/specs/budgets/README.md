@@ -38,7 +38,7 @@ organization, or the project when it has none) and the run's lock before it touc
 | `AdmitDecide` | `usage.Budgets.Admit` (`internal/usage/budget_admission.go`): `store.Queries.ReserveCostBudgets` takes each budget's admission lock, organization first, and adds the reservation only if every budget has room (the counter row plus its shards), in one transaction. On a refusal, one transaction expires the rows that no longer count (`store.Queries.ExpireCostReservations`), asks again, and holds the run (`paused`, `store.Queries.OpenCostHold`) or reports the block. |
 | `AdmitFail` | a database error in `usage.Budgets.Admit`: `worker.Executor.deferRun` queues the run again with a delay, and a failed requeue leaves it claimed for the reaper. |
 | `Settle` | `store.Queries.SettleCost`: the ledger row (one per run), the meter, `spent` on the counter and the reservation delete in one transaction. The triggers `billing_cost_events_count_insert` and `cost_reservations_count_delete` add the amounts to the budget's shard row for the connection; the counter is the counter row plus its shards (migration `000059`). |
-| `Finish`, `Cancel` | the run's final move (`internal/worker`, `internal/api`). |
+| `Finish`, `Cancel` | the run's final move (`internal/worker`, `internal/rest`). |
 | `Die`, `Lose`, `StraySettle` | the process dying between the reservation and the cost write, the reaper requeueing a run whose holder died or went silent, and the silent holder recording the cost later. |
 | `Lapse` | `usage.BudgetCostGrace` passing after a run ended. |
 | `Expire` | `store.Queries.DeleteStaleCostReservations`, run by `usage.Budgets.ReleaseHeld`, and `store.Queries.ExpireCostReservations` before a refusal. |
@@ -48,9 +48,9 @@ organization, or the project when it has none) and the run's lock before it touc
 | `SweepRelease` | `usage.Budgets.ReleaseHeld`: per run, one transaction that closes the open hold (`store.Queries.CloseCostHold`), moves the run to `queued` and reserves for its next claim only if there is room. A hold that is over (`domain.CostHold.Holds`) is closed and its run is left as it is. |
 | `Approve` | `usage.Budgets.Approve`: the same, reserving whatever the room. |
 | `Raise` | a budget change. |
-| `Resume` | `POST /v1/runs/{runID}/resume`: the next claim is checked again. The hold stays open, also when that claim is admitted, until a sweep closes it. |
-| `Pause` | `POST /v1/runs/{runID}/pause` on a running job run. It writes no hold. |
-| `PauseHeld` | `POST /v1/workflow-runs/{runID}/pause` on a run that a budget holds (`store.Queries.PauseWorkflowRun`): the hold is closed and the run stays `paused`. The route of job runs still answers 200 and stores nothing, which is `BudgetsBrokenHeldPause.cfg`. |
+| `Resume` | `POST /v2/runs/{run_id}/resume`: the next claim is checked again. The hold stays open, also when that claim is admitted, until a sweep closes it. |
+| `Pause` | `POST /v2/runs/{run_id}/pause` on a running job run. It writes no hold. |
+| `PauseHeld` | `POST /v2/runs/{run_id}/pause` on a run that a budget holds (`store.Queries.PauseWorkflowRun`): the hold is closed and the run stays `paused`. The route of job runs still answers 200 and stores nothing, which is `BudgetsBrokenHeldPause.cfg`. |
 
 ## Workflow runs
 

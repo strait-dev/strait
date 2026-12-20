@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 // streamHandoff records which assignments one worker stream has started to
@@ -34,11 +35,29 @@ func (h *streamHandoff) claim(msg *workerv1.ServerMessage) bool {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.isReplaced || h.isDraining {
+	if h.isReplaced || !protocol.MayAssign(h.stateLocked()) {
 		return false
 	}
 	h.claimed[assignment.GetAssignmentId()] = struct{}{}
 	return true
+}
+
+// state is the state of the stream in the protocol. A stream that was replaced or lost has none of its
+// own: its worker talks on another one.
+func (h *streamHandoff) state() protocol.StreamState {
+	if h == nil {
+		return protocol.StateRegistered
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.stateLocked()
+}
+
+func (h *streamHandoff) stateLocked() protocol.StreamState {
+	if h.isDraining {
+		return protocol.StateDraining
+	}
+	return protocol.StateRegistered
 }
 
 func (h *streamHandoff) replace() {

@@ -47,21 +47,21 @@ func TestProjectRoles(t *testing.T) {
 	t.Run("ACC-121 editing or deleting the only admin's role is refused", func(t *testing.T) {
 		project, scope := f.project(t, "org-custom-admin")
 		f.member(t, "org-custom-admin", "alice")
-		owner := &domain.ProjectRole{ProjectID: project.ID, Name: "owners", Permissions: []string{domain.ScopeAll}}
+		owner := &domain.ProjectRole{ProjectID: project.ID, Name: "owners", Permissions: []string{domain.PermissionAll}}
 		require.NoError(t, f.q.CreateProjectRole(ctx, owner))
-		child := &domain.ProjectRole{ProjectID: project.ID, Name: "leads", Permissions: []string{domain.ScopeJobsRead}, ParentRoleID: owner.ID}
+		child := &domain.ProjectRole{ProjectID: project.ID, Name: "leads", Permissions: []string{domain.PermissionJobsRead}, ParentRoleID: owner.ID}
 		require.NoError(t, f.q.CreateProjectRole(ctx, child))
 		require.NoError(t, assign(project.ID, "alice", child.ID))
 
 		narrowed := *owner
-		narrowed.Permissions = []string{domain.ScopeJobsRead}
+		narrowed.Permissions = []string{domain.PermissionJobsRead}
 		require.ErrorIs(t, roles.Update(ctx, scope, &narrowed), access.ErrLastAdmin)
 		require.ErrorIs(t, roles.Delete(ctx, scope, owner.ID), access.ErrLastAdmin)
 		require.ErrorIs(t, roles.Delete(ctx, scope, child.ID), access.ErrLastAdmin)
 
 		stored, err := f.q.GetProjectRole(ctx, scope, owner.ID)
 		require.NoError(t, err)
-		assert.Equal(t, []string{domain.ScopeAll}, stored.Permissions)
+		assert.Equal(t, []string{domain.PermissionAll}, stored.Permissions)
 		assert.True(t, holds(project.ID, "alice", child.ID))
 	})
 

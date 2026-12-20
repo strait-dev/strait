@@ -38,7 +38,7 @@ How batches are bounded and split, the backoff, which answers are given up on, a
 
 ## Edges
 
-Imports `crashpoint`, `deadletter`, `domain`, `httputil`, `store` and `telemetry`. Imported by `api` and `cmd/strait`.
+Imports `crashpoint`, `deadletter`, `domain`, `httputil`, `store` and `telemetry`. Imported by `rest` and `cmd/strait`.
 
 ## Data
 
@@ -87,6 +87,9 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
 
 ## Invariants and gotchas
 
+- **The ids of a line have their prefix, and the customer's `data` is sent as it was written.** The idempotency key of a
+  batch is a hash over the UUIDs. The audit drain sends entries of the Record, whose hash is made over UUIDs, so they
+  keep them. `X-Splunk-Request-Channel` is a UUID because Splunk takes nothing else.
 - The cursor moves only after the endpoint accepted the batch or the give-up was recorded in the
   audit record. A give-up repeated after a lost lease records twice.
 - A batch sent again holds the same events, so its `Idempotency-Key` is the same.

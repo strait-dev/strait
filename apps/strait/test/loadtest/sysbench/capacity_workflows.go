@@ -79,7 +79,7 @@ func workflowArea(name, title string, shape workflowShape, steps []float64) area
 				return nil, err
 			}
 			c.e.client.spreadAddresses(false)
-			return c.workflowLoad(target{Project: project, Path: "/v1/workflows/" + id + "/trigger"}, app), nil
+			return c.workflowLoad(target{Project: project, Path: "/v2/workflows/" + id + "/trigger"}, app), nil
 		},
 	}
 }
@@ -203,7 +203,7 @@ func (w *workflowEndpoint) register(ctx context.Context, e *env, project string)
 			WorkflowID string `json:"workflow_id"`
 		} `json:"workflows"`
 	}
-	if _, err := e.client.doSetup(ctx, http.MethodPost, "/v1/workflows/register", project, body, &out); err != nil {
+	if _, err := e.client.doSetup(ctx, http.MethodPost, "/v2/workflows/register", project, body, &out); err != nil {
 		return "", fmt.Errorf("register the workflow: %w", err)
 	}
 	for _, wf := range out.Workflows {

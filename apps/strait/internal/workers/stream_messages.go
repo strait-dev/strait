@@ -140,7 +140,7 @@ func (e *malformedWorkerMessageError) GRPCStatus() *status.Status {
 	return status.New(codes.InvalidArgument, e.Error())
 }
 
-// workerMessageKind names one case of the WorkerMessage oneof.
+// workerMessageKind names one case of the WorkerMessage oneof, as the table of protocol.OnWorkerMessage does.
 type workerMessageKind string
 
 const (
@@ -156,49 +156,8 @@ const (
 	workerMessageStepSave     workerMessageKind = "step_save"
 	// workerMessageUnknown is an unset oneof, a nil case, or a case this server
 	// does not know (an unknown field number decodes to an unset oneof).
-	workerMessageUnknown workerMessageKind = "unknown"
+	workerMessageUnknown workerMessageKind = protocol.MessageUnknown
 )
-
-// workerMessageRule is what the gateway does with a message of a registered stream.
-type workerMessageRule uint8
-
-const (
-	// workerMessageHandle processes the message.
-	workerMessageHandle workerMessageRule = iota + 1
-	// workerMessageIgnore drops the message with no effect on stream state.
-	workerMessageIgnore
-	// workerMessageRefuse answers with a typed protocol error that counts
-	// toward the malformed-message limit.
-	workerMessageRefuse
-)
-
-// workerMessageRules is the one table of which messages a registered stream may send. The first
-// message of a stream is its registration (workerRegistrationFromFirstMessage). A message missing
-// from the table is refused.
-var workerMessageRules = map[workerMessageKind]workerMessageRule{
-	// A second registration on an open stream is ignored: the registration
-	// that opened the stream stays authoritative and no state changes.
-	workerMessageRegistration: workerMessageIgnore,
-	workerMessageHeartbeat:    workerMessageHandle,
-	workerMessageTaskResult:   workerMessageHandle,
-	workerMessageLogLine:      workerMessageHandle,
-	workerMessageAck:          workerMessageHandle,
-	workerMessageTokenRefresh: workerMessageHandle,
-	workerMessageDrain:        workerMessageHandle,
-	workerMessageStepSave:     workerMessageHandle,
-	// Part of protocol 1.0, which this gateway does not act on yet. A worker
-	// that sends them is not at fault, so its stream stays open.
-	workerMessageCredits:     workerMessageIgnore,
-	workerMessageToolCatalog: workerMessageIgnore,
-	workerMessageUnknown:     workerMessageRefuse,
-}
-
-func workerMessageRuleFor(kind workerMessageKind) workerMessageRule {
-	if rule, ok := workerMessageRules[kind]; ok {
-		return rule
-	}
-	return workerMessageRefuse
-}
 
 //nolint:gocognit,gocyclo,cyclop // One flat case for each message of the protocol.
 func workerMessageKindOf(msg *workerv1.WorkerMessage) workerMessageKind {
@@ -486,8 +445,9 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 		g.touch()
 	}
 	kind := workerMessageKindOf(msg)
-	switch workerMessageRuleFor(kind) {
-	case workerMessageIgnore:
+	switch protocol.OnWorkerMessage(g.state(), string(kind)) {
+	case protocol.ActionHandle:
+	case protocol.ActionIgnore:
 		// Ignored messages keep the forward-companion promise: their fields are not
 		// interpreted, so unknown values do not close the stream. The size bound
 		// still applies before the transport limit can be reached.
@@ -498,9 +458,8 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 		// Paced like a handled message, so a flood of them cannot spin the loop.
 		g.paceControlMessage(ctx, kind, g.now())
 		return false, nil
-	case workerMessageRefuse:
+	case protocol.ActionRefuse, protocol.ActionClose, protocol.ActionUnread:
 		return false, g.refuse(workerID, kind, msg, &malformedWorkerMessageError{field: "payload", reason: "is not a message a registered worker may send"})
-	case workerMessageHandle:
 	}
 	if err := g.check(kind, msg); err != nil {
 		return false, g.refuse(workerID, kind, msg, err)
@@ -514,6 +473,14 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 		return false, nil
 	}
 	return !g.takeTokenRefresh(msg), nil
+}
+
+// state is the state of a stream whose registration was accepted.
+func (g *workerStreamGuard) state() protocol.StreamState {
+	if g.worker == nil {
+		return protocol.StateRegistered
+	}
+	return g.worker.handoff.state()
 }
 
 // check refuses a message with a bad field, and a token refresh that comes too

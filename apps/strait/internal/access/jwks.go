@@ -105,6 +105,9 @@ func (k *KeySet) Close() {
 // ErrUnavailable. So is an id that is not held while the last fetch failed: the
 // issuer may have published it since.
 func (k *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) {
+	if kid == "" {
+		return nil, deny(ErrTokenInvalid, "token names no key")
+	}
 	if key, ok, age := k.cached(kid); ok && age < jwksMaxAge {
 		if age >= jwksRefreshFrom && age < jwksRefreshUntil {
 			k.fetch(ctx)
@@ -112,12 +115,8 @@ func (k *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) 
 		return key, nil
 	}
 
-	if fetch := k.fetch(ctx); fetch != nil {
-		select {
-		case <-fetch.done:
-		case <-ctx.Done():
-			return nil, denyCause(ErrUnavailable, "signing keys are unavailable", ctx.Err())
-		}
+	if err := k.refetch(ctx); err != nil {
+		return nil, err
 	}
 	// Read again in any case: a fetch may have ended since the first read.
 	key, ok, age := k.cached(kid)
@@ -129,6 +128,20 @@ func (k *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) 
 		return nil, deny(ErrTokenInvalid, "token is signed with an unknown key")
 	default:
 		return key, nil
+	}
+}
+
+// refetch waits for a fetch, when one runs or may start, until ctx ends.
+func (k *KeySet) refetch(ctx context.Context) error {
+	fetch := k.fetch(ctx)
+	if fetch == nil {
+		return nil
+	}
+	select {
+	case <-fetch.done:
+		return nil
+	case <-ctx.Done():
+		return denyCause(ErrUnavailable, "signing keys are unavailable", ctx.Err())
 	}
 }
 

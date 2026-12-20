@@ -12,19 +12,19 @@ import (
 // is applied by, and through a second write and read: the plan stays the same.
 func FuzzTOOL112ImportBundle(f *testing.F) {
 	for _, seed := range []string{
-		`version: "1"`,
-		"version: \"1\"\nresources:\n  jobs:\n    - slug: a\n      name: A\n",
-		"version: \"1\"\nresources:\n  environments:\n    - slug: prod\n      is_standard: true\n",
-		"version: \"1\"\nresources:\n  pipelines:\n    - slug: w\n      steps:\n        - step_ref: a\n          depends_on: [a]\n",
-		"version: \"1\"\nresources:\n  webhook_subscriptions:\n    - url: https://example.com/h?token=<REDACTED>\n      events: [run.completed, run.completed]\n",
-		"version: \"1\"\nresources:\n  jobs:\n    - slug: a\n      payload_schema: {type: [string, 1e5, '1e5', .5, 0x1F, 2026-01-01, ~, yes], <: {}}\n",
-		"version: \"1\"\nresources:\n  environments:\n    - {slug: a, parent_slug: b, variables: {A: <REDACTED>, B: x}}\n    - {slug: b, parent_slug: a}\n  workflows:\n    - {slug: w, code_version: v2}\n",
-		"version: \"1\"\nresources:\n  jobs: &j\n    - *j\n",
-		"version: \"1\"\nexported_at: 10000-01-01T00:00:00Z\n",
-		"version: \"1\"\nresources:\n webhook_subscriptions:\n - url:",
-		"version: \"1\"\nresources:\n  job_groups: [{slug: g, name: G}]\n  jobs:\n    - {slug: a, group_slug: g, endpoint_url: 'https://e.com/?t=<REDACTED>', has_webhook_secret: true, retry_priority_boost: 0, retry_policy: {retry_on: [timeout, timeout]}}\n",
-		"version: \"1\"\nresources:\n  pipelines:\n    - {slug: p, steps: [{step_ref: s, sub_pipeline_slug: q, stage_notifications: {a: <REDACTED>, b: [x]}}]}\n    - {slug: q, steps: [{step_ref: s, sub_pipeline_slug: p, event_notify_url: <REDACTED>}]}\n",
-		"a: &a [x, x]\nb: &b [*a, *a]\nversion: \"1\"\n",
+		`version: "2"`,
+		"version: \"2\"\nresources:\n  jobs:\n    - slug: a\n      name: A\n",
+		"version: \"2\"\nresources:\n  environments:\n    - slug: prod\n      is_standard: true\n",
+		"version: \"2\"\nresources:\n  pipelines:\n    - slug: w\n      steps:\n        - step_ref: a\n          depends_on: [a]\n",
+		"version: \"2\"\nresources:\n  webhook_subscriptions:\n    - url: https://example.com/h?token=<REDACTED>\n      events: [run.completed, run.completed]\n",
+		"version: \"2\"\nresources:\n  jobs:\n    - slug: a\n      payload_schema: {type: [string, 1e5, '1e5', .5, 0x1F, 2026-01-01, ~, yes], <: {}}\n",
+		"version: \"2\"\nresources:\n  environments:\n    - {slug: a, parent_slug: b, variables: {A: <REDACTED>, B: x}}\n    - {slug: b, parent_slug: a}\n  workflows:\n    - {slug: w, code_version: v2}\n",
+		"version: \"2\"\nresources:\n  jobs: &j\n    - *j\n",
+		"version: \"2\"\nexported_at: 10000-01-01T00:00:00Z\n",
+		"version: \"2\"\nresources:\n webhook_subscriptions:\n - url:",
+		"version: \"2\"\nresources:\n  job_groups: [{slug: g, name: G}]\n  jobs:\n    - {slug: a, group_slug: g, endpoint_url: 'https://e.com/?t=<REDACTED>', has_webhook_secret: true, retry_priority_boost: 0, retry_policy: {retry_on: [timeout, timeout]}}\n",
+		"version: \"2\"\nresources:\n  pipelines:\n    - {slug: p, steps: [{step_ref: s, sub_pipeline_slug: q, stage_notifications: {a: <REDACTED>, b: [x]}}]}\n    - {slug: q, steps: [{step_ref: s, sub_pipeline_slug: p, event_notify_url: <REDACTED>}]}\n",
+		"a: &a [x, x]\nb: &b [*a, *a]\nversion: \"2\"\n",
 	} {
 		f.Add([]byte(seed))
 	}

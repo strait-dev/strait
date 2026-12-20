@@ -121,7 +121,7 @@ func (s *Service) voter(ctx context.Context, scope store.TenantScope, actor acce
 	}
 	// What no role could allow is refused here: another project, a key without the
 	// scope, a person whose session may not use the permission.
-	if err := s.authorize(ctx, scope, actor, []string{domain.ScopeAll}); err != nil {
+	if err := s.authorize(ctx, scope, actor, []string{domain.PermissionAll}); err != nil {
 		return none, nil, err
 	}
 	voter := store.ApprovalVoter{ActorID: actor.ID, Keys: []string{actor.ID, anyMember}}

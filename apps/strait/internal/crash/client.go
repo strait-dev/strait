@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"strait/internal/domain"
 )
 
 // maxRetryDelaySecs caps the retry delay of every job the harness creates. The
@@ -40,8 +42,7 @@ type JobOptions struct {
 	// endpoint; a Gate's, CallTap's, or other Endpoint's URL puts it in front.
 	EndpointURL string
 	// Fields are added to the create-job request over the defaults, for
-	// settings CreateJob does not set, such as "cron",
-	// "cron_overlap_policy", or "max_concurrency".
+	// settings CreateJob does not set, such as "max_concurrency".
 	Fields map[string]any
 }
 
@@ -80,12 +81,31 @@ func (s *Stack) CreateJobWith(ctx context.Context, spec JobSpec, opts JobOptions
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/jobs/", "", body, &out)
+	status, err := s.post(ctx, "/v2/jobs/", "", body, &out)
 	if err != nil {
 		return "", fmt.Errorf("create job %s: %w", spec.Name, err)
 	}
 	if status != http.StatusCreated || out.ID == "" {
 		return "", fmt.Errorf("create job %s: status %d", spec.Name, status)
+	}
+	return out.ID, nil
+}
+
+// CreateSchedule makes a schedule of a job and returns its ID. An empty policy is allow.
+func (s *Stack) CreateSchedule(ctx context.Context, jobID, cron string, policy domain.CronOverlapPolicy) (string, error) {
+	body := map[string]any{"target": map[string]any{"kind": "job", "id": jobID}, bodyName: "default", "cron": cron}
+	if policy != "" {
+		body["overlap_policy"] = policy
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	status, err := s.post(ctx, "/v2/schedules", "", body, &out)
+	if err != nil {
+		return "", fmt.Errorf("create a schedule of job %s: %w", jobID, err)
+	}
+	if status != http.StatusCreated || out.ID == "" {
+		return "", fmt.Errorf("create a schedule of job %s: status %d", jobID, status)
 	}
 	return out.ID, nil
 }
@@ -117,7 +137,7 @@ func (s *Stack) TriggerOnce(ctx context.Context, jobID, key string) (TriggerResu
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/jobs/"+jobID+"/trigger", key, map[string]any{bodyPayload: map[string]any{bodyKey: key}}, &out)
+	status, err := s.post(ctx, "/v2/jobs/"+jobID+"/trigger", key, map[string]any{bodyPayload: map[string]any{bodyKey: key}}, &out)
 	if status != 0 {
 		result := TriggerResult{Status: status, RunID: out.ID}
 		if err != nil {
@@ -134,7 +154,7 @@ func (s *Stack) triggerJob(ctx context.Context, jobID, key string, body map[stri
 		var out struct {
 			ID string `json:"id"`
 		}
-		status, err := s.post(ctx, "/v1/jobs/"+jobID+"/trigger", key, body, &out)
+		status, err := s.post(ctx, "/v2/jobs/"+jobID+"/trigger", key, body, &out)
 		return out.ID, status, err
 	})
 }

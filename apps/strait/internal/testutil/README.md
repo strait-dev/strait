@@ -30,6 +30,8 @@ integration, end-to-end and crash test uses it; no product code imports it. Most
   `EquateEmpty`, `IgnoreFields`.
 - Tenancy: `AccessProjectScope`, `SeedTenantRows`, `TripUnscopedAccess` and `UnscopedAccessCount` (make
   a statement that reaches a tenant table without a scope raise instead of returning nothing).
+- `MigrationNamed`, `MigrationSQL`: find an embedded migration by its name, so a test of one holds when its number
+  changes.
 - `GenerateTest*`: secrets, keys, run and SSE tokens for tests.
 - Subpackages: `tasks` (the goroutines of a test: `New`, `Limit`, `Go`, `Wait`), `leakcheck` (goroutine leak options for `TestMain`), `netfault` (a TCP proxy that cuts
   and restores a connection, and cuts it once before a request is read or after it is answered), `telemetrytest` (records spans, metrics and logs in memory), `pgxslow` (a pgx tracer that adds latency to matching queries).

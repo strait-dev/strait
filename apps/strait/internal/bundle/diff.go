@@ -21,11 +21,12 @@ const (
 	KindPipeline            = "pipeline"
 	KindWebhookSubscription = "webhook_subscription"
 	KindWorkflow            = "workflow"
+	KindSchedule            = "schedule"
 )
 
 // DependencyOrder returns the order a diff lists the kinds in, which is the order to apply them.
 func DependencyOrder() []string {
-	return []string{KindEnvironment, KindJobGroup, KindJob, KindPipeline, KindWebhookSubscription, KindWorkflow}
+	return []string{KindEnvironment, KindJobGroup, KindJob, KindPipeline, KindWebhookSubscription, KindWorkflow, KindSchedule}
 }
 
 // Defaults are the defaults that the configuration of the server sets.
@@ -51,7 +52,10 @@ func (b *Bundle) FillDefaults(d Defaults) {
 	}
 	for i := range b.Resources.WebhookSubscriptions {
 		subscription := &b.Resources.WebhookSubscriptions[i]
-		subscription.Active = new(subscription.IsActive())
+		subscription.Enabled = new(subscription.IsEnabled())
+	}
+	for i := range b.Resources.Schedules {
+		fillSchedule(&b.Resources.Schedules[i])
 	}
 }
 
@@ -60,7 +64,6 @@ func fillJob(j *JobSpec) {
 	j.Enabled = cmp.Or(j.Enabled, &defaults.Enabled)
 	j.ExecutionMode = cmp.Or(j.ExecutionMode, string(defaults.ExecutionMode))
 	j.QueueName = cmp.Or(j.QueueName, defaults.Queue)
-	j.CronOverlapPolicy = cmp.Or(j.CronOverlapPolicy, string(defaults.CronOverlapPolicy))
 	j.VersionPolicy = cmp.Or(j.VersionPolicy, string(defaults.VersionPolicy))
 	j.RetryPriorityBoost = cmp.Or(j.RetryPriorityBoost, &defaults.RetryPriorityBoost)
 }
@@ -72,7 +75,6 @@ func (j *JobSpec) callsEndpoint() bool {
 func fillPipeline(p *PipelineSpec) {
 	defaults := domain.NewPipelineDefaults()
 	p.Enabled = cmp.Or(p.Enabled, &defaults.Enabled)
-	p.CronOverlapPolicy = cmp.Or(p.CronOverlapPolicy, string(defaults.CronOverlapPolicy))
 	p.VersionPolicy = cmp.Or(p.VersionPolicy, string(defaults.VersionPolicy))
 }
 
@@ -106,6 +108,7 @@ func Diff(b *Bundle, current *Resources) ([]DiffEntry, error) {
 	d.pipelines()
 	d.subscriptions()
 	d.workflows()
+	d.schedules()
 	if err := d.problems.err(); err != nil {
 		return nil, err
 	}
@@ -430,7 +433,7 @@ func (d *differ) pipelineReferences(path string, p *PipelineSpec, desired, curre
 	for at := range p.Steps {
 		step, stepAt := &p.Steps[at], indexPath(path+".steps", at)
 		reference(d, stepAt+".job_slug", step.JobSlug, d.jobsBySlug, d.storedJobsBySlug)
-		reference(d, stepAt+".compensation_job_slug", step.CompensationJobSlug, d.jobsBySlug, d.storedJobsBySlug)
+		reference(d, stepAt+".undo_job_slug", step.CompensationJobSlug, d.jobsBySlug, d.storedJobsBySlug)
 		reference(d, stepAt+"."+fieldSubPipelineSlug, step.SubPipelineSlug, desired, current)
 	}
 }
@@ -579,7 +582,11 @@ func (d *differ) subscriptions() {
 
 func normalSubscription(s WebhookSubscriptionSpec) WebhookSubscriptionSpec {
 	s.Events = sortedSet(s.Events)
-	s.Active = new(s.IsActive())
+	// Check refuses a kind that does not exist, so an error here keeps what the bundle says and shows as a change.
+	if kinds, err := domain.NormalizeWebhookKinds(s.Kinds); err == nil {
+		s.Kinds = kinds
+	}
+	s.Enabled = new(s.IsEnabled())
 	return s
 }
 

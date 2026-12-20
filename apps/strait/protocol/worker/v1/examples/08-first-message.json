@@ -1,0 +1,26 @@
+{
+  "title": "A stream whose first message is not a registration",
+  "exchange": [
+    {
+      "from": "worker",
+      "refused": "payload",
+      "message": {
+        "heartbeat": {
+          "slots_available": 7,
+          "sent_at": "2026-12-19T12:00:00Z"
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "end": {
+        "status": "INVALID_ARGUMENT",
+        "error": {
+          "code": "ERROR_CODE_INVALID_MESSAGE",
+          "message": "first message must be WorkerRegistration",
+          "field": "payload"
+        }
+      }
+    }
+  ]
+}

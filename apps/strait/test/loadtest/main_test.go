@@ -23,6 +23,7 @@ import (
 
 	"strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -44,7 +45,7 @@ var (
 var testProject string
 
 // httpClient is used for seeding data via HTTP.
-var httpClient = &http.Client{Timeout: 30 * time.Second}
+var httpClient = &http.Client{Timeout: 30 * time.Second, Transport: publicidtest.Transport{}}
 
 // Configuration (overridable via env vars)
 
@@ -177,6 +178,33 @@ func runSpike(t *testing.T, name string, tgt vegeta.Targeter, opts ...attackOpti
 	return doAttack(t, name+"/spike", tgt, pacer, s.duration, s.workers)
 }
 
+// publicTarget is a target that names ids as the database holds them, with public ids. A target that is no request is
+// left for the attack to report.
+func publicTarget(target vegeta.Target) vegeta.Target {
+	req, err := target.Request()
+	if err != nil {
+		return target
+	}
+	req = publicidtest.Request(req)
+	target.URL, target.Header = req.URL.String(), req.Header
+	if req.Body != nil {
+		if body, err := io.ReadAll(req.Body); err == nil {
+			target.Body = body
+		}
+	}
+	return target
+}
+
+func publicTargeter(next vegeta.Targeter) vegeta.Targeter {
+	return func(target *vegeta.Target) error {
+		if err := next(target); err != nil {
+			return err
+		}
+		*target = publicTarget(*target)
+		return nil
+	}
+}
+
 // doAttack executes a Vegeta attack and collects metrics.
 func doAttack(t *testing.T, name string, tgt vegeta.Targeter, pacer vegeta.Pacer, dur time.Duration, workers uint64) vegeta.Metrics {
 	t.Helper()
@@ -188,7 +216,7 @@ func doAttack(t *testing.T, name string, tgt vegeta.Targeter, pacer vegeta.Pacer
 
 	var m vegeta.Metrics
 	logged := map[uint16]bool{}
-	for res := range atk.Attack(tgt, pacer, dur, name) {
+	for res := range atk.Attack(publicTargeter(tgt), pacer, dur, name) {
 		m.Add(res)
 		// A status code alone does not say why a request failed, so keep one
 		// request and body for each.
@@ -364,7 +392,7 @@ func seedJob(t *testing.T, projectID string) string {
 		`{"project_id":%q,"name":"load-%s","slug":%q,"endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60}`,
 		projectID, slug, slug, slug,
 	)
-	resp := httpDo(t, "POST", "/v1/jobs/", body, nil)
+	resp := httpDo(t, "POST", "/v2/jobs/", body, nil)
 	return resp["id"].(string)
 }
 
@@ -377,7 +405,7 @@ func seedJobWithTags(t *testing.T, projectID string, tags map[string]string) str
 		`{"project_id":%q,"name":"load-%s","slug":%q,"endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60,"tags":%s}`,
 		projectID, slug, slug, slug, tagsJSON,
 	)
-	resp := httpDo(t, "POST", "/v1/jobs/", body, nil)
+	resp := httpDo(t, "POST", "/v2/jobs/", body, nil)
 	return resp["id"].(string)
 }
 
@@ -398,7 +426,7 @@ func seedManyJobs(t *testing.T, projectID string, n int) []string {
 func seedRun(t *testing.T, jobID string) string {
 	t.Helper()
 	body := `{"payload":{"load":"test"}}`
-	resp := httpDo(t, "POST", "/v1/jobs/"+jobID+"/trigger", body, nil)
+	resp := httpDo(t, "POST", "/v2/jobs/"+jobID+"/trigger", body, nil)
 	runID, ok := resp["id"].(string)
 	require.False(t, !ok ||
 		runID ==
@@ -479,7 +507,7 @@ func seedPipeline(t *testing.T, projectID string) string {
 		`{"project_id":%q,"name":"load-%s","slug":%q,"enabled":true,"steps":[{"job_id":%q,"step_ref":"only"}]}`,
 		projectID, slug, slug, seedJob(t, projectID),
 	)
-	resp := httpDo(t, "POST", "/v1/pipelines/", body, nil)
+	resp := httpDo(t, "POST", "/v2/pipelines/", body, nil)
 	return resp["id"].(string)
 }
 
@@ -490,7 +518,7 @@ func seedSecret(t *testing.T, projectID string) string {
 		`{"project_id":%q,"secret_key":%q,"value":"val-%s"}`,
 		projectID, secretKey, newID(),
 	)
-	resp := httpDo(t, "POST", "/v1/secrets/", body, nil)
+	resp := httpDo(t, "POST", "/v2/secrets/", body, nil)
 	secretID, ok := resp["id"].(string)
 	require.False(t, !ok ||
 		secretID ==
@@ -502,7 +530,7 @@ func seedSecret(t *testing.T, projectID string) string {
 func seedPipelineRun(t *testing.T, projectID string) string {
 	t.Helper()
 	pipelineID := seedPipeline(t, projectID)
-	resp := httpDo(t, "POST", fmt.Sprintf("/v1/pipelines/%s/trigger", pipelineID), `{"payload":{}}`, nil)
+	resp := httpDo(t, "POST", fmt.Sprintf("/v2/pipelines/%s/trigger", pipelineID), `{"payload":{}}`, nil)
 	wfRunID, ok := resp["id"].(string)
 	if !ok || wfRunID == "" {
 		wfRunID, _ = resp["pipeline_run_id"].(string)
@@ -522,7 +550,7 @@ func seedRole(t *testing.T) string {
 		`{"name":"load-role-%s","description":"load test role","permissions":["jobs:read","runs:read","stats:read"]}`,
 		newID(),
 	)
-	resp := httpDo(t, "POST", "/v1/roles", body, nil)
+	resp := httpDo(t, "POST", "/v2/roles", body, nil)
 	return resp["id"].(string)
 }
 
@@ -534,7 +562,7 @@ func seedAPIKey(t *testing.T, projectID string, scopes []string) (keyID, rawKey 
 		`{"project_id":%q,"name":"load-key-%s","scopes":%s,"expires_in_days":30}`,
 		projectID, newID(), scopesJSON,
 	)
-	resp := httpDo(t, "POST", "/v1/api-keys/", body, nil)
+	resp := httpDo(t, "POST", "/v2/api-keys/", body, nil)
 	return resp["id"].(string), resp["key"].(string)
 }
 
@@ -546,7 +574,7 @@ func seedEnvironment(t *testing.T, projectID string) string {
 		`{"project_id":%q,"name":"load-env-%s","slug":%q,"variables":{"KEY":"value","DB_HOST":"localhost"}}`,
 		projectID, slug, slug,
 	)
-	resp := httpDo(t, "POST", "/v1/environments/", body, nil)
+	resp := httpDo(t, "POST", "/v2/environments/", body, nil)
 	return resp["id"].(string)
 }
 
@@ -558,7 +586,7 @@ func seedJobGroup(t *testing.T, projectID string) string {
 		`{"project_id":%q,"name":"load-group-%s","slug":%q}`,
 		projectID, slug, slug,
 	)
-	resp := httpDo(t, "POST", "/v1/job-groups/", body, nil)
+	resp := httpDo(t, "POST", "/v2/job-groups/", body, nil)
 	return resp["id"].(string)
 }
 
@@ -566,13 +594,11 @@ func seedJobGroup(t *testing.T, projectID string) string {
 func seedWebhookSubscription(t *testing.T, projectID string) string {
 	t.Helper()
 	body := fmt.Sprintf(
-		`{"project_id":%q,"webhook_url":"https://example.com/webhook-%s","event_types":["run.completed","run.failed"],"secret":"whsec-%s"}`,
-		projectID, newID(), newID(),
+		`{"project_id":%q,"webhook_url":"https://example.com/webhook-%s","event_types":["run.completed","run.failed"]}`,
+		projectID, newID(),
 	)
-	resp := httpDo(t, "POST", "/v1/webhooks/subscriptions/", body, nil)
-	subscription, ok := resp["subscription"].(map[string]any)
-	require.True(t, ok, "no subscription in %v", resp)
-	return subscription["id"].(string)
+	resp := httpDo(t, "POST", "/v2/webhook-subscriptions/", body, nil)
+	return resp["id"].(string)
 }
 
 // seedEventTrigger creates an event trigger in the store directly.
@@ -611,7 +637,7 @@ func seedOrgMember(t *testing.T) string {
 	org, err := store.NewOrgScope(testOrgID(), testProject)
 	require.NoError(t, err)
 	userID := "user-" + newID()
-	require.NoError(t, testStore.AddOrgMember(context.Background(), org, userID, domain.OrgRoleMember))
+	require.NoError(t, testStore.AddOrgMember(context.Background(), org, userID, domain.OrgRoleMember, time.Now()))
 	return userID
 }
 
@@ -634,8 +660,8 @@ func seedMember(t *testing.T) (roleID, userID string) {
 func assignMember(t *testing.T, roleID string) string {
 	t.Helper()
 	userID := seedOrgMember(t)
-	body := fmt.Sprintf(`{"user_id":%q,"role_id":%q}`, userID, roleID)
-	httpDo(t, "POST", "/v1/members", body, nil)
+	body := fmt.Sprintf(`{"role_id":%q}`, roleID)
+	httpDo(t, "PUT", "/v2/members/"+userID, body, nil)
 	return userID
 }
 

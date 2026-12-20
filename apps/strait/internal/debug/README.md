@@ -9,7 +9,8 @@ them, and the API handler `handleReadDebugBundle` serves the result.
 
 - `Redact(r, part)`: a copy of any part of a debug bundle that the reader may see. It keeps counts and
   order and does not change the part.
-- `WriteBundle(out, parts, r)`: writes a run's bundle as one `domain.DebugBundle` in JSON, with one row
+- `WriteBundle(out, parts, r)`: writes a run's bundle as one `domain.DebugBundle` in JSON, whose
+  `schema_version` goes up when a field leaves it or changes its meaning. It holds one row
   in memory at a time. After an error the text is not a whole JSON document. `MaxBundleSize` bounds the
   rows; what is past it is left out and named in `truncated`.
 - `NewRedactor(Policy)`: the redactor of one reader and one project. `Policy` takes the reader
@@ -31,7 +32,7 @@ None.
 
 ## Edges
 
-Imports `store`, `crypto` and `domain`, and `chi` and `statsviz`. Imported by `internal/api` and
+Imports `store`, `crypto` and `domain`, and `chi` and `statsviz`. Imported by `internal/rest` and
 `cmd/strait`. It may not import `bundle`, so it hides the parts of a URL itself.
 
 ## Data
@@ -58,9 +59,9 @@ of one project have equal hashes, and a guess cannot be tested without the key.
 
 The diagnostic routes:
 
-1. `internal/api/routes.go` mounts the statsviz routes behind `internalSecretAuth` when
+1. `internal/rest/routes.go` mounts the statsviz routes behind `internalSecretAuth` when
    `DEBUG_STATSVIZ` is true, and the profiling routes when `profilingAPIEnabled` allows them
-   (`PROFILING_*` settings, `internal/api/pprof_security.go`).
+   (`PROFILING_*` settings, `internal/rest/pprof_security.go`).
 2. A request must carry the management secret; the handlers add no authentication of their own.
 
 ## Invariants and gotchas
@@ -76,21 +77,21 @@ The diagnostic routes:
   any more; its format or its place can still hide it.
 - A secret in the path of a URL is found only by its format or as a sealed value.
 - The diagnostic routes expose process internals. Never mount them without the internal secret, and
-  never turn them on by default in production; `internal/api/pprof_security.go` holds the gate for pprof.
+  never turn them on by default in production; `internal/rest/pprof_security.go` holds the gate for pprof.
 
 ## Testing
 
 `redact_fuzz_test.go` builds runs with secrets in every string and checks that none comes out and that
 counts and order stay. `bundle_test.go` covers errors and the size in `WriteBundle`.
-`internal/api/debug_bundle_integration_test.go` and the two files next to it read bundles over the API
+`internal/rest/debug_bundle_integration_test.go` and the two files next to it read bundles over the API
 and measure the memory of a full one.
 Unit tests build the routes with a fake statsviz constructor and check the failure path.
-`internal/api` tests check the gate and the secret.
+`internal/rest` tests check the gate and the secret.
 
 ## Changing it
 
 A new part is a field of `domain.DebugBundle` and of `store.DebugBundleParts`, and a `writePart` call. It
 needs a rule in `copyOfStruct` only when its type does not say what a field means, such as
 an error text in a plain string. Add the type to the generator of the property tests.
-A new diagnostic route goes through the same gate in `internal/api`, and a new setting through
+A new diagnostic route goes through the same gate in `internal/rest`, and a new setting through
 `internal/config`, `.env.example` and the environment variable page.

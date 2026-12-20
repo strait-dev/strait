@@ -99,6 +99,10 @@ type mockDeliveryStore struct {
 	subSecret     string
 	getSecretsFn  func(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)
 	claimed       map[string]bool
+	// subscriptions are the subscriptions as a send reads them. One that is not here is on, at the
+	// address of its first delivery in the store, or at subURL.
+	subscriptions subscriptionsAtSend
+	subURL        string
 }
 
 func (m *mockDeliveryStore) CreateWebhookDelivery(_ context.Context, d *domain.WebhookDelivery) error {
@@ -367,15 +371,6 @@ func (m *mockDeliveryStore) UpdateEventTriggerNotifyStatus(_ context.Context, _,
 	defer m.mu.Unlock()
 	m.notifyStatus = status
 	return nil
-}
-
-func (m *mockDeliveryStore) GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (secret, previous string, expiresAt *time.Time, err error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.getSecretsFn != nil {
-		return m.getSecretsFn(ctx, subscriptionID)
-	}
-	return m.subSecret, "", nil, nil
 }
 
 func (m *mockDeliveryStore) getNotifyStatus() string {

@@ -37,7 +37,7 @@ func connectTokenWorker(t *testing.T, ctx context.Context, q *store.Queries, svc
 	require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: projectID, OrgID: "org-" + projectID, Name: kind}))
 	require.NoError(t, q.CreateAPIKey(ctx, &domain.APIKey{
 		ID: keyID, ProjectID: projectID, Name: kind, KeyHash: hashGRPCAPIKey(rawKey), KeyPrefix: "strait",
-		Scopes: []string{domain.ScopeWorkersConnect},
+		Scopes: []string{domain.PermissionWorkersConnect},
 	}))
 	return connectedWorker{
 		liveStream: startLiveStream(t, svc, rawKey, "worker-"+kind, []string{"default"}, 1), projectID: projectID, keyID: keyID,

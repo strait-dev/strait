@@ -76,7 +76,7 @@ func TestRouting(t *testing.T) {
 
 	t.Run("APPR-006 a role names the members that hold it now", func(t *testing.T) {
 		w := newWorld(t)
-		role := w.join(t, "cy", domain.ScopePipelinesWrite)
+		role := w.join(t, "cy", domain.PermissionPipelinesWrite)
 		w.route(t, func(r *approvals.Route) { r.Approvers = []string{"role:" + role} })
 		a, b := w.action(t), w.action(t)
 
@@ -85,7 +85,7 @@ func TestRouting(t *testing.T) {
 		_, err = w.s.Decide(t.Context(), w.scope, w.user("cy"), approve(a))
 		require.NoError(t, err)
 
-		w.join(t, "cy", domain.ScopePipelinesWrite)
+		w.join(t, "cy", domain.PermissionPipelinesWrite)
 		_, err = w.s.Decide(t.Context(), w.scope, w.user("cy"), approve(b))
 		require.ErrorIs(t, err, approvals.ErrNotApprover)
 	})

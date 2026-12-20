@@ -43,7 +43,7 @@ func newUndoRig(ctx context.Context, t *testing.T, s *Stack, name string) *undoR
 		rig.undo[ref] = s.NewEndpoint(EndpointConfig{})
 		undo, err := s.CreateJobWith(ctx, JobSpec{Name: name + "-undo-" + ref}, JobOptions{EndpointURL: rig.undo[ref].URL()})
 		require.NoError(t, err)
-		steps = append(steps, map[string]any{"step_ref": ref, "job_id": work, "compensation_job_id": undo, "depends_on": after})
+		steps = append(steps, map[string]any{"step_ref": ref, "job_id": work, "undo_job_id": undo, "depends_on": after})
 		after = []string{ref}
 	}
 	steps = append(steps, map[string]any{"step_ref": "fails", "job_id": failing, "depends_on": after})
@@ -51,7 +51,7 @@ func newUndoRig(ctx context.Context, t *testing.T, s *Stack, name string) *undoR
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/pipelines/", "", map[string]any{
+	status, err := s.post(ctx, "/v2/pipelines/", "", map[string]any{
 		"project_id": s.projectID, "name": name, "slug": name, "undo_on_failure": true, "steps": steps,
 	}, &out)
 	require.NoError(t, err)

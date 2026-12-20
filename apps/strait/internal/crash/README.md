@@ -359,7 +359,10 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
   batch of completions and the reaper's stale-run pass (DUR-018, RUNS-268).
 - `kill_matrix_pipelines_test.go`: the pipeline kill matrix (DUR-029, DUR-031 to DUR-034).
 - `schedules_crash_test.go`: the schedule leader killed inside a fire transaction with a second
-  worker standing by (TRIG-034).
+  worker standing by, with several schedules on each job (TRIG-034) and one deleted before its time (TRIG-012).
+- `trigger_record_crash_test.go`: the API killed as a trigger of a job, a pipeline and a workflow commits, with one
+  entry in the Record that names who asked (REC-001), and the schedule leader killed while it starts the runs of
+  workflow schedules that are due together (TRIG-034, REC-001).
 - `pipelines_crash_test.go`: a kill inside a step transition and inside a timer batch (PIPE-194,
   PIPE-196), and between the upload of a large step value and the save of the step (PIPE-051).
 - `undo_crash_test.go`: the undo of a pipeline run killed at each of its points and in the middle of an

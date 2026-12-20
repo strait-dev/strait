@@ -14,6 +14,7 @@ import (
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/publicid"
 	"strait/internal/store"
 )
 
@@ -253,6 +254,20 @@ type apiKeyRotationWebhook struct {
 	ProjectID       string
 }
 
+// body is what the endpoint receives. Outside of Strait every id has its prefix.
+func (w *apiKeyRotationWebhook) body(now time.Time) []byte {
+	payload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // strings and a current time always marshal
+		payloadEventKey:  "api_key.auto_rotated",
+		"old_key_id":     publicid.Encode(domain.IDPrefixAPIKey, w.OldKeyID),
+		"new_key_id":     publicid.Encode(domain.IDPrefixAPIKey, w.NewKeyID),
+		"new_key":        w.NewKey,
+		"new_key_prefix": w.NewKeyPrefix,
+		"project_id":     publicid.Encode(domain.IDPrefixProject, w.ProjectID),
+		"rotated_at":     now,
+	})
+	return payload
+}
+
 func (r *Reaper) notifyRotationWebhook(
 	ctx context.Context,
 	webhookURL string,
@@ -281,15 +296,7 @@ func (r *Reaper) notifyRotationWebhookRequest(ctx context.Context, webhook apiKe
 		return err
 	}
 
-	payload, _ := json.Marshal(map[string]any{ //nolint:errchkjson // strings and a current time always marshal
-		payloadEventKey:  "api_key.auto_rotated",
-		"old_key_id":     webhook.OldKeyID,
-		"new_key_id":     webhook.NewKeyID,
-		"new_key":        webhook.NewKey,
-		"new_key_prefix": webhook.NewKeyPrefix,
-		"project_id":     webhook.ProjectID,
-		"rotated_at":     time.Now().UTC(),
-	})
+	payload := webhook.body(time.Now().UTC())
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhook.URL, bytes.NewReader(payload))
 	if err != nil {
@@ -303,7 +310,7 @@ func (r *Reaper) notifyRotationWebhookRequest(ctx context.Context, webhook apiKe
 	if err != nil {
 		return err
 	}
-	deliveryID := domain.NewIDString()
+	deliveryID := publicid.Encode(domain.IDPrefixWebhookDelivery, domain.NewIDString())
 	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 	if err := straitcrypto.SignWebhookRequest(req, signingSecret, payload, deliveryID, timestamp); err != nil {
 		return fmt.Errorf("sign rotation webhook request: %w", err)

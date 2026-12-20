@@ -21,7 +21,7 @@ import (
 var (
 	writeSQL = regexp.MustCompile(`(?i)\b(INSERT\s+INTO|UPDATE\s+[a-z_]+(\s+(AS\s+)?[a-z]+)?\s+SET|DELETE\s+FROM|FOR\s+(NO\s+KEY\s+)?UPDATE)\b`)
 	// readName is how a method that only reads is named.
-	readName = regexp.MustCompile(`^([Gg]et|[Ll]ist|Lookup|Read|[Cc]ount|[Ss]um|Is|Has|Open|UsageCommitted|runsInScope|requireRunsInScope|requireRunHeld|refusedRunTokenWrite|EnsureRunActiveForAttempt|environmentChain|RunJobID|TriggerKeyRunID|ApprovedCostBudgets|CostBudgetsForJob|CostBudgetsForRun|Stream(Jobs|Pipelines|Runs|AuditEvents)|[Vv]erify(AuditChain|RecordChain)|DLQDepth|has(ProjectAdmin)|UserHasProjectAccess|requireOrgMember|requireWritableProject|requireCurrentProjectContext|checkSecretJob|checkJobUnused|ensureParentRoleInProject|refused(DeliveryRetry|JobUpdate|EnvironmentUpdate)|secretEnvironmentID|signingKeyForHead|openAuditSigningKey|open(Value|EnvironmentValues|EndpointSecrets)|seal(Value|Variables)|hiddenValueHasher|chainVariables|prepareRecordEntry|CronFireKept|CronPipelineRunExists|[cC]heckPipelineLoop|CheckPipelineStart|acquireWebhookProjectLimitLock|(lock|share)ProjectConfig|(held|remember)ConfigLock)`)
+	readName = regexp.MustCompile(`^([Gg]et|[Ll]ist|Lookup|Read|[Cc]ount|[Ss]um|Is|Has|Open|UsageCommitted|runsInScope|requireRunsInScope|requireRunHeld|refusedRunTokenWrite|EnsureRunActiveForAttempt|environmentChain|RunJobID|TriggerKeyRunID|ApprovedCostBudgets|CostBudgetsForJob|CostBudgetsForRun|Stream(Jobs|Pipelines|Runs|AuditEvents)|[Vv]erify(AuditChain|RecordChain)|DLQDepth|has(ProjectAdmin)|UserHasProjectAccess|requireOrgMember|requireWritableProject|requireCurrentProjectContext|checkSecretJob|checkJobUnused|ensureParentRoleInProject|refused(DeliveryRetry|JobUpdate|EnvironmentUpdate)|secretEnvironmentID|signingKeyForHead|openAuditSigningKey|open(Value|EnvironmentValues|EndpointSecrets)|seal(Value|Variables)|hiddenValueHasher|chainVariables|prepareRecordEntry|CronFireKept|[cC]heckPipelineLoop|CheckPipelineStart|FirstReplayOf|WorkflowRunLimits|acquireWebhookProjectLimitLock|(lock|share)ProjectConfig|(held|remember)ConfigLock|holdSend)`)
 	// bindsItself sets its scope in a transaction of its own: both purges remove
 	// the rows of a project that no longer reads as live.
 	bindsItself = []string{"forWrite", "PurgeProjectBatch", "PurgeRecordBatch"}
@@ -33,6 +33,7 @@ var (
 		"ApproveDeviceCode":           "cli_device_codes has no project policy; the project id is the value the approval writes into the row",
 		"ApproveDeviceCodeByUserCode": "cli_device_codes has no project policy; the project id is the value the approval writes into the row",
 		"cancelDescendantsOf":         "the one body of CancelDescendantsOfRuns, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
+		"lockRunTrees":                "the one body of LockRunTreesScoped and LockRunTreesToCancel, which bind through forWrite before the call; the project id only filters",
 		"cancelJobRunsByPipelineRun":  "the one body of CancelJobRunsByPipelineRun, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
 		"updatePipelineRunStatus":     "the one body of UpdatePipelineRunStatus, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
 		"updateStepRunStatus":         "the one body of UpdateStepRunStatus, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
@@ -53,7 +54,7 @@ var (
 	// bound queries of their caller. TestScopedWritesBind requires every caller to
 	// bind first.
 	boundByCaller = []string{
-		"deleteJobTx", "deleteWebhookSubscriptionLocked", "tryAcquireWithAdvisoryLock", "claimIdempotencyKey", "getIdempotencyKey",
+		"deleteJobTx", "deleteWebhookSubscriptionLocked", "moveWebhookDeliveries", "tryAcquireWithAdvisoryLock", "claimIdempotencyKey", "getIdempotencyKey",
 		"dropAuditEventDeadletterWithAuditTx", "replayAuditEventDeadletterTx",
 		"createNotificationChannelWithProjectLimitLocked", "createWebhookSubscriptionWithLimitsLocked", "takePipelineRunPlace",
 		"publishPipelineLocked", "lockPipelineGraph", "lockPipelineGraphFor", "createCanaryDeployment",
@@ -66,6 +67,7 @@ var (
 		"lockWorkflowControl", "pauseWorkflowRunNow", "closeCostHoldOfPause", "workflowRunNotCanceled",
 		"changeConfig", "insertJob", "writeJobVersion", "deleteEnvironmentRow",
 		"startWebhookURLReview", "endWebhookURLReview", "releaseWaitingWebhooks", "releaseWaitingWebhooksOnce", "lockWebhookURLReview",
+		"lockScheduleTarget", "checkScheduleAgainstProject", "changeSchedule", "holdScheduleFire", "holdPipelineFire",
 		"insertWebhookSubscription", "requireWebhookSubscriptionRoom", "requireRoomToActivate", "refusedDeliveryReplay",
 	}
 )

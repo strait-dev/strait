@@ -91,24 +91,24 @@ func TestAccessRBACIntegrationP2(t *testing.T) {
 		require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
 		first, err := q.ListProjectRolesScoped(ctx, scopedProject(projectID), 50, nil)
 		require.NoError(t, err)
-		require.Len(t, first, len(domain.SystemRolePermissions))
+		require.Len(t, first, len(domain.BuiltInRolePermissions))
 
 		require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
 		require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
 		second, err := q.ListProjectRolesScoped(ctx, scopedProject(projectID), 50, nil)
 		require.NoError(t, err)
-		require.Len(t, second, len(domain.SystemRolePermissions))
+		require.Len(t, second, len(domain.BuiltInRolePermissions))
 
 		ids := map[string]string{}
 		for _, r := range first {
 			assert.True(t, r.IsSystem, r.Name)
-			assert.ElementsMatch(t, domain.SystemRolePermissions[r.Name], r.Permissions, r.Name)
+			assert.ElementsMatch(t, domain.BuiltInRolePermissions[r.Name], r.Permissions, r.Name)
 			ids[r.Name] = r.ID
 		}
 		for _, r := range second {
 			assert.Equal(t, ids[r.Name], r.ID, "a rerun keeps the original row for %s", r.Name)
 		}
-		for name := range domain.SystemRolePermissions {
+		for name := range domain.BuiltInRolePermissions {
 			assert.Contains(t, ids, name)
 		}
 	})

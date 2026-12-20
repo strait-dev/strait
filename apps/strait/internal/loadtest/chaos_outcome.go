@@ -209,7 +209,7 @@ func parseReaperCycles(r io.Reader) (int64, error) {
 // data frame arrives. Run events reach the stream through Redis pub/sub, so a
 // frame proves the realtime path works end to end.
 func (h *Harness) WaitRunStreamEvent(ctx context.Context, projectID, runID string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/v1/runs/"+runID+"/stream", http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.Config.StraitURL+"/v2/runs/"+runID+"/stream", http.NoBody)
 	if err != nil {
 		return fmt.Errorf("creating stream request: %w", err)
 	}

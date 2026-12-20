@@ -55,7 +55,6 @@ type Executor struct {
 	healthScorer                 *HealthScorer
 	values                       RunValues
 	logger                       *slog.Logger
-	webhookMaxRetry              int
 	terminalRetryTimeout         time.Duration
 	terminalRetryInitial         time.Duration
 	terminalRetryMax             time.Duration

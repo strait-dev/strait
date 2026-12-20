@@ -20,7 +20,7 @@ func TestTriggers_BasicTrigger(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/trigger", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"id":"%s"}}`, newID())
 	})
 
@@ -47,7 +47,7 @@ func TestTriggers_WithUniqueIdempotencyKeys(t *testing.T) {
 
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/trigger"
+		tgt.URL = baseURL + "/v2/jobs/" + jobID + "/trigger"
 		tgt.Header = internalHeader()
 		tgt.Header.Set("X-Idempotency-Key", "idem-"+newID())
 		tgt.Body = []byte(`{"payload":{}}`)
@@ -78,7 +78,7 @@ func TestTriggers_SameIdempotencyKey(t *testing.T) {
 
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/trigger"
+		tgt.URL = baseURL + "/v2/jobs/" + jobID + "/trigger"
 		tgt.Header = internalHeader()
 		tgt.Header.Set("X-Idempotency-Key", fixedKey)
 		tgt.Body = []byte(`{"payload":{"same":"key"}}`)
@@ -90,7 +90,7 @@ func TestTriggers_SameIdempotencyKey(t *testing.T) {
 	require.NoError(t, tgt(&first))
 	req, err := first.Request()
 	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req.WithContext(t.Context()))
+	resp, err := httpClient.Do(req.WithContext(t.Context()))
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
@@ -110,7 +110,7 @@ func TestTriggers_SameIdempotencyKey(t *testing.T) {
 		assertAdmittedSuccessRate(t, m, 0.99)
 	})
 
-	runs, err := testStore.CountRunsForJobSince(context.Background(), jobID, 0)
+	runs, err := testStore.CountRunsForJobSince(context.Background(), jobID, time.Hour)
 	require.NoError(t, err)
 	assert.Equal(t, 1, runs, "every request carried the same key")
 }
@@ -119,7 +119,7 @@ func TestTriggers_DelayedScheduling(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/trigger", func() []byte {
 		future := time.Now().UTC().Add(1 * time.Hour).Format(time.RFC3339)
 		return fmt.Appendf(nil, `{"payload":{"delayed":true},"scheduled_at":"%s"}`, future)
 	})
@@ -146,7 +146,7 @@ func TestTriggers_WithPriority(t *testing.T) {
 	jobID := seedJob(t, projectID)
 
 	var counter atomic.Int64
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/trigger", func() []byte {
 		n := counter.Add(1)
 		priority := n % 11
 		return fmt.Appendf(nil, `{"payload":{"n":%d},"priority":%d}`, n, priority)
@@ -173,7 +173,7 @@ func TestTriggers_BulkTrigger(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger/bulk", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/bulk-trigger", func() []byte {
 		var items strings.Builder
 		for i := range 10 {
 			if i > 0 {
@@ -205,7 +205,7 @@ func TestTriggers_ConcurrentSameJob(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/trigger", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"ts":%d}}`, time.Now().UnixNano())
 	})
 
@@ -224,7 +224,7 @@ func TestTriggers_ConcurrentDifferentJobs(t *testing.T) {
 	tgt := func(tgt *vegeta.Target) error {
 		idx := counter.Add(1) % int64(len(jobIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/jobs/" + jobIDs[idx] + "/trigger"
+		tgt.URL = baseURL + "/v2/jobs/" + jobIDs[idx] + "/trigger"
 		tgt.Header = internalHeader()
 		tgt.Body = fmt.Appendf(nil, `{"payload":{"n":%d}}`, counter.Load())
 		return nil
@@ -251,9 +251,9 @@ func TestTriggers_AfterJobUpdate(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	httpDo(t, "PATCH", "/v1/jobs/"+jobID+"/", `{"name":"updated-v2","max_attempts":5}`, nil)
+	httpDo(t, "PATCH", "/v2/jobs/"+jobID+"/", `{"name":"updated-v2","max_attempts":5}`, nil)
 
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/trigger", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"ver":"v2","id":"%s"}}`, newID())
 	})
 
@@ -279,7 +279,7 @@ func TestTriggers_LargePayload(t *testing.T) {
 	jobID := seedJob(t, projectID)
 
 	largeValue := strings.Repeat("x", 10000)
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/trigger", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"id":"%s","data":"%s"}}`, newID(), largeValue)
 	})
 
@@ -304,7 +304,7 @@ func TestTriggers_RapidFire(t *testing.T) {
 	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/trigger", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"ts":%d}}`, time.Now().UnixNano())
 	})
 

@@ -272,7 +272,7 @@ func TestTRIG011_PauseWithRunInFlight(t *testing.T) {
 	newScheduler := func(policy domain.CronOverlapPolicy) (*CronScheduler, *trigJobStore, *trigRunSink, *int) {
 		st := trigNewJobStore(domain.Job{ID: "job-inflight", ProjectID: "proj-1", Cron: "* * * * *", CronOverlapPolicy: policy})
 		canceled := 0
-		st.cancelReplacedFn = func(context.Context, string, string, string) ([]store.CanceledRun, error) {
+		st.cancelReplacedFn = func(context.Context, string, []string, string) ([]store.CanceledRun, error) {
 			canceled++
 			return nil, nil
 		}
@@ -314,7 +314,7 @@ func TestTRIG012_DeleteWithRunsInFlight(t *testing.T) {
 		t.Parallel()
 		st := trigNewJobStore(domain.Job{ID: "job-del", ProjectID: "proj-1", Cron: "* * * * *", CronOverlapPolicy: domain.OverlapPolicyCancelRunning})
 		canceled := 0
-		st.cancelReplacedFn = func(context.Context, string, string, string) ([]store.CanceledRun, error) {
+		st.cancelReplacedFn = func(context.Context, string, []string, string) ([]store.CanceledRun, error) {
 			canceled++
 			return nil, nil
 		}

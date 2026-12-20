@@ -172,7 +172,7 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 			Resolved int `json:"resolved"` // the answer before the send stored events
 			Sent     int `json:"sent"`
 		}
-		_, err := e.client.do(ctx, http.MethodPost, "/v1/events/prefix/"+key+"/send", project, map[string]any{"payload": map[string]any{"go": true}}, &answer)
+		_, err := e.client.do(ctx, http.MethodPost, "/v2/events", project, map[string]any{"key_prefix": key, "payload": map[string]any{"go": true}}, &answer)
 		n := max(answer.Resolved, answer.Sent)
 		reached += n
 		return n, err
@@ -332,7 +332,7 @@ func webhooksArea() area {
 				return nil, err
 			}
 			c.cleanup = append(c.cleanup, func() { receiver.close(context.Background()) })
-			if _, err := c.e.client.doSetup(ctx, http.MethodPost, "/v1/webhooks/subscriptions", project, map[string]any{
+			if _, err := c.e.client.doSetup(ctx, http.MethodPost, "/v2/webhook-subscriptions", project, map[string]any{
 				"project_id": project, "webhook_url": receiver.URL, "event_types": []string{"run.completed"},
 			}, nil); err != nil {
 				return nil, fmt.Errorf("create the webhook subscription: %w", err)
@@ -413,9 +413,9 @@ func logDrainsArea() area {
 // readRoutes are the routes the read load spreads over, with the name of the
 // latency each reports.
 var readRoutes = []struct{ name, path string }{
-	{"runs_list", "/v1/runs?limit=50"},
+	{"runs_list", "/v2/runs?limit=50"},
 	{"run_detail", ""},
-	{"stats", "/v1/stats"},
+	{"stats", "/v2/stats"},
 }
 
 // apiReadsArea is area 10: run list, run detail and stats read at a rising rate
@@ -462,7 +462,7 @@ func (c *cell) readLoad(project string, runs []string) stepFunc {
 		for _, r := range readRoutes {
 			path := r.path
 			if path == "" {
-				path = "/v1/runs/" + runs[(i*37)%len(runs)]
+				path = runPath(runs[(i*37)%len(runs)])
 			}
 			urls = append(urls, e.server.apiURL(i)+path)
 		}
@@ -513,11 +513,11 @@ func (c *cell) readLoad(project string, runs []string) stepFunc {
 
 func routeName(url string) string {
 	switch {
-	case strings.Contains(url, "/v1/runs?"):
+	case strings.Contains(url, "/v2/runs?"):
 		return "runs_list"
-	case strings.Contains(url, "/v1/runs/"):
+	case strings.Contains(url, "/v2/runs/"):
 		return "run_detail"
-	case strings.HasSuffix(url, "/v1/stats"):
+	case strings.HasSuffix(url, "/v2/stats"):
 		return "stats"
 	default:
 		return "other"
@@ -618,7 +618,7 @@ func (c *cell) streamBatch(ctx context.Context, project string, n int) (stepOut,
 	defer cancel()
 	opening := time.Now()
 	watch := func(i int) {
-		url := e.server.apiURL(i) + "/v1/runs/" + runs[i%len(runs)] + "/stream"
+		url := e.server.apiURL(i) + runPath(runs[i%len(runs)]) + "/stream"
 		for range openAttempts {
 			results[i] = readStream(streamCtx, httpClient, url, project, sem)
 			if results[i].status != http.StatusTooManyRequests || streamCtx.Err() != nil {

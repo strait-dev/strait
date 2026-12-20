@@ -59,7 +59,7 @@ type auditAppender interface {
 // it finds the queue full in an outage. submit therefore belongs after the last point at which a stream
 // can be refused.
 //
-// The batch bound is the API's audit drainer's (internal/api/audit_emit.go), and so is the append:
+// The batch bound is the API's audit drainer's (internal/rest/audit_emit.go), and so is the append:
 // both are record.Append, which is a call of store.Queries.AppendAuditEvents. The drainer lingers
 // 20 ms for more events because it appends events that are already queued in memory and nobody waits on. Here a stream waits for its
 // entry, so a linger would add to every connect; there is no timer instead. An event that arrives

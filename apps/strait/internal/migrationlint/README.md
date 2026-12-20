@@ -61,6 +61,8 @@ Reads `apps/strait/migrations/*.sql`. No tables.
 
 Unit tests cover each rule with passing and failing statements. Integration tests apply the final
 schema to a real database and check retired names (`final_schema_retired_names_integration_test.go`).
+`migration_rows_integration_test.go` applies the migrations of the release that is not out yet up, down and up on a
+database with rows: no row is lost and no table that grows with the runs or events is written anew.
 
 ## Changing it
 

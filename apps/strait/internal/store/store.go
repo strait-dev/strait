@@ -85,6 +85,9 @@ var (
 	// ErrWebhookDeliveryUnsubscribed is a delivery of a subscription that is deleted. Its secret went
 	// with the subscription, so sending it again would send it unsigned.
 	ErrWebhookDeliveryUnsubscribed = errors.New("the webhook subscription of the delivery is deleted")
+	// ErrWebhookDeliverySubscriptionOff is a delivery of a subscription that is turned off. It is sent
+	// again only after the subscription is on.
+	ErrWebhookDeliverySubscriptionOff = errors.New("the webhook subscription of the delivery is off")
 	// ErrWebhookURLNotWaiting is an approval of a URL that no delivery of the project waits for.
 	ErrWebhookURLNotWaiting = errors.New("no webhook delivery waits for this url")
 )
@@ -214,7 +217,11 @@ type ProjectQuota struct {
 	// MaxChildRuns and MaxLineageDepth are read through RunLineageLimits.
 	MaxChildRuns    int
 	MaxLineageDepth int
-	CacheVersion    int64
+	// WorkflowMaxSteps, WorkflowMaxBranches and WorkflowCleanupTimeoutSecs are read through WorkflowLimits.
+	WorkflowMaxSteps           int
+	WorkflowMaxBranches        int
+	WorkflowCleanupTimeoutSecs int
+	CacheVersion               int64
 }
 
 // RunLineageLimits returns how many runs one run may start and how deep its
@@ -231,6 +238,25 @@ func (q *ProjectQuota) RunLineageLimits() (children, depth int) {
 		depth = q.MaxLineageDepth
 	}
 	return children, depth
+}
+
+// WorkflowLimits returns what the project allows each of its workflow runs. A nil quota is a project that has
+// changed no setting, and a zero field one that a cache stored before it had the field.
+func (q *ProjectQuota) WorkflowLimits() domain.WorkflowLimits {
+	limits := domain.DefaultWorkflowLimits()
+	if q == nil {
+		return limits
+	}
+	if q.WorkflowMaxSteps > 0 {
+		limits.Steps = q.WorkflowMaxSteps
+	}
+	if q.WorkflowMaxBranches > 0 {
+		limits.Branches = q.WorkflowMaxBranches
+	}
+	if q.WorkflowCleanupTimeoutSecs > 0 {
+		limits.Cleanup = time.Duration(q.WorkflowCleanupTimeoutSecs) * time.Second
+	}
+	return limits
 }
 
 // JobHealthStats contains aggregated health metrics for a job.
@@ -258,7 +284,6 @@ type EventStore interface {
 
 type WebhookDeliveryStore interface {
 	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
-	EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *domain.JobRun, maxAttempts int) (*domain.WebhookDelivery, error)
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error)
 	UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries []*domain.WebhookDelivery) ([]string, error)
@@ -331,7 +356,7 @@ type PipelineStepRunStore interface {
 	GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]StepOutput, error)
 	IncrementStepRunAttempt(ctx context.Context, id string, newAttempt int) error
 	CreatePipelineStepDecision(ctx context.Context, d *domain.PipelineStepDecision) error
-	ListPipelineStepDecisions(ctx context.Context, pipelineRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepDecision, error)
+	ListPipelineStepDecisions(ctx context.Context, scope TenantScope, pipelineRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepDecision, error)
 }
 
 type EventTriggerStore interface {
@@ -456,6 +481,9 @@ type Queries struct {
 	// error rolls the transaction back. Populated only by
 	// SetAuditEventPostInsertHookForTest in _test.go.
 	auditEventPostInsertHook func(ctx context.Context) error
+
+	// webhookMaxAttempts is the attempts of a job webhook; 0 is defaultJobWebhookAttempts.
+	webhookMaxAttempts int
 
 	// recordClock stamps new Record entries; nil is time.Now.
 	recordClock func() time.Time
@@ -842,6 +870,7 @@ func (q *Queries) withDB(db DBTX) *Queries {
 		auditSigningKeyCache:     q.auditSigningKeyCache,
 		costHistory:              q.costHistory,
 		auditEventPostInsertHook: q.auditEventPostInsertHook,
+		webhookMaxAttempts:       q.webhookMaxAttempts,
 		recordClock:              q.recordClock,
 		workflowQueued:           q.workflowQueued,
 	}

@@ -56,8 +56,8 @@ cancel, crashes, lost replies, lost leases and the cleanup run. The workflow of 
 | `YieldPaused`, `Dropped` | the other ends of a call | `store.EndWorkflowCall` |
 | `Crash`, `LeaseOut` | a process dies; the sweep of leases ends its call as a failed one, or pauses the run when a pause was asked for (SweepPauses) | `workflows.LeaseSweep.SweepWorkflowLeases` from the reaper, `store.Queries.ListStaleWorkflowCalls` and `store.Queries.EndStaleWorkflowCall` (`workflowStaleLockSQL`, then the end of the call) |
 | `Pause` | a pause of a running run is a flag | `store.RequestWorkflowPause`, `workflowPauseRequestSQL` |
-| `Resume`, `Cancel`, `StartCleanup` | the API calls, and the cleanup run that becomes due; the cancel closes the attempt in its transaction | `store.Queries.CancelWorkflowRun` and the control routes of `internal/api` |
-| `SDKEnd` | a token on a job route of the SDK plane (`/complete`, `/fail`, `/continue`, `/heartbeat` and the rest) ends the run past the engine; only in a Broken configuration | refused by `api.Server.admitRunToken` with `workflowRunTokenScope`; without it, the handlers of `internal/api/sdk.go` and `store.UpdateRunStatusForActiveRunScoped` |
+| `Resume`, `Cancel`, `StartCleanup` | the API calls, and the cleanup run that becomes due; the cancel closes the attempt in its transaction | `store.Queries.CancelWorkflowRun` and the control routes of `internal/rest` |
+| `SDKEnd` | a token on a job route of the SDK plane (`/complete`, `/fail`, `/continue`, `/heartbeat` and the rest) ends the run past the engine; only in a Broken configuration | refused by `api.Server.admitRunToken` with `workflowRunTokenScope`; without it, the handlers of `internal/rest/sdk.go` and `store.UpdateRunStatusForActiveRunScoped` |
 | `LeaseEnds` | the lease of the attempt a cancel closed ends: the call reported its end, or time passed | the trigger `workflow_run_cleanup` makes the cleanup run due then |
 
 A run that is `paused` with `open` stands for "running, pause asked for".

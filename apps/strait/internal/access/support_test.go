@@ -3,8 +3,6 @@ package access_test
 import (
 	"context"
 	"errors"
-	"maps"
-	"slices"
 	"strings"
 	"testing"
 
@@ -36,7 +34,7 @@ func TestSupportAuthenticator(t *testing.T) {
 		assert.Same(t, grant, found)
 		assert.Equal(t, access.KindSupport, actor.Kind)
 		assert.Zero(t, lockout.failures)
-		for _, scope := range append(slices.Collect(maps.Keys(domain.ValidScopes)), domain.ScopeAll) {
+		for _, scope := range domain.Permissions() {
 			err := access.Authorize(t.Context(), nil, actor, access.Request{Permission: scope, ProjectID: "p"})
 			require.ErrorIs(t, err, access.ErrForbidden, scope)
 		}
@@ -92,19 +90,19 @@ func (rolePermissions) PolicyAllows(context.Context, string, string, string, acc
 func TestCanGrantSupport(t *testing.T) {
 	t.Parallel()
 	person := access.Actor{Kind: access.KindUser, ID: "u", ProjectID: "p"}
-	admin := rolePermissions{domain.ScopeAll}
+	admin := rolePermissions{domain.PermissionAll}
 	require.NoError(t, access.CanGrantSupport(t.Context(), admin, person, "p"), "DBG-036 an admin of the project")
 
 	narrow := person
-	narrow.Ceiling = []string{domain.ScopeRunsRead}
+	narrow.Ceiling = []string{domain.PermissionRunsRead}
 	for name, tc := range map[string]struct {
 		actor access.Actor
 		perms rolePermissions
 	}{
-		"no admin":            {person, rolePermissions{domain.ScopeAPIKeysManage, domain.ScopeRBACManage}},
+		"no admin":            {person, rolePermissions{domain.PermissionAPIKeysManage, domain.PermissionRBACManage}},
 		"a token cut down":    {narrow, admin},
-		"an API key":          {access.Actor{Kind: access.KindAPIKey, ID: "k", ProjectID: "p", Scopes: []string{domain.ScopeAll}}, admin},
-		"a machine":           {access.Actor{Kind: access.KindMachine, ID: "m", ProjectID: "p", Scopes: []string{domain.ScopeAll}}, admin},
+		"an API key":          {access.Actor{Kind: access.KindAPIKey, ID: "k", ProjectID: "p", Scopes: []string{domain.PermissionAll}}, admin},
+		"a machine":           {access.Actor{Kind: access.KindMachine, ID: "m", ProjectID: "p", Scopes: []string{domain.PermissionAll}}, admin},
 		"the internal secret": {access.Actor{Kind: access.KindInternal, ID: "u", ProjectID: "p"}, admin},
 		"a support key":       {access.Actor{Kind: access.KindSupport, ID: "s", ProjectID: "p", Scopes: []string{}}, admin},
 	} {

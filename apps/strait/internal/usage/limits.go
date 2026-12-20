@@ -54,8 +54,9 @@ const (
 // NoLimits returns a Limits with nothing configured: only the built-in limits apply.
 func NoLimits() *Limits { return domain.NoUsageLimits() }
 
-// ParseLimits reads the usage limits config.
-func ParseLimits(raw string) (*Limits, error) { return domain.ParseUsageLimits(raw) }
+// ParseLimits reads limits whose projects are named by their stored ids, as the tests of this repository have them. The
+// server reads USAGE_LIMITS with domain.ParseUsageLimits, which takes the public id of a project and nothing else.
+func ParseLimits(raw string) (*Limits, error) { return domain.ParseUsageLimitsByStoredID(raw) }
 
 // ParseMode returns the mode named s. Empty means enforce.
 func ParseMode(s string) (Mode, error) { return domain.ParseUsageMode(s) }

@@ -22,6 +22,7 @@ import (
 
 	"strait/internal/dispatch/workertask"
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 const protocolSecretCanary = "canary-secret-value-7f3a"
@@ -83,29 +84,26 @@ func TestProtocolMessages(t *testing.T) {
 			assert.Equal(t, codes.InvalidArgument, status.Code(err), name)
 		}
 
-		kinds := []workerMessageKind{
-			workerMessageRegistration, workerMessageHeartbeat, workerMessageTaskResult,
-			workerMessageLogLine, workerMessageAck, workerMessageCredits, workerMessageTokenRefresh,
-			workerMessageDrain, workerMessageToolCatalog, workerMessageStepSave, workerMessageUnknown,
+		want := map[workerMessageKind]protocol.Action{
+			workerMessageRegistration: protocol.ActionIgnore,
+			workerMessageHeartbeat:    protocol.ActionHandle,
+			workerMessageTaskResult:   protocol.ActionHandle,
+			workerMessageLogLine:      protocol.ActionHandle,
+			workerMessageAck:          protocol.ActionHandle,
+			workerMessageCredits:      protocol.ActionIgnore,
+			workerMessageTokenRefresh: protocol.ActionHandle,
+			workerMessageDrain:        protocol.ActionHandle,
+			workerMessageToolCatalog:  protocol.ActionIgnore,
+			workerMessageStepSave:     protocol.ActionHandle,
+			workerMessageUnknown:      protocol.ActionRefuse,
+			"other":                   protocol.ActionRefuse,
 		}
-		want := map[workerMessageKind]workerMessageRule{
-			workerMessageRegistration: workerMessageIgnore,
-			workerMessageHeartbeat:    workerMessageHandle,
-			workerMessageTaskResult:   workerMessageHandle,
-			workerMessageLogLine:      workerMessageHandle,
-			workerMessageAck:          workerMessageHandle,
-			workerMessageCredits:      workerMessageIgnore,
-			workerMessageTokenRefresh: workerMessageHandle,
-			workerMessageDrain:        workerMessageHandle,
-			workerMessageToolCatalog:  workerMessageIgnore,
-			workerMessageStepSave:     workerMessageHandle,
-			workerMessageUnknown:      workerMessageRefuse,
+		// A stream that drains takes everything it took before: its calls go on.
+		for _, state := range []protocol.StreamState{protocol.StateRegistered, protocol.StateDraining} {
+			for kind, action := range want {
+				assert.Equal(t, action, protocol.OnWorkerMessage(state, string(kind)), "%s while %s", kind, state)
+			}
 		}
-		require.Len(t, workerMessageRules, len(kinds), "every kind has a rule")
-		for _, kind := range kinds {
-			assert.Equal(t, want[kind], workerMessageRuleFor(kind), kind)
-		}
-		assert.Equal(t, workerMessageRefuse, workerMessageRuleFor("other"), "a kind missing from the table is refused")
 	})
 
 	t.Run("PROTO-017 result error text is cut at a character boundary with a marker", func(t *testing.T) {
@@ -202,7 +200,7 @@ func TestProtocolMessages(t *testing.T) {
 
 		err = validateWorkerMessage(&msg, time.Now())
 		require.NoError(t, err, "field validation has nothing to check on an unset payload")
-		assert.Equal(t, workerMessageRefuse, workerMessageRuleFor(workerMessageKindOf(&msg)))
+		assert.Equal(t, protocol.ActionRefuse, protocol.OnWorkerMessage(protocol.StateRegistered, string(workerMessageKindOf(&msg))))
 
 		guard := newWorkerStreamGuard(nil)
 		handle, closeErr := guard.admit(context.Background(), "w1", &msg)

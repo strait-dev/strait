@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
@@ -68,13 +69,19 @@ func (q *Queries) insertWebhookSubscription(ctx context.Context, sub *domain.Web
 		sub.ID = domain.NewIDString()
 	}
 
+	kinds, err := domain.NormalizeWebhookKinds(sub.Kinds)
+	if err != nil {
+		return fmt.Errorf("create webhook subscription: %w", err)
+	}
+	sub.Kinds = kinds
+
 	query := `
-		INSERT INTO webhook_subscriptions (id, project_id, webhook_url, event_types, secret, active, environment_id)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid)
+		INSERT INTO webhook_subscriptions (id, project_id, webhook_url, event_types, secret, active, environment_id, kinds, top_level_only)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8::text[], $9)
 		ON CONFLICT (project_id, webhook_url) WHERE active = true DO NOTHING
 		RETURNING created_at`
 
-	err := q.db.QueryRow(
+	err = q.db.QueryRow(
 		ctx,
 		query,
 		sub.ID,
@@ -84,6 +91,8 @@ func (q *Queries) insertWebhookSubscription(ctx context.Context, sub *domain.Web
 		sub.Secret,
 		sub.Active,
 		callerEnvironment(ctx),
+		kinds,
+		sub.TopLevelOnly,
 	).Scan(&sub.CreatedAt)
 	if err != nil {
 		// A conflict on the partial unique index over (project_id, webhook_url)
@@ -231,9 +240,7 @@ func (q *Queries) ListWebhookSubscriptions(ctx context.Context, projectID string
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWebhookSubscriptions")
 	defer span.End()
 
-	query := `
-		SELECT id, project_id, webhook_url, event_types, secret, active, created_at
-		FROM webhook_subscriptions
+	query := webhookSubscriptionSelect + `
 		WHERE project_id = $1 AND active = TRUE
 		ORDER BY created_at DESC`
 
@@ -245,17 +252,48 @@ func (q *Queries) ListWebhookSubscriptions(ctx context.Context, projectID string
 
 	subs := make([]domain.WebhookSubscription, 0, 64)
 	for rows.Next() {
-		var sub domain.WebhookSubscription
-		if err := rows.Scan(&sub.ID, &sub.ProjectID, &sub.WebhookURL, &sub.EventTypes, &sub.Secret, &sub.Active, &sub.CreatedAt); err != nil {
+		sub, err := scanWebhookSubscriptionByID(rows)
+		if err != nil {
 			return nil, fmt.Errorf("list webhook subscriptions scan: %w", err)
 		}
-		subs = append(subs, sub)
+		subs = append(subs, *sub)
 	}
 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list webhook subscriptions rows: %w", err)
 	}
 
+	return subs, nil
+}
+
+// ListWebhookSubscriptionsPage returns the subscriptions of the project, newest first, the inactive ones among
+// them. The rows carry the signing secrets.
+func (q *Queries) ListWebhookSubscriptionsPage(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.WebhookSubscription, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListWebhookSubscriptionsPage")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list webhook subscriptions: %w", err)
+	}
+	args := sqlArgs{projectID}
+	query := webhookSubscriptionSelect + ` WHERE project_id = $1 AND ` + liveProject("$1") +
+		keysetAfter(&args, cursor, "created_at", "id", newestFirst) +
+		keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)
+	rows, err := q.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list webhook subscriptions: %w", err)
+	}
+	subs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.WebhookSubscription, error) {
+		sub, err := scanWebhookSubscriptionByID(row)
+		if err != nil {
+			return domain.WebhookSubscription{}, err
+		}
+		return *sub, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list webhook subscriptions: %w", err)
+	}
 	return subs, nil
 }
 
@@ -288,6 +326,11 @@ func (q *Queries) DeleteWebhookSubscription(ctx context.Context, scope ProjectSc
 }
 
 func (q *Queries) deleteWebhookSubscriptionLocked(ctx context.Context, projectID, id string) error {
+	// The subscription is locked before its deliveries, as a change of its address takes them.
+	if _, err := q.db.Exec(ctx, `SELECT 1 FROM webhook_subscriptions WHERE id = $1 AND project_id = $2 FOR UPDATE`,
+		id, projectID); err != nil {
+		return fmt.Errorf("lock webhook subscription: %w", err)
+	}
 	// Nothing of a deleted subscription is sent any more, and its secret goes with it. A claimed
 	// delivery is canceled too and loses its claim: left to its node it would go back to pending when
 	// the send fails (specs/webhooks). The finished ones keep the id of the subscription, which is how
@@ -348,12 +391,13 @@ func (q *Queries) GetWebhookSubscription(ctx context.Context, id string) (*domai
 
 // webhookSubscriptionSelect is the columns scanWebhookSubscriptionByID reads.
 const webhookSubscriptionSelect = `
-		SELECT id, project_id, webhook_url, event_types, secret, active, created_at
+		SELECT id, project_id, webhook_url, event_types, secret, active, created_at, kinds, top_level_only
 		FROM webhook_subscriptions`
 
 func scanWebhookSubscriptionByID(row scanTarget) (*domain.WebhookSubscription, error) {
 	var sub domain.WebhookSubscription
-	if err := row.Scan(&sub.ID, &sub.ProjectID, &sub.WebhookURL, &sub.EventTypes, &sub.Secret, &sub.Active, &sub.CreatedAt); err != nil {
+	if err := row.Scan(&sub.ID, &sub.ProjectID, &sub.WebhookURL, &sub.EventTypes, &sub.Secret, &sub.Active, &sub.CreatedAt,
+		&sub.Kinds, &sub.TopLevelOnly); err != nil {
 		return nil, err
 	}
 	return &sub, nil
@@ -386,6 +430,39 @@ func (q *Queries) RotateWebhookSecret(ctx context.Context, scope ProjectScope, i
 		return ErrWebhookSubscriptionNotFound
 	}
 	return nil
+}
+
+// WebhookSubscriptionSending is what the delivery worker reads of a subscription when it sends one of its
+// deliveries: where it goes, whether it may go, and the secrets that sign it.
+type WebhookSubscriptionSending struct {
+	WebhookURL        string
+	Active            bool
+	Secret            string
+	PreviousSecret    string
+	PreviousExpiresAt *time.Time
+}
+
+// GetWebhookSubscriptionSending reads a subscription at the moment one of its deliveries is sent. A deleted
+// one is ErrWebhookSubscriptionNotFound.
+func (q *Queries) GetWebhookSubscriptionSending(ctx context.Context, subscriptionID string) (*WebhookSubscriptionSending, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWebhookSubscriptionSending")
+	defer span.End()
+
+	var sending WebhookSubscriptionSending
+	var previous *string
+	err := q.db.QueryRow(ctx, `
+		SELECT webhook_url, active, secret, previous_secret, secret_grace_expires_at
+		FROM webhook_subscriptions
+		WHERE id = $1`, subscriptionID).
+		Scan(&sending.WebhookURL, &sending.Active, &sending.Secret, &previous, &sending.PreviousExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWebhookSubscriptionNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get webhook subscription for a send: %w", err)
+	}
+	sending.PreviousSecret = lo.FromPtr(previous)
+	return &sending, nil
 }
 
 // GetWebhookSubscriptionSecrets returns the current and previous signing secrets

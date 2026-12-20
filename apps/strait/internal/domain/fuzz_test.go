@@ -4,7 +4,7 @@ import (
 	"testing"
 )
 
-func FuzzValidateScopes(f *testing.F) {
+func FuzzValidatePermissions(f *testing.F) {
 	f.Add("jobs:read")
 	f.Add("*")
 	f.Add("")
@@ -13,7 +13,7 @@ func FuzzValidateScopes(f *testing.F) {
 	f.Add("api-keys:manage")
 
 	f.Fuzz(func(_ *testing.T, s string) {
-		// ValidateScopes should never panic regardless of input.
-		_ = ValidateScopes([]string{s})
+		// ValidatePermissions should never panic regardless of input.
+		_ = ValidatePermissions([]string{s})
 	})
 }

@@ -211,9 +211,6 @@ func (q *Queries) AssignMemberRole(ctx context.Context, m *domain.ProjectMemberR
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AssignMemberRole")
 	defer span.End()
 
-	if err := q.requireOrgMember(ctx, m.ProjectID, m.UserID); err != nil {
-		return fmt.Errorf("assign member role: %w", err)
-	}
 	if m.ID == "" {
 		m.ID = domain.NewIDString()
 	}
@@ -227,6 +224,9 @@ func (q *Queries) AssignMemberRole(ctx context.Context, m *domain.ProjectMemberR
 	// Reassigning keeps the existing row, so the id comes back from the row and the
 	// caller sees the stored assignment, not the id it generated.
 	return q.keepOneAdmin(ctx, m.ProjectID, func(ctx context.Context, q *Queries) error {
+		if err := q.requireOrgMember(ctx, m.ProjectID, m.UserID); err != nil {
+			return fmt.Errorf("assign member role: %w", err)
+		}
 		err := q.db.QueryRow(ctx, query, m.ID, m.ProjectID, m.UserID, m.RoleID, m.GrantedBy).Scan(&m.ID, &m.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("assign member role: %w", ErrRoleNotFound)
@@ -767,7 +767,7 @@ func (q *Queries) SeedProjectSystemRoles(ctx context.Context, projectID string) 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SeedProjectSystemRoles")
 	defer span.End()
 
-	for name, perms := range domain.SystemRolePermissions {
+	for name, perms := range domain.BuiltInRolePermissions {
 		role := &domain.ProjectRole{
 			ID:          domain.NewIDString(),
 			ProjectID:   projectID,

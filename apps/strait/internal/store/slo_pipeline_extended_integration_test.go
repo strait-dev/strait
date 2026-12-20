@@ -797,9 +797,7 @@ func TestConform_WebhookDelivery_ReplayWebhookDelivery_HappyPath_EVT145(t *testi
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-replay"))
 	run := mustCreateRun(t, ctx, q, job)
 
-	run.Status = domain.RunStateCompleted
-	original, err := q.EnqueueRunWebhook(ctx, job, run, 3)
-	require.NoError(t, err)
+	original := endedRunDelivery(t, ctx, q, run)
 
 	replayed, err := q.ReplayWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), original.ID)
 	require.NoError(t, err)
@@ -836,9 +834,7 @@ func TestConform_WebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-replay-job"))
 	run := mustCreateRun(t, ctx, q, job)
 
-	run.Status = domain.RunStateCompleted
-	original, err := q.EnqueueRunWebhook(ctx, job, run, 3)
-	require.NoError(t, err)
+	original := endedRunDelivery(t, ctx, q, run)
 
 	replayed, err := q.ReplayWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), original.ID)
 	require.NoError(t, err)
@@ -859,12 +855,7 @@ func TestConform_WebhookDelivery_CountPendingWebhookDeliveries_HappyPath(t *test
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-count"))
 	run := mustCreateRun(t, ctx, q, job)
 
-	run.Status = domain.RunStateCompleted
-	if _, err := q.EnqueueRunWebhook(ctx, job, run, 3); err != nil {
-		require.Failf(t, "test failure",
-
-			"EnqueueRunWebhook() error = %v", err)
-	}
+	endedRunDelivery(t, ctx, q, run)
 
 	count, err := q.CountPendingWebhookDeliveries(ctx)
 	require.NoError(t, err)
@@ -894,9 +885,7 @@ func TestConform_WebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-count-delivered"))
 	run := mustCreateRun(t, ctx, q, job)
 
-	run.Status = domain.RunStateCompleted
-	delivery, err := q.EnqueueRunWebhook(ctx, job, run, 3)
-	require.NoError(t, err)
+	delivery := endedRunDelivery(t, ctx, q, run)
 
 	// Mark as delivered.
 	now := time.Now().UTC()
@@ -908,4 +897,16 @@ func TestConform_WebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered
 	count, err := q.CountPendingWebhookDeliveries(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
+}
+
+// endedRunDelivery ends the run and returns the delivery of the webhook of its job.
+func endedRunDelivery(t *testing.T, ctx context.Context, q *store.Queries, run *domain.JobRun) *domain.WebhookDelivery {
+	t.Helper()
+	_, err := q.BulkCancelRuns(ctx, []string{run.ID}, time.Now().UTC(), "test")
+	require.NoError(t, err)
+	var id string
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT id::text FROM webhook_deliveries WHERE run_id = $1`, run.ID).Scan(&id))
+	delivery, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(run.ProjectID), id)
+	require.NoError(t, err)
+	return delivery
 }

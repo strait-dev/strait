@@ -26,7 +26,7 @@ npx everystate -workers auto -config specs/steptransition/StepTransitionBroken.c
 
 | Action | Code |
 |---|---|
-| `FinishJob` | the terminal write of a job run (`internal/worker`, `internal/api`, `internal/scheduler`), committed before the pipeline callback runs. The statement also writes a `step_advance` timer for the step (`runStepAdvanceEffect`, `internal/store`), due after `StepAdvanceGrace`, for a process that dies before the callback. |
+| `FinishJob` | the terminal write of a job run (`internal/worker`, `internal/rest`, `internal/scheduler`), committed before the pipeline callback runs. The statement also writes a `step_advance` timer for the step (`runStepAdvanceEffect`, `internal/store`), due after `StepAdvanceGrace`, for a process that dies before the callback. |
 | `EventArrives(e)` | an `event_emit_key` step of a pipeline in environment `e` ends and its event is delivered: `StepCallback.emitEvent` (`internal/pipelines`) stores the event with the environment in the transition of that step, and `TimerDriver.matchEvents` ends the waits that match it and advances their pipelines in one transaction. The timeout of the wait stays. The wait is recorded in the constant WaitEnv, the environment of its pipeline's jobs when it was created (`PipelineEngine.waitEnvironment`, and `Server.runWaitEnvironment` for a wait of a job run). `noenv` stands for a pipeline that spans environments, runs no job, or runs a job in none. |
 | `Callback` | `StepCallback.OnJobRunTerminal` (`internal/pipelines`): one transaction that locks the pipeline run, writes the step's outcome, counts it on its dependents, takes the `step_advance` timer of the step away and starts the ready ones. `OnJobRunsTerminal` records the steps of many job runs in one transaction, each step as this action does; [handoffbatch](../handoffbatch/README.md) models the batches. |
 | `FailCallback` | that transaction rolls back. `StepCallback` records a `step_advance` timer with one failure (`store.RetryStepAdvances`), unless the step has a timer, which stays as it is, or a dead letter. |
@@ -34,7 +34,7 @@ npx everystate -workers auto -config specs/steptransition/StepTransitionBroken.c
 | `FireAdvance` | the timer driver fires a `step_advance` row: the transition again, from the rows as they are now. |
 | `FailTimer` | a timer's transaction rolls back: the row gets one more attempt and a later due time, or becomes a `pipeline_dead_letters` row. |
 | `Sweep` | the repair pass of the reaper (`Reaper.ReapOnce`, `internal/scheduler`): a step whose job run ended, with no timer and no dead letter, is reported again at once, and a step with an outcome no transition counted gets a `step_advance` timer. No action here leaves the second kind: it is for rows written outside these paths. |
-| `Replay` | `POST /v1/pipeline-dead-letters/{id}/replay`: the dead letter becomes a due timer again. |
+| `Replay` | `POST /v2/pipeline-dead-letters/{pipeline_dead_letter_id}/replay`: the dead letter becomes a due timer again. |
 | `CrashAll` | the environment: a killed process forgets the callbacks it had not committed. |
 | `StartHalfway` | only the broken model: starting a child in a statement of its own. |
 

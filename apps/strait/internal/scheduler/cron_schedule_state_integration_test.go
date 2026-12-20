@@ -117,11 +117,15 @@ func TestTRIG009_PauseStopsFiresAgainstTheRealStore(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
 
-	t.Run("TRIG-009 a paused schedule has no row, does not fire and claims no fire key", func(t *testing.T) {
+	t.Run("TRIG-009 the schedule of a paused job does not fire, claims no fire key and shows why", func(t *testing.T) {
 		require.NoError(t, f.st.PauseJob(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID, "maintenance"))
-		assert.False(t, f.armed(t, ctx))
 		at := f.lead(t, ctx)
 		assert.Zero(t, f.activeRuns(t, ctx))
+		schedule, err := f.st.GetSchedule(ctx, testutil.AccessProjectScope(f.job.ProjectID), f.job.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.ScheduleRefusedJobPaused, schedule.LastRefusedReason)
+		require.NotNil(t, schedule.LastRefusedAt)
+		assert.True(t, schedule.LastRefusedAt.Equal(at), "refused %s, want %s", schedule.LastRefusedAt, at)
 		assert.False(t, f.fireKeyClaimed(t, ctx, at.Add(time.Minute)),
 			"a paused schedule must leave its fire keys unclaimed")
 		assert.Zero(t, f.claims(t, ctx, at))

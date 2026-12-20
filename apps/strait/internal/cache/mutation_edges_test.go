@@ -136,47 +136,6 @@ func TestBusMutationEdges(t *testing.T) {
 	}
 }
 
-func TestReadModelDeleteMutationEdges(t *testing.T) {
-	t.Parallel()
-
-	var nilModel *ReadModel[string]
-	require.NoError(t, nilModel.Delete(t.Context(), "missing"))
-	ok, err := nilModel.DeleteVersion(t.Context(), "missing", 1)
-	require.NoError(t, err)
-	require.False(t, ok)
-
-	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = rdb.Close() })
-	model := NewReadModel[string](ReadModelConfig[string]{
-		Client:    rdb,
-		Namespace: "delete_edges",
-		TTL:       time.Minute,
-	})
-
-	ok, err = model.CompareAndSet(t.Context(), "delete", "cached", 1)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.NoError(t, model.Delete(t.Context(), "delete"))
-	_, err = model.Get(t.Context(), "delete")
-	require.ErrorIs(t, err, ErrCacheMiss)
-
-	ok, err = model.CompareAndSet(t.Context(), "versioned", "cached", 5)
-	require.NoError(t, err)
-	require.True(t, ok)
-	ok, err = model.DeleteVersion(t.Context(), "versioned", 0)
-	require.Error(t, err)
-	require.False(t, ok)
-	ok, err = model.DeleteVersion(t.Context(), "versioned", 4)
-	require.NoError(t, err)
-	require.False(t, ok)
-	ok, err = model.DeleteVersion(t.Context(), "versioned", 6)
-	require.NoError(t, err)
-	require.True(t, ok)
-	_, err = model.Get(t.Context(), "versioned")
-	require.ErrorIs(t, err, ErrCacheMiss)
-}
-
 func TestRegistryMutationEdges(t *testing.T) {
 	t.Parallel()
 

@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"strait/internal/crypto"
 	"strait/internal/domain"
@@ -38,9 +39,9 @@ type Store interface {
 	DeleteJobSecret(ctx context.Context, scope store.TenantScope, id string) error
 	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 
-	AddOrgMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error
-	RemoveOrgMember(ctx context.Context, org store.OrgScope, userID string) error
-	SyncOrgMembers(ctx context.Context, org store.OrgScope, members []domain.OrgMember) ([]string, error)
+	AddOrgMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole, readAt time.Time) error
+	RemoveOrgMember(ctx context.Context, org store.OrgScope, userID string, readAt time.Time) error
+	SyncOrgMembers(ctx context.Context, org store.OrgScope, members []domain.OrgMember, readAt time.Time) ([]string, error)
 	AssignMemberRole(ctx context.Context, member *domain.ProjectMemberRole) error
 }
 
@@ -224,22 +225,24 @@ func (s Service) OpenJobSecrets(ctx context.Context, scope store.ProjectScope, j
 	return list, typedRead(err)
 }
 
-// AddMember records that a user belongs to an organization with a role, or
-// changes the role of a member.
-func (s Service) AddMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error {
-	return typed(s.store.AddOrgMember(ctx, org, userID, role))
+// AddMember records that a user belongs to an organization with a role, or changes the role of a member. readAt is when
+// the caller read the membership in its own database, by the clock of that database. What was read before something
+// that was applied is refused with ErrMembersOutdated and changes nothing: the caller reads again. ErrMembersReadAt
+// refuses a readAt that is missing or more than five minutes ahead of our clock.
+func (s Service) AddMember(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole, readAt time.Time) error {
+	return typed(s.store.AddOrgMember(ctx, org, userID, role, readAt))
 }
 
-// RemoveMember ends a user's membership and every grant they hold in the
-// organization's projects.
-func (s Service) RemoveMember(ctx context.Context, org store.OrgScope, userID string) error {
-	return typed(s.store.RemoveOrgMember(ctx, org, userID))
+// RemoveMember ends a user's membership and every grant they hold in the organization's projects. readAt is as for
+// AddMember.
+func (s Service) RemoveMember(ctx context.Context, org store.OrgScope, userID string, readAt time.Time) error {
+	return typed(s.store.RemoveOrgMember(ctx, org, userID, readAt))
 }
 
-// SyncMembers makes the organization's members exactly the given list and
-// returns the users it removed.
-func (s Service) SyncMembers(ctx context.Context, org store.OrgScope, members []domain.OrgMember) ([]string, error) {
-	removed, err := s.store.SyncOrgMembers(ctx, org, members)
+// SyncMembers makes the organization's members exactly the given list and returns the users it removed. readAt is when
+// the caller read the list, as for AddMember. The same list again changes nothing.
+func (s Service) SyncMembers(ctx context.Context, org store.OrgScope, members []domain.OrgMember, readAt time.Time) ([]string, error) {
+	removed, err := s.store.SyncOrgMembers(ctx, org, members, readAt)
 	return removed, typed(err)
 }
 

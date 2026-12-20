@@ -29,7 +29,7 @@ func TestTriggerWindowsFollowTheDatabaseClock(t *testing.T) {
 	}
 	trigger := func(jobID string) int {
 		// Without a key, so only the window of the job decides.
-		status, err := s.post(ctx, "/v1/jobs/"+jobID+"/trigger", "", map[string]any{"payload": map[string]any{"same": true}}, nil)
+		status, err := s.post(ctx, "/v2/jobs/"+jobID+"/trigger", "", map[string]any{"payload": map[string]any{"same": true}}, nil)
 		if status == 0 {
 			require.NoError(t, err)
 		}

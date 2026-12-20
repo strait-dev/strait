@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	fleet "strait/internal/loadtest"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 )
@@ -148,7 +149,7 @@ func startGatewayStack(t *testing.T, l gatewayLoad) *gatewayStack {
 	}
 	stack.p0Stack = &p0Stack{
 		URL: stack.procs[0].url, ProjectID: newID(),
-		client: &http.Client{Timeout: p0AttackTimeout, Transport: &http.Transport{MaxIdleConnsPerHost: 64}},
+		client: &http.Client{Timeout: p0AttackTimeout, Transport: publicidtest.Transport{Next: &http.Transport{MaxIdleConnsPerHost: 64}}},
 	}
 	return stack
 }
@@ -262,7 +263,7 @@ func (s *gatewayStack) seed(t *testing.T, l gatewayLoad) (keys []string, jobID s
 		var key struct {
 			Key string `json:"key"`
 		}
-		s.do(t, http.MethodPost, "/v1/api-keys/", map[string]any{
+		s.do(t, http.MethodPost, "/v2/api-keys/", map[string]any{
 			"project_id": s.ProjectID, "name": fmt.Sprintf("gateway-load-%d", i),
 			"scopes": []string{"workers:connect"}, "expires_in_days": 1,
 		}, &key)
@@ -272,8 +273,8 @@ func (s *gatewayStack) seed(t *testing.T, l gatewayLoad) (keys []string, jobID s
 	var job struct {
 		ID string `json:"id"`
 	}
-	s.do(t, http.MethodPost, "/v1/jobs/", map[string]any{
-		"project_id": s.ProjectID, "name": "gateway-load", "slug": "gateway-load", "execution_mode": "worker",
+	s.do(t, http.MethodPost, "/v2/jobs/", map[string]any{
+		"project_id": s.ProjectID, "name": "gateway-load", "slug": "gateway-load", "dispatch_mode": "worker",
 		"queue_name": gatewayQueue, "max_attempts": 1, "timeout_secs": 60,
 	}, &job)
 	require.NotEmpty(t, job.ID)

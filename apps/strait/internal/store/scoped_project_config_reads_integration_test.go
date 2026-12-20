@@ -43,7 +43,7 @@ func TestScopedProjectConfigReadsHoldTheProject(t *testing.T) {
 
 	require.NoError(t, q.CreateAPIKey(ctx, &domain.APIKey{
 		ProjectID: projectID, Name: "key", KeyHash: newID(), KeyPrefix: "strait_abcde",
-		Scopes: []string{domain.ScopeJobsRead},
+		Scopes: []string{domain.PermissionJobsRead},
 	}))
 
 	channel := &domain.NotificationChannel{

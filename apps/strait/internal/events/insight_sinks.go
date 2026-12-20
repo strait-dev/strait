@@ -80,7 +80,7 @@ func decodeInsight(event store.OutboxEvent) (insightNews, bool) {
 // matchInsight gives the event the targets of its project that are told of it.
 func (e *batchEvent) matchInsight(hooks []store.OutboxWebhookTarget, channels []store.OutboxChannelTarget) {
 	if e.insight.budget != nil {
-		e.hooks = approvalHooks(hooks, domain.WebhookEventSLOBudgetWarning)
+		e.hooks = typeHooks(hooks, domain.WebhookEventSLOBudgetWarning)
 		return
 	}
 	e.channels = channels

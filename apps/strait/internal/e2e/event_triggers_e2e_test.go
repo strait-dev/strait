@@ -51,8 +51,11 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 			waitStep.
 				Status)
 
+		wait, err := testStore.GetEventTriggerByStepRunID(ctx, waitStep.ID)
+		require.NoError(t, err)
+
 		// Verify event trigger exists via API.
-		getResp := wfProjectReq(t, srv, projectID, http.MethodGet, "/v1/events/e2e-check:app-e2e-123", "")
+		getResp := wfProjectReq(t, srv, projectID, http.MethodGet, "/v2/waits/"+wait.ID, "")
 		require.Equal(t, http.
 			StatusOK,
 			getResp.Code,
@@ -66,9 +69,9 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 			))
 
 		// Send event via API.
-		sendResp := wfProjectReq(t, srv, projectID, http.MethodPost, "/v1/events/e2e-check:app-e2e-123/send", `{"payload":{"result":"clear"}}`)
+		sendResp := wfProjectReq(t, srv, projectID, http.MethodPost, "/v2/events", `{"key":"e2e-check:app-e2e-123","payload":{"result":"clear"}}`)
 		require.Equal(t, http.
-			StatusOK,
+			StatusCreated,
 			sendResp.Code,
 		)
 		deliverEvents(t)
@@ -103,7 +106,7 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 			run.Status)
 
 		// Verify event trigger is now received.
-		getResp2 := wfProjectReq(t, srv, projectID, http.MethodGet, "/v1/events/e2e-check:app-e2e-123", "")
+		getResp2 := wfProjectReq(t, srv, projectID, http.MethodGet, "/v2/waits/"+wait.ID, "")
 		require.Equal(t, http.
 			StatusOK,
 			getResp2.Code,
@@ -241,9 +244,9 @@ func TestE2E_WaitForEventStep_ChainedDependencies(t *testing.T) {
 			nil)
 
 	// Send event.
-	sendResp := wfProjectReq(t, srv, projectID, http.MethodPost, "/v1/events/"+trigger.EventKey+"/send", `{"payload":{"done":true}}`)
+	sendResp := wfProjectReq(t, srv, projectID, http.MethodPost, "/v2/events", `{"key":"`+trigger.EventKey+`","payload":{"done":true}}`)
 	require.Equal(t, http.
-		StatusOK,
+		StatusCreated,
 		sendResp.Code,
 	)
 	deliverEvents(t)
@@ -286,9 +289,9 @@ func TestE2E_SendEvent_AfterTheWaitEndedChangesNothing(t *testing.T) {
 
 	triggered := wfTriggerPipeline(t, srv, asString(t, wf, "id"), projectID, nil, nil)
 
-	for _, payload := range []string{`{"payload":{"first":true}}`, `{"payload":{"second":true}}`} {
-		sent := wfProjectReq(t, srv, projectID, http.MethodPost, "/v1/events/"+eventKey+"/send", payload)
-		require.Equal(t, http.StatusOK, sent.Code, sent.Body.String())
+	for _, payload := range []string{`{"first":true}`, `{"second":true}`} {
+		sent := wfProjectReq(t, srv, projectID, http.MethodPost, "/v2/events", `{"key":"`+eventKey+`","payload":`+payload+`}`)
+		require.Equal(t, http.StatusCreated, sent.Code, sent.Body.String())
 		deliverEvents(t)
 	}
 

@@ -221,8 +221,8 @@ func (claimFakeStore) TryAcquireCronFire(context.Context, string, string, time.D
 
 func (claimFakeStore) KeepCronFire(context.Context, string, string, time.Duration) error { return nil }
 
-func (claimFakeStore) CronPipelineRunExists(context.Context, string, string, string) (bool, error) {
-	return false, nil
+func (claimFakeStore) GetCronFireRunID(context.Context, string, store.ScheduleKind, string, string) (string, error) {
+	return "", nil
 }
 
 // duePipelines is n schedules of pipelines that fire.
@@ -230,11 +230,9 @@ func duePipelines(shard, n int) store.DueSchedules {
 	due := store.DueSchedules{Now: time.Now()}
 	for i := range n {
 		id := fmt.Sprintf("wf-%d-%d", shard, i)
-		due.Schedules = append(due.Schedules, store.Schedule{
-			Key: store.ScheduleKey{Kind: store.ScheduleKindPipeline, TargetID: id}, ProjectID: "p",
-			NextFireAt: due.Now.Add(-time.Second),
-			Pipeline:   &domain.Pipeline{ID: id, ProjectID: "p", Cron: "* * * * *", Enabled: true},
-		})
+		schedule := scheduleOfPipeline(&domain.Pipeline{ID: id, ProjectID: "p", Cron: "* * * * *", Enabled: true})
+		schedule.NextFireAt = due.Now.Add(-time.Second)
+		due.Schedules = append(due.Schedules, schedule)
 	}
 	return due
 }

@@ -82,16 +82,16 @@ const approverIsOrgManager = `EXISTS (SELECT 1 FROM projects p JOIN org_members 
 var approvalVoterCTE = memberRoleTreeCTE + `,
 	granted AS MATERIALIZED (
 		SELECT CASE WHEN $4::text IS NOT NULL AND ` + approverIsOrgManager + `
-		            THEN ARRAY['` + domain.ScopeAll + `']
+		            THEN ARRAY['` + domain.PermissionAll + `']
 		            ELSE ARRAY(SELECT DISTINCT p FROM role_tree, unnest(permissions) AS p ORDER BY p) END AS permissions
 	),
 	voter AS MATERIALIZED (
-		SELECT g.permissions, '` + domain.ScopeAll + `' = ANY(g.permissions) AS is_admin,
-		       $4::text IS NULL OR g.permissions && ARRAY[$4::text, '` + domain.ScopeAll + `'] AS allowed,
+		SELECT g.permissions, '` + domain.PermissionAll + `' = ANY(g.permissions) AS is_admin,
+		       $4::text IS NULL OR g.permissions && ARRAY[$4::text, '` + domain.PermissionAll + `'] AS allowed,
 		       $3::text[] || ARRAY(
 		           SELECT '` + ApprovalRolePrefix + `' || m.role_id::text FROM project_member_roles m
 		           WHERE m.project_id = $1 AND m.user_id = $2)
-		       || CASE WHEN $4::text IS NOT NULL AND '` + domain.ScopeAll + `' = ANY(g.permissions)
+		       || CASE WHEN $4::text IS NOT NULL AND '` + domain.PermissionAll + `' = ANY(g.permissions)
 		               THEN ARRAY['` + ApprovalAnyAdmin + `'] ELSE '{}' END AS keys
 		FROM granted g
 	)`

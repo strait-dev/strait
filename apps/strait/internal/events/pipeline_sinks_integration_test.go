@@ -30,7 +30,7 @@ func TestRelayPipelineSinksOnPostgres(t *testing.T) {
 	f := newOutboxFixture(t)
 	require.NoError(t, f.queries.CreateWebhookSubscription(f.ctx, &domain.WebhookSubscription{
 		ProjectID: f.project, WebhookURL: "https://example.com/pipelines",
-		EventTypes: []string{domain.WebhookEventPipelineFailed}, Secret: "whsec_test", Active: true,
+		EventTypes: []string{domain.WebhookEventRunFailed}, Secret: "whsec_test", Active: true,
 	}))
 	pipeline := testutil.MustCreatePipeline(t, f.ctx, f.queries, &testutil.PipelineOpts{ProjectID: &f.project})
 	step := testutil.MustCreatePipelineStep(t, f.ctx, f.queries, pipeline.ID, &testutil.PipelineStepOpts{JobID: &f.job.ID})
@@ -61,11 +61,12 @@ func TestRelayPipelineSinksOnPostgres(t *testing.T) {
 		assert.Equal(t, f.project, projectID)
 		var body map[string]any
 		require.NoError(t, json.Unmarshal([]byte(payload), &body))
-		assert.Equal(t, "pipeline_status_change", body["type"])
-		assert.Equal(t, run.ID, body["pipeline_run_id"])
-		assert.Equal(t, pipeline.ID, body["pipeline_id"])
-		assert.Equal(t, "running", body["from"])
-		assert.Equal(t, "failed", body["to"])
+		assert.Equal(t, domain.WebhookEventRunFailed, body["type"])
+		assert.Equal(t, run.ID, body["run_id"])
+		assert.Equal(t, "pipeline", body["kind"])
+		assert.Equal(t, map[string]any{"kind": "pipeline", "id": pipeline.ID}, body["target"])
+		assert.Equal(t, "failed", body["status"])
+		assert.Equal(t, "job_error", body["failure_reason"])
 	})
 
 	t.Run("PIPE-191 each state is sent live on the project's pipeline run channel, in order", func(t *testing.T) {

@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/api"
 	"strait/internal/clickhouse"
+	"strait/internal/rest"
 	"strait/internal/testutil"
 )
 
@@ -40,7 +40,7 @@ func serveAnalytics(t *testing.T, projectID, jobID string, runs int) {
 	exporter := clickhouse.NewExporter(client, clickhouse.ExporterConfig{Enabled: true}, nil)
 	require.NoError(t, exporter.Insert(ctx, clickhouse.Batch{Token: uuid.NewString(), InsertedAt: now}, rows))
 
-	serve := func(backend api.AnalyticsStore) {
+	serve := func(backend rest.AnalyticsStore) {
 		load.stop()
 		load.analytics = backend
 		require.NoError(t, load.start())
@@ -54,7 +54,7 @@ func TestAnalytics_GetPerformance(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	serveAnalytics(t, projectID, jobID, 50)
 
-	tgt := newTargeter("GET", "/v1/analytics/performance", nil)
+	tgt := newTargeter("GET", "/v2/analytics/performance", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "analytics-performance", tgt)
@@ -78,7 +78,7 @@ func TestAnalytics_GetPerformanceWithPeriod(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	serveAnalytics(t, projectID, jobID, 50)
 
-	tgt := newTargeter("GET", "/v1/analytics/performance?period_hours=72", nil)
+	tgt := newTargeter("GET", "/v2/analytics/performance?period_hours=72", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "analytics-performance-period", tgt)

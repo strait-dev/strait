@@ -11,11 +11,15 @@
 
 | Action | Code |
 |---|---|
-| `Send` | `api.verifyEventSourceSignature`, then `store.ClaimEventSignature` as the first statement of the transaction of `api.handleDispatchEvent`: a committed claim answers 401, an open one 409 at once |
+| `Send` | `triggers.Service.Send` checks the signature, then claims it in the transaction that stores the event. A committed claim answers 401, an open one 409 at once |
 | `Commit` | the request transaction commits the claim, the event and its run together |
-| `TargetFails` | `api.handleDispatchEvent` deletes the claim beside the failed outcome and answers 503 |
+| `TargetFails` | `triggers.Service.Send` deletes the claim beside the failed outcome and asks for a repeat. `api.handleSendEvents` answers 503 |
 | `CommitFails` | the commit in `api.rlsTxMiddleware` fails after the handler answered |
 | `Killed` | the process dies and the database rolls the transaction back |
+
+A committed claim still lets through what is left of its own event: targets that no sender reached yet, or that failed
+([redelivery](../redelivery/README.md)). The event keeps the signature it was stored under, so the same signature under
+another dedupe key is refused, and so is one that finds nothing to do.
 
 An open claim is the pair of advisory locks of its key, which `store.TryAcquireIdempotencyKey` describes:
 a delivery that does not get them reads the committed row and never waits for the other request.

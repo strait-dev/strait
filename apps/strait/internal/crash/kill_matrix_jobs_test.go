@@ -416,11 +416,13 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 	gate := s.NewGate()
 	gate.Hold()
 	jobs := make(map[domain.CronOverlapPolicy]string)
+	schedules := make(map[domain.CronOverlapPolicy]string)
 	for _, policy := range []domain.CronOverlapPolicy{domain.OverlapPolicySkip, domain.OverlapPolicyAllow, domain.OverlapPolicyCancelRunning} {
 		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "cron-" + strings.ReplaceAll(string(policy), "_", "-"), TimeoutSecs: 300}, JobOptions{
 			EndpointURL: gate.URL(),
-			Fields:      map[string]any{"cron": "* * * * *", "cron_overlap_policy": string(policy)},
 		})
+		require.NoError(t, err)
+		schedules[policy], err = s.CreateSchedule(ctx, jobID, "* * * * *", policy)
 		require.NoError(t, err)
 		jobs[policy] = jobID
 	}
@@ -457,17 +459,17 @@ func TestJobCronOverlapUnderCrash(t *testing.T) {
 				made[r.TriggerKey]++
 			}
 			for _, at := range fireTimes {
-				key := "schedule:" + jobs[policy] + ":" + at.UTC().Format(time.RFC3339)
+				key := "schedule:" + schedules[policy] + ":" + at.UTC().Format(time.RFC3339)
 				assert.Equal(t, 1, made[key], "%s: runs for fire %s", policy, key)
 			}
 		}
 		// Every fire time was decided, the skipped ones of the skip schedule
 		// included, so a later load replays none of them.
-		for policy, jobID := range jobs {
+		for policy, scheduleID := range schedules {
 			for _, at := range fireTimes {
 				var claims int
 				require.NoError(t, s.DB.QueryRow(ctx, `SELECT count(*)::int FROM idempotency_keys WHERE project_id = $1 AND key = $2`,
-					s.ProjectID(), "schedule:"+jobID+":"+at.UTC().Format(time.RFC3339)).Scan(&claims))
+					s.ProjectID(), "schedule:"+scheduleID+":"+at.UTC().Format(time.RFC3339)).Scan(&claims))
 				assert.Equal(t, 1, claims, "%s: claim for fire %s", policy, at.UTC())
 			}
 		}
@@ -526,7 +528,7 @@ func TestJobRunWithoutReadyEvent(t *testing.T) {
 	// The default start deadline (job timeout plus 60 s) expires a stuck
 	// queued run before the reconciler's first tick, so this job gets an hour.
 	jobID, err := g.CreateJobWith(ctx, JobSpec{Name: "worker-job-long-ttl", TimeoutSecs: 60}, JobOptions{
-		Fields: map[string]any{"execution_mode": "worker", "queue_name": workerQueue, "run_ttl_secs": 3600},
+		Fields: map[string]any{"dispatch_mode": "worker", "queue_name": workerQueue, "run_ttl_secs": 3600},
 	})
 	require.NoError(t, err)
 	gw := g.Process("gateway-1")
@@ -845,7 +847,7 @@ func startGatewayStack(
 	key, err := s.CreateAPIKey(ctx, "crash-worker", []string{WorkerScope})
 	require.NoError(t, err)
 	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "worker-job", TimeoutSecs: 60}, JobOptions{
-		Fields: map[string]any{"execution_mode": "worker", "queue_name": workerQueue},
+		Fields: map[string]any{"dispatch_mode": "worker", "queue_name": workerQueue},
 	})
 	require.NoError(t, err)
 	return gatewayStack{Stack: s, addrs: addrs, apiKey: key, jobID: jobID}
@@ -1063,7 +1065,7 @@ func TestJobWorkerStaleReconnect(t *testing.T) {
 	for i := range rounds {
 		queue := fmt.Sprintf("crash-stale-%d", i)
 		jobID, err := g.CreateJobWith(ctx, JobSpec{Name: queue, TimeoutSecs: 60}, JobOptions{
-			Fields: map[string]any{"execution_mode": "worker", "queue_name": queue},
+			Fields: map[string]any{"dispatch_mode": "worker", "queue_name": queue},
 		})
 		require.NoError(t, err)
 		workerID := fmt.Sprintf("worker-shared-%d", i)

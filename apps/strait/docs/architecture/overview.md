@@ -31,7 +31,7 @@ not product logic: `main.go` connects dependencies, `pools.go` opens
 
 | Mode | Starts |
 |---|---|
-| `api` | the HTTP API (chi and Huma, `internal/api`) |
+| `api` | the HTTP API (chi and Huma, `internal/rest`) |
 | `engine` | the executor and its pool (`internal/worker`), the scheduler loops (`internal/scheduler`), the event relay (`internal/events`), the webhook, notification and log drain workers, the queue ticker (on one engine at a time), the usage sweeps, the pass over late worker results, the database watchdog and the queue health sampler |
 | `gateway` | the gRPC worker plane (`internal/workers`), with the loop that delivers the tasks engines address to its workers |
 | `all` | everything above, for local development and small self-host |
@@ -49,9 +49,9 @@ its own workers their tasks in memory, and sends to the workers of gateways as a
 
 ## From trigger to run to dispatch
 
-1. **Trigger.** A run starts from the REST API (`internal/api/trigger*.go`), a schedule
-   (`internal/scheduler/cron.go`), an event dispatched to a source
-   (`internal/api/event_dispatch.go` with `internal/eventfilter`), a debounce or batch flush
+1. **Trigger.** A run starts from the REST API (`internal/rest/trigger*.go`), a schedule
+   (`internal/scheduler/cron.go`), an event sent to a source
+   (`internal/triggers`, with the filters of `internal/eventfilter`), a debounce or batch flush
    (`internal/scheduler`), a replay, or a pipeline step. The API handler loads the job and checks
    idempotency, dedup, rate limits, and project quotas (`trigger_idempotency.go`,
    `trigger_dedup.go`, `trigger_admission.go`). The API, schedules, events, debounce and batch
@@ -84,7 +84,9 @@ whose executor went stale and expires old ones (`reaper.go`), the ready-run reco
 missing or stale PgQue ready events every 10 seconds and releases parked runs left behind, the dependency-release sweep queues held runs whose job dependencies are met (`dependency_release.go`), and retention loops delete old rows. Singleton loops take a Postgres advisory lock (`internal/scheduler/advisory_lock.go`); `internal/scheduler/singletons.go` lists every one with its lock, its modes, and how soon another process leads after a kill.
 Schedules are fired by one worker, the holder of the schedule lock
 (`internal/scheduler/cron_leader.go`). Each schedule has a row in `schedules` with the next time
-to look at it; triggers on `jobs` and `pipelines` keep the rows. The leader takes due rows in
+to look at it; a job, pipeline or workflow can have up to 100. Triggers on those tables delete the schedules with
+their target, start them from now when the target is turned off or on, and keep one default schedule for the cron on
+a job or pipeline. The leader takes due rows in
 batches and, in one transaction per batch, moves them on, claims each fire's key and writes the
 job runs (`internal/scheduler/cron_batch.go`). `CRON_FIRE_WORKERS` workers (3 by default, at most the timer
 pool less two, so 3 at the default `DB_MAX_CONNS` of 50; `cronFireWorkers` lowers it at start and logs
@@ -95,8 +97,9 @@ about 1.3 ms of server time, nearly all in the run insert, and about 0.1 ms of l
 4 vCPU sandbox one worker fires 1,000 to 1,600 schedules a second and four fire 1,700 to 3,000, so
 10,000 schedules due in one minute are all fired within 5 s (p99) and 100,000 within 33 s; with 100,000
 schedules spread over the hour, each minute's 1,700 fire within 2 s. It sleeps until the earliest
-row is due, at most one second. A pipeline run is written by the engine in transactions of its own, so a pipeline
-row moves only after its fire is decided. The next leader finds whatever was not committed still
+row is due, at most one second. A pipeline or workflow run is written in a transaction of its own, so the row of
+such a schedule moves only after its fire is decided; that transaction checks that the schedule is still the one the
+leader read ([specs/schedule-edits](../../specs/schedule-edits/README.md)). The next leader finds whatever was not committed still
 due.
 Time-based waits (sleep, event wait timeout, approval timeout, run timeout, and pipeline
 timeout) are rows of the `timers` table, written by the statement that creates the wait. One
@@ -127,7 +130,7 @@ itself; check there first.
 
 | Package | Purpose |
 |---|---|
-| `api/` | HTTP handlers (chi and Huma), auth, RBAC, idempotency, request validation |
+| `rest/` | HTTP handlers (chi and Huma), auth, RBAC, idempotency, request validation |
 | `access/` | Who a caller is and what they may do: credentials, grants, and permission checks the API wires to the store |
 | `apikeycache/` | API key lookup cache |
 | `projects/` | Projects, environments, settings, secrets, connections and members, and the sealing of every secret value |
@@ -145,11 +148,12 @@ itself; check there first.
 | `domain/` | Types, run and pipeline FSMs, execution modes |
 | `bigvalue/` | Payloads and results too large for a row: upload, reference, read, release with the owner, and the sweep |
 | `deadletter/` | When work is dead-lettered and how many dead letters are kept |
-| `clickhouse/` | Optional analytics: the schema, the exporter, and the reads behind `/v1/analytics`, which have no Postgres form |
+| `clickhouse/` | Optional analytics: the schema, the exporter, and the reads behind `/v2/analytics`, which have no Postgres form |
 | `webhook/` | Signed outbound webhook delivery, retry, circuit breaker, and the checks of inbound signatures |
 | `events/` | Transactional event outbox and its relay |
 | `fanout/` | One delivery row per receiver, for the events the scheduler and the pipeline engine announce themselves |
 | `wake/` | The notification a node sends after its commits, to wake the relay, the executors and the timer leader |
+| `publicid/` | Gives ids their prefix in what Strait sends, such as a webhook, a live update or a call |
 | `pgtuning/` | The PostgreSQL server settings Strait recommends, and the startup check that logs where a server differs |
 | `record/` | The Record: one hash chain of audit events per project, its verification, export and retention |
 | `pubsub/` | Redis (production) and in-memory (tests) pub/sub for SSE |
@@ -160,7 +164,7 @@ itself; check there first.
 | `cache/` | Multi-layer caching primitives |
 | `dbscan/` | Row scanning helpers shared by the store and the queue claim statement |
 | `insights/` | Anomaly detection: cost spikes with per-organization thresholds, and jobs whose duration or failure rate rises |
-| `bundle/` | The portable YAML form of a project's configuration and its diff; `api` checks and applies it |
+| `bundle/` | The portable YAML form of a project's configuration and its diff; `rest` checks and applies it |
 | `debug/` | The redaction of debug bundles, and the statsviz and pprof routes of a running server, behind the internal secret |
 | `migrationlint/` | Safety linter for SQL migrations |
 | `depguardcheck/` | The import rules between packages and their allow-list |
@@ -185,7 +189,8 @@ itself; check there first.
 | `testutil/` | Test database, factories, assertion helpers |
 
 Outside `internal/`: `cmd/strait/` (entrypoint, wiring, migration runner), `migrations/`
-(embedded SQL), `proto/` (the worker protocol, linted by buf), `cmd/protocompat` (the generated parts of its reference pages), `schemas/strait.json` (the
+(embedded SQL), `proto/` (the worker protocol, linted by buf), `protocol/` (the written worker and workflow
+protocols with their examples, and the shapes they share with REST), `cmd/protocompat` (the generated parts of its reference pages), `schemas/strait.json` (the
 SDK config schema served at `/schemas/v1/strait.json`), and `monitoring/` (Prometheus rules and
 Grafana dashboards).
 
@@ -219,8 +224,8 @@ Around the table:
 
 - Every module may use the shared packages: `domain`, `store`, the generated worker protocol
   types, `crypto`, `config`, `deadletter`, `telemetry`, `testutil`, `errors`, `redisadapter`,
-  `crashpoint`, `groupcommit`, `pgtuning`, `wake`, and `dispatch/workertask` (the worker task result `dispatch`
-  and the worker plane exchange). `rules`
+  `crashpoint`, `groupcommit`, `pgtuning`, `publicid`, `wake`, and `dispatch/workertask` (the worker task result
+  `dispatch` and the worker plane exchange). `rules`
   keeps only `domain` and `errors`, and may not read the clock, the network, or the process.
 - `domain`, `crypto`, and `errors` import no module.
 - Only `internal/store` imports the database driver (`pgx`), and `internal/wake`, which hooks
@@ -232,12 +237,11 @@ Around the table:
 - `workflowclient`, the client of code-first workflows, imports `crypto` and nothing else of the server, and no
   server package imports it.
 
-Much of the server does not fit the table yet: `api`, `worker`, `queue`, `scheduler`, and
+Much of the server does not fit the table yet: `worker`, `queue`, `scheduler`, and
 the other packages that are not modules may use the shared packages, and each of their other
 internal imports is a line in [`allowlist.txt`](../../internal/depguardcheck/allowlist.txt)
-with the module whose work removes it. That list only shrinks. Two of them may also import a
-module of the home they move to: `api` imports `projects` and `workflows`, and `worker` imports `dispatch`.
-`scheduler` may import `fanout`.
+with the module whose work removes it. That list only shrinks. `worker` may also
+import `dispatch`, a module of the home it moves to, and `scheduler` may import `fanout`.
 
 ### Queues
 

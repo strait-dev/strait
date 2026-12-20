@@ -108,6 +108,9 @@ func TestNotifications(t *testing.T) {
 		w.route(t, func(r *approvals.Route) { r.ChannelIDs = []string{two, one, newWorld(t).channel(t, "")} })
 		a := w.action(t)
 		assert.Equal(t, []string{one, two}, deliveries(t, a))
+		assert.Equal(t, []string{"pending t"}, list(t, `
+			SELECT DISTINCT concat_ws(' ', payload->>'status', payload->'state' IS NULL)
+			FROM notification_deliveries WHERE payload->>'approval_id' = $1`, a.ID), "a notice says where the approval is as its status")
 		waiting, err := w.inbox(t, "ana", 0, "")
 		require.NoError(t, err)
 		assert.Len(t, waiting, 1)

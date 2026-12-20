@@ -29,7 +29,7 @@ func TestStepWithoutNamesOutlivesItsApprovers_APPR095(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, approvals.StatePending, state(t, a))
 
-	w.join(t, "dee", domain.ScopePipelinesWrite)
+	w.join(t, "dee", domain.PermissionPipelinesWrite)
 	_, err = w.s.Decide(t.Context(), w.scope, w.user("dee"), approve(a))
 	require.NoError(t, err)
 	assert.Equal(t, approvals.StateApproved, settled(t, a))

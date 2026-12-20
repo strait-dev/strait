@@ -19,12 +19,12 @@ func TestEdge_NotFoundResponses(t *testing.T) {
 	newProject(t)
 
 	notFoundPaths := []string{
-		"/v1/jobs/" + testutil.ID("nonexistent-job-id") + "/",
-		"/v1/runs/" + testutil.ID("nonexistent-run-id") + "/",
-		"/v1/pipelines/" + testutil.ID("nonexistent-wf-id") + "/",
-		"/v1/environments/" + testutil.ID("nonexistent-env-id") + "/",
-		"/v1/job-groups/" + testutil.ID("nonexistent-group-id") + "/",
-		"/v1/roles/" + testutil.ID("nonexistent-role-id"),
+		"/v2/jobs/" + testutil.ID("nonexistent-job-id") + "/",
+		"/v2/runs/" + testutil.ID("nonexistent-run-id") + "/",
+		"/v2/pipelines/" + testutil.ID("nonexistent-wf-id") + "/",
+		"/v2/environments/" + testutil.ID("nonexistent-env-id") + "/",
+		"/v2/job-groups/" + testutil.ID("nonexistent-group-id") + "/",
+		"/v2/roles/" + testutil.ID("nonexistent-role-id"),
 	}
 
 	var counter atomic.Int64
@@ -55,12 +55,12 @@ func TestEdge_UnauthenticatedRequests(t *testing.T) {
 	mustClean(t)
 
 	unauthPaths := []string{
-		"/v1/jobs/",
-		"/v1/runs/",
-		"/v1/pipelines/",
-		"/v1/roles",
-		"/v1/stats",
-		"/v1/secrets/",
+		"/v2/jobs/",
+		"/v2/runs/",
+		"/v2/pipelines/",
+		"/v2/roles",
+		"/v2/stats",
+		"/v2/secrets/",
 	}
 
 	var counter atomic.Int64
@@ -90,7 +90,7 @@ func TestEdge_InvalidAuthToken(t *testing.T) {
 
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "GET"
-		tgt.URL = baseURL + "/v1/jobs/"
+		tgt.URL = baseURL + "/v2/jobs/"
 		tgt.Header = http.Header{
 			"X-Internal-Secret": []string{"wrong-secret-value"},
 		}
@@ -111,7 +111,7 @@ func TestEdge_InvalidAuthToken(t *testing.T) {
 func TestEdge_InvalidSDKToken(t *testing.T) {
 	mustClean(t)
 
-	tgt := newBearerTargeter("POST", "/sdk/v1/runs/fake-run/heartbeat", "invalid-jwt-token", nil)
+	tgt := newBearerTargeter("POST", "/v2/sdk/runs/fake-run/heartbeat", "invalid-jwt-token", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "invalid-sdk-token", tgt)
@@ -134,15 +134,15 @@ func TestEdge_ValidationErrors(t *testing.T) {
 	}
 
 	invalidRequests := []invalidReq{
-		{"POST", "/v1/jobs/", `{}`},
-		{"POST", "/v1/jobs/", `{"name":"no-slug"}`},
+		{"POST", "/v2/jobs/", `{}`},
+		{"POST", "/v2/jobs/", `{"name":"no-slug"}`},
 		// No endpoint_url.
-		{"POST", "/v1/jobs/", fmt.Sprintf(`{"project_id":%q,"name":"n","slug":"s"}`, projectID)},
-		{"POST", "/v1/pipelines/", `{}`},
-		{"POST", "/v1/roles", `{}`},
-		{"POST", "/v1/environments/", `{}`},
-		{"POST", "/v1/job-groups/", `{}`},
-		{"POST", "/v1/secrets/", `{}`},
+		{"POST", "/v2/jobs/", fmt.Sprintf(`{"project_id":%q,"name":"n","slug":"s"}`, projectID)},
+		{"POST", "/v2/pipelines/", `{}`},
+		{"POST", "/v2/roles", `{}`},
+		{"POST", "/v2/environments/", `{}`},
+		{"POST", "/v2/job-groups/", `{}`},
+		{"POST", "/v2/secrets/", `{}`},
 	}
 
 	var counter atomic.Int64
@@ -186,7 +186,7 @@ func TestEdge_MalformedJSON(t *testing.T) {
 	tgt := func(tgt *vegeta.Target) error {
 		i := counter.Add(1) - 1
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/jobs/"
+		tgt.URL = baseURL + "/v2/jobs/"
 		tgt.Header = internalHeader()
 		tgt.Body = []byte(malformedBodies[i%int64(len(malformedBodies))])
 		return nil
@@ -209,7 +209,7 @@ func TestEdge_LargePayload(t *testing.T) {
 
 	// 100KB payload
 	largeData := strings.Repeat("x", 100*1024)
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/trigger", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"data":"%s"}}`, largeData)
 	})
 
@@ -228,11 +228,11 @@ func TestEdge_EmptyBody(t *testing.T) {
 	newProject(t)
 
 	emptyPaths := []string{
-		"/v1/jobs/",
-		"/v1/pipelines/",
-		"/v1/roles",
-		"/v1/environments/",
-		"/v1/job-groups/",
+		"/v2/jobs/",
+		"/v2/pipelines/",
+		"/v2/roles",
+		"/v2/environments/",
+		"/v2/job-groups/",
 	}
 
 	var counter atomic.Int64
@@ -260,12 +260,12 @@ func TestEdge_DuplicateSlug(t *testing.T) {
 	projectID := newProject(t)
 	slug := "dup-slug-" + newID()
 
-	httpDo(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	httpDo(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":%q,"name":"original","slug":%q,"endpoint_url":"https://example.com/orig","max_attempts":1,"timeout_secs":30}`,
 		projectID, slug,
 	), nil)
 
-	tgt := newTargeter("POST", "/v1/jobs/", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/", func() []byte {
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","name":"duplicate","slug":"%s","endpoint_url":"https://example.com/dup","max_attempts":1,"timeout_secs":30}`,
 			projectID, slug,
@@ -289,7 +289,7 @@ func TestEdge_ConcurrentDeleteSameResource(t *testing.T) {
 
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/"
+		tgt.URL = baseURL + "/v2/jobs/" + jobID + "/"
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -310,14 +310,14 @@ func TestEdge_RapidCreateDelete(t *testing.T) {
 		if i%2 == 0 {
 			slug := "rcd-" + newID()
 			tgt.Method = "POST"
-			tgt.URL = baseURL + "/v1/jobs/"
+			tgt.URL = baseURL + "/v2/jobs/"
 			tgt.Body = fmt.Appendf(nil,
 				`{"project_id":"%s","name":"rcd-%s","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":1,"timeout_secs":30}`,
 				projectID, slug, slug, slug,
 			)
 		} else {
 			tgt.Method = "GET"
-			tgt.URL = baseURL + "/v1/jobs/?project_id=" + projectID
+			tgt.URL = baseURL + "/v2/jobs/?project_id=" + projectID
 		}
 		return nil
 	}
@@ -338,7 +338,7 @@ func TestEdge_MethodNotAllowed(t *testing.T) {
 
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "PUT"
-		tgt.URL = baseURL + "/v1/jobs/"
+		tgt.URL = baseURL + "/v2/jobs/"
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -365,7 +365,7 @@ func TestEdge_PaginationLimits(t *testing.T) {
 		i := counter.Add(1) - 1
 		limit := pageSizes[i%int64(len(pageSizes))]
 		tgt.Method = "GET"
-		tgt.URL = baseURL + "/v1/jobs/?project_id=" + projectID + "&limit=" + limit
+		tgt.URL = baseURL + "/v2/jobs/?project_id=" + projectID + "&limit=" + limit
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -389,7 +389,7 @@ func TestEdge_IdempotencyKey(t *testing.T) {
 	idempotencyKey := "idem-" + newID()
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/trigger"
+		tgt.URL = baseURL + "/v2/jobs/" + jobID + "/trigger"
 		tgt.Header = internalHeader()
 		tgt.Header.Set("X-Idempotency-Key", idempotencyKey)
 		tgt.Header.Set("Idempotency-Key", idempotencyKey)

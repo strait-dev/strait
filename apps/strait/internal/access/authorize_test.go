@@ -78,11 +78,11 @@ func TestScopelessCredentialIsDenied(t *testing.T) {
 			t.Parallel()
 			for _, kind := range []access.Kind{access.KindAPIKey, access.KindMachine, access.KindSSEToken, access.KindRunToken} {
 				actor := access.Actor{Kind: kind, ID: "c", ProjectID: testProject, Scopes: scopes}
-				for permission := range domain.ValidScopes {
+				for _, permission := range domain.Permissions() {
 					err := access.Authorize(context.Background(), grants{}, actor, access.Request{Permission: permission, ProjectID: testProject})
 					require.ErrorIs(t, err, access.ErrForbidden, "%s %s", kind, permission)
 				}
-				require.ErrorIs(t, access.CanGrant(actor, actor.Scopes, []string{domain.ScopeJobsRead}), access.ErrForbidden)
+				require.ErrorIs(t, access.CanGrant(actor, actor.Scopes, []string{domain.PermissionJobsRead}), access.ErrForbidden)
 			}
 		})
 	}
@@ -91,45 +91,45 @@ func TestScopelessCredentialIsDenied(t *testing.T) {
 func TestAuthorizePerson(t *testing.T) {
 	t.Parallel()
 	role := grants{
-		roles:    map[string][]string{testProject + " u1": {domain.ScopeJobsRead}},
-		policies: map[string]bool{testProject + " u1 " + domain.ScopeJobsWrite + " job/j1": true},
+		roles:    map[string][]string{testProject + " u1": {domain.PermissionJobsRead}},
+		policies: map[string]bool{testProject + " u1 " + domain.PermissionJobsWrite + " job/j1": true},
 	}
 	actor := access.Actor{Kind: access.KindUser, ID: "u1", ProjectID: testProject}
 	check := func(a access.Actor, p access.Permissions, permission string, resource access.Resource) error {
 		return access.Authorize(context.Background(), p, a, access.Request{Permission: permission, ProjectID: testProject, Resource: resource})
 	}
 
-	require.NoError(t, check(actor, role, domain.ScopeJobsRead, access.Resource{}))
-	require.ErrorIs(t, check(actor, role, domain.ScopeJobsWrite, access.Resource{}), access.ErrForbidden)
-	require.NoError(t, check(actor, role, domain.ScopeJobsWrite, access.Resource{Type: "job", ID: "j1"}))
-	require.ErrorIs(t, check(actor, role, domain.ScopeJobsWrite, access.Resource{Type: "job", ID: "j2"}), access.ErrForbidden)
+	require.NoError(t, check(actor, role, domain.PermissionJobsRead, access.Resource{}))
+	require.ErrorIs(t, check(actor, role, domain.PermissionJobsWrite, access.Resource{}), access.ErrForbidden)
+	require.NoError(t, check(actor, role, domain.PermissionJobsWrite, access.Resource{Type: "job", ID: "j1"}))
+	require.ErrorIs(t, check(actor, role, domain.PermissionJobsWrite, access.Resource{Type: "job", ID: "j2"}), access.ErrForbidden)
 
 	// A token that asked for nothing gets nothing, whatever the role holds.
 	limited := actor
 	limited.Ceiling = []string{}
-	require.ErrorIs(t, check(limited, role, domain.ScopeJobsRead, access.Resource{}), access.ErrForbidden)
+	require.ErrorIs(t, check(limited, role, domain.PermissionJobsRead, access.Resource{}), access.ErrForbidden)
 
 	// A lookup that fails refuses the request.
-	err := check(actor, grants{err: errors.New("database down")}, domain.ScopeJobsRead, access.Resource{})
+	err := check(actor, grants{err: errors.New("database down")}, domain.PermissionJobsRead, access.Resource{})
 	require.ErrorIs(t, err, access.ErrUnavailable)
 
 	other := actor
 	other.ProjectID = "22222222-2222-2222-2222-222222222222"
-	require.ErrorIs(t, check(other, role, domain.ScopeJobsRead, access.Resource{}), access.ErrForbidden)
+	require.ErrorIs(t, check(other, role, domain.PermissionJobsRead, access.Resource{}), access.ErrForbidden)
 }
 
 func TestCanGrantNeverExceedsTheCaller(t *testing.T) {
 	t.Parallel()
 	key := access.Actor{Kind: access.KindAPIKey}
 	person := access.Actor{Kind: access.KindUser}
-	limited := access.Actor{Kind: access.KindUser, Ceiling: []string{domain.ScopeJobsRead}}
-	held := []string{domain.ScopeJobsRead, domain.ScopeJobsWrite}
+	limited := access.Actor{Kind: access.KindUser, Ceiling: []string{domain.PermissionJobsRead}}
+	held := []string{domain.PermissionJobsRead, domain.PermissionJobsWrite}
 
-	require.NoError(t, access.CanGrant(key, held, []string{domain.ScopeJobsRead}))
-	require.ErrorIs(t, access.CanGrant(key, held, []string{domain.ScopeRBACManage}), access.ErrForbidden)
-	require.ErrorIs(t, access.CanGrant(key, held, []string{domain.ScopeAll}), access.ErrForbidden)
-	require.NoError(t, access.CanGrant(person, []string{domain.ScopeAll}, []string{domain.ScopeAll}))
-	require.ErrorIs(t, access.CanGrant(limited, held, []string{domain.ScopeJobsWrite}), access.ErrForbidden)
-	require.ErrorIs(t, access.CanGrant(access.Actor{}, nil, []string{domain.ScopeJobsRead}), access.ErrForbidden)
-	require.NoError(t, access.CanGrant(access.Actor{Kind: access.KindInternal}, nil, []string{domain.ScopeAll}))
+	require.NoError(t, access.CanGrant(key, held, []string{domain.PermissionJobsRead}))
+	require.ErrorIs(t, access.CanGrant(key, held, []string{domain.PermissionRBACManage}), access.ErrForbidden)
+	require.ErrorIs(t, access.CanGrant(key, held, []string{domain.PermissionAll}), access.ErrForbidden)
+	require.NoError(t, access.CanGrant(person, []string{domain.PermissionAll}, []string{domain.PermissionAll}))
+	require.ErrorIs(t, access.CanGrant(limited, held, []string{domain.PermissionJobsWrite}), access.ErrForbidden)
+	require.ErrorIs(t, access.CanGrant(access.Actor{}, nil, []string{domain.PermissionJobsRead}), access.ErrForbidden)
+	require.NoError(t, access.CanGrant(access.Actor{Kind: access.KindInternal}, nil, []string{domain.PermissionAll}))
 }

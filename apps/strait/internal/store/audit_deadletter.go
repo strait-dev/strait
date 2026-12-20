@@ -19,7 +19,7 @@ import (
 // participates in the HMAC chain: these events are recovery material for
 // a future reclaimer, not part of the signed log.
 //
-// This is the escape hatch for the async emit path in internal/api:
+// This is the escape hatch for the async emit path in internal/rest:
 // after in-memory retries are exhausted, the event lands here so it
 // survives process restart and can be replayed later.
 func (q *Queries) CreateAuditEventDeadletter(ctx context.Context, ev *domain.AuditEvent, lastErr string, retryCount int) error {

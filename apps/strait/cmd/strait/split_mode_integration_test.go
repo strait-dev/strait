@@ -28,6 +28,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
@@ -200,7 +201,7 @@ func (s splitStack) call(t *testing.T, method, path string, body, out any) int {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", s.secret)
 	req.Header.Set("X-Project-Id", s.project)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Transport: publicidtest.Transport{}}).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	if out != nil && resp.StatusCode < http.StatusMultipleChoices {
@@ -273,16 +274,16 @@ func (s splitStack) completesAWorkerRun(t *testing.T) {
 	var key struct {
 		Key string `json:"key"`
 	}
-	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/api-keys", map[string]any{
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v2/api-keys", map[string]any{
 		"project_id": s.project, "name": "split-worker", "scopes": []string{"workers:connect"}, "expires_in_days": 1,
 	}, &key))
 
 	var job struct {
 		ID string `json:"id"`
 	}
-	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/jobs/", map[string]any{
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v2/jobs/", map[string]any{
 		"project_id": s.project, "name": "split-job", "slug": "split-job",
-		"execution_mode": "worker", "queue_name": "split-queue", "max_attempts": 1, "timeout_secs": 30,
+		"dispatch_mode": "worker", "queue_name": "split-queue", "max_attempts": 1, "timeout_secs": 30,
 	}, &job))
 
 	s.serveOneWorker(t, key.Key, "split-queue")
@@ -290,14 +291,14 @@ func (s splitStack) completesAWorkerRun(t *testing.T) {
 	var run struct {
 		ID string `json:"id"`
 	}
-	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/jobs/"+job.ID+"/trigger",
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v2/jobs/"+job.ID+"/trigger",
 		map[string]any{"payload": map[string]any{"n": 1}}, &run))
 
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		var got struct {
 			Status domain.RunStateName `json:"status"`
 		}
-		require.Equal(t, http.StatusOK, s.call(t, http.MethodGet, "/v1/runs/"+run.ID, nil, &got))
+		require.Equal(t, http.StatusOK, s.call(t, http.MethodGet, "/v2/runs/"+run.ID, nil, &got))
 		assert.Equal(c, domain.RunStateCompleted, got.Status)
 	}, 30*time.Second, 200*time.Millisecond)
 }
@@ -312,15 +313,15 @@ func TestWRK087_SplitModeKeepsTheAnswerToACanceledRun(t *testing.T) {
 	var key struct {
 		Key string `json:"key"`
 	}
-	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/api-keys", map[string]any{
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v2/api-keys", map[string]any{
 		"project_id": s.project, "name": "late-worker", "scopes": []string{"workers:connect"}, "expires_in_days": 1,
 	}, &key))
 	var job, run struct {
 		ID string `json:"id"`
 	}
-	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/jobs/", map[string]any{
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v2/jobs/", map[string]any{
 		"project_id": s.project, "name": "late-job", "slug": "late-job",
-		"execution_mode": "worker", "queue_name": "late-queue", "max_attempts": 3, "timeout_secs": 60,
+		"dispatch_mode": "worker", "queue_name": "late-queue", "max_attempts": 3, "timeout_secs": 60,
 	}, &job))
 
 	conn, err := grpc.NewClient(s.grpcAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -348,10 +349,10 @@ func TestWRK087_SplitModeKeepsTheAnswerToACanceledRun(t *testing.T) {
 		}
 	}
 	next(func(m *workerv1.ServerMessage) bool { return m.GetConnected() != nil })
-	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/jobs/"+job.ID+"/trigger",
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v2/jobs/"+job.ID+"/trigger",
 		map[string]any{"payload": map[string]any{"n": 1}}, &run))
 	task := next(func(m *workerv1.ServerMessage) bool { return m.GetTaskAssignment() != nil }).GetTaskAssignment()
-	require.Less(t, s.call(t, http.MethodDelete, "/v1/runs/"+run.ID, nil, nil), http.StatusMultipleChoices)
+	require.Less(t, s.call(t, http.MethodPost, "/v2/runs/"+run.ID+"/cancel", nil, nil), http.StatusMultipleChoices)
 	next(func(m *workerv1.ServerMessage) bool { return m.GetCancelTask() != nil })
 
 	require.NoError(t, stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{
@@ -374,7 +375,7 @@ func TestWRK087_SplitModeKeepsTheAnswerToACanceledRun(t *testing.T) {
 	var got struct {
 		Status domain.RunStateName `json:"status"`
 	}
-	require.Equal(t, http.StatusOK, s.call(t, http.MethodGet, "/v1/runs/"+run.ID, nil, &got))
+	require.Equal(t, http.StatusOK, s.call(t, http.MethodGet, "/v2/runs/"+run.ID, nil, &got))
 	assert.Equal(t, domain.RunStateCanceled, got.Status, "a late answer does not move the run")
 }
 
@@ -527,15 +528,15 @@ func TestWRK170_OneOwnerPerRun(t *testing.T) {
 	var key struct {
 		Key string `json:"key"`
 	}
-	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/api-keys", map[string]any{
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v2/api-keys", map[string]any{
 		"project_id": s.project, "name": "owner-worker", "scopes": []string{"workers:connect"}, "expires_in_days": 1,
 	}, &key))
 	var job struct {
 		ID string `json:"id"`
 	}
-	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/jobs/", map[string]any{
+	require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v2/jobs/", map[string]any{
 		"project_id": s.project, "name": "owner-job", "slug": "owner-job",
-		"execution_mode": "worker", "queue_name": "owner-queue", "max_attempts": 10, "timeout_secs": 30,
+		"dispatch_mode": "worker", "queue_name": "owner-queue", "max_attempts": 10, "timeout_secs": 30,
 		"retry_strategy": "fixed", "retry_delays_secs": []int{1},
 	}, &job))
 
@@ -559,7 +560,7 @@ func TestWRK170_OneOwnerPerRun(t *testing.T) {
 		var run struct {
 			ID string `json:"id"`
 		}
-		require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v1/jobs/"+job.ID+"/trigger",
+		require.Equal(t, http.StatusCreated, s.call(t, http.MethodPost, "/v2/jobs/"+job.ID+"/trigger",
 			map[string]any{"payload": map[string]any{"n": i}}, &run))
 		ids[i] = run.ID
 		time.Sleep(20 * time.Millisecond)

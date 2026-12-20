@@ -16,6 +16,8 @@ messages of [worker.proto](../../../proto/worker/v1/worker.proto).
 - `testdata/vectors/flows.json`: whole calls of `serve()`, one for each rule of a client: every step type, the
   answers to a save, the budget, a pause, pages of a journal, large values and cleanup calls. See below.
 - `testdata/examples/`: whole exchanges, message by message.
+- [`../../shapes.json`](../../shapes.json): the shapes that this protocol shares with REST and with the
+  [worker protocol](../../worker/v1/README.md).
 - `limits.json`: every limit. `errors.json`: every error code, refusal and error type.
 
 ## Rules of the JSON form

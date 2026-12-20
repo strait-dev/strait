@@ -84,6 +84,20 @@ func (q *Queries) GetAPIKeyByHash(ctx context.Context, keyHash string) (*domain.
 
 // ListAPIKeysByProjectScoped lists the live keys of the project, newest first.
 func (q *Queries) ListAPIKeysByProjectScoped(ctx context.Context, scope ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
+	return q.listLiveAPIKeys(ctx, scope, 0, limit, cursor)
+}
+
+// ListAPIKeysExpiringWithin is ListAPIKeysByProjectScoped for the keys that expire in the next days, or have
+// expired. A key with no expiry is not among them.
+func (q *Queries) ListAPIKeysExpiringWithin(ctx context.Context, scope ProjectScope, days, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
+	if days <= 0 {
+		return nil, errors.New("list api keys: the days until they expire must be positive")
+	}
+	return q.listLiveAPIKeys(ctx, scope, days, limit, cursor)
+}
+
+// listLiveAPIKeys lists the live keys of the project. expiresWithinDays is 0 for every key.
+func (q *Queries) listLiveAPIKeys(ctx context.Context, scope ProjectScope, expiresWithinDays, limit int, cursor *domain.PageCursor) ([]domain.APIKey, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAPIKeysByProjectScoped")
 	defer span.End()
 
@@ -98,6 +112,9 @@ func (q *Queries) ListAPIKeysByProjectScoped(ctx context.Context, scope ProjectS
 			  FROM api_keys WHERE project_id = $1 AND ` + liveProject("$1") + ` AND revoked_at IS NULL`
 
 	args := sqlArgs{projectID}
+	if expiresWithinDays > 0 {
+		query += " AND expires_at <= NOW() + INTERVAL '1 day' * " + args.add(expiresWithinDays)
+	}
 
 	query += keysetAfter(&args, cursor, "created_at", "id", newestFirst)
 	query += keysetOrder("created_at", "id", newestFirst) + " LIMIT " + args.add(limit)

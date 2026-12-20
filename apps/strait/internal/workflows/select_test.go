@@ -58,13 +58,13 @@ func TestSelectBranches(t *testing.T) {
 		assert.Equal(t, time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC), *waits[3].Until)
 	})
 
-	t.Run("a select has at most 200 branches", func(t *testing.T) {
+	t.Run("a select has at most 1,000 branches in any project", func(t *testing.T) {
 		t.Parallel()
 		assert.Nil(t, checkWaitSave(selectSave(branchesOf(MaxSelectBranches))))
 		err := checkWaitSave(selectSave(branchesOf(MaxSelectBranches + 1)))
 		require.NotNil(t, err)
 		assert.Equal(t, "steps[0].branches", err.Field)
-		assert.Contains(t, err.Message, "1 to 200 branches")
+		assert.Contains(t, err.Message, "1 to 1000 branches")
 	})
 
 	for name, c := range map[string]struct{ branches, field string }{

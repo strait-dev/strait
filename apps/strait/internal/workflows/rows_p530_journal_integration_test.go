@@ -251,8 +251,8 @@ func (s *stepResults) routes(t *testing.T, key string) http.Handler {
 	t.Helper()
 	routes := workflows.NewStepRoutes(s.saver, key)
 	r := chi.NewRouter()
-	r.Post("/sdk/v1/runs/{runID}/steps", routes.Save)
-	r.Get("/sdk/v1/runs/{runID}/steps", routes.Read)
+	r.Post("/v2/sdk/runs/{runID}/steps", routes.Save)
+	r.Get("/v2/sdk/runs/{runID}/steps", routes.Read)
 	return r
 }
 
@@ -268,7 +268,7 @@ func (s *stepResults) token(t *testing.T, key string, caller workflows.Caller) s
 
 func (s *stepResults) get(t *testing.T, h http.Handler, run, token string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sdk/v1/runs/"+run+"/steps", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v2/sdk/runs/"+run+"/steps", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

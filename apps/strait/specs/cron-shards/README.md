@@ -1,7 +1,7 @@
 # Cron shards
 
 The schedule leader fires with several workers at once (`CRON_FIRE_WORKERS`, default 3). Each
-worker takes a batch of due schedules, locks the admission lock of every project in the batch,
+worker reads a batch of due schedules, takes the admission lock of every project in the batch, locks the rows,
 counts and inserts runs against the project's quota, and commits. A worker takes only the
 schedules of its own shard (`store.TakeDueScheduleShard`): the shard of a project is a function of
 its id, so two workers never hold, or ask for, the same project's lock.
@@ -23,8 +23,8 @@ What the model checks, with 2 workers, 2 projects, 4 schedules and a quota of 1:
 
 | Action | Code |
 |---|---|
-| `Take` | `store.TakeDueScheduleShard` locks the due rows of the worker's shard `FOR UPDATE` |
-| `Lock` | `store.LockProjectsAdmission` takes one project's admission lock, in key order |
+| `Take` | `store.TakeDueScheduleShard` picks the due rows of the worker's shard |
+| `Lock` | `store.LockProjectsAdmission` takes one project's admission lock, in key order; the rows are locked `FOR UPDATE` after it ([schedule-locks](../schedule-locks/README.md)) |
 | `Fire` | `fireJobsInTx`: claim, count under the locks, insert the runs that fit |
 | `Commit` | the fire transaction commits: schedules move on, locks and rows are released |
 

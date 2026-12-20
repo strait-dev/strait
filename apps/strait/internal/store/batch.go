@@ -9,7 +9,27 @@ import (
 	"strait/internal/domain"
 )
 
-// InsertBatchBufferItem buffers one trigger of a batch, with the trace of the span in ctx.
+// TopicTriggerBuffered is the event of a job trigger that somebody asked for and that waits for its run, in a debounce
+// window or in a batch. The relay writes the trigger's entry in the Record from it, so a trigger takes no lock of the
+// Record.
+const TopicTriggerBuffered = "job.trigger_buffered"
+
+// triggerBufferedEffect writes the TopicTriggerBuffered event of the row of stored, which the statement put in the buffer
+// for the job $2 of the project $3. facts is the SQL of what the event says about stored as s, and traceparent and
+// asked are the parameters of the trace and of who asked (events.Asked).
+func triggerBufferedEffect(facts, traceparent, asked string) string {
+	return `,
+		event AS (
+			INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, trace_context, payload)
+			SELECT $3::uuid, (SELECT j.environment_id FROM jobs j WHERE j.id = $2::uuid), '` + TopicTriggerBuffered + `',
+			       'job_trigger', s.id::text, ` + traceparent + `,
+			       jsonb_build_object('job_id', $2::uuid, 'project_id', $3::uuid, 'asked', ` + asked + `::jsonb) || ` + facts + `
+			FROM stored s
+		)`
+}
+
+// InsertBatchBufferItem buffers one trigger of a batch, with the trace of the span in ctx. One that somebody asked for
+// leaves a TopicTriggerBuffered event.
 func (q *Queries) InsertBatchBufferItem(ctx context.Context, item *domain.BatchBufferItem) error {
 	q = q.forRecord(ctx, item.ProjectID)
 	item.Traceparent = Traceparent(ctx)
@@ -21,14 +41,22 @@ func (q *Queries) InsertBatchBufferItem(ctx context.Context, item *domain.BatchB
 	}
 
 	query := `
-		INSERT INTO batch_buffer (id, job_id, project_id, environment_id, batch_key, payload, tags, priority, triggered_by, created_by, traceparent)
-		VALUES ($1, $2, $3, (SELECT j.environment_id FROM jobs j WHERE j.id = $2), $4, $5, $6, $7, $8, $9, $10)
-		RETURNING created_at`
-
-	err := q.db.QueryRow(ctx, query,
+		WITH stored AS (
+			INSERT INTO batch_buffer (id, job_id, project_id, environment_id, batch_key, payload, tags, priority, triggered_by, created_by, traceparent)
+			VALUES ($1, $2, $3, (SELECT j.environment_id FROM jobs j WHERE j.id = $2), $4, $5, $6, $7, $8, $9, $10)
+			RETURNING id, created_at
+		)`
+	args := []any{
 		item.ID, item.JobID, item.ProjectID, item.BatchKey, item.Payload, item.Tags,
 		item.Priority, item.TriggeredBy, nilIfEmpty(item.CreatedBy), nilIfEmpty(item.Traceparent),
-	).Scan(&item.CreatedAt)
+	}
+	if len(item.Asked) > 0 {
+		query += triggerBufferedEffect(`'{"buffered": true}'::jsonb`, "$10", "$11")
+		args = append(args, []byte(item.Asked))
+	}
+	query += ` SELECT created_at FROM stored`
+
+	err := q.db.QueryRow(ctx, query, args...).Scan(&item.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert batch buffer item: %w", err)
 	}

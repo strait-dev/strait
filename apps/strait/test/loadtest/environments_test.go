@@ -13,7 +13,7 @@ import (
 func TestEnvironments_Create(t *testing.T) {
 	projectID := newProject(t)
 
-	tgt := newTargeter("POST", "/v1/environments/", func() []byte {
+	tgt := newTargeter("POST", "/v2/environments/", func() []byte {
 		slug := "env-" + newID()
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","name":"load-env-%s","slug":"%s","variables":{"KEY":"value","DB_HOST":"localhost"}}`,
@@ -44,7 +44,7 @@ func TestEnvironments_List(t *testing.T) {
 		seedEnvironment(t, projectID)
 	}
 
-	tgt := newTargeter("GET", "/v1/environments/?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/environments/?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-environments", tgt)
@@ -67,7 +67,7 @@ func TestEnvironments_Get(t *testing.T) {
 	projectID := newProject(t)
 	envID := seedEnvironment(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/environments/"+envID+"/", nil)
+	tgt := newTargeter("GET", "/v2/environments/"+envID+"/", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-environment", tgt)
@@ -91,7 +91,7 @@ func TestEnvironments_Update(t *testing.T) {
 	envID := seedEnvironment(t, projectID)
 
 	var counter atomic.Int64
-	tgt := newTargeter("PATCH", "/v1/environments/"+envID+"/", func() []byte {
+	tgt := newTargeter("PATCH", "/v2/environments/"+envID+"/", func() []byte {
 		n := counter.Add(1)
 		return fmt.Appendf(nil, `{"name":"updated-env-%d"}`, n)
 	})
@@ -126,7 +126,7 @@ func TestEnvironments_Delete(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(envIDs))
 		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/environments/" + envIDs[pos] + "/"
+		tgt.URL = baseURL + "/v2/environments/" + envIDs[pos] + "/"
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -142,7 +142,7 @@ func TestEnvironments_GetResolvedVariables(t *testing.T) {
 	projectID := newProject(t)
 	envID := seedEnvironment(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/environments/"+envID+"/variables", nil)
+	tgt := newTargeter("GET", "/v2/environments/"+envID+"/variables", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-resolved-vars", tgt)
@@ -165,20 +165,20 @@ func TestEnvironments_NestedInheritance(t *testing.T) {
 	projectID := newProject(t)
 
 	parentSlug := "parent-" + newID()
-	parentResp := httpDo(t, "POST", "/v1/environments/", fmt.Sprintf(
+	parentResp := httpDo(t, "POST", "/v2/environments/", fmt.Sprintf(
 		`{"project_id":%q,"name":"parent","slug":%q,"variables":{"BASE_URL":"https://api.example.com","LOG_LEVEL":"info"}}`,
 		projectID, parentSlug,
 	), nil)
 	parentID := parentResp["id"].(string)
 
 	childSlug := "child-" + newID()
-	childResp := httpDo(t, "POST", "/v1/environments/", fmt.Sprintf(
+	childResp := httpDo(t, "POST", "/v2/environments/", fmt.Sprintf(
 		`{"project_id":%q,"name":"child","slug":%q,"parent_id":%q,"variables":{"LOG_LEVEL":"debug","DB_HOST":"localhost"}}`,
 		projectID, childSlug, parentID,
 	), nil)
 	childID := childResp["id"].(string)
 
-	tgt := newTargeter("GET", "/v1/environments/"+childID+"/variables", nil)
+	tgt := newTargeter("GET", "/v2/environments/"+childID+"/variables", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "nested-env-vars", tgt)

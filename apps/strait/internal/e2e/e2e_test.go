@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -20,12 +22,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/projects"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/queue"
+	"strait/internal/rest"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/usage"
@@ -35,7 +39,7 @@ var (
 	testEnv         *testutil.TestEnv
 	testStore       *store.Queries
 	testQueue       *queue.PgQueQueue
-	testServer      *api.Server
+	testServer      *rest.Server
 	cancelTestQueue context.CancelFunc
 )
 
@@ -112,7 +116,7 @@ func resetE2EHarness(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("setup test encryptor: %w", err)
 	}
-	testServer = api.NewServer(api.ServerDeps{
+	testServer = rest.NewServer(rest.ServerDeps{
 		Config: &config.Config{
 			InternalSecret:           "test-secret-value",
 			JWTSigningKey:            testJWTSigningKey,
@@ -130,7 +134,17 @@ func resetE2EHarness(ctx context.Context) error {
 		Queue:     testQueue,
 		Encryptor: testEncryptor,
 	})
-	return nil
+	engine := pipelines.NewPipelineEngine(testStore, testQueue, slog.Default())
+	return testServer.SetRunControls(rest.RunControlsDeps{
+		Store: testStore, Queue: testQueue, Engine: engine, Callback: pipelines.NewStepCallback(testStore, engine, slog.Default()),
+	})
+}
+
+// withRunControls serves the controls of runs on srv, as the process does at its start.
+func withRunControls(t *testing.T, srv *rest.Server, runs *queue.PgQueQueue, engine *pipelines.PipelineEngine, callback *pipelines.StepCallback) *rest.Server {
+	t.Helper()
+	require.NoError(t, srv.SetRunControls(rest.RunControlsDeps{Store: testStore, Queue: runs, Engine: engine, Callback: callback}))
+	return srv
 }
 
 func mustClean(t *testing.T) {
@@ -272,14 +286,29 @@ func authedRequest(method, path, body string, projectID ...string) *http.Request
 	req.Header.Set("Content-Type", "application/json")
 	if len(projectID) > 0 && projectID[0] != "" {
 		req.Header.Set("X-Project-Id", projectID[0])
+	} else if owner := projectOfRun(path, body); owner != "" {
+		req.Header.Set("X-Project-Id", owner)
 	}
 	return req
+}
+
+var uuidPattern = regexp.MustCompile(`[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+
+// projectOfRun is the project of the first run that a request to a route of runs names. The internal secret has to say
+// which project it acts in.
+func projectOfRun(path, body string) (projectID string) {
+	if !strings.HasPrefix(path, "/v2/runs") {
+		return ""
+	}
+	_ = testEnv.DB.Pool.QueryRow(context.Background(),
+		`SELECT project_id::text FROM runs WHERE id = $1`, uuidPattern.FindString(path+body)).Scan(&projectID)
+	return projectID
 }
 
 func doRequest(t *testing.T, method, path, body string, projectID ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
-	testServer.ServeHTTP(w, authedRequest(method, path, body, projectID...))
+	publicidtest.Customer(testServer).ServeHTTP(w, authedRequest(method, path, body, projectID...))
 	return w
 }
 
@@ -294,7 +323,7 @@ func doSDKRequest(t *testing.T, method, path, token, body string) *httptest.Resp
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	testServer.ServeHTTP(w, req)
+	publicidtest.Customer(testServer).ServeHTTP(w, req)
 	return w
 }
 
@@ -358,9 +387,9 @@ func newID() string {
 
 func createJob(t *testing.T, projectID, name, slug string) map[string]any {
 	t.Helper()
-	body := fmt.Sprintf(`{"project_id":"%s","name":"%s","slug":"%s","description":"%s description","cron":"*/5 * * * *","payload_schema":{"type":"object"},"endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60,"run_ttl_secs":600}`,
+	body := fmt.Sprintf(`{"project_id":"%s","name":"%s","slug":"%s","description":"%s description","payload_schema":{"type":"object"},"endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60,"run_ttl_secs":600}`,
 		projectID, name, slug, name, slug)
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", body)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -371,12 +400,12 @@ func createJob(t *testing.T, projectID, name, slug string) map[string]any {
 
 func triggerJob(t *testing.T, jobID, body string, idempotencyKey string) map[string]any {
 	t.Helper()
-	req := authedRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", body)
+	req := authedRequest(http.MethodPost, "/v2/jobs/"+jobID+"/trigger", body)
 	if idempotencyKey != "" {
 		req.Header.Set("X-Idempotency-Key", idempotencyKey)
 	}
 	w := httptest.NewRecorder()
-	testServer.ServeHTTP(w, req)
+	publicidtest.Customer(testServer).ServeHTTP(w, req)
 	require.False(t, w.Code !=
 		http.
 			StatusCreated &&
@@ -410,7 +439,7 @@ func TestE2E_GetJob(t *testing.T) {
 	created := createJob(t, projectID, "Get Job", slug)
 	jobID := asString(t, created, "id")
 
-	w := doRequest(t, http.MethodGet, "/v1/jobs/"+jobID+"/", "")
+	w := doRequest(t, http.MethodGet, "/v2/jobs/"+jobID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -440,7 +469,7 @@ func TestE2E_ListJobs(t *testing.T) {
 	createJob(t, projectID, "job-two", "job-two-"+newID())
 	createJob(t, projectID, "job-three", "job-three-"+newID())
 
-	w := doRequest(t, http.MethodGet, "/v1/jobs/", "", projectID)
+	w := doRequest(t, http.MethodGet, "/v2/jobs/", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -461,19 +490,19 @@ func TestE2E_ListJobsByTag(t *testing.T) {
 	bodyCore := fmt.Sprintf(`{"project_id":"%s","name":"Job Core","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60,"tags":{"team":"core","service":"api"}}`, projectID, teamCoreSlug, teamCoreSlug)
 	bodyOps := fmt.Sprintf(`{"project_id":"%s","name":"Job Ops","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60,"tags":{"team":"ops"}}`, projectID, teamOpsSlug, teamOpsSlug)
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", bodyCore)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", bodyCore)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodPost, "/v1/jobs/", bodyOps)
+	w = doRequest(t, http.MethodPost, "/v2/jobs/", bodyOps)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/jobs/?tag_key=team&tag_value=core", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/jobs/?tag_key=team&tag_value=core", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -497,7 +526,7 @@ func TestE2E_UpdateJob(t *testing.T) {
 	created := createJob(t, projectID, "Old Name", "update-job-"+newID())
 	jobID := asString(t, created, "id")
 
-	w := doRequest(t, http.MethodPatch, "/v1/jobs/"+jobID+"/", `{"name":"New Name"}`)
+	w := doRequest(t, http.MethodPatch, "/v2/jobs/"+jobID+"/", `{"name":"New Name"}`)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -519,13 +548,13 @@ func TestE2E_DeleteJob(t *testing.T) {
 	created := createJob(t, projectID, "Delete Job", "delete-job-"+newID())
 	jobID := asString(t, created, "id")
 
-	w := doRequest(t, http.MethodDelete, "/v1/jobs/"+jobID+"/", "")
+	w := doRequest(t, http.MethodDelete, "/v2/jobs/"+jobID+"/", "")
 	require.Equal(t, http.
 		StatusNoContent,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/jobs/"+jobID+"/", "")
+	w = doRequest(t, http.MethodGet, "/v2/jobs/"+jobID+"/", "")
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code,
@@ -566,7 +595,7 @@ func TestE2E_TriggerAndVerifyRun(t *testing.T) {
 	triggerResp := triggerJob(t, jobID, `{"payload":{"answer":42}}`, "")
 	runID := asString(t, triggerResp, "id")
 
-	w := doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/", "")
+	w := doRequest(t, http.MethodGet, "/v2/runs/"+runID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -579,7 +608,7 @@ func TestE2E_TriggerAndVerifyRun(t *testing.T) {
 	))
 	require.Equal(t, jobID,
 
-		asString(t, run, "job_id"))
+		asString(t, asObject(t, run, "target"), "id"))
 	require.Equal(t, projectID,
 
 		asString(t, run,
@@ -588,9 +617,7 @@ func TestE2E_TriggerAndVerifyRun(t *testing.T) {
 	payload := asObject(t, run, "payload")
 	require.Equal(t, 42,
 		int(payload["answer"].(float64)))
-	require.Equal(t, 1, asInt(t, run,
-		"job_version",
-	))
+	require.Equal(t, 1, asInt(t, asObject(t, run, "target"), "version"))
 }
 
 func TestE2E_FullLifecycle(t *testing.T) {
@@ -601,7 +628,7 @@ func TestE2E_FullLifecycle(t *testing.T) {
 	triggerResp := triggerJob(t, asString(t, job, "id"), `{"payload":{"flow":"full"}}`, "")
 	runID := asString(t, triggerResp, "id")
 
-	w := doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/", "")
+	w := doRequest(t, http.MethodGet, "/v2/runs/"+runID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -613,7 +640,7 @@ func TestE2E_FullLifecycle(t *testing.T) {
 		"status",
 	))
 
-	w = doRequest(t, http.MethodGet, "/v1/runs/", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/runs/", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -626,7 +653,7 @@ func TestE2E_FullLifecycle(t *testing.T) {
 
 		asString(t, runs[0], "id"))
 
-	w = doRequest(t, http.MethodGet, "/v1/stats", "")
+	w = doRequest(t, http.MethodGet, "/v2/stats", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -654,7 +681,7 @@ func TestE2E_IdempotentTrigger_RUNS019(t *testing.T) {
 				"id",
 			))
 
-		w := doRequest(t, http.MethodGet, "/v1/runs/", "", projectID)
+		w := doRequest(t, http.MethodGet, "/v2/runs/", "", projectID)
 		require.Equal(t, http.
 			StatusOK,
 			w.Code)
@@ -684,7 +711,7 @@ func TestE2E_DelayedRun(t *testing.T) {
 	))
 
 	runID := asString(t, triggerResp, "id")
-	w := doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/", "")
+	w := doRequest(t, http.MethodGet, "/v2/runs/"+runID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -737,7 +764,7 @@ func TestE2E_ListRunsByProject(t *testing.T) {
 	triggerJob(t, asString(t, job1, "id"), `{"payload":{"j":1}}`, "")
 	triggerJob(t, asString(t, job2, "id"), `{"payload":{"j":2}}`, "")
 
-	w := doRequest(t, http.MethodGet, "/v1/runs/", "", projectID)
+	w := doRequest(t, http.MethodGet, "/v2/runs/", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -765,7 +792,7 @@ func TestE2E_ListRunsFilterByStatus(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	w := doRequest(t, http.MethodGet, "/v1/runs/?status="+string(domain.RunStateCanceled), "", projectID)
+	w := doRequest(t, http.MethodGet, "/v2/runs/?status="+string(domain.RunStateCanceled), "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -802,7 +829,7 @@ func TestE2E_ReplayRun(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	w := doRequest(t, http.MethodPost, "/v1/runs/"+originalRunID+"/replay", "")
+	w := doRequest(t, http.MethodPost, "/v2/runs/"+originalRunID+"/replay", `{"from":"start"}`)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -830,7 +857,7 @@ func TestE2E_ReplayRun(t *testing.T) {
 			"expected replay idempotency key to be empty, got %q", replayKey)
 	}
 
-	lw := doRequest(t, http.MethodGet, "/v1/runs/", "", projectID)
+	lw := doRequest(t, http.MethodGet, "/v2/runs/", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		lw.Code)
@@ -852,7 +879,7 @@ func TestE2E_ListRunsPagination(t *testing.T) {
 		triggerJob(t, jobID, fmt.Sprintf(`{"payload":{"idx":%d}}`, i), "")
 	}
 
-	w := doRequest(t, http.MethodGet, "/v1/runs/?limit=2", "", projectID)
+	w := doRequest(t, http.MethodGet, "/v2/runs/?limit=2", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -863,7 +890,7 @@ func TestE2E_ListRunsPagination(t *testing.T) {
 		2)
 
 	cursor := asString(t, page1[1], "created_at")
-	w = doRequest(t, http.MethodGet, "/v1/runs/?limit=2&cursor="+url.QueryEscape(cursor), "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/runs/?limit=2&cursor="+url.QueryEscape(cursor), "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -889,13 +916,13 @@ func TestE2E_RunEvents(t *testing.T) {
 	runToken := makeE2ERunToken(t, runID)
 	activateE2ERun(t, runID)
 
-	w := doSDKRequest(t, http.MethodPost, "/sdk/v1/runs/"+runID+"/log", runToken, `{"type":"log","level":"info","message":"Processing started","data":{"step":1}}`)
+	w := doSDKRequest(t, http.MethodPost, "/v2/sdk/runs/"+runID+"/events", runToken, `{"events":[{"type":"log","level":"info","message":"Processing started","data":{"step":1}}]}`)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/events", "")
+	w = doRequest(t, http.MethodGet, "/v2/runs/"+runID+"/events", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -917,12 +944,12 @@ func TestE2E_RunAnnotations(t *testing.T) {
 	runToken := makeE2ERunToken(t, runID)
 	activateE2ERun(t, runID)
 
-	w := doSDKRequest(t, http.MethodPost, "/sdk/v1/runs/"+runID+"/annotate", runToken, `{"annotations":{"env":"prod","region":"eu"}}`)
+	w := doSDKRequest(t, http.MethodPost, "/v2/sdk/runs/"+runID+"/events", runToken, `{"events":[{"annotations":{"env":"prod","region":"eu"}}]}`)
 	require.Equal(t, http.
-		StatusOK,
+		StatusCreated,
 		w.Code)
 
-	w = doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/", "")
+	w = doRequest(t, http.MethodGet, "/v2/runs/"+runID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -958,17 +985,17 @@ func TestE2E_ListRunsFilterByMetadata(t *testing.T) {
 	stageRunToken := makeE2ERunToken(t, stageRunID)
 	activateE2ERun(t, stageRunID)
 
-	w := doSDKRequest(t, http.MethodPost, "/sdk/v1/runs/"+prodRunID+"/annotate", prodRunToken, `{"annotations":{"env":"prod","region":"eu"}}`)
+	w := doSDKRequest(t, http.MethodPost, "/v2/sdk/runs/"+prodRunID+"/events", prodRunToken, `{"events":[{"annotations":{"env":"prod","region":"eu"}}]}`)
 	require.Equal(t, http.
-		StatusOK,
+		StatusCreated,
 		w.Code)
 
-	w = doSDKRequest(t, http.MethodPost, "/sdk/v1/runs/"+stageRunID+"/annotate", stageRunToken, `{"annotations":{"env":"stage"}}`)
+	w = doSDKRequest(t, http.MethodPost, "/v2/sdk/runs/"+stageRunID+"/events", stageRunToken, `{"events":[{"annotations":{"env":"stage"}}]}`)
 	require.Equal(t, http.
-		StatusOK,
+		StatusCreated,
 		w.Code)
 
-	w = doRequest(t, http.MethodGet, "/v1/runs/?metadata_key=env&metadata_value=prod", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/runs/?metadata_key=env&metadata_value=prod", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -981,7 +1008,7 @@ func TestE2E_ListRunsFilterByMetadata(t *testing.T) {
 
 		asString(t, runs[0], "id"))
 
-	w = doRequest(t, http.MethodGet, "/v1/runs/?metadata_key=env", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/runs/?metadata_key=env", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -997,7 +1024,7 @@ func TestE2E_Health(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
-	testServer.ServeHTTP(w, req)
+	publicidtest.Customer(testServer).ServeHTTP(w, req)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -1013,7 +1040,7 @@ func TestE2E_HealthReady(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
-	testServer.ServeHTTP(w, req)
+	publicidtest.Customer(testServer).ServeHTTP(w, req)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -1030,7 +1057,7 @@ func TestE2E_Stats(t *testing.T) {
 	scheduledAt := time.Now().UTC().Add(45 * time.Minute).Format(time.RFC3339)
 	triggerJob(t, jobID, fmt.Sprintf(`{"payload":{"kind":"delayed"},"scheduled_at":"%s"}`, scheduledAt), "")
 
-	w := doRequest(t, http.MethodGet, "/v1/stats", "")
+	w := doRequest(t, http.MethodGet, "/v2/stats", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -1051,8 +1078,8 @@ func TestE2E_AuthRequired_REST098(t *testing.T) {
 	mustClean(t)
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs/", nil)
-	testServer.ServeHTTP(w, req)
+	req := httptest.NewRequest(http.MethodGet, "/v2/jobs/", nil)
+	publicidtest.Customer(testServer).ServeHTTP(w, req)
 	require.Equal(t, http.
 		StatusUnauthorized,
 
@@ -1063,10 +1090,10 @@ func TestE2E_AuthInvalidSecret(t *testing.T) {
 	mustClean(t)
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/v1/jobs/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v2/jobs/", nil)
 	req.Header.Set("X-Internal-Secret", "wrong-secret")
 	req.Header.Set("X-Project-Id", testutil.ID("proj"))
-	testServer.ServeHTTP(w, req)
+	publicidtest.Customer(testServer).ServeHTTP(w, req)
 	require.Equal(t, http.
 		StatusUnauthorized,
 
@@ -1078,7 +1105,7 @@ func TestE2E_APIKeyLifecycle(t *testing.T) {
 
 	projectID := testutil.ID("proj-api-key-" + newID())
 	createBody := fmt.Sprintf(`{"project_id":"%s","name":"e2e-key","scopes":["jobs:read","stats:read"],"expires_in_days":30}`, projectID)
-	w := doRequest(t, http.MethodPost, "/v1/api-keys/", createBody)
+	w := doRequest(t, http.MethodPost, "/v2/api-keys/", createBody)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -1088,25 +1115,25 @@ func TestE2E_APIKeyLifecycle(t *testing.T) {
 	apiKeyID := asString(t, created, "id")
 	rawKey := asString(t, created, "key")
 
-	statsReq := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	statsReq := httptest.NewRequest(http.MethodGet, "/v2/stats", nil)
 	statsReq.Header.Set("Authorization", "Bearer "+rawKey)
 	statsW := httptest.NewRecorder()
-	testServer.ServeHTTP(statsW, statsReq)
+	publicidtest.Customer(testServer).ServeHTTP(statsW, statsReq)
 	require.Equal(t, http.
 		StatusOK,
 		statsW.Code,
 	)
 
-	revokeW := doRequest(t, http.MethodDelete, "/v1/api-keys/"+apiKeyID, "", projectID)
+	revokeW := doRequest(t, http.MethodDelete, "/v2/api-keys/"+apiKeyID, "", projectID)
 	require.Equal(t, http.
-		StatusOK,
+		StatusNoContent,
 		revokeW.Code,
 	)
 
-	revokedReq := httptest.NewRequest(http.MethodGet, "/v1/stats", nil)
+	revokedReq := httptest.NewRequest(http.MethodGet, "/v2/stats", nil)
 	revokedReq.Header.Set("Authorization", "Bearer "+rawKey)
 	revokedW := httptest.NewRecorder()
-	testServer.ServeHTTP(revokedW, revokedReq)
+	publicidtest.Customer(testServer).ServeHTTP(revokedW, revokedReq)
 	require.Equal(t, http.
 		StatusUnauthorized,
 
@@ -1125,7 +1152,7 @@ func TestE2E_ScopeEnforcement(t *testing.T) {
 
 	// Create API key with ONLY jobs:read (no write, no trigger).
 	keyBody := fmt.Sprintf(`{"project_id":"%s","name":"read-only","scopes":["jobs:read"],"expires_in_days":30}`, projectID)
-	kw := doRequest(t, http.MethodPost, "/v1/api-keys/", keyBody)
+	kw := doRequest(t, http.MethodPost, "/v2/api-keys/", keyBody)
 	require.Equal(t, http.
 		StatusCreated,
 		kw.Code,
@@ -1135,31 +1162,31 @@ func TestE2E_ScopeEnforcement(t *testing.T) {
 	rawKey := asString(t, keyResp, "key")
 
 	// GET job with read-only key: should succeed.
-	getReq := httptest.NewRequest(http.MethodGet, "/v1/jobs/"+jobID+"/", nil)
+	getReq := httptest.NewRequest(http.MethodGet, "/v2/jobs/"+jobID+"/", nil)
 	getReq.Header.Set("Authorization", "Bearer "+rawKey)
 	getW := httptest.NewRecorder()
-	testServer.ServeHTTP(getW, getReq)
+	publicidtest.Customer(testServer).ServeHTTP(getW, getReq)
 	require.Equal(t, http.
 		StatusOK,
 		getW.Code)
 
 	// PATCH job with read-only key: should be 403.
-	patchReq := httptest.NewRequest(http.MethodPatch, "/v1/jobs/"+jobID+"/", strings.NewReader(`{"name":"Hacked"}`))
+	patchReq := httptest.NewRequest(http.MethodPatch, "/v2/jobs/"+jobID+"/", strings.NewReader(`{"name":"Hacked"}`))
 	patchReq.Header.Set("Authorization", "Bearer "+rawKey)
 	patchReq.Header.Set("Content-Type", "application/json")
 	patchW := httptest.NewRecorder()
-	testServer.ServeHTTP(patchW, patchReq)
+	publicidtest.Customer(testServer).ServeHTTP(patchW, patchReq)
 	require.Equal(t, http.
 		StatusForbidden,
 		patchW.
 			Code)
 
 	// POST trigger with read-only key: should be 403.
-	triggerReq := httptest.NewRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", strings.NewReader(`{}`))
+	triggerReq := httptest.NewRequest(http.MethodPost, "/v2/jobs/"+jobID+"/trigger", strings.NewReader(`{}`))
 	triggerReq.Header.Set("Authorization", "Bearer "+rawKey)
 	triggerReq.Header.Set("Content-Type", "application/json")
 	triggerW := httptest.NewRecorder()
-	testServer.ServeHTTP(triggerW, triggerReq)
+	publicidtest.Customer(testServer).ServeHTTP(triggerW, triggerReq)
 	require.Equal(t, http.
 		StatusForbidden,
 		triggerW.
@@ -1171,7 +1198,7 @@ func TestE2E_EmptyScopesRejected(t *testing.T) {
 
 	projectID := testutil.ID("proj-empty-scopes-" + newID())
 	keyBody := fmt.Sprintf(`{"project_id":"%s","name":"full-access","scopes":[]}`, projectID)
-	kw := doRequest(t, http.MethodPost, "/v1/api-keys/", keyBody)
+	kw := doRequest(t, http.MethodPost, "/v2/api-keys/", keyBody)
 	require.Equal(t, http.
 		StatusBadRequest,
 		kw.
@@ -1190,7 +1217,7 @@ func TestE2E_JobVersionID(t *testing.T) {
 
 	jobID := asString(t, created, "id")
 	// Update job: should get new version_id.
-	uw := doRequest(t, http.MethodPatch, "/v1/jobs/"+jobID+"/", `{"name":"VID Job Updated"}`)
+	uw := doRequest(t, http.MethodPatch, "/v2/jobs/"+jobID+"/", `{"name":"VID Job Updated"}`)
 	require.Equal(t, http.
 		StatusOK,
 		uw.Code)
@@ -1226,7 +1253,7 @@ func TestE2E_UpdateJobVersionIncrement(t *testing.T) {
 	))
 
 	// First update.
-	uw1 := doRequest(t, http.MethodPatch, "/v1/jobs/"+jobID+"/", `{"name":"Inc Job v2"}`)
+	uw1 := doRequest(t, http.MethodPatch, "/v2/jobs/"+jobID+"/", `{"name":"Inc Job v2"}`)
 	require.Equal(t, http.
 		StatusOK,
 		uw1.Code)
@@ -1237,7 +1264,7 @@ func TestE2E_UpdateJobVersionIncrement(t *testing.T) {
 	))
 
 	// Second update.
-	uw2 := doRequest(t, http.MethodPatch, "/v1/jobs/"+jobID+"/", `{"name":"Inc Job v3"}`)
+	uw2 := doRequest(t, http.MethodPatch, "/v2/jobs/"+jobID+"/", `{"name":"Inc Job v3"}`)
 	require.Equal(t, http.
 		StatusOK,
 		uw2.Code)
@@ -1255,7 +1282,7 @@ func TestE2E_JobCreatedBy(t *testing.T) {
 	slug := "created-by-" + newID()
 	body := fmt.Sprintf(`{"project_id":"%s","name":"Created By Job","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60}`, projectID, slug, slug)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/jobs/", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/v2/jobs/", strings.NewReader(body))
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Actor-Id", "user_leo_123")
@@ -1263,7 +1290,7 @@ func TestE2E_JobCreatedBy(t *testing.T) {
 	req.Header.Set("X-Actor-Name", "Leonardo")
 
 	w := httptest.NewRecorder()
-	testServer.ServeHTTP(w, req)
+	publicidtest.Customer(testServer).ServeHTTP(w, req)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -1287,7 +1314,7 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 
 	// Create role.
 	createBody := `{"name":"e2e-deployer","description":"Can deploy things","permissions":["jobs:write","jobs:trigger","jobs:read"]}`
-	cw := doRequest(t, http.MethodPost, "/v1/roles", createBody, projectID)
+	cw := doRequest(t, http.MethodPost, "/v2/roles", createBody, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		cw.Code,
@@ -1298,7 +1325,7 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 	require.NotEmpty(t, roleID)
 
 	// List roles.
-	lw := doRequest(t, http.MethodGet, "/v1/roles", "", projectID)
+	lw := doRequest(t, http.MethodGet, "/v2/roles", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		lw.Code)
@@ -1314,7 +1341,7 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 	require.True(t, found)
 
 	// Get role.
-	gw := doRequest(t, http.MethodGet, "/v1/roles/"+roleID, "", projectID)
+	gw := doRequest(t, http.MethodGet, "/v2/roles/"+roleID, "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		gw.Code)
@@ -1327,43 +1354,43 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 
 	// Update role.
 	updateBody := `{"name":"e2e-deployer-v2","description":"Updated","permissions":["jobs:write","jobs:trigger","jobs:read","runs:read"]}`
-	uw := doRequest(t, http.MethodPatch, "/v1/roles/"+roleID, updateBody, projectID)
+	uw := doRequest(t, http.MethodPatch, "/v2/roles/"+roleID, updateBody, projectID)
 	require.Equal(t, http.
 		StatusOK,
 		uw.Code)
 
 	// Assign member.
-	assignBody := fmt.Sprintf(`{"user_id":"e2e-user-1","role_id":"%s"}`, roleID)
-	outsider := doRequest(t, http.MethodPost, "/v1/members",
-		fmt.Sprintf(`{"user_id":"e2e-outsider","role_id":"%s"}`, roleID), projectID)
+	assignBody := fmt.Sprintf(`{"role_id":"%s"}`, roleID)
+	outsider := doRequest(t, http.MethodPut, "/v2/members/e2e-outsider",
+		fmt.Sprintf(`{"role_id":"%s"}`, roleID), projectID)
 	require.Equal(t, http.StatusBadRequest, outsider.Code, "a user outside the organization takes no role")
-	aw := doRequest(t, http.MethodPost, "/v1/members", assignBody, projectID)
+	aw := doRequest(t, http.MethodPut, "/v2/members/e2e-user-1", assignBody, projectID)
 	require.Equal(t, http.
-		StatusCreated,
+		StatusOK,
 		aw.Code,
 	)
 
 	// List members.
-	mw := doRequest(t, http.MethodGet, "/v1/members", "", projectID)
+	mw := doRequest(t, http.MethodGet, "/v2/members", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		mw.Code)
 
 	// Remove member.
-	rw := doRequest(t, http.MethodDelete, "/v1/members/e2e-user-1", "", projectID)
+	rw := doRequest(t, http.MethodDelete, "/v2/members/e2e-user-1", "", projectID)
 	require.Equal(t, http.
 		StatusNoContent,
 		rw.
 			Code)
 
 	// Delete role.
-	dw := doRequest(t, http.MethodDelete, "/v1/roles/"+roleID, "", projectID)
+	dw := doRequest(t, http.MethodDelete, "/v2/roles/"+roleID, "", projectID)
 	require.Equal(t, http.
 		StatusNoContent,
 		dw.
 			Code)
 
-	gw2 := doRequest(t, http.MethodGet, "/v1/roles/"+roleID, "", projectID)
+	gw2 := doRequest(t, http.MethodGet, "/v2/roles/"+roleID, "", projectID)
 	require.Equal(t, http.
 		StatusNotFound,
 		gw2.
@@ -1378,21 +1405,21 @@ func TestE2E_TagFilteringPipelines(t *testing.T) {
 	slug2 := "wf-tagged-2-" + newID()
 
 	body1 := fmt.Sprintf(`{"project_id":"%s","name":"WF Tagged 1","slug":"%s","enabled":true,"tags":{"team":"core","env":"prod"}}`, projectID, slug1)
-	w1 := doRequest(t, http.MethodPost, "/v1/pipelines/", body1)
+	w1 := doRequest(t, http.MethodPost, "/v2/pipelines/", body1)
 	require.Equal(t, http.
 		StatusCreated,
 		w1.Code,
 	)
 
 	body2 := fmt.Sprintf(`{"project_id":"%s","name":"WF Tagged 2","slug":"%s","enabled":true,"tags":{"team":"ops"}}`, projectID, slug2)
-	w2 := doRequest(t, http.MethodPost, "/v1/pipelines/", body2)
+	w2 := doRequest(t, http.MethodPost, "/v2/pipelines/", body2)
 	require.Equal(t, http.
 		StatusCreated,
 		w2.Code,
 	)
 
 	// Filter by team=core.
-	fw := doRequest(t, http.MethodGet, "/v1/pipelines/?tag_key=team&tag_value=core", "", projectID)
+	fw := doRequest(t, http.MethodGet, "/v2/pipelines/?tag_key=team&tag_value=core", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		fw.Code)
@@ -1420,7 +1447,7 @@ func TestE2E_IdempotencyKeyHitReturnsOriginal(t *testing.T) {
 		))
 
 	// Only 1 run should exist.
-	lw := doRequest(t, http.MethodGet, "/v1/runs/", "", projectID)
+	lw := doRequest(t, http.MethodGet, "/v2/runs/", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		lw.Code)
@@ -1489,7 +1516,7 @@ func TestE2E_IdempotencyKeyReusableAfterTerminal_RUNS021(t *testing.T) {
 	)
 
 	// Verify only 1 run exists (no duplicate created).
-	lw := doRequest(t, http.MethodGet, "/v1/runs/", "", projectID)
+	lw := doRequest(t, http.MethodGet, "/v2/runs/", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		lw.Code)
@@ -1508,10 +1535,10 @@ func TestE2E_IdempotencyKeyTooLong(t *testing.T) {
 	jobID := asString(t, job, "id")
 
 	longKey := strings.Repeat("x", 257)
-	req := authedRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", `{"payload":{}}`)
+	req := authedRequest(http.MethodPost, "/v2/jobs/"+jobID+"/trigger", `{"payload":{}}`)
 	req.Header.Set("X-Idempotency-Key", longKey)
 	w := httptest.NewRecorder()
-	testServer.ServeHTTP(w, req)
+	publicidtest.Customer(testServer).ServeHTTP(w, req)
 	require.Equal(t, http.
 		StatusBadRequest,
 		w.
@@ -1532,9 +1559,9 @@ func TestE2E_IdempotencyBulkPerItem(t *testing.T) {
 	// Bulk trigger: first item has same key (should hit), second is new.
 	keyB := "bulk-key-b-" + newID()
 	body := fmt.Sprintf(`{"items":[{"payload":{},"idempotency_key":"%s"},{"payload":{},"idempotency_key":"%s"}]}`, keyA, keyB)
-	w := doRequest(t, http.MethodPost, "/v1/jobs/"+jobID+"/trigger/bulk", body)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/"+jobID+"/bulk-trigger", body)
 	require.Equal(t, http.
-		StatusCreated,
+		StatusOK,
 		w.Code,
 	)
 
@@ -1566,7 +1593,7 @@ func TestAnalyticsWithoutClickHouse_INS024(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-analytics-period-" + newID())
-	keyW := doRequest(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"analytics-period-key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeStatsRead))
+	keyW := doRequest(t, http.MethodPost, "/v2/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"analytics-period-key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.PermissionStatsRead))
 	require.Equal(t, http.StatusCreated, keyW.Code)
 	apiKey := asString(t, mustDecodeObject(t, keyW), "key")
 
@@ -1574,16 +1601,16 @@ func TestAnalyticsWithoutClickHouse_INS024(t *testing.T) {
 		status int
 		code   string
 	}{
-		"":                  {http.StatusServiceUnavailable, api.ErrorCodeAnalyticsNotConfigured},
-		"?period_hours=1":   {http.StatusServiceUnavailable, api.ErrorCodeAnalyticsNotConfigured},
-		"?period_hours=720": {http.StatusServiceUnavailable, api.ErrorCodeAnalyticsNotConfigured},
-		"?period_hours=0":   {http.StatusBadRequest, api.ErrorCodeBadRequest},
-		"?period_hours=999": {http.StatusBadRequest, api.ErrorCodeBadRequest},
+		"":                  {http.StatusServiceUnavailable, rest.ErrorCodeAnalyticsNotConfigured},
+		"?period_hours=1":   {http.StatusServiceUnavailable, rest.ErrorCodeAnalyticsNotConfigured},
+		"?period_hours=720": {http.StatusServiceUnavailable, rest.ErrorCodeAnalyticsNotConfigured},
+		"?period_hours=0":   {http.StatusBadRequest, rest.ErrorCodeBadRequest},
+		"?period_hours=999": {http.StatusBadRequest, rest.ErrorCodeBadRequest},
 	} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/analytics/performance"+query, http.NoBody)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v2/analytics/performance"+query, http.NoBody)
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 		w := httptest.NewRecorder()
-		testServer.ServeHTTP(w, req)
+		publicidtest.Customer(testServer).ServeHTTP(w, req)
 		assert.Equal(t, want.status, w.Code, query)
 		assert.Equal(t, want.code, asString(t, asObject(t, mustDecodeObject(t, w), "error"), "code"), query)
 	}
@@ -1615,7 +1642,7 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 	childRunIDs := make([]string, 0, 3)
 	for i := range parentRunIDs {
 		spawnBody := fmt.Sprintf(`{"job_slug":"%s","project_id":"%s","payload":{"child":true}}`, childSlug, projectID)
-		w := doSDKRequest(t, http.MethodPost, "/sdk/v1/runs/"+parentRunIDs[i]+"/spawn", parentTokens[i], spawnBody)
+		w := doSDKRequest(t, http.MethodPost, "/v2/sdk/runs/"+parentRunIDs[i]+"/spawn", parentTokens[i], spawnBody)
 		require.Equal(t, http.
 			StatusCreated,
 			w.Code,
@@ -1625,7 +1652,7 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 	}
 
 	body := fmt.Sprintf(`{"run_ids":["%s","%s","%s"]}`, parentRunIDs[0], parentRunIDs[1], parentRunIDs[2])
-	w := doRequest(t, http.MethodPost, "/v1/runs/bulk-cancel", body)
+	w := doRequest(t, http.MethodPost, "/v2/runs/bulk-cancel", body)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -1636,7 +1663,7 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 	))
 
 	for _, runID := range parentRunIDs {
-		gw := doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/", "")
+		gw := doRequest(t, http.MethodGet, "/v2/runs/"+runID+"/", "")
 		require.Equal(t, http.
 			StatusOK,
 			gw.Code)
@@ -1648,7 +1675,7 @@ func TestBulkCancel_WithChildRuns(t *testing.T) {
 	}
 
 	for _, runID := range childRunIDs {
-		gw := doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/", "")
+		gw := doRequest(t, http.MethodGet, "/v2/runs/"+runID+"/", "")
 		require.Equal(t, http.
 			StatusOK,
 			gw.Code)
@@ -1670,7 +1697,7 @@ func TestSDK_Heartbeat(t *testing.T) {
 	token := makeE2ERunToken(t, runID)
 	activateE2ERun(t, runID)
 
-	w := doSDKRequest(t, http.MethodPost, "/sdk/v1/runs/"+runID+"/heartbeat", token, "")
+	w := doSDKRequest(t, http.MethodPost, "/v2/sdk/runs/"+runID+"/heartbeat", token, "")
 	require.False(t, w.Code !=
 		http.
 			StatusOK &&
@@ -1678,7 +1705,7 @@ func TestSDK_Heartbeat(t *testing.T) {
 			StatusNoContent,
 	)
 
-	gw := doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/", "")
+	gw := doRequest(t, http.MethodGet, "/v2/runs/"+runID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		gw.Code)
@@ -1701,19 +1728,19 @@ func TestSDK_LogAndProgress(t *testing.T) {
 	token := makeE2ERunToken(t, runID)
 	activateE2ERun(t, runID)
 
-	logW := doSDKRequest(t, http.MethodPost, "/sdk/v1/runs/"+runID+"/log", token, `{"level":"info","message":"test log"}`)
+	logW := doSDKRequest(t, http.MethodPost, "/v2/sdk/runs/"+runID+"/events", token, `{"events":[{"level":"info","message":"test log"}]}`)
 	require.Equal(t, http.
 		StatusCreated,
 		logW.
 			Code)
 
-	progressW := doSDKRequest(t, http.MethodPost, "/sdk/v1/runs/"+runID+"/progress", token, `{"percent":50,"message":"halfway"}`)
+	progressW := doSDKRequest(t, http.MethodPost, "/v2/sdk/runs/"+runID+"/progress", token, `{"percent":50,"message":"halfway"}`)
 	require.Equal(t, http.
 		StatusCreated,
 		progressW.
 			Code)
 
-	eventsW := doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/events", "")
+	eventsW := doRequest(t, http.MethodGet, "/v2/runs/"+runID+"/events", "")
 	require.Equal(t, http.
 		StatusOK,
 		eventsW.Code,
@@ -1745,7 +1772,7 @@ func TestDebugMode_CapturesTrace(t *testing.T) {
 	triggered := triggerJob(t, asString(t, job, "id"), `{"payload":{"debug":true}}`, "")
 	runID := asString(t, triggered, "id")
 
-	debugW := doRequest(t, http.MethodPost, "/v1/runs/"+runID+"/debug", `{"debug_mode":true}`)
+	debugW := doRequest(t, http.MethodPatch, "/v2/runs/"+runID, `{"debug_mode":true}`)
 	require.Equal(t, http.
 		StatusOK,
 		debugW.Code,
@@ -1769,7 +1796,7 @@ func TestDebugMode_CapturesTrace(t *testing.T) {
 					ExecutionTrace{TotalMs: 150, DispatchMs: 100},
 			}))
 
-	gw := doRequest(t, http.MethodGet, "/v1/runs/"+runID+"/", "")
+	gw := doRequest(t, http.MethodGet, "/v2/runs/"+runID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		gw.Code)
@@ -1779,7 +1806,7 @@ func TestDebugMode_CapturesTrace(t *testing.T) {
 		"debug_mode",
 	))
 
-	trace, ok := run["execution_trace"].(map[string]any)
+	trace, ok := run["dispatch_trace"].(map[string]any)
 	require.True(t, ok)
 	require.Positive(t, asInt(t, trace,
 		"total_ms",

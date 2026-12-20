@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 // Schedule fire claims live in idempotency_keys under (project_id, key). The
@@ -90,26 +92,46 @@ func (q *Queries) KeepCronFire(ctx context.Context, projectID, key string, ttl t
 	return nil
 }
 
-// CronPipelineRunExists reports whether a cron pipeline run already carries the
-// fire key, which is how a replayed pipeline fire avoids a second run. The
-// unique index on that key refuses the second run of two fires that both find
-// none.
-func (q *Queries) CronPipelineRunExists(ctx context.Context, projectID, pipelineID, key string) (bool, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CronPipelineRunExists")
+// GetCronFireRunID returns the id of the pipeline or workflow run that carries the fire key, or "". A replayed fire
+// finds its run by it. A pipeline run has the key in its tags, and the unique index on it refuses the second run of
+// two fires that both find none. A workflow run has it as its idempotency key.
+func (q *Queries) GetCronFireRunID(ctx context.Context, projectID string, kind ScheduleKind, targetID, key string) (string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCronFireRunID")
 	defer span.End()
 
-	var exists bool
-	if err := q.cronFireQueries(ctx).db.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM runs
-			WHERE kind = 'pipeline' AND definition_id = $1 AND project_id = $2 AND triggered_by = 'cron'
-			  AND tags ->> 'cron_fire_key' = $3
-		)`,
-		pipelineID, projectID, key,
-	).Scan(&exists); err != nil {
-		return false, fmt.Errorf("look up cron pipeline run: %w", err)
+	query := `SELECT id::text FROM runs
+		WHERE kind = 'pipeline' AND definition_id = $1 AND project_id = $2 AND triggered_by = 'cron'
+		  AND tags ->> 'cron_fire_key' = $3 LIMIT 1`
+	if kind == ScheduleKindWorkflow {
+		query = `SELECT id::text FROM runs
+		WHERE kind = 'workflow' AND definition_id = $1 AND project_id = $2 AND triggered_by = 'cron'
+		  AND idempotency_key = $3 LIMIT 1`
 	}
-	return exists, nil
+	var id string
+	err := q.cronFireQueries(ctx).db.QueryRow(ctx, query, targetID, projectID, key).Scan(&id)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("look up the run of a schedule fire: %w", err)
+	}
+	return id, nil
+}
+
+// CountUnfinishedWorkflowRuns counts the runs of a workflow that have not ended.
+func (q *Queries) CountUnfinishedWorkflowRuns(ctx context.Context, scope ProjectScope, workflowID string) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountUnfinishedWorkflowRuns")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return 0, fmt.Errorf("count unfinished workflow runs: %w", err)
+	}
+	var count int
+	if err := q.db.QueryRow(ctx, `
+		SELECT count(*) FROM runs
+		WHERE kind = 'workflow' AND definition_id = $1 AND project_id = $2 AND index_state IN `+runUnfinishedIndexStates,
+		workflowID, projectID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count unfinished workflow runs: %w", err)
+	}
+	return count, nil
 }
 
 // ListPipelineRunsReplacedByCronFire lists the open runs of a pipeline that are older than the run of the
@@ -141,16 +163,16 @@ func (q *Queries) ListPipelineRunsReplacedByCronFire(ctx context.Context, scope 
 	return ids, nil
 }
 
-// CancelRunsReplacedByCronFire cancels the job's other active runs, and every unfinished run
+// CancelRunsReplacedByCronFire cancels the active runs of the job but those in keepRunIDs, and every unfinished run
 // below them, for the cancel_running overlap policy. Inside a fire transaction it uses a
 // savepoint, so both cancels commit with the new run and a failed one still lets that run commit.
-func (q *Queries) CancelRunsReplacedByCronFire(ctx context.Context, jobID, replacementRunID, reason string) ([]CanceledRun, error) {
+func (q *Queries) CancelRunsReplacedByCronFire(ctx context.Context, jobID string, keepRunIDs []string, reason string) ([]CanceledRun, error) {
 	tx, ok := TxFromContext(ctx)
 	if !ok {
 		var canceled []CanceledRun
 		err := q.withTx(ctx, func(txQ *Queries) error {
 			var err error
-			canceled, err = txQ.cancelReplacedRuns(ctx, jobID, replacementRunID, reason)
+			canceled, err = txQ.cancelReplacedRuns(ctx, jobID, keepRunIDs, reason)
 			return err
 		})
 		if err != nil {
@@ -163,7 +185,7 @@ func (q *Queries) CancelRunsReplacedByCronFire(ctx context.Context, jobID, repla
 	if err != nil {
 		return nil, fmt.Errorf("begin cron cancel savepoint: %w", err)
 	}
-	canceled, err := q.withDB(savepoint).cancelReplacedRuns(ContextWithTx(ctx, savepoint), jobID, replacementRunID, reason)
+	canceled, err := q.withDB(savepoint).cancelReplacedRuns(ContextWithTx(ctx, savepoint), jobID, keepRunIDs, reason)
 	if err != nil {
 		if rollbackErr := savepoint.Rollback(ctx); rollbackErr != nil {
 			return nil, errors.Join(err, fmt.Errorf("roll back cron cancel savepoint: %w", rollbackErr))
@@ -176,14 +198,64 @@ func (q *Queries) CancelRunsReplacedByCronFire(ctx context.Context, jobID, repla
 	return canceled, nil
 }
 
-func (q *Queries) cancelReplacedRuns(ctx context.Context, jobID, replacementRunID, reason string) ([]CanceledRun, error) {
-	canceled, err := q.CancelActiveRunsForJobExcept(ctx, jobID, replacementRunID, reason)
+func (q *Queries) cancelReplacedRuns(ctx context.Context, jobID string, keepRunIDs []string, reason string) ([]CanceledRun, error) {
+	canceled, err := q.cancelActiveRunsForJob(ctx, jobID, keepRunIDs, reason)
 	if err != nil || len(canceled) == 0 {
 		return canceled, err
 	}
 	parentIDs := lo.Map(canceled, func(run CanceledRun, _ int) string { return run.ID })
 	if _, err := q.cancelDescendantsOf(ctx, parentIDs, time.Now().UTC(), "parent canceled by cron overlap policy", ""); err != nil {
 		return nil, err
+	}
+	return canceled, nil
+}
+
+// getWorkflowRunOfFire returns the workflow run that carries the fire key, or nil.
+func (q *Queries) getWorkflowRunOfFire(ctx context.Context, projectID, workflowID, key string) (*domain.WorkflowRun, error) {
+	id, err := q.GetCronFireRunID(ctx, projectID, ScheduleKindWorkflow, workflowID, key)
+	if err != nil || id == "" {
+		return nil, err
+	}
+	return q.getWorkflowRun(ctx, projectID, "", id)
+}
+
+// CancelWorkflowRunsReplacedByCronFire cancels the unfinished runs of a workflow that are older than the run of the
+// fire, for the cancel_running overlap policy, and every run below them. It returns how many it canceled. It can run
+// again after a crash, and a scheduler that fell behind cancels no newer run.
+func (q *Queries) CancelWorkflowRunsReplacedByCronFire(ctx context.Context, scope ProjectScope, workflowID, runID, reason string) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelWorkflowRunsReplacedByCronFire")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return 0, fmt.Errorf("cancel replaced workflow runs: %w", err)
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT o.id::text FROM runs f
+		JOIN runs o ON o.kind = 'workflow' AND o.definition_id = f.definition_id AND o.project_id = f.project_id
+			AND o.index_state IN `+runUnfinishedIndexStates+` AND (o.created_at, o.id) < (f.created_at, f.id)
+		WHERE f.id = $1 AND f.kind = 'workflow' AND f.definition_id = $2 AND f.project_id = $3
+		ORDER BY o.id`, runID, workflowID, projectID)
+	if err != nil {
+		return 0, fmt.Errorf("cancel replaced workflow runs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("cancel replaced workflow runs: %w", err)
+	}
+	canceled := 0
+	for _, id := range ids {
+		out, err := q.CancelWorkflowRun(ctx, scope, id, reason, time.Now().UTC())
+		if errors.Is(err, ErrWorkflowRunFinal) || errors.Is(err, ErrRunNotFound) {
+			// It ended on its own since it was listed.
+			continue
+		}
+		if err != nil {
+			return canceled, err
+		}
+		if out.Changed {
+			canceled++
+		}
 	}
 	return canceled, nil
 }

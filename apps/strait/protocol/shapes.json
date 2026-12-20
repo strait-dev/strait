@@ -1,0 +1,109 @@
+{
+  "description": "The shapes and the values that REST, the worker protocol and the workflow protocol share, in the words of REST. names holds the fields that a protocol spells in another way.",
+  "shapes": {
+    "error": {
+      "note": "The code of an ErrorDetail is an enum: the word of REST in capitals after ERROR_CODE_.",
+      "fields": ["code", "message", "field", "retry_after_ms"],
+      "worker": {
+        "messages": ["ErrorDetail", "WorkflowError"]
+      },
+      "workflow": {
+        "schema": "error.json#/properties/error"
+      }
+    },
+    "typed_error": {
+      "note": "An error that customer code declared.",
+      "fields": ["type", "message", "retry", "retry_after_ms", "data"],
+      "worker": {
+        "messages": ["DeclaredError", "StepError"],
+        "names": {
+          "data": "data_json"
+        }
+      },
+      "workflow": {
+        "schema": "definitions.json#/$defs/stepError"
+      }
+    },
+    "value_ref": {
+      "note": "sha256 is 32 bytes on the stream and lower case hex in JSON.",
+      "fields": ["key", "size", "sha256"],
+      "worker": {
+        "messages": ["ValueRef"],
+        "names": {
+          "key": "uri",
+          "size": "size_bytes"
+        }
+      },
+      "workflow": {
+        "schema": "definitions.json#/$defs/valueRef"
+      }
+    },
+    "step": {
+      "note": "One saved step of a workflow run.",
+      "fields": [
+        "branch",
+        "name",
+        "counter",
+        "type",
+        "status",
+        "attempt",
+        "result",
+        "result_ref",
+        "error",
+        "decided_by",
+        "timed_out"
+      ],
+      "worker": {
+        "messages": ["JournalStep"],
+        "names": {
+          "status": "state",
+          "result": "result_json"
+        }
+      },
+      "workflow": {
+        "schema": "definitions.json#/$defs/journalStep",
+        "names": {
+          "status": "state"
+        }
+      }
+    },
+    "child_run": {
+      "fields": ["run_id", "status"],
+      "worker": {
+        "messages": ["ChildRun"],
+        "names": {
+          "status": "state"
+        }
+      },
+      "workflow": {
+        "schema": "definitions.json#/$defs/childRun",
+        "names": {
+          "status": "state"
+        }
+      }
+    },
+    "invoke_target": {
+      "note": "What a step starts, by slug.",
+      "fields": ["kind", "slug", "version"],
+      "worker": {
+        "messages": ["InvokeTarget"]
+      },
+      "workflow": {
+        "schema": "definitions.json#/$defs/wait/properties/invoke"
+      }
+    }
+  },
+  "values": {
+    "kind": ["job", "pipeline", "workflow"],
+    "step.status": ["running", "waiting", "completed", "failed"],
+    "child_run.status": [
+      "completed",
+      "failed",
+      "timed_out",
+      "expired",
+      "canceled",
+      "dead_letter"
+    ],
+    "worker.status": ["active", "draining", "offline"]
+  }
+}

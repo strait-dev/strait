@@ -1,7 +1,7 @@
 # record
 
 The Record: one hash chain per project that holds its audit events. This module owns appending,
-verifying, exporting, and trimming the chain. `internal/api` verifies and exports through it,
+verifying, exporting, and trimming the chain. `internal/rest` verifies and exports through it,
 `cmd/strait` builds the retention job from it, and `internal/scheduler` runs that job.
 
 ## Interface
@@ -55,12 +55,12 @@ and anchor rows, how a trim picks its boundary, and the nil project that holds p
 ## Seams
 
 - `Appender`: `store.Queries`, bound to the pool or a transaction, and test fakes. Real.
-- `Store`: `store.Queries` and the fakes in this package's unit tests and `internal/api`. Real.
+- `Store`: `store.Queries` and the fakes in this package's unit tests and `internal/rest`. Real.
 - `RetentionStore` and `RetentionSettings`: `store.Queries` and the retention fake. Real.
 
 ## Edges
 
-Imports `store` and `domain`. Imported by `api` and `cmd/strait`. `events` forwards new entries to
+Imports `store` and `domain`. Imported by `rest` and `cmd/strait`. `events` forwards new entries to
 the log drain without importing this package: it reads them through `store`.
 
 The SQL lives in `internal/store` (`audit_record*.go`). Code that cannot import this module appends
@@ -162,6 +162,6 @@ Scenario ID prefix: `REC`.
 - A new column in `record_entries` goes into the hash (`recordEntry.hash`) and its binding test,
   and needs a new canonical version once entries exist in a released deployment.
 - A new audit action needs its constant in `domain` and a call site.
-- An export format change updates `internal/api`, its OpenAPI, and
+- An export format change updates `internal/rest`, its OpenAPI, and
   `apps/docs/concepts/audit-logging.mdx`.
 - A change to the append, trim, or verify statements needs a look at `specs/record`.

@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -71,6 +72,16 @@ func TestCountCronJobsByOrg(t *testing.T) {
 	}
 	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
+	// A schedule of its own beside the cron of a job, and one of a workflow that is paused.
+	scope := scopedProject(projectID)
+	targets := scheduleTargets(t, ctx, q, scope)
+	own := &domain.Schedule{TargetKind: domain.ScheduleTargetJob, TargetID: targets[domain.ScheduleTargetJob], Name: "own", Cron: "@daily"}
+	require.NoError(t, q.CreateSchedule(ctx, scope, own))
+	paused := &domain.Schedule{TargetKind: domain.ScheduleTargetWorkflow, TargetID: targets[domain.ScheduleTargetWorkflow], Name: "paused", Cron: "@daily"}
+	require.NoError(t, q.CreateSchedule(ctx, scope, paused))
+	_, err = q.PauseSchedule(ctx, scope, paused.ID, "")
+	require.NoError(t, err)
+
 	// Create a cron job in the other org.
 	otherJob := baseJob(newID(), otherProjectID)
 	otherJob.Cron = "0 * * * *"
@@ -80,7 +91,7 @@ func TestCountCronJobsByOrg(t *testing.T) {
 
 	count, err = q.CountCronJobsByOrg(ctx, orgID)
 	require.NoError(t, err)
-	require.Equal(t, 3, count)
+	require.Equal(t, 5, count)
 
 	// Other org has its own count.
 	otherCount, err := q.CountCronJobsByOrg(ctx, otherOrgID)
@@ -356,29 +367,33 @@ func TestDeactivateExcessCronJobs_IncludesPipelines(t *testing.T) {
 	}
 	require.NoError(t, q.CreatePipeline(ctx, newPipeline))
 
+	oldSchedule := &domain.Schedule{TargetKind: domain.ScheduleTargetJob, TargetID: newJob.ID, Name: "own", Cron: "@daily", Payload: json.RawMessage(`{}`)}
+	require.NoError(t, q.CreateSchedule(ctx, scopedProject(projectID), oldSchedule))
+
 	updates := []struct {
-		table string
-		id    string
-		at    time.Time
+		id string
+		at time.Time
 	}{
-		{table: "jobs", id: oldJob.ID, at: base},
-		{table: "pipelines", id: oldPipeline.ID, at: base.Add(time.Hour)},
-		{table: "jobs", id: newJob.ID, at: base.Add(2 * time.Hour)},
-		{table: "pipelines", id: newPipeline.ID, at: base.Add(3 * time.Hour)},
+		{id: oldJob.ID, at: base},
+		{id: oldPipeline.ID, at: base.Add(time.Hour)},
+		{id: oldSchedule.ID, at: base.Add(90 * time.Minute)},
+		{id: newJob.ID, at: base.Add(2 * time.Hour)},
+		{id: newPipeline.ID, at: base.Add(3 * time.Hour)},
 	}
 	for _, update := range updates {
-		if _, err := testDB.Pool.Exec(ctx, "UPDATE "+update.table+" SET updated_at = $2 WHERE id = $1", update.id, update.at); err != nil {
+		if _, err := testDB.Pool.Exec(ctx, "UPDATE schedules SET updated_at = $2 WHERE id = $1", update.id, update.at); err != nil {
 			require.Failf(t, "test failure",
 
-				"set %s updated_at for %s: %v", update.table, update.id, err)
+				"set updated_at for %s: %v", update.id, err)
 		}
 	}
 
 	deactivated, err := q.DeactivateExcessCronJobs(ctx, orgID, 2)
 	require.NoError(t, err)
-	require.Len(t, deactivated,
-
-		2)
+	require.ElementsMatch(t, []string{oldJob.ID, oldPipeline.ID, oldSchedule.ID}, deactivated)
+	count, err := q.CountCronJobsByOrg(ctx, orgID)
+	require.NoError(t, err)
+	require.Equal(t, 2, count)
 
 	assertCronCleared := func(table, id string, wantCleared bool) {
 		t.Helper()

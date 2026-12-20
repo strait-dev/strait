@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -4065,9 +4066,9 @@ func (r *pgQueClaimedRunRows) Next() bool {
 
 func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 	// The claim query appends the kind, a no-budget flag and the queue wait to the run columns;
-	// the other run-returning statements scan the plain 43.
-	if len(dest) != 43 && len(dest) != 46 {
-		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 43 or 46", len(dest))
+	// the other run-returning statements scan the plain 45.
+	if len(dest) != 45 && len(dest) != 48 {
+		return fmt.Errorf("pgQueClaimedRunRows: got %d destinations, want 45 or 48", len(dest))
 	}
 	run := r.values[r.idx-1]
 	now := time.Now()
@@ -4114,30 +4115,32 @@ func (r *pgQueClaimedRunRows) Scan(dest ...any) error {
 		func() error { return assignBytesDest(dest[39], nil) },
 		func() error { return assignBytesDest(dest[40], nil) },
 		func() error { return assignBytesDest(dest[41], nil) },
+		func() error { return assignStringPtrDest(dest[42], lo.EmptyableToPtr(run.ScheduleID)) },
+		func() error { return assignStringPtrDest(dest[43], lo.EmptyableToPtr(run.ScheduleName)) },
 		func() error {
-			generation, ok := dest[42].(*int64)
+			generation, ok := dest[44].(*int64)
 			if !ok {
-				return fmt.Errorf("destination %T is not *int64", dest[42])
+				return fmt.Errorf("destination %T is not *int64", dest[44])
 			}
 			*generation = max(run.ClaimGeneration, 1)
 			return nil
 		},
 	}
-	if len(dest) == 46 {
+	if len(dest) == 48 {
 		assignments = append(assignments,
 			func() error {
-				kind, ok := dest[43].(*domain.RunKind)
+				kind, ok := dest[45].(*domain.RunKind)
 				if !ok {
-					return fmt.Errorf("destination %T is not *domain.RunKind", dest[43])
+					return fmt.Errorf("destination %T is not *domain.RunKind", dest[45])
 				}
 				*kind = run.Kind
 				return nil
 			},
-			func() error { return assignBoolDest(dest[44], run.NoCostBudget) },
+			func() error { return assignBoolDest(dest[46], run.NoCostBudget) },
 			func() error {
-				wait, ok := dest[45].(*time.Duration)
+				wait, ok := dest[47].(*time.Duration)
 				if !ok {
-					return fmt.Errorf("destination %T is not *time.Duration", dest[45])
+					return fmt.Errorf("destination %T is not *time.Duration", dest[47])
 				}
 				*wait = run.QueueWait
 				return nil

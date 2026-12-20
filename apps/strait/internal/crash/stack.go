@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/leonardomso/tick"
 
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/testutil"
 )
 
@@ -230,7 +231,7 @@ func Start(tb testing.TB, cfg Config) *Stack {
 		tb:        tb,
 		env:       env,
 		byName:    make(map[string]*Process),
-		http:      &http.Client{Timeout: 10 * time.Second},
+		http:      &http.Client{Timeout: 10 * time.Second, Transport: publicidtest.Transport{}},
 		projectID: testutil.ID("proj-crash-" + uuid.NewString()),
 
 		internalSecret: randomSecret(),

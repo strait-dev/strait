@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"unicode/utf8"
+
+	"strait/internal/publicid"
 )
 
 // maxNotificationPayloadBytes bounds how much of an event payload a chat or
@@ -70,6 +72,6 @@ func chatPayloadText(eventType string, payload []byte) string {
 	text.WriteByte('[')
 	text.WriteString(eventType)
 	text.WriteString("] ")
-	text.WriteString(boundedPayloadText(payload))
+	text.WriteString(boundedPayloadText(publicid.Object(payload)))
 	return text.String()
 }

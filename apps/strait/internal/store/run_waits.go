@@ -29,16 +29,20 @@ func eventKeyLock(project, key string) string {
 	return "hashtextextended('event-key:' || " + project + "::text || ':' || " + key + "::text, 0)"
 }
 
+// waitJobMoved is the SQL condition that the job of the run r left the environment its wait w was opened in.
+const waitJobMoved = `(w.job_run_id IS NOT NULL AND EXISTS (
+	SELECT 1 FROM jobs j WHERE j.id = r.definition_id AND j.environment_id IS DISTINCT FROM w.environment_id))`
+
 // waitMayUse is the SQL condition that the wait w of the run r may take the event e: the key is the
 // same, the event came after the run was created, its sender reaches the wait, and no wait of the
 // run has used it. A sender bound to one environment also needs the job of the run to be in it now,
-// because the run starts again with what its job has now.
+// because the run starts again with what its job has now. An event for every environment leaves out the
+// waits that a sender of an excepted environment reaches by that rule.
 const waitMayUse = `
 	e.project_id = w.project_id AND e.event_key = w.event_key AND e.received_at >= r.created_at
-	AND (e.any_environment OR (
-		e.environment_id IS NOT DISTINCT FROM w.environment_id
-		AND (w.job_run_id IS NULL OR NOT EXISTS (
-			SELECT 1 FROM jobs j WHERE j.id = r.definition_id AND j.environment_id IS DISTINCT FROM e.environment_id))))
+	AND CASE WHEN e.any_environment
+		THEN (w.environment_id = ANY(e.except_environment_ids)) IS NOT TRUE OR ` + waitJobMoved + `
+		ELSE e.environment_id IS NOT DISTINCT FROM w.environment_id AND NOT ` + waitJobMoved + ` END
 	AND CASE WHEN w.source_type = 'pipeline_step' THEN e.reaches_pipelines ELSE e.reaches_jobs END
 	AND NOT EXISTS (SELECT 1 FROM run_waits u WHERE u.run_id = w.run_id AND u.matched_event_id = e.id)`
 
@@ -72,24 +76,23 @@ func (q *Queries) SendKeyEvent(ctx context.Context, scope ProjectScope, event *d
 	if _, err := q.db.Exec(ctx, `
 		WITH stored AS (
 			INSERT INTO events (id, project_id, event_key, payload, environment_id, any_environment,
-				reaches_jobs, reaches_pipelines, sent_by, received_at)
-			VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, clock_timestamp())
+				reaches_jobs, reaches_pipelines, sent_by, received_at, except_environment_ids, send_key)
+			VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, clock_timestamp(), $10::uuid[], $11)
 			RETURNING id, project_id, environment_id
 		)`+workflowEventTimerEffect("stored")+`
 		`+timerInsert(`SELECT 'event_delivery', id::text, project_id, environment_id, now() FROM stored`),
 		event.ID, projectID, event.EventKey, inboundEventPayload(event.Payload), dbscan.NilIfEmptyString(event.Reach.EnvironmentID),
-		event.Reach.AnyEnvironment, event.Reach.Jobs, event.Reach.Pipelines, event.SentBy); err != nil {
+		event.Reach.AnyEnvironment, event.Reach.Jobs, event.Reach.Pipelines, event.SentBy, event.Reach.ExceptEnvironmentIDs,
+		dbscan.NilIfEmptyString(event.SendKey)); err != nil {
 		return fmt.Errorf("send event: %w", err)
 	}
 	return nil
 }
 
-// AddressEvent gives an event that a source accepted the key of the waits it is also for, and asks
-// for its delivery. Call it in the transaction that accepted the event.
-//
-// An event that has its key already was addressed by an earlier caller. One that reaches everything
-// the earlier one did replaces its reach, and the event is delivered again for the waits that adds.
-// The reaches of two callers are never joined, because that could reach what neither may.
+// AddressEvent gives an event that was just accepted the key of the waits it is also for, and asks for its
+// delivery. Call it in the transaction that accepted the event. An event that has its key keeps it and its
+// reach: what a later sender of the same event has for the waits it reaches is an event of its own
+// (SendKeyEvent), because it has that sender's payload.
 func (q *Queries) AddressEvent(ctx context.Context, scope ProjectScope, event *domain.KeyEvent) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AddressEvent")
 	defer span.End()
@@ -102,18 +105,14 @@ func (q *Queries) AddressEvent(ctx context.Context, scope ProjectScope, event *d
 	if err := q.db.QueryRow(ctx, `
 		WITH addressed AS (
 			UPDATE events SET event_key = $3, environment_id = $4::uuid, any_environment = $5, reaches_jobs = $6,
-				reaches_pipelines = $7, sent_by = $8, delivered_at = NULL, delivery_cursor = '',
-				received_at = CASE WHEN event_key IS NULL THEN clock_timestamp() ELSE received_at END
-			WHERE project_id = $1 AND id = $2 AND (event_key IS NULL OR (event_key = $3
-				AND ($5 OR (NOT any_environment AND environment_id IS NOT DISTINCT FROM $4::uuid))
-				AND $6 >= reaches_jobs AND $7 >= reaches_pipelines
-				AND ($5, $6, $7) IS DISTINCT FROM (any_environment, reaches_jobs, reaches_pipelines)))
+				reaches_pipelines = $7, sent_by = $8, received_at = clock_timestamp(), send_key = $9
+			WHERE project_id = $1 AND id = $2 AND event_key IS NULL
 			RETURNING id, project_id, environment_id
 		)`+workflowEventTimerEffect("addressed")+`,
 		timer AS (`+timerInsert(`SELECT 'event_delivery', id::text, project_id, environment_id, now() FROM addressed`)+`)
 		SELECT EXISTS (SELECT 1 FROM events WHERE project_id = $1 AND id = $2)`,
 		projectID, event.ID, event.EventKey, dbscan.NilIfEmptyString(event.Reach.EnvironmentID), event.Reach.AnyEnvironment,
-		event.Reach.Jobs, event.Reach.Pipelines, event.SentBy).Scan(&found); err != nil {
+		event.Reach.Jobs, event.Reach.Pipelines, event.SentBy, dbscan.NilIfEmptyString(event.SendKey)).Scan(&found); err != nil {
 		return fmt.Errorf("address event: %w", err)
 	}
 	if !found {
@@ -130,15 +129,41 @@ type PrefixSend struct {
 	Next string
 }
 
+// eventSendWindow is how long the events of one send key belong to one send, as long as a dedupe key names one event.
+const eventSendWindow = 24 * time.Hour
+
+// sentBefore is the SQL condition of sendPrefixEvents that the event p belongs to the same send.
+const sentBefore = `p.project_id = $1 AND p.send_key = $11 AND p.received_at > now() - $12::bigint * interval '1 microsecond'`
+
 // SendPrefixEvents stores one event for each key with the prefix that an open wait the sender reaches
 // has now and that sorts after the cursor, at most eventPrefixKeyLimit, in key order. The keys of the
 // server (domain.SpawnAwaitEventKeyPrefix) are never among them, whatever the prefix. An empty cursor
 // starts at the first key. When keys are left, More is set and Next is the last key stored: a send
 // with it as the cursor starts right after, so a series of sends reaches every key once and no wait
-// gets the same send twice. The statement takes no lock: a wait opening on a key meets the event
+// gets the same send twice. The statement takes no lock on a wait: one opening on a key meets the event
 // through the key lock of its own opening, as with a send by key.
+//
+// Senders with the same send key may reach different waits, and each follows its own pages. A wait that one
+// of the others stored an event for is left out, so it gets the send once. Two sends of one send key at the
+// same moment would not see each other, so the later one gets ErrInboundEventInFlight.
 func (q *Queries) SendPrefixEvents(ctx context.Context, scope ProjectScope, prefix, after string, event *domain.KeyEvent) (PrefixSend, error) {
 	return q.sendPrefixEvents(ctx, scope, prefix, after, event, eventPrefixKeyLimit)
+}
+
+// holdSend takes the send key until the transaction ends, or returns ErrInboundEventInFlight at once.
+func (q *Queries) holdSend(ctx context.Context, projectID, sendKey string) error {
+	if sendKey == "" {
+		return nil
+	}
+	var held bool
+	if err := q.db.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('event-send:' || $1::text || ':' || $2::text, 0))`,
+		projectID, sendKey).Scan(&held); err != nil {
+		return fmt.Errorf("lock the send: %w", err)
+	}
+	if !held {
+		return ErrInboundEventInFlight
+	}
+	return nil
 }
 
 func (q *Queries) sendPrefixEvents(ctx context.Context, scope ProjectScope, prefix, after string, event *domain.KeyEvent, limit int) (PrefixSend, error) {
@@ -147,6 +172,9 @@ func (q *Queries) sendPrefixEvents(ctx context.Context, scope ProjectScope, pref
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
+		return PrefixSend{}, fmt.Errorf("send events by prefix: %w", err)
+	}
+	if err := q.holdSend(ctx, projectID, event.SendKey); err != nil {
 		return PrefixSend{}, fmt.Errorf("send events by prefix: %w", err)
 	}
 	var result PrefixSend
@@ -160,20 +188,28 @@ func (q *Queries) sendPrefixEvents(ctx context.Context, scope ProjectScope, pref
 			  AND NOT starts_with(w.event_key, '`+domain.SpawnAwaitEventKeyPrefix+`')
 			  AND ($5::boolean OR w.environment_id IS NOT DISTINCT FROM $4::uuid)
 			  AND CASE WHEN w.source_type = 'pipeline_step' THEN $7::boolean ELSE $6::boolean END
+			  AND ($11::text IS NULL OR NOT EXISTS (
+				SELECT 1 FROM events p WHERE `+sentBefore+` AND p.event_key = w.event_key
+				  AND CASE WHEN $5 THEN NOT p.any_environment AND p.environment_id IS NOT DISTINCT FROM w.environment_id
+				      ELSE p.any_environment END))
 			  AND `+liveProject("$1")+`
 			ORDER BY w.event_key LIMIT $9 + 1
 		),
 		keys AS (SELECT event_key FROM found ORDER BY event_key LIMIT $9),
 		stored AS (
 			INSERT INTO events (id, project_id, event_key, payload, environment_id, any_environment,
-				reaches_jobs, reaches_pipelines, sent_by, received_at)
-			SELECT uuidv7(), $1, event_key, $3::jsonb, $4, $5, $6, $7, $8, clock_timestamp() FROM keys
+				reaches_jobs, reaches_pipelines, sent_by, received_at, send_key, except_environment_ids)
+			SELECT uuidv7(), $1, k.event_key, $3::jsonb, $4, $5, $6, $7, $8, clock_timestamp(), $11,
+				(SELECT array_agg(DISTINCT p.environment_id) FROM events p
+				 WHERE $5 AND `+sentBefore+` AND p.event_key = k.event_key AND p.environment_id IS NOT NULL)
+			FROM keys k
 			RETURNING id, project_id, environment_id
 		)`+workflowEventTimerEffect("stored")+`,
 		timer AS (`+timerInsert(`SELECT 'event_delivery', id::text, project_id, environment_id, now() FROM stored`)+`)
 		SELECT (SELECT count(*) FROM keys), (SELECT count(*) FROM found) > $9, (SELECT max(event_key) FROM keys)`,
 		projectID, escapeLikePattern(prefix)+"%", inboundEventPayload(event.Payload), dbscan.NilIfEmptyString(event.Reach.EnvironmentID),
 		event.Reach.AnyEnvironment, event.Reach.Jobs, event.Reach.Pipelines, event.SentBy, limit, after,
+		dbscan.NilIfEmptyString(event.SendKey), eventSendWindow.Microseconds(),
 	).Scan(&result.Sent, &result.More, &next)
 	if err != nil {
 		return PrefixSend{}, fmt.Errorf("send events by prefix: %w", err)

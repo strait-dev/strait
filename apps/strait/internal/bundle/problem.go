@@ -8,7 +8,7 @@ import (
 
 // Problem is one thing that is wrong with a bundle.
 type Problem struct {
-	// Path names the place, such as resources.jobs[2].cron.
+	// Path names the place, such as resources.schedules[2].cron.
 	Path string `json:"path"`
 	// Line is the line of the document, or 0 when the problem was found after reading it.
 	Line    int    `json:"line,omitempty"`
@@ -91,4 +91,5 @@ const (
 	pathPipelines     = "resources.pipelines"
 	pathSubscriptions = "resources.webhook_subscriptions"
 	pathWorkflows     = "resources.workflows"
+	pathSchedules     = "resources.schedules"
 )

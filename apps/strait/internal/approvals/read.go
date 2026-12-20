@@ -144,7 +144,7 @@ func (s *Service) reader(scope store.TenantScope, actor access.Actor) (store.App
 // seesAll is for callers whose rights are not in a role. An admin's are, and the
 // statements see them.
 func seesAll(actor access.Actor) bool {
-	return actor.Kind == access.KindInternal || actor.Kind != access.KindUser && slices.Contains(actor.Scopes, domain.ScopeAll)
+	return actor.Kind == access.KindInternal || actor.Kind != access.KindUser && slices.Contains(actor.Scopes, domain.PermissionAll)
 }
 
 func (s *Service) view(ctx context.Context, scope store.TenantScope, actor access.Actor, c *store.ApprovalCase) View {

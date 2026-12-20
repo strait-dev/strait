@@ -12,10 +12,11 @@ import (
 // setWorkflowEngine lets the executor call the workflow runs it claims, over HTTP and, through workers, on the
 // workers that serve their workflow and code version. Without a run token key no call can be signed for its
 // saves, and claimed workflow runs are left to their lease.
-func setWorkflowEngine(exec *worker.Executor, cfg *config.Config, db workflows.CallStore, calls dispatch.WorkflowWorkers) {
+func setWorkflowEngine(exec *worker.Executor, cfg *config.Config, db workflows.CallStore, calls dispatch.WorkflowWorkers, limits *workflows.LimitsCache,
+) {
 	engine, err := workflows.NewEngine(db, workflows.EngineConfig{
 		RunTokenKey: cfg.JWTSigningKey, AllowPrivateEndpoints: cfg.AllowPrivateEndpoints, RequireTLS: cfg.EndpointRequireTLS,
-		Workers: calls,
+		Workers: calls, Limits: limits,
 	})
 	if err != nil {
 		slog.Warn("workflow calls are off", "error", err)

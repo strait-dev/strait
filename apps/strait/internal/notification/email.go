@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"strait/internal/domain"
+	"strait/internal/publicid"
 )
 
 // EmailMessage is one plain-text email the notification worker asks an
@@ -79,7 +80,7 @@ func (e *EmailSender) Send(ctx context.Context, channel *domain.NotificationChan
 		return errors.New("email recipient address contains a line break")
 	}
 
-	msg := emailMessageForEvent([]string{cfg.To}, e.fromEmail, delivery.ID, delivery.EventType, delivery.Payload)
+	msg := emailMessageForEvent([]string{cfg.To}, e.fromEmail, delivery.ID, delivery.EventType, publicid.Object(delivery.Payload))
 	msg.Subject = singleLine(msg.Subject)
 	if err := e.client.Send(ctx, msg); err != nil {
 		return fmt.Errorf("send notification email: %w", err)

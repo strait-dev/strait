@@ -148,6 +148,16 @@ func (e *PipelineEngine) ReplayPipelineSteps(ctx context.Context, originalRunID,
 	})
 }
 
+// ReplayPipelineRun is RetryPipelineRun that runs every step again, also those that completed.
+func (e *PipelineEngine) ReplayPipelineRun(ctx context.Context, originalRunID string) (*domain.PipelineRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "pipeline.ReplayPipelineRun")
+	defer span.End()
+
+	return e.retryRun(ctx, originalRunID, func(steps []domain.PipelineStep, _ map[string]domain.PipelineStepRun) ([]string, error) {
+		return lo.Map(steps, func(step domain.PipelineStep, _ int) string { return step.StepRef }), nil
+	})
+}
+
 // retryRefused is the error of a retry or replay that the state of the run does not allow.
 func retryRefused(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", domain.ErrRetryRefused, fmt.Sprintf(format, args...))

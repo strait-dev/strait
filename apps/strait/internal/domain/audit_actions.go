@@ -53,6 +53,7 @@ const (
 
 	// Projects.
 	AuditActionProjectCreated         = "project.created"
+	AuditActionProjectRenamed         = "project.renamed"
 	AuditActionProjectDeleted         = "project.deleted"
 	AuditActionProjectDeleteRequested = "project.delete_requested"
 	AuditActionProjectSettingsUpdated = "project_settings.updated"
@@ -82,8 +83,18 @@ const (
 	AuditActionJobsExported     = "jobs.exported"
 
 	// Workflows.
-	AuditActionWorkflowTriggered = "workflow.triggered"
-	AuditActionCleanupFailed     = "cleanup.failed"
+	AuditActionWorkflowTriggered  = "workflow.triggered"
+	AuditActionWorkflowUpdated    = "workflow.updated"
+	AuditActionWorkflowArchived   = "workflow.archived"
+	AuditActionWorkflowUnarchived = "workflow.unarchived"
+
+	// Schedules.
+	AuditActionScheduleCreated = "schedule.created"
+	AuditActionScheduleUpdated = "schedule.updated"
+	AuditActionScheduleDeleted = "schedule.deleted"
+	AuditActionSchedulePaused  = "schedule.paused"
+	AuditActionScheduleResumed = "schedule.resumed"
+	AuditActionCleanupFailed   = "cleanup.failed"
 
 	// Job groups.
 	AuditActionJobGroupCreated    = "job_group.created"
@@ -189,6 +200,7 @@ const (
 	AuditActionWebhookSubscriptionRotateSecret = "webhook_subscription.rotate_secret"
 	AuditActionWebhookURLReviewUpdated         = "webhook_url_review.updated"
 	AuditActionWebhookURLApproved              = "webhook_url.approved"
+	AuditActionProjectWebhookSecretRotated     = "project_webhook_secret.rotated"
 	AuditActionDeliveriesPaused                = "deliveries.paused"
 	AuditActionDeliveriesResumed               = "deliveries.resumed"
 
@@ -219,6 +231,7 @@ const (
 	AuditActionEventSourceDeleted       = "event_source.deleted"
 	AuditActionEventSourceSubscribed    = "event_source.subscribed"
 	AuditActionEventSourceDispatched    = "event_source.dispatched"
+	AuditActionEventSubscriptionUpdated = "event_subscription.updated"
 	AuditActionEventSubscriptionDeleted = "event_subscription.deleted"
 	AuditActionEventSent                = "event.sent"
 	AuditActionEventSentByPrefix        = "event.sent_by_prefix"
@@ -276,6 +289,17 @@ const (
 // these constants, so the registry is both the allowlist and the taxonomy.
 var allAuditActions = map[string]struct{}{
 	AuditActionAPIKeyCreated:                   {},
+	AuditActionWorkflowUpdated:                 {},
+	AuditActionWorkflowArchived:                {},
+	AuditActionWorkflowUnarchived:              {},
+	AuditActionScheduleCreated:                 {},
+	AuditActionScheduleUpdated:                 {},
+	AuditActionScheduleDeleted:                 {},
+	AuditActionSchedulePaused:                  {},
+	AuditActionScheduleResumed:                 {},
+	AuditActionEventSubscriptionUpdated:        {},
+	AuditActionProjectWebhookSecretRotated:     {},
+	AuditActionProjectRenamed:                  {},
 	AuditActionAPIKeyRevoked:                   {},
 	AuditActionAPIKeyRotated:                   {},
 	AuditActionAPIKeyListRead:                  {},

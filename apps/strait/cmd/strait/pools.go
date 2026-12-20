@@ -8,10 +8,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/pipelines"
 	"strait/internal/queue"
+	"strait/internal/rest"
 	"strait/internal/store"
 )
 
@@ -113,7 +113,7 @@ func (p *databasePools) scope(plan store.PoolPlan) {
 
 // requestPoolStats returns the statistics the API admits requests by, one for each pool
 // that serves them. Triggers and analytics have none apart when they use the api pool.
-func (p *databasePools) requestPoolStats() (apiStats, triggerStats, analyticsStats api.PoolStatter) {
+func (p *databasePools) requestPoolStats() (apiStats, triggerStats, analyticsStats rest.PoolStatter) {
 	if p == nil {
 		return nil, nil, nil
 	}

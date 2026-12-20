@@ -13,7 +13,7 @@ which keys, and which hashes and signatures it computes. Words come from the
 | API key | the key | its scopes | the key row |
 | Session token | a person | their project role and resource policies | `X-Project-Id`, or the token's `project_id`; checked against their organization |
 | OIDC token of a user with a role | a person | their project role, capped by the token's scopes | `X-Project-Id`, checked against their role |
-| OIDC token matching a claim mapping | a machine, `oidc:<subject>` | the mapping's role and scopes, capped by the token's scopes; never `*`, `api-keys:manage`, or `rbac:manage` | `X-Project-Id`, checked against `oidc_claim_mappings`; refused when the subject is or was a member of the project's organization |
+| OIDC token matching a claim mapping | a machine, `oidc:<subject>` | the mapping's role and scopes, capped by the token's scopes; never `*`, `api-keys:manage`, `rbac:manage`, or `audit:read` | `X-Project-Id`, checked against `oidc_claim_mappings`; refused when the subject is or was a member of the project's organization |
 | Run token | one run | the run | the run |
 | Support key | support staff, `support:<grant id>` | the debug bundles, and no permission | the `support_grants` row |
 | Management secret | the operator, or a person it names in `X-Actor-Id` | everything | `X-Project-Id` |
@@ -22,7 +22,7 @@ A credential with no scopes grants nothing, and a check that cannot be made refu
 request.
 
 For an API key scoped to one environment, `access.StartTargets` refuses a target outside the
-environment on job triggers, `POST /v1/events/dispatch`, event source subscriptions, pipeline
+environment on job triggers, `POST /v2/events`, event source subscriptions, pipeline
 trigger and retry, run progression (approve, skip, force-complete, resume, pause, cancel,
 compensate), and pipeline and canary changes (before the change and after it). Dispatch wakes only
 the waits registered there, and its `results` leave out everything outside the environment,
@@ -64,7 +64,7 @@ transaction. A key event names the key and its prefix, never its hash.
 Every write made with the management secret is audited. When the handler records no event of
 its own, or the request ends in a server error, `auth.internal_secret_write` records the
 method, route, path, and status; a write refused with a 4xx changed nothing and is not
-recorded. Reads are not audited: each one under `/v1/` is written to the log.
+recorded. Reads are not audited: each one under `/v2/` is written to the log.
 
 ## Support grants
 
@@ -78,7 +78,7 @@ gets the answer of a run that does not exist.
   ones. The table holds the 72 hours too.
 - The key starts with `strait_support_` and is in `support_grants`, not in `api_keys`, with a hash of its own
   kind. So every other route, and the worker gateway, refuses it as an unknown API key.
-- Only `GET /v1/runs/{runID}/debug-bundle` takes it (`supportKeyFirst`). Whatever the reason it does not open a
+- Only `GET /v2/runs/{run_id}/debug-bundle` takes it (`supportKeyFirst`). Whatever the reason it does not open a
   run, the answer is that of a run that does not exist.
 - The grant is never cached. `GetOpenSupportGrantByHash` checks it on the clock of the database before the read,
   and `RecordSupportRead` again after it, in the transaction that writes `support_grant.bundle_read`. Nothing is
@@ -95,22 +95,40 @@ request.
 1. A bearer token whose audience is `SESSION_AUDIENCE` goes to the session verifier and to
    no other. The audience differs from `OIDC_AUDIENCE`, so an OAuth access token signed with
    the same key never passes as a session.
-2. The signature is checked against the key set at `SESSION_JWKS_URL` with RS256, ES256, or
-   EdDSA. The token must carry the issuer, the audience, a subject, a session id, an issue
+2. The signature is checked with RS256, ES256, or EdDSA against the key set at `SESSION_JWKS_URL`,
+   or against the one key in `SESSION_PUBLIC_KEY_PEM`: exactly one of them is set. A key set URL is
+   https or loopback; the key in place needs no request, for servers on one private network. The token must carry the issuer, the audience, a subject, a session id, an issue
    time, an expiry no more than 5 minutes after it, and `token_use=session`.
 3. The session id is looked up in `revoked_sessions`. The dashboard pushes ended sessions
-   with `POST /v1/sessions/revocations`, which only the management secret may call. A row is
+   with `POST /v2/instance/sessions/revoke`, which only the management secret may call. A row is
    kept 10 minutes, longer than any token issued before the session ended.
 4. The project is `X-Project-Id`, or the token's `project_id` when the request names none.
    The user must belong to its organization either way, so removing a member ends their access
    on the next request.
 5. A member with no project role may only call the routes that act on the organization itself:
-   `POST /v1/members/self-grant`, which admits organization owners, and
-   `GET /v1/api-keys?org_id=` and the organization cost budget routes under
-   `/v1/organizations/{orgID}/`, which admit owners and admins of that organization. For a
+   `GET /v2/me`, which tells anyone only about themselves,
+   `POST /v2/members/self-grant`, which admits organization owners, and
+   `GET /v2/api-keys?organization_id=` and the organization cost budget routes under
+   `/v2/organizations/{organization_id}/`, which admit owners and admins of that organization. For a
    person, the organization role decides those budget routes and project roles do not count.
-   They also reach `POST /v1/cost-holds/{runID}/approve`, where an owner or admin passes only
-   the organization's budgets unless a project role gives them `projects:manage`.
+   They also reach `POST /v2/cost-holds/{run_id}/approve`, where an owner or admin passes only
+   the organization's budgets unless a project role gives them `usage:write`. The usage and
+   anomaly settings of an organization admit its owners and admins in the same way.
+6. `POST /v2/projects` admits an owner or admin of the organization as a person, never a key,
+   and the internal secret, which must name a member as the actor. It runs with no project,
+   and makes the creator an admin of the new project in the same transaction.
+   `DELETE /v2/projects/{project_id}` needs `projects:manage` in the project, or the owner of its
+   organization, who then needs no role in it.
+7. A stream that a person opened is checked again while it is open, like the stream of a key. It ends
+   soon after the session ended, the person left the organization, or their role no longer
+   allows the read. A check that cannot be answered leaves the stream open until the next one.
+8. A valid session is limited by its person, never by its address, because everyone behind a
+   dashboard shares one. Only a refused token counts toward the lockout of its address. A forwarded
+   address is believed only from a proxy in `TRUSTED_PROXIES`.
+
+Each operation names one permission of `domain.Permissions()`, and `internal/rest/testdata/role_routes.txt` lists which
+built-in role, member and manager of the organization each of them lets in. What starts something else, such as an event
+trigger, also needs the permission to start its target (`requireTrigger`), because nobody is asked when it fires.
 
 The server sets no session cookie. Cookie flags belong to the dashboard.
 
@@ -125,22 +143,35 @@ A removal is also kept in `org_former_members`, in the same transaction, and a c
 refuses anyone found in either table. The subject of the token is matched against the member's
 user id. Removals made before Strait learned of a member are not known.
 
-All three routes require the internal secret, and replaying any of them is harmless. A request
-that also names a project acts for it: `X-Project-Id` of another organization gets `404`. The
-dashboard names none.
+All three routes require the internal secret. A request that also names a project acts for it: `X-Project-Id` of another
+organization gets `404`. The dashboard names none.
 
-- `PUT /v1/organizations/{orgID}/members/{userID}` adds a member or changes their role.
-- `DELETE /v1/organizations/{orgID}/members/{userID}` removes one, with every project role and
+- `PUT /v2/instance/organizations/{organization_id}/members/{user_id}` adds a member or changes their role.
+- `DELETE /v2/instance/organizations/{organization_id}/members/{user_id}` removes one, with every project role and
   resource policy they hold in the organization.
-- `PUT /v1/organizations/{orgID}/members` replaces the whole list. Use it to backfill an
+- `PUT /v2/instance/organizations/{organization_id}/members` replaces the whole list. Use it to backfill an
   existing organization and to repair drift. It needs at least one owner, so an empty or
   truncated read of the dashboard's database does not remove everyone.
 
 The dashboard sends these from `apps/app/src/lib/strait-access.server.ts`, and
 `bun scripts/sync-organization-members.ts` there backfills every organization.
 
-Calls are applied in the order they arrive. A per-member add that is retried after that member
-was removed would add them again, so a caller that retries sends the full list instead.
+A call can arrive late or twice, so each one carries the time at which the dashboard read the members in its own database,
+by the clock of that database, taken while it holds its lock on the organization. Strait keeps that time of the last
+change, the last list, each member and each removal, and compares these times only with each other:
+
+- A list is refused when anything that was read later was applied, or when it has a person who was removed at that time
+  or later.
+- A change or a removal of one person is refused when a later list or a later change of that person was applied. A person
+  who was removed at that time or later is not added. Changes of two people may arrive in either order.
+- A refused call answers `409` and changes nothing. The dashboard reads the members again and sends the full list. The
+  same call again succeeds and changes nothing.
+- A time that is missing, or more than 5 minutes ahead of Strait's clock, is refused. A wrong clock can therefore hold
+  back later changes for 5 minutes at most. When the dashboard's clock is set back, its calls are refused until it has
+  passed the last time it sent.
+
+Changes of one organization's members take turns. A project role is given in the same turn, so it is either refused
+because the person was removed or ended by the removal.
 
 ## Signing keys of issuers
 
@@ -167,7 +198,7 @@ Job secrets, environment variables, and connection tokens are sealed: each is an
 
 Other stored secrets (notification and log drain credentials, signing secrets) are encrypted
 with AES-256-GCM directly under the application key, `SECRET_ENCRYPTION_KEY`, which falls
-back to `ENCRYPTION_KEY`. `internal/store` and `internal/api` do this themselves. The server
+back to `ENCRYPTION_KEY`. `internal/store` and `internal/rest` do this themselves. The server
 does not start without an application key.
 
 No default read returns a sealed value. Lists and lookups select names and metadata, the API
@@ -262,7 +293,7 @@ run is unfinished and still on that claim, answers `410` for a finished run and 
 that has moved past the claim, and rejects a token with no expiry, claim or attempt. It
 expires 60 seconds after the run timeout. For a run without one it expires the job timeout plus
 60 seconds after its minting, or the attempt's timeout plus 60 seconds when a pipeline step or
-`ADAPTIVE_TIMEOUT_ENABLED` makes that longer (`domain.RunTokenExpiry`). Every `/sdk/v1` route sits behind the same
+`ADAPTIVE_TIMEOUT_ENABLED` makes that longer (`domain.RunTokenExpiry`). Every `/v2/sdk` route sits behind the same
 middleware, which also puts the claim on the request context, so each store write checks it
 again in its own statement or transaction. A spawn with `await_completion` writes the parent's
 move to `waiting`, the child and the event the parent waits on in one transaction. Only a stream
@@ -272,7 +303,7 @@ chunk, which is published and not stored, is checked before it goes out and not 
 An API key or person that can read a run downloads its payload and result through the server too, with
 `Content-Disposition: attachment`, `application/octet-stream` and `nosniff`, because the bytes are a customer's.
 
-A run token also uploads and reads the large values of its run (`/sdk/v1/runs/{runID}/values`). A run reads what it
+A run token also uploads and reads the large values of its run (`/v2/sdk/runs/{run_id}/values`). A run reads what it
 uploaded, its payload and its result; any other key is not found, also one of the same project. The bytes pass through
 the server, so there is no link to the bucket that could outlive the token, and the key of a reference is never used as
 an address. A reference customer code sends counts only with the size and hash that were stored.

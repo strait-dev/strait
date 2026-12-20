@@ -108,6 +108,7 @@ var secretLikeName = regexp.MustCompile(`(?i)(key|secret|token|password|dsn)`)
 // or non-sensitive value. Each is tagged secret:"false"; a new entry here needs a reason.
 var publicSecretLikeNames = map[string]string{
 	"OIDCPublicKeyPEM":             "a public key",
+	"SessionPublicKeyPEM":          "a public key",
 	"GRPCTLSKeyPath":               "a file path, not the key",
 	"DefaultAPIKeyRateLimit":       "a request count",
 	"DefaultAPIKeyRateWindowSecs":  "a number of seconds",

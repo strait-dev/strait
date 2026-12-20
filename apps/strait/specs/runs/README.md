@@ -116,7 +116,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `Succeed` | `handleSuccessWithStats`, `completeRunWithWebhook`, `internal/worker` |
 | `FailLast` | `handleFailure`, `handleTimeout`, `internal/worker` |
 | `FailRetry` | `requeueRunForRetry`, `internal/worker/executor_retry.go`: one write sets the state, attempt and `next_retry_at` |
-| `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/api/sdk_terminal.go`; `runTokenAuth`, `internal/api/sdk.go`; `UpdateRunStatusForActiveRun`. With the guard "sdkScope", `admitRunToken` refuses them on a workflow run (`workflowRunTokenScope`, `GetRunTokenState` reads `runs.kind`) |
+| `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/rest/sdk_terminal.go`; `runTokenAuth`, `internal/rest/sdk.go`; `UpdateRunStatusForActiveRun`. With the guard "sdkScope", `admitRunToken` refuses them on a workflow run (`workflowRunTokenScope`, `GetRunTokenState` reads `runs.kind`) |
 | `SdkWait`, `Wake` | `handleSDKWaitForEvent`, `handleSDKSpawn`; the event or child that moves the run back to `queued` |
 | `DeadlinePasses` | `TimerDriver.timeOutRuns`, `internal/pipelines/timers.go`, fired by the run's `run_deadline` timer |
 | `Flush` | `HeartbeatManager.flush`, `internal/worker/heartbeat.go`; `runHeartbeatSQL`, `internal/store/run_moves.go`. A beat of a workflow call whose lease a journal save renewed less than a third of it ago writes nothing: the lease is `fresh` already, which is what `Flush` leaves (`TestWorkflowCallBeat_SkipsALeaseRenewedInItsLastThird_RUNS092`) |
@@ -124,10 +124,10 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `ReaperList` | `Queries.ListStaleRuns`, `internal/store/runs.go` |
 | `ReaperDecide`, `ReaperRequeue`, `ReaperCrash` | `reapStale`, `requeueStaleMove`, `crashStaleMoves`, `internal/scheduler/reaper.go`; `store.RunMove.Claim` and `.Silence` |
 | `ExpireList`, `ExpireWrite` | `reapExpired`, `internal/scheduler/reaper.go`; `Queries.ListExpiredRuns` |
-| `CancelRead`, `CancelWrite` | `handleCancelRun`, `internal/api/runs.go` |
-| `Replay` | `newReplayRun`, `internal/api/replay.go`; `Queries.ReplayDeadLetter`, `internal/store/dlq.go` |
-| `Pause` | `handlePauseRun`, `internal/api/runs.go`; `MarkJobRunsPausedByPipelineRun`, `internal/store/run_moves.go` |
-| `Resume` | `handleResumeRun`, `internal/api/runs.go`; `store.RequeuePausedRuns`, `internal/store/run_promotion.go` |
+| `CancelRead`, `CancelWrite` | `JobKind.Cancel`, `internal/runs/job_kind.go` |
+| `Replay` | `JobKind.Replay`, `internal/runs/job_kind.go`; `Queries.ReplayDeadLetter`, `internal/store/dlq.go` |
+| `Pause` | `JobKind.Pause`, `internal/runs/job_kind.go`; `MarkJobRunsPausedByPipelineRun`, `internal/store/run_moves.go` |
+| `Resume` | `handleResumeRun`, `internal/rest/runs.go`; `store.RequeuePausedRuns`, `internal/store/run_promotion.go` |
 | `AssignTask` | `CreateWorkerTask`, `internal/workers/dispatch.go` |
 | `SweepRecover` | `requeueLostWorkerRunsSQL`, `internal/store/workers.go` |
 | `FailLast` with `Ends` | `deadLetterTarget`, `Cap.Target`, `internal/worker/executor_failure.go`, `internal/deadletter/deadletter.go` |
@@ -135,7 +135,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `Snooze` | `snoozeRun`, `waitRun`, `moveToWaiting`, `internal/worker/executor_snooze.go`; `SnoozeRunWithLock`, `internal/store/run_moves.go` |
 | `WakeSnoozed` | `WakeSnoozedRuns`, `internal/store/run_promotion.go` |
 | `DepRelease` | `tryReleaseDependencyRuns`, `internal/pipelines/callback.go`; `ListWaitingRunsByJobIDs`, `internal/store/job_dependencies.go` |
-| Starts in `waiting` | `holdForDependencies`, `internal/api/trigger_immediate.go`, for single and bulk triggers and event dispatch; `createWaiting`, `internal/runs/trigger.go` |
+| Starts in `waiting` | `holdForDependencies`, `internal/rest/trigger_immediate.go`, for single and bulk triggers and event dispatch; `createWaiting`, `internal/runs/trigger.go` |
 | `BulkCancel` | `BulkCancelRuns`, `internal/store/run_moves.go` |
 | `Purge` | `DeleteRetainedRuns`, `internal/store/sweeps.go` |
 

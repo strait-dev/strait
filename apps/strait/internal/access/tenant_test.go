@@ -28,7 +28,7 @@ type tenantCaller struct {
 
 func tenantCallers(tb testing.TB) []tenantCaller {
 	tb.Helper()
-	full := []string{domain.ScopeJobsRead, domain.ScopeJobsWrite}
+	full := []string{domain.PermissionJobsRead, domain.PermissionJobsWrite}
 	key := func(orgID string) access.Actor {
 		actor, _, err := keyAuthenticator(&domain.APIKey{
 			ID: "key-1", ProjectID: testProject, OrgID: orgID, Scopes: full,
@@ -59,7 +59,7 @@ func tenantCallers(tb testing.TB) []tenantCaller {
 
 // tenantGrants gives user-1 the same role in testProject only.
 func tenantGrants() grants {
-	return grants{roles: map[string][]string{testProject + " user-1": {domain.ScopeJobsRead, domain.ScopeJobsWrite}}}
+	return grants{roles: map[string][]string{testProject + " user-1": {domain.PermissionJobsRead, domain.PermissionJobsWrite}}}
 }
 
 func TestTenantGrid(t *testing.T) {
@@ -68,7 +68,7 @@ func TestTenantGrid(t *testing.T) {
 
 	for _, caller := range callers {
 		for project, own := range map[string]bool{testProject: true, siblingProject: false, strangerProject: false} {
-			for _, permission := range []string{domain.ScopeJobsRead, domain.ScopeJobsWrite} {
+			for _, permission := range []string{domain.PermissionJobsRead, domain.PermissionJobsWrite} {
 				allowed := own || caller.actor.Kind == access.KindInternal
 
 				err := access.Authorize(t.Context(), tenantGrants(), caller.actor, access.Request{Permission: permission, ProjectID: project})
@@ -110,8 +110,8 @@ func TestOrganizationReadNeedsAnUnboundKey(t *testing.T) {
 // permission a request names.
 func FuzzTenantGrid(f *testing.F) {
 	for _, project := range []string{testProject, siblingProject, strangerProject, "", testProject + " ", "*"} {
-		f.Add(project, domain.ScopeJobsRead)
-		f.Add(project, domain.ScopeAll)
+		f.Add(project, domain.PermissionJobsRead)
+		f.Add(project, domain.PermissionAll)
 	}
 	callers := tenantCallers(f)
 	f.Fuzz(func(t *testing.T, project, permission string) {

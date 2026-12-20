@@ -28,8 +28,14 @@ type WorkflowRun struct {
 	// PayloadRef is the input when it is kept in object storage, in place of Payload.
 	PayloadRef  *ValueRef
 	TriggeredBy string
-	CreatedBy   string
-	ScheduledAt *time.Time
+	// Asked is who asked for the run (events.Asked), or nothing for a run nobody asked for. Its created event carries
+	// it, the relay writes the trigger's entry in the Record from it, and no read returns it.
+	Asked     json.RawMessage
+	CreatedBy string
+	// ScheduleID and ScheduleName are the schedule that started the run. They stay when it is deleted.
+	ScheduleID   string
+	ScheduleName string
+	ScheduledAt  *time.Time
 	// ExpiresAt is the start window: a run still queued then ends expired, with no call.
 	ExpiresAt *time.Time
 	// DeadlineAt is when the run times out, from the run timeout of its version.

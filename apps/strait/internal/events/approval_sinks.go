@@ -23,7 +23,7 @@ type approvalNewsPayload struct {
 }
 
 // approvalWebhookPayload declares its fields in the order of their keys. It has
-// ids and states only: what a person wrote, and what waits, are read with the API.
+// ids and statuses only: what a person wrote, and what waits, are read with the API.
 type approvalWebhookPayload struct {
 	ActionID   string     `json:"action_id,omitempty"`
 	ApprovalID string     `json:"approval_id"`
@@ -33,7 +33,7 @@ type approvalWebhookPayload struct {
 	ReasonCode string     `json:"reason_code,omitempty"`
 	RunID      string     `json:"run_id"`
 	Seq        int64      `json:"seq"`
-	State      string     `json:"state"`
+	Status     string     `json:"status"`
 	StepRunID  string     `json:"step_run_id,omitempty"`
 	Timestamp  time.Time  `json:"timestamp"`
 	Type       string     `json:"type"`
@@ -87,7 +87,8 @@ func approvalWebhookType(topic, state string) string {
 	}
 }
 
-func approvalHooks(targets []store.OutboxWebhookTarget, eventType string) []hookMatch {
+// typeHooks are the subscriptions that ask for an event type.
+func typeHooks(targets []store.OutboxWebhookTarget, eventType string) []hookMatch {
 	var matches []hookMatch
 	for _, target := range targets {
 		if domain.SubscribedTo(target.EventTypes, eventType) {
@@ -106,7 +107,7 @@ func (r *Relay) approvalWebhookRows(e *batchEvent, due time.Time) ([]store.Outbo
 	a := e.approval
 	payload, err := json.Marshal(approvalWebhookPayload{
 		ActionID: a.ActionID, ApprovalID: a.ApprovalID, ExpiresAt: a.ExpiresAt, ProjectID: e.event.ProjectID, ReasonCode: a.ReasonCode,
-		RunID: a.RunID, State: a.State, StepRunID: a.StepRunID, Timestamp: e.event.CreatedAt.UTC(), Type: a.eventType,
+		RunID: a.RunID, Status: a.State, StepRunID: a.StepRunID, Timestamp: e.event.CreatedAt.UTC(), Type: a.eventType,
 		EventID: domain.PublicEventID(e.event.ID), Seq: e.event.Seq, Version: e.event.Version,
 	})
 	if err != nil {

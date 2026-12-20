@@ -113,7 +113,7 @@ func (p *depWaitTrace) record(action string, params ...any) {
 	assert.NoError(p.t, p.log.Do(action, func() (tracelog.State, error) { return state, nil }, params...))
 }
 
-// readGate asks the store whether the dependency of the run is met, as holdWhileUnmet of internal/api
+// readGate asks the store whether the dependency of the run is met, as holdWhileUnmet of internal/rest
 // does before a trigger, and keeps the run as that leaves it.
 func (p *depWaitTrace) readGate(name string) {
 	p.t.Helper()

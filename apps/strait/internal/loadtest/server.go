@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/leonardomso/tick"
+
+	"strait/internal/publicid"
 )
 
 // TestServer provides HTTP endpoints that simulate real job targets.
@@ -207,7 +209,7 @@ func (ts *TestServer) recordDispatch(r *http.Request) {
 	if l == nil {
 		return
 	}
-	runID := r.Header.Get("X-Run-Id")
+	runID := publicid.UUID(r.Header.Get("X-Run-Id"))
 	if runID == "" {
 		return
 	}

@@ -111,7 +111,7 @@ func TestDecide(t *testing.T) {
 
 	t.Run("APPR-023 APPR-025 a key approves a pipeline step and never a held action", func(t *testing.T) {
 		w := newWorld(t)
-		key := access.Actor{Kind: access.KindAPIKey, ID: "apikey:1", ProjectID: w.project, Scopes: []string{domain.ScopePipelinesWrite}}
+		key := access.Actor{Kind: access.KindAPIKey, ID: "apikey:1", ProjectID: w.project, Scopes: []string{domain.PermissionPipelinesWrite}}
 		w.route(t, func(r *approvals.Route) { r.Approvers = []string{key.ID} })
 		held, step := w.action(t), w.step(t, nil)
 
@@ -156,7 +156,7 @@ func TestDecide(t *testing.T) {
 		_, err := w.s.Decide(t.Context(), w.scope, w.user("bo"), reject(a))
 		require.NoError(t, err)
 		assert.Equal(t, "bo user "+a.StepRunID+" rejected too_risky", scan[string](t, `
-			SELECT concat_ws(' ', actor_id, actor_type, data->>'step_run_id', data->>'state', data->>'reason_code')
+			SELECT concat_ws(' ', actor_id, actor_type, data->>'step_run_id', data->>'status', data->>'reason_code')
 			FROM record_entries WHERE subject_id = $1 AND action = 'approval.rejected'`, a.ID))
 		chain, err := w.q.VerifyAuditChain(w.ctx(t), w.project)
 		require.NoError(t, err)

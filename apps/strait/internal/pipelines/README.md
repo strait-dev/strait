@@ -21,6 +21,9 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   at a time (smallest ready ref first), `DependencyOrder` orders positions and ignores unknown dependencies,
   and `Roots` and `Adjacency` describe the shape. The undo does not use `PlanOrder`: it runs the
   definition's own order backwards when every dependency is listed first, and a breadth-first order otherwise.
+- A condition compares numbers by value at any size (`compareNumbers`, `number.go`), also inside lists, and
+  everything else by its text. The compare never expands a number, so `1e999999999` costs its eleven bytes.
+  `internal/eventfilter` has the same file: change both.
 - A trigger is one transaction: one statement writes the run, its steps, its event and its timer, and the
   first steps start before the commit. A trigger that fails leaves no run.
 - A step starts the same way whether a trigger, a retry, a resume or a finished dependency makes it ready:
@@ -39,6 +42,8 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
 - **A run that is canceled, fails or times out** cancels the runs its steps started by themselves, however far below
   and also below a step that had finished (`cancelBelowSteps`, model `specs/cancel-tree`). It locks the job runs of
   its steps with all runs below them first (`lockStepTrees`). A run of another project is left alone.
+- A wait that times out ends its job run, and cancels the runs below that run in the same transaction, as a run timeout
+  does. When one of them cannot be canceled, the timer tries all of it again.
 - **A final run never moves.** A retry of a run, a retry of a step and a replay make a new run that names the
   old one in `retry_of_run_id` and takes over the results of the completed steps (`engine_retry.go`).
   `domain.ErrRetryRefused` is the refusal.
@@ -62,7 +67,14 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   jobs are released after the commit. A step that cannot move does not hold the cancel back: the cancel runs
   alone and the `step_advance` timer moves the step.
 - A cancel that does not report each job run to `OnJobRunTerminal` calls `ReleaseDependents` with the jobs of
-  the runs it canceled: the cancels of job runs with the runs below them, and the end of a pipeline run.
+  the runs it canceled: the cancels of job runs with the runs below them, and the end of a pipeline run. The
+  timeouts of the timer driver do so too, and the driver hands `ReleaseDependents` to an owner of timers that cancels
+  runs (`workflows.ChildCancels`). The sweep `dependency_release` finds what a process that died in between left.
+- `RunKind` (`run_kind.go`) is how `runs.Controls` controls pipeline runs, and takes the locks of its bulk requests
+  (`runs.BulkLocks`, model `specs/bulk-kinds`). A cancel keeps the reason of the request as the error of the run.
+  `PipelineEngine.ReplayPipelineRun` runs every step again, `RetryPipelineRun` keeps the completed ones, and
+  `ReplayPipelineSteps` also runs one step and all that follow it. `StepCallback.CancelBelow` ends what a canceled
+  run left unfinished below it.
 - `OnJobRunsTerminal` is the reaper's batched hand-off: it records the step ends of one project together, up to
   `handoffGroupLimit` in a transaction, on one connection. A group that fails goes through `OnJobRunTerminal`
   run by run, and it joins the failures instead of stopping at the first.
@@ -108,8 +120,8 @@ definition cache, the order locks are taken in, the retry backoff, and the timer
 
 ## Edges
 
-Imports `cache`, `crashpoint`, `domain`, `fanout`, `queue`, `store` and `telemetry`. Imported by `api` and
-`cmd/strait`; the scheduler's reaper and repair loops call it through narrow interfaces.
+Imports `cache`, `crashpoint`, `domain`, `fanout`, `queue`, `runs`, `store` and `telemetry`. Imported by `api`
+and `cmd/strait`; the scheduler's reaper and repair loops call it through narrow interfaces.
 
 ## Data
 
@@ -193,6 +205,10 @@ most `store.TimerIdleInterval` (1 s), or until the node that committed a timer d
 knows, and those of a `TimerOwner` (approvals), which brings its own transaction and whose timers never
 become dead letters. So a rollback does not lose the timers of a newer version. A due timer of another kind stays, and once
 a minute the leader logs it as an error and records how many there are in `strait_pipeline_unhandled_timers`.
+
+A worker that finds a run timeout itself ends the run and then cancels the runs below it in a second write. The
+`run_deadline` timer of a run that is `timed_out` already does that cancel again (`timeOutRuns`), so a failed write or
+a process that stopped in between leaves no run going: the timer is tried like any other until it holds.
 
 ### Large values
 

@@ -222,7 +222,7 @@ EndRefused(c) ==
 \* /heartbeat and the rest): it ends the run as a job, past the engine, which ends the call, saves the
 \* journal and charges the compute. Only in a Broken configuration.
 \* Code: api.Server.admitRunToken refuses it with workflowRunTokenScope; without that, the handlers of
-\* internal/api/sdk.go and store.UpdateRunStatusForActiveRunScoped.
+\* internal/rest/sdk.go and store.UpdateRunStatusForActiveRunScoped.
 SDKEnd(c) ==
   /\ ~ScopedToken
   /\ call[c] = "live" /\ Holds(c) /\ run = "running"

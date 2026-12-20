@@ -3,6 +3,7 @@ package store
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	stdhkdf "crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -170,4 +171,46 @@ func decryptSecret(ciphertext string, key []byte) (string, error) {
 	}
 
 	return string(plaintext), nil
+}
+
+// purposeKey derives from the application key the key of one use of it, which purpose names. A purpose that holds the
+// id of a project makes a value that does not open once it is copied to another project.
+func purposeKey(applicationKey, purpose string) ([]byte, error) {
+	if applicationKey == "" {
+		return nil, errNoSecretEncryptionKey
+	}
+	key, err := stdhkdf.Key(sha256.New, []byte(applicationKey), nil, purpose, crypto.DataKeySize)
+	if err != nil {
+		return nil, fmt.Errorf("derive a secret key: %w", err)
+	}
+	return key, nil
+}
+
+var errNoSecretEncryptionKey = errors.New("secret encryption key is not configured")
+
+func encryptFor(applicationKey, purpose string, secret crypto.Secret) (string, error) {
+	key, err := purposeKey(applicationKey, purpose)
+	if err != nil {
+		return "", err
+	}
+	plain := secret.Reveal()
+	defer clear(plain)
+	return encryptSecret(string(plain), key)
+}
+
+// decryptFor opens what encryptFor stored under the purpose with any of the application keys, the current one first.
+func decryptFor(applicationKeys []string, purpose, stored string) (crypto.Secret, error) {
+	lastErr := errNoSecretEncryptionKey
+	for _, applicationKey := range applicationKeys {
+		key, err := purposeKey(applicationKey, purpose)
+		if err != nil {
+			return crypto.Secret{}, err
+		}
+		plain, err := decryptSecret(stored, key)
+		if err == nil {
+			return crypto.NewSecretString(plain), nil
+		}
+		lastErr = err
+	}
+	return crypto.Secret{}, lastErr
 }

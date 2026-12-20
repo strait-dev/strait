@@ -48,7 +48,7 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 	jobIDs := make([]string, 0, numJobs)
 	for i := range numJobs {
 		slug := fmt.Sprintf("load-job-%d-%d", time.Now().UnixNano(), i)
-		status, body, err := client.do("POST", "/v1/jobs", map[string]any{
+		status, body, err := client.do("POST", "/v2/jobs", map[string]any{
 			"project_id":   projectID,
 			"slug":         slug,
 			"name":         fmt.Sprintf("Load Test Job %d", i),
@@ -96,7 +96,7 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 					"nested": map[string]any{"a": 1, "b": []int{1, 2, 3}},
 				}
 
-				status, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", jobID), map[string]any{
+				status, body, err := client.do("POST", fmt.Sprintf("/v2/jobs/%s/trigger", jobID), map[string]any{
 					"payload": payload,
 				})
 				if err != nil || status != http.StatusCreated {
@@ -136,7 +136,7 @@ func TestLoadTestMassiveParallel(t *testing.T) {
 			defer func() { <-sem }()
 
 			for time.Now().Before(deadline) {
-				_, body, err := client.do("GET", "/v1/runs/"+ri.ID, nil)
+				_, body, err := client.do("GET", "/v2/runs/"+ri.ID, nil)
 				if err != nil {
 					time.Sleep(500 * time.Millisecond)
 					continue
@@ -231,7 +231,7 @@ func TestLoadTestRapidFireSameJob(t *testing.T) {
 	endpointURL := fmt.Sprintf("http://%s%s", ep.addr, ep.runPath)
 
 	slug := fmt.Sprintf("rapid-fire-%d", time.Now().UnixNano())
-	status, body, _ := client.do("POST", "/v1/jobs", map[string]any{
+	status, body, _ := client.do("POST", "/v2/jobs", map[string]any{
 		"project_id":   projectID,
 		"slug":         slug,
 		"name":         "Rapid Fire Job",
@@ -257,7 +257,7 @@ func TestLoadTestRapidFireSameJob(t *testing.T) {
 	for i := range numRuns {
 		idx := i
 		wg.Go(func() {
-			status, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
+			status, body, err := client.do("POST", fmt.Sprintf("/v2/jobs/%s/trigger", job.ID), map[string]any{
 				"payload": map[string]any{"i": idx},
 			})
 			if err != nil || status != http.StatusCreated {
@@ -288,7 +288,7 @@ func TestLoadTestRapidFireSameJob(t *testing.T) {
 		allDone := true
 		statusCounts = make(map[string]int) // reset each poll
 		for _, id := range runIDs {
-			_, body, _ := client.do("GET", "/v1/runs/"+id, nil)
+			_, body, _ := client.do("GET", "/v2/runs/"+id, nil)
 			var run struct {
 				Status string `json:"status"`
 			}
@@ -342,7 +342,7 @@ func TestLoadTestPipelineFanOut(t *testing.T) {
 	jobIDs := make([]string, 3)
 	for i := range 3 {
 		slug := fmt.Sprintf("wf-fan-%d-%d", time.Now().UnixNano(), i)
-		status, body, _ := client.do("POST", "/v1/jobs", map[string]any{
+		status, body, _ := client.do("POST", "/v2/jobs", map[string]any{
 			"project_id":   projectID,
 			"slug":         slug,
 			"name":         fmt.Sprintf("WF Fan Job %d", i),
@@ -361,7 +361,7 @@ func TestLoadTestPipelineFanOut(t *testing.T) {
 
 	// Create pipeline: step1 → (step2a, step2b, step2c) → step3 (fan-out/fan-in).
 	wfSlug := fmt.Sprintf("wf-fan-%d", time.Now().UnixNano())
-	status, body, _ := client.do("POST", "/v1/pipelines", map[string]any{
+	status, body, _ := client.do("POST", "/v2/pipelines", map[string]any{
 		"project_id": projectID,
 		"slug":       wfSlug,
 		"name":       "Fan-Out Pipeline",
@@ -390,7 +390,7 @@ func TestLoadTestPipelineFanOut(t *testing.T) {
 	for i := range numWfRuns {
 		idx := i
 		wg.Go(func() {
-			status, body, _ := client.do("POST", fmt.Sprintf("/v1/pipelines/%s/trigger", wf.ID), map[string]any{
+			status, body, _ := client.do("POST", fmt.Sprintf("/v2/pipelines/%s/trigger", wf.ID), map[string]any{
 				"payload": map[string]any{"wf_idx": idx},
 			})
 			if status != http.StatusCreated {
@@ -415,7 +415,7 @@ func TestLoadTestPipelineFanOut(t *testing.T) {
 		allDone := true
 		statusCounts = make(map[string]int)
 		for _, id := range wfRunIDs {
-			_, body, _ := client.do("GET", "/v1/pipeline-runs/"+id, nil)
+			_, body, _ := client.do("GET", "/v2/runs/"+id, nil)
 			var run struct {
 				Status string `json:"status"`
 			}
@@ -466,16 +466,14 @@ func TestLoadTestAPIEndpointStress(t *testing.T) {
 		method string
 		path   string
 	}{
-		{"GET", "/v1/jobs"},
-		{"GET", "/v1/runs"},
-		{"GET", "/v1/runs?status=queued"},
-		{"GET", "/v1/runs?failure_reason=job_error"},
-		{"GET", "/v1/pipelines"},
-		{"GET", "/v1/pipeline-runs"},
-		{"GET", "/v1/events"},
-		{"GET", "/v1/events/stats"},
-		{"GET", "/v1/stats"},
-		{"GET", "/v1/regions"},
+		{"GET", "/v2/jobs"},
+		{"GET", "/v2/runs"},
+		{"GET", "/v2/runs?status=queued"},
+		{"GET", "/v2/runs?failure_reason=job_error"},
+		{"GET", "/v2/pipelines"},
+		{"GET", "/v2/waits"},
+		{"GET", "/v2/waits/stats"},
+		{"GET", "/v2/stats"},
 		{"GET", "/health"},
 		{"GET", "/health/ready"},
 	}
