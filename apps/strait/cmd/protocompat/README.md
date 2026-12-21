@@ -6,9 +6,13 @@ generated tables of the worker protocol reference (`worker-protocol.mdx` and `pr
 
 ## Interface
 
-`go run ./cmd/protocompat [-check] [-docs ../docs/reference] [-fixtures testdata/protocol]` from `apps/strait`.
-With `-check` it writes nothing and exits 1 when something is out of date. `make proto-release` runs it for a
-release.
+`go run ./cmd/protocompat [-check] [-docs ../docs/reference] [-fixtures testdata/protocol]
+[-results internal/workers/protocol/conformance]` from `apps/strait`. With `-check` it writes nothing and exits 1
+when something is out of date. `make proto-release` runs it for a release.
+
+Each SDK row of `releases.json` needs a committed result of the SDK conformance suite in `-results` that passed
+every case for that SDK, version and worker protocol version (`protocol.CheckSDKResults`). Without one, it writes
+nothing and exits 1 in both modes: the table lists only pairs that were tested (SDK-155).
 
 ## Invariants and gotchas
 

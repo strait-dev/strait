@@ -6,12 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/leonardomso/tick"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -32,6 +36,8 @@ const (
 // call the server cancels.
 type Client struct {
 	session Session
+	// backoff, when set, opens another stream after the server refused or ended one with an error.
+	backoff *Backoff
 	// edit changes a message before it is sent, or drops it by returning nil. It is how
 	// the self test breaks the client.
 	edit func(*workerv1.WorkerMessage) *workerv1.WorkerMessage
@@ -43,9 +49,78 @@ func NewClient(session Session) *Client { return &Client{session: session} }
 // ReferenceWorker is Client as a Worker.
 func ReferenceWorker(ctx context.Context, session Session) error { return NewClient(session).Run(ctx) }
 
+// Backoff is how the reference worker connects again after a stream ended with an error: it waits what a quota
+// refusal names in retry_after_ms, waits Initial doubled after each failure up to Max, give or take Jitter of it,
+// after an error the protocol says to connect again after, and stops after any other.
+type Backoff struct {
+	Initial, Max time.Duration
+	// Jitter is the share of each wait that is random, either way, from 0 to 1.
+	Jitter float64
+}
+
+// WithBackoff makes the client connect again after an error, as b says. A new stream starts afresh: it reports
+// no call of the one before.
+func (c *Client) WithBackoff(b Backoff) *Client {
+	c.backoff = &b
+	return c
+}
+
+// BackoffWorker is ReferenceWorker that connects again as b says.
+func BackoffWorker(b Backoff) Worker {
+	return func(ctx context.Context, session Session) error { return NewClient(session).WithBackoff(b).Run(ctx) }
+}
+
 // Run connects and serves calls until the session stops it, the stream ends or ctx does.
 // It returns nil for a stream that it ended itself and whose every message the server took.
 func (c *Client) Run(ctx context.Context) error {
+	for failures := 0; ; failures++ {
+		err := c.runStream(ctx)
+		if err == nil || c.backoff == nil || ctx.Err() != nil {
+			return err
+		}
+		wait, again := c.backoff.after(err, failures)
+		if !again {
+			return err
+		}
+		if err := pause(ctx, wait); err != nil {
+			return err
+		}
+	}
+}
+
+// after returns how long to wait after a stream that ended with err, and whether to connect again.
+func (b *Backoff) after(err error, failures int) (time.Duration, bool) {
+	st := status.Convert(err)
+	var detail *workerv1.ErrorDetail
+	for _, d := range st.Details() {
+		if found, ok := d.(*workerv1.ErrorDetail); ok {
+			detail = found
+		}
+	}
+	if detail == nil {
+		return b.wait(failures), st.Code() == codes.Unavailable
+	}
+	if detail.GetCode() == workerv1.ErrorCode_ERROR_CODE_QUOTA_EXCEEDED {
+		return time.Duration(detail.GetRetryAfterMs()) * time.Millisecond, detail.GetRetryAfterMs() > 0
+	}
+	errs := protocol.Errors()
+	i := slices.IndexFunc(errs, func(info protocol.ErrorInfo) bool { return info.Code == detail.GetCode() })
+	return b.wait(failures), i >= 0 && errs[i].Reconnect
+}
+
+// wait is the backoff after failures failed streams.
+func (b *Backoff) wait(failures int) time.Duration {
+	d := b.Max
+	if failures < 32 {
+		d = min(b.Initial<<failures, b.Max)
+	}
+	// The jitter spreads workers that a gateway dropped together, and needs no secret.
+	spread := (rand.Float64()*2 - 1) * b.Jitter //nolint:gosec // G404: jitter of a backoff is not a secret
+	return time.Duration(float64(d) * (1 + spread))
+}
+
+// runStream is one connection: it serves until the stream ends.
+func (c *Client) runStream(ctx context.Context) error {
 	conn, err := grpc.NewClient(c.session.Addr, grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(protocol.MaxServerMessageBytes)))
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,14 +18,19 @@ import (
 const (
 	docsDir     = "../../../docs/reference"
 	fixturesDir = "../../testdata/protocol"
+	resultsDir  = "../../internal/workers/protocol/conformance"
 )
+
+func dirs(docs, fixtures string) paths {
+	return paths{docs: docs, fixtures: fixtures, results: resultsDir}
+}
 
 func TestCommittedPagesAreCurrent(t *testing.T) {
 	t.Parallel()
 
 	t.Run("PROTO-013 the tables in the docs equal the release list and the constants", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, run(io.Discard, docsDir, fixturesDir, true))
+		require.NoError(t, run(io.Discard, protocol.Current(), dirs(docsDir, fixturesDir), true))
 	})
 
 	t.Run("WRK-157 the protocol reference lists every error code", func(t *testing.T) {
@@ -36,6 +42,46 @@ func TestCommittedPagesAreCurrent(t *testing.T) {
 			assert.Equal(t, number != 0, listed == 1, name)
 		}
 	})
+}
+
+func TestSDK155AnSDKRowNeedsAPassingResult(t *testing.T) {
+	t.Parallel()
+	list, err := protocol.ParseReleaseList([]byte(`{"protocol": ["1.0"], "sdks": [{"sdk": "@strait/ts", "version": "0.7.0", "protocol": "1.0"}]}`))
+	require.NoError(t, err)
+
+	t.Run("SDK-155 a row without a committed passing result fails the check and writes nothing", func(t *testing.T) {
+		t.Parallel()
+		results := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(results, "strait-ts-0.7.0.json"), []byte(sdkResult(false)), 0o600))
+		for _, check := range []bool{true, false} {
+			err := run(io.Discard, list, paths{docs: t.TempDir(), fixtures: fixturesDir, results: results}, check)
+			require.ErrorIs(t, err, protocol.ErrResultUntested)
+			assert.Contains(t, err.Error(), "@strait/ts 0.7.0")
+		}
+	})
+
+	t.Run("SDK-155 a row with a passing result passes", func(t *testing.T) {
+		t.Parallel()
+		results := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(results, "strait-ts-0.7.0.json"), []byte(sdkResult(true)), 0o600))
+		require.NoError(t, protocol.CheckSDKResults(list, os.DirFS(results)))
+	})
+
+	t.Run("SDK-155 the committed results prove every row of releases.json", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, protocol.CheckSDKResults(protocol.Current(), os.DirFS(resultsDir)))
+	})
+}
+
+// sdkResult is a result of @strait/ts 0.7.0 on protocol 1.0 that passed or not.
+func sdkResult(passed bool) string {
+	worker := `["1.0"]`
+	if !passed {
+		worker = `[]`
+	}
+	return `{"sdk": "@strait/ts", "version": "0.7.0", "strait_commit": "abc", "at": "2026-12-21T00:00:00Z",
+		"protocols": {"worker": ` + worker + `, "workflow": ["1.0"]}, "passed": ` + strconv.FormatBool(passed) + `,
+		"cases": [{"release": "1.0", "deployment": "one process", "mode": "worker", "name": "x", "passed": ` + strconv.FormatBool(passed) + `}]}`
 }
 
 func TestTables(t *testing.T) {
@@ -87,8 +133,8 @@ func TestRunWritesWhatIsStale(t *testing.T) {
 		edited := filepath.Join(docs, "protocol-compat.mdx")
 		require.NoError(t, os.WriteFile(edited, []byte(strings.Replace(pages["protocol-compat.mdx"], "| `1.0` | Accepts it |", "| `1.0` | Refuses it |", 1)), 0o600))
 
-		require.ErrorIs(t, run(io.Discard, docs, fixturesDir, true), errStale)
-		require.NoError(t, run(io.Discard, docs, fixturesDir, false))
+		require.ErrorIs(t, run(io.Discard, protocol.Current(), dirs(docs, fixturesDir), true), errStale)
+		require.NoError(t, run(io.Discard, protocol.Current(), dirs(docs, fixturesDir), false))
 		for name, want := range pages {
 			got, err := os.ReadFile(filepath.Join(docs, name))
 			require.NoError(t, err)
@@ -96,7 +142,7 @@ func TestRunWritesWhatIsStale(t *testing.T) {
 		}
 
 		require.NoError(t, os.WriteFile(edited, []byte("no table"), 0o600))
-		require.ErrorIs(t, run(io.Discard, docs, fixturesDir, true), errNoBlock)
+		require.ErrorIs(t, run(io.Discard, protocol.Current(), dirs(docs, fixturesDir), true), errNoBlock)
 	})
 
 	t.Run("PROTO-012 a fixture gets its binary form once and keeps it", func(t *testing.T) {
@@ -107,20 +153,20 @@ func TestRunWritesWhatIsStale(t *testing.T) {
 		source, target := filepath.Join(worker, "credits.json"), filepath.Join(worker, "credits.binpb")
 		require.NoError(t, os.WriteFile(source, []byte(`{"credits":{"total":5}}`), 0o600))
 
-		require.ErrorIs(t, run(io.Discard, docsDir, fixtures, true), errStale)
+		require.ErrorIs(t, run(io.Discard, protocol.Current(), dirs(docsDir, fixtures), true), errStale)
 		assert.NoFileExists(t, target)
-		require.NoError(t, run(io.Discard, docsDir, fixtures, false))
+		require.NoError(t, run(io.Discard, protocol.Current(), dirs(docsDir, fixtures), false))
 		recorded, err := os.ReadFile(target)
 		require.NoError(t, err)
 		assert.Equal(t, []byte{0x32, 0x02, 0x08, 0x05}, recorded)
 
 		require.NoError(t, os.WriteFile(source, []byte(`{"credits":{"total":6}}`), 0o600))
-		require.NoError(t, run(io.Discard, docsDir, fixtures, false))
+		require.NoError(t, run(io.Discard, protocol.Current(), dirs(docsDir, fixtures), false))
 		kept, err := os.ReadFile(target)
 		require.NoError(t, err)
 		assert.Equal(t, recorded, kept)
 
 		require.NoError(t, os.WriteFile(filepath.Join(worker, "bad.json"), []byte(`{"nope":1}`), 0o600))
-		require.Error(t, run(io.Discard, docsDir, fixtures, false))
+		require.Error(t, run(io.Discard, protocol.Current(), dirs(docsDir, fixtures), false))
 	})
 }
