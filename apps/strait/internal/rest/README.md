@@ -203,6 +203,11 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   the stored UUIDs, because the signature covers them. The wait of a workflow run has the prefix `wfwait` and the wait of
   a job or pipeline run `wait`: `/v2/waits/{wait_id}` takes both. The id of an organization is the one of the sign-in
   service, text both ways.
+- The answers about runs (`Run`, `RunSummary` and a page of them, what `GET /v2/runs` and `GET /v2/runs/{run_id}`
+  send) skip the walk by reflection: `publicRuns` in `public_ids_runs.go` writes their ids field by field, for the CPU
+  and garbage of the most read routes. A field with an id added to `Run`, `RunTarget` or a block of a kind needs its
+  line there too: `TestREST029_TheFastPathWritesWhatTheWalkWrites` compares both against each other on drawn values,
+  byte for byte, and fails on a field the fast path misses.
 - A resource or tag policy finds its resource by the name of a path parameter (`resourceFromRequest`), so a route about
   a job, a pipeline or a run names it as the constants of `path_ids.go` do. A test walks every such route with a policy
   that refuses (REST-572), and fails when a new name turns the policy off.

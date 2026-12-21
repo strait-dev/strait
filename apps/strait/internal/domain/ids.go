@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -248,13 +247,16 @@ func IDPrefixes() []IDPrefix {
 
 // Table returns the table whose ids carry the prefix, or "" for a prefix that
 // is not declared.
-func (p IDPrefix) Table() string {
-	i := slices.IndexFunc(idPrefixTable, func(entry idTablePrefix) bool { return entry.prefix == p })
-	if i < 0 {
-		return ""
+func (p IDPrefix) Table() string { return idPrefixTables[p] }
+
+// idPrefixTables is idPrefixTable by prefix. Every public id that is written or read looks its prefix up here.
+var idPrefixTables = func() map[IDPrefix]string {
+	tables := make(map[IDPrefix]string, len(idPrefixTable))
+	for _, entry := range idPrefixTable {
+		tables[entry.prefix] = entry.table
 	}
-	return idPrefixTable[i].table
-}
+	return tables
+}()
 
 // PublicEventID is the public form of an outbox event's id, as receivers get it, or "" for an id that has none.
 func PublicEventID(eventID string) string {

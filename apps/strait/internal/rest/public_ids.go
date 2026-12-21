@@ -70,14 +70,7 @@ var anyID = &idRule{
 // actorIDs is the rule of who did something: "apikey:" and "run:" are followed by an id of Strait, and a person or the
 // subject of a token is named by the text of the sign-in service.
 var actorIDs = &idRule{
-	write: func(_ reflect.Value, text string) string {
-		for start, prefix := range actorPrefixes {
-			if id, ok := strings.CutPrefix(text, start); ok {
-				return start + publicid.Encode(prefix, id)
-			}
-		}
-		return text
-	},
+	write: func(_ reflect.Value, text string) string { return publicActor(text) },
 	read: func(_ reflect.Value, text string) (string, error) {
 		for start := range actorPrefixes {
 			if id, ok := strings.CutPrefix(text, start); ok {
@@ -89,6 +82,16 @@ var actorIDs = &idRule{
 }
 
 var actorPrefixes = map[string]domain.IDPrefix{"apikey:": domain.IDPrefixAPIKey, "run:": domain.IDPrefixRun}
+
+// publicActor is who did something as the customer is told.
+func publicActor(text string) string {
+	for start, prefix := range actorPrefixes {
+		if id, ok := strings.CutPrefix(text, start); ok {
+			return start + publicid.Encode(prefix, id)
+		}
+	}
+	return text
+}
 
 // organizationIDs is the rule of an organization. Its id is the one of the sign-in service, so it is text both ways.
 var organizationIDs = idBy(func(reflect.Value) domain.IDPrefix { return "" })
@@ -105,9 +108,8 @@ func projectIDOf(text string) string {
 // pageCursors is the rule of next_cursor and cursor, which hold the id of a row of the list.
 var pageCursors = &idRule{
 	write: func(page reflect.Value, text string) string {
-		cursor, err := domain.ParsePageCursor(text)
 		rows := page.FieldByName("Data")
-		if err != nil || cursor.ID == "" || !rows.IsValid() {
+		if !rows.IsValid() {
 			return text
 		}
 		row := rowOf(rows.Type())
@@ -115,7 +117,7 @@ var pageCursors = &idRule{
 		if !ok {
 			return text
 		}
-		return domain.NewPageCursor(cursor.CreatedAt, rule.write(reflect.Zero(row), cursor.ID)).String()
+		return publicCursor(text, func(id string) string { return rule.write(reflect.Zero(row), id) })
 	},
 	read: func(_ reflect.Value, text string) (string, error) {
 		cursor, err := domain.ParsePageCursor(text)
@@ -124,6 +126,15 @@ var pageCursors = &idRule{
 		}
 		return domain.NewPageCursor(cursor.CreatedAt, publicid.UUID(cursor.ID)).String(), nil
 	},
+}
+
+// publicCursor is a cursor with the id of its row written by write. Text that is no cursor is left as it is.
+func publicCursor(text string, write func(id string) string) string {
+	cursor, err := domain.ParsePageCursor(text)
+	if err != nil || cursor.ID == "" {
+		return text
+	}
+	return domain.NewPageCursor(cursor.CreatedAt, write(cursor.ID)).String()
 }
 
 // rowOf is the struct that a list of t holds.
@@ -418,6 +429,14 @@ func missingMessage(prefix domain.IDPrefix) string {
 // publicAnswer returns what the customer is sent in place of answer. It copies what it changes: the answer may hold a
 // row that a cache keeps.
 func publicAnswer(answer any) any {
+	if runs, ok := publicRuns(answer); ok {
+		return runs
+	}
+	return walkedAnswer(answer)
+}
+
+// walkedAnswer is publicAnswer by a walk of the answer with reflection, which knows every type.
+func walkedAnswer(answer any) any {
 	if answer == nil {
 		return nil
 	}
