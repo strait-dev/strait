@@ -30,8 +30,8 @@ type CreateAPIKeyRequest struct {
 	ProjectID            string   `json:"project_id" required:"false" validate:"required" doc:"The project of the caller when it is left out"`
 	OrgID                string   `json:"organization_id,omitempty"`
 	Name                 string   `json:"name" validate:"required,max=255"`
-	Scopes               []string `json:"scopes,omitempty"`
-	ExpiresIn            *int     `json:"expires_in_days,omitempty" validate:"omitempty,min=1,max=36500"`
+	Scopes               []string `json:"scopes" doc:"The permissions of the key, at least one"`
+	ExpiresIn            *int     `json:"expires_in_days,omitempty" validate:"omitempty,min=1,max=36500" doc:"Days until the key ends, 1 to 36500. Required unless the project sets max_key_lifetime_days, which then gives a key that names none that lifetime."`
 	EnvironmentID        string   `json:"environment_id,omitempty"`
 	RotationIntervalDays *int     `json:"rotation_interval_days,omitempty" validate:"omitempty,min=1,max=36500"`
 	RotationWebhookURL   string   `json:"rotation_webhook_url,omitempty" validate:"omitempty,url,max=2048"`
@@ -53,8 +53,8 @@ type RotateAPIKeyRequest struct {
 type CreateInstanceAPIKeyRequest struct {
 	OrgID                string   `json:"organization_id,omitempty" doc:"Makes a key of the organization of the project, which reads all its projects"`
 	Name                 string   `json:"name" validate:"required,max=255"`
-	Scopes               []string `json:"scopes,omitempty"`
-	ExpiresIn            *int     `json:"expires_in_days,omitempty" validate:"omitempty,min=1,max=36500"`
+	Scopes               []string `json:"scopes" doc:"The permissions of the key, at least one"`
+	ExpiresIn            *int     `json:"expires_in_days,omitempty" validate:"omitempty,min=1,max=36500" doc:"Days until the key ends, 1 to 36500. Required unless the project sets max_key_lifetime_days, which then gives a key that names none that lifetime."`
 	EnvironmentID        string   `json:"environment_id,omitempty"`
 	RotationIntervalDays *int     `json:"rotation_interval_days,omitempty" validate:"omitempty,min=1,max=36500"`
 	RotationWebhookURL   string   `json:"rotation_webhook_url,omitempty" validate:"omitempty,url,max=2048"`
@@ -97,13 +97,7 @@ func (s *Server) handleCreateInstanceAPIKey(ctx context.Context, input *CreateIn
 	}})
 }
 
-func generateAPIKey() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generate api key: %w", err)
-	}
-	return "strait_" + hex.EncodeToString(b), nil
-}
+func generateAPIKey() (string, error) { return crypto.NewAPIKey() }
 
 func hashAPIKey(key string) string { return crypto.HashAPIKey(key) }
 

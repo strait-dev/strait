@@ -15,6 +15,10 @@ vectors of `protocol/workflow/v1` drive it, and it is the reference the TypeScri
   talks to: it never takes an address from a call. Without `Options.HTTPClient` the handler talks to it through
   a transport of its own that keeps `Options.Concurrency` connections (default 64), one for each request it
   expects at once.
+- The describe call: a signed call with `X-Strait-Call: describe` and a `dsc_` run id gets the `Description` of
+  the handler, `Options.Describe` or by default its workflows by slug and no jobs. A describe flag and a run id
+  that disagree are refused `invalid_call`, after the signature. `HeaderCall`, `CallDescribe` and
+  `DescribeRunPrefix` name the parts.
 - `Execute(ctx, call, workflow, env, received) *Outcome`: runs one call of a `Workflow` and returns its outcome.
   `budget_ms` and `timeout_ms` count from `received`. A step that is in the journal returns its saved result and
   does not run again.
@@ -51,7 +55,8 @@ None. It reads the journal a call carries and the pages the step routes return.
 ## How it works
 
 1. `Handler.ServeHTTP` reads the call, checks its signature against each secret and its time against a window of
-   300 seconds either way, and keeps the claim so a replay of the same call is refused.
+   300 seconds either way, and keeps the claim so a replay of the same call is refused. A describe call is answered
+   here with the description, and runs no workflow.
 2. `Execute` runs the workflow. Each step looks for its key in the journal: a saved result is returned, a step that
    is not there runs and is saved before the code goes on.
 3. A save that gets no answer is sent again, the same bytes, until the timeout of the call. A refusal of a save

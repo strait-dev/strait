@@ -18,6 +18,12 @@ the modules to each other and to the process.
   connect to `DATABASE_DIRECT_URL` when it is set, because migrations cannot go through a transaction pooler.
 - `strait health [--mode] [--url] [--quiet]`: a readiness probe for container health checks. It asks the
   listener of the mode in its environment. `strait version [--short]`.
+- `strait seed-dev`: a development organization, project and API key with every project permission, made by
+  `projects.SeedDevelopment` in one transaction. It takes no flags and refuses, non-zero with the reason on stderr,
+  unless `STRAIT_ENV=development` (checked before the configuration loads) and the database has no organization and
+  no project. It reads `DATABASE_URL` and the rest of the configuration as `serve` does, logs to stderr, and prints
+  one JSON object on stdout: `{"organization_id","project_id","api_key"}`, public ids and a `strait_` key. The CLI
+  runs it as `docker exec <container> strait seed-dev`.
 - Other binaries in `cmd/`: [coveragecheck](../coveragecheck/README.md),
   [depguardcheck](../depguardcheck/README.md), [migrationlint](../migrationlint/README.md),
   [gen-audit-schema](../gen-audit-schema/README.md) and [dogfood-worker](../dogfood-worker/README.md).
@@ -96,7 +102,8 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
 ## Testing
 
 Unit tests per wiring unit (`pools_test.go`, `usage_test.go`, `services_test.go`, `root_test.go`) and
-integration tests for pools, job chaining, the ticker on three engines, and a split `api`, `engine` and `gateway` deployment.
+integration tests for pools, job chaining, the ticker on three engines, a split `api`, `engine` and `gateway` deployment,
+and `seed-dev` on an empty database, whose key then works against the API (`seed_dev_integration_test.go`).
 `outbox_wiring_test.go` keeps the strong cache policies tied to outbox invalidation. The crash
 harness (`internal/crash`) runs this binary built with `-tags crash`.
 

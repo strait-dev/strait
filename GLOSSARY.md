@@ -180,6 +180,27 @@ One deployed build of a customer's workflow code, named by the customer. A run i
 _Avoid_: Release, workflow version
 _In code today_: `workflow_versions.code_version`, registered by `workflows.Service.Register`.
 
+**Sync**:
+Telling Strait which code is live at an endpoint after the customer's host deployed it: Strait makes a describe call
+to the endpoint and registers what it answers with, its code version, workflows and jobs, all or none. A sync makes
+that code version current, so a sync of an older build rolls back; it removes nothing.
+_Avoid_: Deploy, push, publish
+_In code today_: `POST /v2/endpoints/sync`, the CLI's `strait sync`, `rest.endpointSyncAPI`.
+"Deployment" names only the `/v2/deployments` routes, which stay until a decision before launch; a sync does not use
+them.
+
+**Describe call**:
+The signed call of a sync that asks `serve()` what it runs. It has `X-Strait-Call: describe`, a run id of the form
+`dsc_<ulid>`, and no run behind it.
+_Avoid_: Introspection, discovery, manifest call
+_In code today_: `workflows.Service.Describe`; `protocol/workflow/v1/README.md`, The describe call.
+
+**Per-build URL**:
+The address a host gives one build of the code, beside the stable address of the endpoint. A sync registers the code
+version and its jobs there when the describe call answers with one.
+_Avoid_: Preview URL, deploy URL
+_In code today_: the field `url` of the describe answer, `per_build_url` of the sync answer.
+
 **Call**:
 One visit of the engine to a workflow's code. It goes through the saved steps, runs new ones, and ends with one
 call outcome. A run usually needs several calls.

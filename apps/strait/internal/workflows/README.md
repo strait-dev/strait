@@ -24,6 +24,15 @@ Registration and trigger:
   changing it under a known code version is no conflict. Each reply entry names the policy after the registration.
   A workflow this would create needs a slug that passes `domain.CheckSlug`; one that is stored under an older slug
   goes on registering.
+- `CheckSyncURL(ctx, field, url)` and `Describe(ctx, url, secret)` are the two halves of a sync. `CheckSyncURL`
+  refuses an address that is not http(s), is over 2048 bytes or holds credentials (`CodeBadRequest`), or that the
+  guard refuses (`CodeSSRFBlocked`). `Describe` makes the signed describe call of the protocol with a fresh `dsc_` run
+  id through `Config.DescribeClient` (default: the guarded client of `internal/dispatch`, with
+  `Config.AllowPrivateEndpoints`), waits at most `DescribeTimeout` and reads at most `MaxDescribeAnswerBytes`. It
+  returns the checked `Description`, or `CodeEndpointUnreachable` or `CodeDescribeSignatureInvalid` (502), or
+  `CodeDescribeInvalid` (422) for an answer of another protocol, a bad code version, or more workflows or jobs than a
+  registration takes. The answer is not signed: the caller trusts it as it trusts the address. A `RegisterReply`
+  entry reports `Changed` when a known code version was made current again or moved, which a sync calls updated.
 - `Get(ctx, scope, workflowID, slug)` returns one workflow with its settings and current version, by id or slug as
   a trigger names it, or `CodeNotFound`. It carries no secret.
 - `Trigger(ctx, scope, req)` creates a queued run of the current version, by workflow id or slug. A repeated

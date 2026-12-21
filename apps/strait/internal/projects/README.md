@@ -20,6 +20,11 @@ connections, and members, and the sealing of every secret value. The API calls i
   `OpenJobSecrets`.
 - Members: `AddMember`, `RemoveMember`, `SyncMembers`, each with the time at which the caller read the members, and
   `AssignRole`.
+- Development seed: `SeedDevelopment(ctx, SeedStore, now)` creates an organization, a project with its standard
+  environments and roles, and an API key with every project permission (`*`, a year long), in one transaction that
+  first checks `store.InstanceIsEmpty`; a database that is not empty is `ErrInstanceNotEmpty` and gets nothing. Its
+  context must carry a platform scope. The organization's reference is a public `org_` id of its own, since no
+  sign-in service named it. `strait seed-dev` calls it after it checked `STRAIT_ENV`.
 - Connections: `Connect`, `Get`, `List`, `Tokens`, `Refresh`, `Expire`, `Revoke`,
   `PurgeRevoked` (rows revoked longer than `RevokedConnectionTTL`).
 - Purge: `Due(ctx, now)` lists projects deleted longer than `domain.ProjectReviveWindow`,

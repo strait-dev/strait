@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"strait/internal/crypto"
@@ -62,6 +63,13 @@ type Config struct {
 	// RunCreated runs in the transaction of a trigger after the run is written: it sends the
 	// ready event. Nil writes the run only.
 	RunCreated store.WorkflowRunCreated
+	// DescribeClient makes the describe call of a sync. Nil is the guarded client of dispatch, which lets
+	// AllowPrivateEndpoints decide whether a private address may be dialed. A client given here must guard its
+	// dials itself.
+	DescribeClient        *http.Client
+	AllowPrivateEndpoints bool
+	// Now is the clock of the signature of a describe call. Nil is time.Now.
+	Now func() time.Time
 }
 
 // Service registers workflows and triggers their runs.
@@ -70,6 +78,9 @@ type Service struct {
 	checkURL      func(ctx context.Context, rawURL string) error
 	checkProtocol func(stated string) (string, error)
 	runCreated    store.WorkflowRunCreated
+	// describeClient makes the describe calls of syncs.
+	describeClient *http.Client
+	now            func() time.Time
 	// schemas keeps the input schemas of code versions compiled for the check of a trigger.
 	schemas *domain.WorkflowInputSchemas
 }
@@ -86,9 +97,17 @@ func New(cfg Config) (*Service, error) {
 	if checkProtocol == nil {
 		checkProtocol = onlyCurrentProtocol
 	}
+	describeClient := cfg.DescribeClient
+	if describeClient == nil {
+		describeClient = newDescribeClient(cfg.AllowPrivateEndpoints)
+	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Service{
 		store: cfg.Store, checkURL: cfg.CheckURL, checkProtocol: checkProtocol, runCreated: cfg.RunCreated,
-		schemas: domain.NewWorkflowInputSchemas(0),
+		describeClient: describeClient, now: now, schemas: domain.NewWorkflowInputSchemas(0),
 	}, nil
 }
 
@@ -134,6 +153,8 @@ type RegisteredWorkflow struct {
 	// Status is created for a new code version, and unchanged for a known one.
 	Status  string
 	Current bool
+	// Changed reports that a known code version was made current again or now runs at another address.
+	Changed bool
 	// VersionGone is the policy of the workflow after the registration.
 	VersionGone domain.VersionGonePolicy
 }
@@ -150,7 +171,7 @@ func (s *Service) Register(ctx context.Context, scope store.TenantScope, req *Re
 	}
 	if err := s.checkURL(ctx, req.URL); err != nil {
 		return nil, &Error{
-			Code: CodeURLNotAllowed, Status: http.StatusUnprocessableEntity, Field: "url",
+			Code: CodeURLNotAllowed, Status: http.StatusUnprocessableEntity, Field: fieldURL,
 			Message: "the url is not one Strait may call",
 		}
 	}
@@ -200,7 +221,7 @@ func checkRegistrationFields(req *RegisterRequest) error {
 	}
 	lower := strings.ToLower(req.URL)
 	if len(req.URL) > domain.MaxWorkflowURLSize || (!strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://")) {
-		return badRequest("url", "must be an http or https address of at most 2048 bytes")
+		return badRequest(fieldURL, "must be an http or https address of at most 2048 bytes")
 	}
 	if n := len(req.SigningSecret); n > 0 && (n < domain.MinWorkflowSigningSecretBytes || n > domain.MaxWorkflowSigningSecretBytes) {
 		return badRequest("signing_secret", "must be 32 to 4096 bytes")
@@ -273,7 +294,7 @@ func registrationError(err error, workflows []domain.WorkflowDefinitionInput) er
 		}
 	case errors.Is(err, store.ErrWorkflowTargetLocked):
 		return &Error{
-			Code: CodeForbidden, Status: http.StatusForbidden, Field: "url",
+			Code: CodeForbidden, Status: http.StatusForbidden, Field: fieldURL,
 			Message: "changing the address or the secret of a workflow endpoint also needs secrets:write",
 		}
 	case errors.Is(err, store.ErrProjectDeleted):
@@ -291,6 +312,7 @@ func replyEntries(workflows []store.RegisteredWorkflow) []RegisteredWorkflow {
 		}
 		entries[i] = RegisteredWorkflow{
 			Slug: w.Slug, WorkflowID: w.WorkflowID, Status: status, Current: w.Current, VersionGone: w.VersionGone,
+			Changed: !w.Created && (w.Activated || w.Moved),
 		}
 	}
 	return entries

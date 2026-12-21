@@ -31,6 +31,8 @@ worker plane, the store, the scheduler, webhooks, notifications, and `projects` 
   `ParseConnectionToken(key, token, now)`. The claims name the project, environment, worker and API key
   of one worker stream. The key is that of the run tokens, and the issuer and audience keep the two
   apart. `ErrConnectionToken` covers every refusal.
+- **API keys**: `NewAPIKey` makes a raw key, `strait_` and 64 hex characters of 256 random bits, for the API and
+  the development seed alike.
 - **Hashes**: `HashToken(kind, value)` and `HashAPIKey` for secrets looked up by hash;
   `HashHiddenField` with `NewHiddenFieldKey` (`ErrHiddenFieldKey`) for low-entropy values;
   `SHA256Hex` and `SHA256HexReader` for plain digests.

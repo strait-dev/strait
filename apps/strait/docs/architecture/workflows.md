@@ -33,7 +33,8 @@ that waits costs rows only: no process, connection or slot is held for it.
 ## One run, end to end
 
 1. **Register.** The customer's build registers its workflows under a code version, over the API
-   (`workflows.Service.Register`) or from a connected worker (`internal/workers`).
+   (`workflows.Service.Register`) or from a connected worker (`internal/workers`), or a sync asks the endpoint for
+   them (see Sync below).
 2. **Trigger.** One transaction creates the run, its outbox event, its deadline timer and its ready event
    (`workflows.Service.Trigger`).
 3. **Claim and call.** An engine claims the run like a job run and sends the call: a signed POST to the endpoint
@@ -49,6 +50,26 @@ that waits costs rows only: no process, connection or slot is held for it.
 8. **Clean up.** The move that ends a run fires the database trigger `workflow_run_cleanup`. When the run
    registered cleanups, it creates the cleanup run, due once the last call is over. When the cleanup run ends with a
    cleanup undone, the same transaction writes the event `cleanup.failed` and a Record entry.
+
+## Sync
+
+`POST /v2/endpoints/sync` (`rest.endpointSyncAPI`) registers the code that is live at an endpoint, after the
+customer's host deployed it, so CI needs no signing secret and the SDK no start-up call:
+
+1. It resolves the environment by slug and the secret of the describe call: the `signing_secret` it was sent (which
+   needs `secrets:write`), else the one Strait holds for the address in that environment
+   (`store.Queries.ReadWorkflowEndpointSecret`), else 422 `signing_secret_required`.
+2. It makes the describe call (`workflows.Service.Describe`) outside any transaction: through the guarded client of
+   `internal/dispatch`, at most 15 seconds, at most 8 MiB of answer. A 401 or 403 is `describe_signature_invalid`,
+   any other failure `endpoint_unreachable`, both 502; an answer that is not a registration is 422 `describe_invalid`.
+   The route is therefore in `bypassRLSTxBuffer`, like the routes that test a customer's address.
+3. In one transaction of the project (`inSyncTx`, the same as the request transaction) it registers the workflows
+   with `Activate`, at the per-build URL when the answer has one, keeps an endpoint row for the address it called so
+   the next sync finds the secret, creates or updates the jobs through the checks and the admission of the job
+   routes, and lists the workflows the answer lacks. Any refusal rolls all of it back.
+
+A sync that changes the address of a workflow or a job that has secrets needs `secrets:write`, as a registration
+does. A host that gives a new per-build URL to each build therefore needs a key with `secrets:write` to sync.
 
 ## The rules that keep it correct
 

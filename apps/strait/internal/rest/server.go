@@ -171,7 +171,10 @@ type ErrorResponse struct {
 // APIError describes a single error with a machine-readable code, a
 // human-readable message, and optional supplemental detail strings.
 type APIError struct {
-	Code string `json:"code" enum:"bad_request,authentication_required,forbidden,not_found,conflict,invalid_run_status,not_supported_for_kind,gone,length_required,payload_too_large,validation_failed,rate_limited,limit_exceeded,enqueue_throttled,internal_error,not_implemented,service_unavailable,service_degraded,method_not_allowed,gateway_timeout,analytics_not_configured,analytics_unavailable,analytics_timeout,code_version_conflict,url_not_allowed,too_large,upgrade_required,server_older,claim_lost,code_changed,too_many_steps,run_ended,value_missing,unsupported_step_type,run_cost_cap_exceeded,result_schema_validation_failed" doc:"Canonical Strait error code"`
+	Code string `json:"code" enum:"bad_request,authentication_required,forbidden,not_found,conflict,invalid_run_status,not_supported_for_kind,gone,length_required,payload_too_large,validation_failed,rate_limited,limit_exceeded,enqueue_throttled,internal_error,not_implemented,service_unavailable,service_degraded,method_not_allowed,gateway_timeout,analytics_not_configured,analytics_unavailable,analytics_timeout,code_version_conflict,url_not_allowed,too_large,upgrade_required,server_older,claim_lost,code_changed,too_many_steps,run_ended,value_missing,unsupported_step_type,run_cost_cap_exceeded,result_schema_validation_failed,environment_not_found,ssrf_blocked,endpoint_unreachable,describe_signature_invalid,describe_invalid,signing_secret_required" doc:"Canonical Strait error code"`
+
+	// Field names the request field a refusal is about, when it is about one.
+	Field string `json:"field,omitempty" doc:"The field of the request the error is about, when it is about one"`
 
 	Message string   `json:"message" doc:"Human-readable error message"`
 	Details []string `json:"details,omitempty" doc:"Optional supplemental error details (e.g. per-field validation messages)"`
@@ -804,9 +807,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	)
 
 	resp := map[string]any{
-		fieldStatus:  "ok",
-		fieldVersion: s.version,
-		"timestamp":  time.Now().UTC().Format(time.RFC3339),
+		fieldStatus:       "ok",
+		fieldVersion:      s.version,
+		"timestamp":       time.Now().UTC().Format(time.RFC3339),
+		"api_version":     APIVersion,
+		"min_cli_version": MinCLIVersion,
 	}
 
 	// Detailed subsystem checks are only exposed to authenticated internal callers.

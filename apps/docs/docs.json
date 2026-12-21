@@ -186,6 +186,7 @@
                   "guides/authentication",
                   "guides/security",
                   "guides/sdk-integration",
+                  "guides/sync-endpoint",
                   "guides/rbac",
                   "guides/idempotency",
                   "concepts/approvals",

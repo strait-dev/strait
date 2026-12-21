@@ -10,7 +10,7 @@ messages of [worker.proto](../../../proto/worker/v1/worker.proto).
   A reader ignores a field it does not know, so the schemas accept unknown fields.
 - `testdata/vectors/step-keys.json`: the bytes that are hashed for a step, the key, and the branch paths.
 - `testdata/vectors/signatures.json`: signed calls and what `serve()` answers, with the edges of the time window and a
-  rotation of the secret. The secrets exist only there.
+  rotation of the secret, and in `describe_cases` the describe calls (see below). The secrets exist only there.
 - `testdata/vectors/messages.json`: messages that a schema accepts or refuses.
 - `testdata/vectors/replay.json`: what one walk of the code over a journal finds.
 - `testdata/vectors/flows.json`: whole calls of `serve()`, one for each rule of a client: every step type, the
@@ -27,6 +27,29 @@ messages of [worker.proto](../../../proto/worker/v1/worker.proto).
   lower case hex.
 - A `value_ref` has `key`, `size` and `sha256`. On the stream they are `uri`, `size_bytes` and `sha256`.
 - A result that is absent means that there is none. It is not the same as `null`.
+
+## The describe call
+
+When a person syncs an endpoint (`POST /v2/endpoints/sync`), Strait asks `serve()` what it runs with a describe call.
+It is a call like the others, with no run behind it:
+
+- `POST <endpoint url>`, through the SSRF guard, with `X-Strait-Call: describe`, a fresh `X-Run-Id` of the form
+  `dsc_<ulid>`, `X-Strait-Timestamp`, and `X-Strait-Signature` over `ts.run_id.body` with the signing secret of the
+  endpoint, as for every call. The body is `{"type":"describe"}`. No run token, deadline or idempotency key.
+- `serve()` checks the signature first: an unsigned or wrongly signed describe call is refused `401` like any call.
+  Then the kind: `X-Strait-Call` is not signed and the run id is, so a describe call whose run id does not start with
+  `dsc_` is refused `400` `invalid_call`, and so is any other call whose run id does. Strait sends `dsc_` ids only on
+  describe calls. A body that is not `{"type":"describe"}` is `400` `invalid_call` too. No customer code runs.
+- The answer is `200` with
+  `{"protocol":"1.0","sdk":"@strait/ts@<version>","code_version":"...","url":<per-build url or null>,"workflows":[...],"jobs":[...]}`.
+  `workflows` has the shape of the workflows of `register-request.json`, and may add `result_schema`. Each job is
+  `{"slug","input_schema","result_schema"}`, a schema it does not have being `null`. `url` is the address of this one
+  build when its host gives one (the per-build URL), else `null`.
+- The answer is not signed. Strait reads at most 8 MiB of it, waits at most 15 seconds, and holds it to the limits of a
+  registration. A `401` or `403` answer means the endpoint refused Strait's signature, usually a wrong secret.
+
+`describe_cases` in `signatures.json` are the describe calls and what `serve()` answers: `describe` for the answer,
+`invalid_signature`, or `invalid_call`.
 
 ## How to run flows.json
 

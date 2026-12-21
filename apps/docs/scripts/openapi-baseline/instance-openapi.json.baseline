@@ -41,7 +41,13 @@
        "value_missing",
        "unsupported_step_type",
        "run_cost_cap_exceeded",
-       "result_schema_validation_failed"
+       "result_schema_validation_failed",
+       "environment_not_found",
+       "ssrf_blocked",
+       "endpoint_unreachable",
+       "describe_signature_invalid",
+       "describe_invalid",
+       "signing_secret_required"
       ],
       "type": "string"
      },
@@ -57,6 +63,9 @@
        "array",
        "null"
       ]
+     },
+     "field": {
+      "type": "string"
      },
      "kind": {
       "type": "string"
@@ -96,10 +105,17 @@
       "readOnly": true,
       "type": "string"
      },
+     "read_at": {
+      "format": "date-time",
+      "type": "string"
+     },
      "role": {
       "type": "string"
      }
     },
+    "required": [
+     "read_at"
+    ],
     "type": "object"
    },
    "CreateAPIKeyResponse": {
@@ -236,7 +252,8 @@
      }
     },
     "required": [
-     "name"
+     "name",
+     "scopes"
     ],
     "type": "object"
    },
@@ -651,10 +668,15 @@
        "array",
        "null"
       ]
+     },
+     "read_at": {
+      "format": "date-time",
+      "type": "string"
      }
     },
     "required": [
-     "members"
+     "members",
+     "read_at"
     ],
     "type": "object"
    },

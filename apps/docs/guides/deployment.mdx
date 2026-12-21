@@ -413,6 +413,20 @@ An upgrade needs a stop, unless the release notes say that the two versions can 
 
 Requests fail while no `api` runs. Runs that were accepted before the stop stay in the database, and schedules, timers, and retries go on when an `engine` starts.
 
+## Development seed
+
+On a development server, `strait seed-dev` creates an organization, a project with its standard environments, and an API key with every project permission. It prints them as one JSON object and nothing else on stdout:
+
+```bash
+docker exec <container> strait seed-dev
+```
+
+```json
+{"organization_id":"org_01maceewbvf86ag22h7p3byfqs","project_id":"prj_01maceewbze7fr9y0ppnsjfcwk","api_key":"strait_e510..."}
+```
+
+It takes no flags and reads `DATABASE_URL` and the rest of the configuration as the server does. It refuses, with the reason on stderr and a non-zero exit, unless `STRAIT_ENV=development` and the database has no organization and no project, so it never runs on a production deploy. The key lasts a year. The Strait CLI runs it the same way to set up a local server.
+
 ## Production Checklist
 
 - Use managed PostgreSQL backups or your own backup policy.

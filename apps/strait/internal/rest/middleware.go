@@ -1485,7 +1485,8 @@ func bypassRLSTxBuffer(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
 	}
-	return isCustomerTestCallPath(r.URL.Path)
+	// A sync also waits on a customer's address, for its describe call, and opens its own transaction after it.
+	return isCustomerTestCallPath(r.URL.Path) || r.URL.Path == syncPath
 }
 
 // isCustomerTestCallPath matches the routes that call a customer's address and wait for

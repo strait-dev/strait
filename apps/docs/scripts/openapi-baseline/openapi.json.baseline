@@ -41,7 +41,13 @@
        "value_missing",
        "unsupported_step_type",
        "run_cost_cap_exceeded",
-       "result_schema_validation_failed"
+       "result_schema_validation_failed",
+       "environment_not_found",
+       "ssrf_blocked",
+       "endpoint_unreachable",
+       "describe_signature_invalid",
+       "describe_invalid",
+       "signing_secret_required"
       ],
       "type": "string"
      },
@@ -57,6 +63,9 @@
        "array",
        "null"
       ]
+     },
+     "field": {
+      "type": "string"
      },
      "kind": {
       "type": "string"
@@ -2391,7 +2400,8 @@
      }
     },
     "required": [
-     "name"
+     "name",
+     "scopes"
     ],
     "type": "object"
    },
@@ -5023,6 +5033,39 @@
     },
     "required": [
      "status"
+    ],
+    "type": "object"
+   },
+   "HealthOutputBody": {
+    "additionalProperties": false,
+    "properties": {
+     "$schema": {
+      "format": "uri",
+      "readOnly": true,
+      "type": "string"
+     },
+     "api_version": {
+      "type": "string"
+     },
+     "min_cli_version": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "timestamp": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "version",
+     "timestamp",
+     "api_version",
+     "min_cli_version"
     ],
     "type": "object"
    },
@@ -13904,6 +13947,120 @@
     ],
     "type": "object"
    },
+   "SyncEndpointRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "$schema": {
+      "format": "uri",
+      "readOnly": true,
+      "type": "string"
+     },
+     "environment": {
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+     },
+     "signing_secret": {
+      "maxLength": 4096,
+      "minLength": 32,
+      "type": "string"
+     },
+     "url": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "url",
+     "environment"
+    ],
+    "type": "object"
+   },
+   "SyncEndpointResponse": {
+    "additionalProperties": false,
+    "properties": {
+     "$schema": {
+      "format": "uri",
+      "readOnly": true,
+      "type": "string"
+     },
+     "code_version": {
+      "type": "string"
+     },
+     "jobs": {
+      "items": {
+       "$ref": "#/components/schemas/SyncedItem"
+      },
+      "type": [
+       "array",
+       "null"
+      ]
+     },
+     "missing_workflows": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "array",
+       "null"
+      ]
+     },
+     "per_build_url": {
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "created",
+       "updated",
+       "unchanged"
+      ],
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     },
+     "workflows": {
+      "items": {
+       "$ref": "#/components/schemas/SyncedItem"
+      },
+      "type": [
+       "array",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "code_version",
+     "url",
+     "status",
+     "workflows",
+     "jobs",
+     "missing_workflows"
+    ],
+    "type": "object"
+   },
+   "SyncedItem": {
+    "additionalProperties": false,
+    "properties": {
+     "slug": {
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "created",
+       "updated",
+       "unchanged"
+      ],
+      "type": "string"
+     }
+    },
+    "required": [
+     "slug",
+     "status"
+    ],
+    "type": "object"
+   },
    "TagCost": {
     "additionalProperties": false,
     "properties": {
@@ -16834,7 +16991,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/HealthCheckOutputBody"
+         "$ref": "#/components/schemas/HealthOutputBody"
         }
        }
       }
@@ -24485,6 +24642,132 @@
     },
     "x-strait-permission": {
      "none": "The device has no key yet: a person approves its code."
+    }
+   }
+  },
+  "/v2/endpoints/sync": {
+   "post": {
+    "operationId": "sync-endpoint",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SyncEndpointRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SyncEndpointResponse"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "500": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "502": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-strait-permission": {
+     "all": [
+      "deployments:write"
+     ]
     }
    }
   },

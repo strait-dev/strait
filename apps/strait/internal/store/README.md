@@ -56,6 +56,12 @@ lives next to the Go that calls it.
   creation, `ListWebhookDeliveriesFiltered` takes a status and a subscription, and `RunFilter` also takes a schedule.
 - **Review of webhook URLs** (`webhook_url_review.go`): the id of a review is a UUID of version 8 made from the project and
   the URL. No row holds it, and `ApproveWebhookURL` finds the URL by it only among the waiting deliveries of the project.
+- **Endpoint sync** (`workflow_sync.go`): `GetEnvironmentBySlug` reads every environment of a project, so a caller bound
+  to one environment can tell another one from none. `ReadWorkflowEndpointSecret` opens the current secret of the
+  workflow endpoint at an address, for the describe call. `KeepWorkflowEndpoint` creates the endpoint of an address or
+  rotates its secret, with the rule of a registration (a rotation needs `mayChangeTargets`). `ListMissingWorkflows`
+  lists the workflows of an environment, not archived, whose slugs a description lacks. Each joins an open
+  transaction.
 - **Limits of workflow runs** (`project_settings.go`, `workflow_branches.go`): `WorkflowRunLimits` reads the steps, branches
   and cleanup time a project set, and `CountWorkflowBranches` counts the branches a run has in each group. The cleanup
   time is used by the trigger `workflow_run_cleanup`, which creates the cleanup run.

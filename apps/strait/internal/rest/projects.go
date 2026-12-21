@@ -367,7 +367,7 @@ func (s *Server) setProjectSuspended(ctx context.Context, projectID string, susp
 type OrgMemberInput struct {
 	OrgID  string `path:"organization_id"`
 	UserID string `path:"user_id"`
-	Body   orgMembersRead
+	Body   OrgMembersRead
 }
 
 // AddOrgMemberInput names a user of an organization and their role in it.
@@ -386,13 +386,14 @@ type OrganizationMember struct {
 	Role           string `json:"role" enum:"owner,admin,member"`
 }
 
-// orgMembersRead is when the caller read its own member list.
-type orgMembersRead struct {
+// OrgMembersRead is when the caller read its own member list. It is exported so the OpenAPI schema of a body that
+// embeds it has read_at.
+type OrgMembersRead struct {
 	ReadAt time.Time `json:"read_at" doc:"When the caller read its own member list, by the clock of its own database. A change that is older than one applied before is refused with 409: read the list again and send it again. At most 5 minutes in the future"`
 }
 
 type addOrgMemberRequest struct {
-	orgMembersRead
+	OrgMembersRead
 
 	Role string `json:"role,omitempty" doc:"owner, admin, or member (the default). A comma separated list counts as its highest role."`
 }
@@ -468,7 +469,7 @@ type SyncOrgMembersInput struct {
 }
 
 type syncOrgMembersRequest struct {
-	orgMembersRead
+	OrgMembersRead
 
 	Members []orgMemberEntry `json:"members" validate:"required,min=1,max=10000,dive"`
 }

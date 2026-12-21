@@ -24,9 +24,13 @@ curl http://localhost:8080/health
 {
   "status": "ok",
   "version": "v0.1.6",
-  "timestamp": "2026-05-21T10:00:00Z"
+  "timestamp": "2026-05-21T10:00:00Z",
+  "api_version": "2.0.0",
+  "min_cli_version": "0.2.0"
 }
 ```
+
+`api_version` is the version of the HTTP API and `min_cli_version` the oldest Strait CLI that works with this server, both as `major.minor.patch`. The CLI reads them before anything else: it refuses an API of another major version, and asks you to upgrade when it is older than `min_cli_version`.
 
 When subsystem checks are failing, `status` becomes `degraded` or `down` while the response stays `200`.
 
@@ -45,6 +49,8 @@ curl http://localhost:8080/health -H "X-Internal-Secret: $INTERNAL_SECRET"
   "status": "ok",
   "version": "v0.1.6",
   "timestamp": "2026-05-21T10:00:00Z",
+  "api_version": "2.0.0",
+  "min_cli_version": "0.2.0",
   "uptime_seconds": 3600,
   "subsystems": {
     "database": "up",
