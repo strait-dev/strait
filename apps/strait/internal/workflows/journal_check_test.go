@@ -115,10 +115,11 @@ func TestSaveRequestOf_Stream_WRK144(t *testing.T) {
 	t.Parallel()
 	met := int32(2)
 	no := false
-	req := saveRequestOf(&workerv1.StepSave{Met: &met, Seen: 1, Steps: []*workerv1.StepWrite{
+	req, refusal := saveRequestOf(&workerv1.StepSave{Met: &met, Seen: 1, Steps: []*workerv1.StepWrite{
 		{Name: "charge", Type: "run", State: StepCompleted, ResultJson: []byte(`{"id":1}`)},
 		{Name: "send", Type: "run", State: StepFailed, Attempt: 2, Error: &workerv1.StepError{Message: "x", Retry: &no}},
 	}})
+	require.Nil(t, refusal)
 	require.NotNil(t, req.Met)
 	assert.Equal(t, 2, *req.Met)
 	assert.Equal(t, 1, req.Seen)
@@ -127,6 +128,7 @@ func TestSaveRequestOf_Stream_WRK144(t *testing.T) {
 	assert.False(t, *req.Steps[1].Error.Retry)
 	assert.Nil(t, checkSave(req))
 
-	wait := saveRequestOf(&workerv1.StepSave{Steps: []*workerv1.StepWrite{{Name: "s", Type: "run", State: StepCompleted, Wait: &workerv1.StepWait{Event: "e"}}}})
+	wait, refusal := saveRequestOf(&workerv1.StepSave{Steps: []*workerv1.StepWrite{{Name: "s", Type: "run", State: StepCompleted, Wait: &workerv1.StepWait{Event: "e"}}}})
+	require.Nil(t, refusal)
 	assert.Equal(t, CodeBadRequest, codeOf(checkSave(wait)), "a wait on a run step is refused")
 }
