@@ -1,4 +1,4 @@
 {
   "protocol": ["1.0"],
-  "sdks": []
+  "sdks": [{ "sdk": "@strait/ts", "version": "0.7.0", "protocol": "1.0" }]
 }

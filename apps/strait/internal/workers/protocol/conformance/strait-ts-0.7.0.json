@@ -1,15 +1,13 @@
 {
   "sdk": "@strait/ts",
   "version": "0.7.0",
-  "strait_commit": "8ea4d6b4f",
-  "at": "2026-12-21T15:20:53Z",
+  "strait_commit": "85a04b044",
+  "at": "2026-12-21T15:42:20Z",
   "protocols": {
-    "worker": [],
-    "workflow": [
-      "1.0"
-    ]
+    "worker": ["1.0"],
+    "workflow": ["1.0"]
   },
-  "passed": false,
+  "passed": true,
   "cases": [
     {
       "release": "1.0",
@@ -93,14 +91,14 @@
       "deployment": "one process",
       "mode": "worker",
       "name": "flow on v1 promise: run, sleep, event, invokes, step.all, cleanup",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
       "deployment": "one process",
       "mode": "worker",
       "name": "flow on v1 effect: run, sleep, event, invokes, step.all, cleanup",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
@@ -135,28 +133,28 @@
       "deployment": "one process",
       "mode": "worker",
       "name": "versions promise: a run of v1 ends on v1 after v2 connects, a new run takes v2",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
       "deployment": "one process",
       "mode": "worker",
       "name": "versions effect: a run of v1 ends on v1 after v2 connects, a new run takes v2",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
       "deployment": "one process",
       "mode": "worker",
       "name": "crash after charge promise: the worker exits, a new process ends the run, each step ran once",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
       "deployment": "one process",
       "mode": "worker",
       "name": "crash after charge effect: the worker exits, a new process ends the run, each step ran once",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
@@ -268,14 +266,14 @@
       "deployment": "an api, an engine and a gateway",
       "mode": "worker",
       "name": "flow on v1 promise: run, sleep, event, invokes, step.all, cleanup",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
       "deployment": "an api, an engine and a gateway",
       "mode": "worker",
       "name": "flow on v1 effect: run, sleep, event, invokes, step.all, cleanup",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
@@ -310,28 +308,28 @@
       "deployment": "an api, an engine and a gateway",
       "mode": "worker",
       "name": "versions promise: a run of v1 ends on v1 after v2 connects, a new run takes v2",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
       "deployment": "an api, an engine and a gateway",
       "mode": "worker",
       "name": "versions effect: a run of v1 ends on v1 after v2 connects, a new run takes v2",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
       "deployment": "an api, an engine and a gateway",
       "mode": "worker",
       "name": "crash after charge promise: the worker exits, a new process ends the run, each step ran once",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
       "deployment": "an api, an engine and a gateway",
       "mode": "worker",
       "name": "crash after charge effect: the worker exits, a new process ends the run, each step ran once",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0",
@@ -373,14 +371,14 @@
       "deployment": "one process",
       "mode": "worker",
       "name": "flow on v1 promise: run, sleep, event, invokes, step.all, cleanup",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0 and 1.1",
       "deployment": "one process",
       "mode": "worker",
       "name": "flow on v1 effect: run, sleep, event, invokes, step.all, cleanup",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0 and 1.1",
@@ -415,28 +413,28 @@
       "deployment": "one process",
       "mode": "worker",
       "name": "versions promise: a run of v1 ends on v1 after v2 connects, a new run takes v2",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0 and 1.1",
       "deployment": "one process",
       "mode": "worker",
       "name": "versions effect: a run of v1 ends on v1 after v2 connects, a new run takes v2",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0 and 1.1",
       "deployment": "one process",
       "mode": "worker",
       "name": "crash after charge promise: the worker exits, a new process ends the run, each step ran once",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0 and 1.1",
       "deployment": "one process",
       "mode": "worker",
       "name": "crash after charge effect: the worker exits, a new process ends the run, each step ran once",
-      "passed": false
+      "passed": true
     },
     {
       "release": "1.0 and 1.1",
