@@ -18,6 +18,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/leonardomso/tick"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/publicid"
 )
 
 // moreAreas are the areas that need their own clients: gRPC workers, events,
@@ -282,9 +284,11 @@ func (s *sink) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	arrived := time.Now()
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if m := runIDPattern.FindSubmatch(body); m != nil {
+		// Deliveries name the run by its public id; samples keep the UUID.
+		id := publicid.UUID(string(m[1]))
 		s.mu.Lock()
-		if _, dup := s.at[string(m[1])]; !dup {
-			s.at[string(m[1])] = arrived
+		if _, dup := s.at[id]; !dup {
+			s.at[id] = arrived
 		}
 		s.mu.Unlock()
 	}
@@ -296,7 +300,7 @@ func (s *sink) close(ctx context.Context) { _ = s.srv.Shutdown(ctx) }
 func (s *sink) arrival(runID string) (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, ok := s.at[runID]
+	t, ok := s.at[publicid.UUID(runID)]
 	return t, ok
 }
 
@@ -305,7 +309,7 @@ func (s *sink) count(ids []string) int {
 	defer s.mu.Unlock()
 	n := 0
 	for _, id := range ids {
-		if _, ok := s.at[id]; ok {
+		if _, ok := s.at[publicid.UUID(id)]; ok {
 			n++
 		}
 	}
