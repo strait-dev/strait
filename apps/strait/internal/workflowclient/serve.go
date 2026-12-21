@@ -74,6 +74,8 @@ type Options struct {
 	Workflows map[string]Workflow
 	// Now is the clock of the time window and the budget. nil means time.Now.
 	Now func() time.Time
+	// Describe is what a describe call is answered with. Nil lists each workflow by its slug, and no job.
+	Describe *Description
 }
 
 // DefaultConcurrency is the Concurrency of a handler that names none.
@@ -108,6 +110,7 @@ type Handler struct {
 	workflows   map[string]Workflow
 	now         func() time.Time
 	claims      *claimSet
+	describeAs  Description
 }
 
 var _ http.Handler = (*Handler)(nil)
@@ -137,10 +140,12 @@ func NewHandler(opts Options) *Handler {
 		workflows:   workflows,
 		now:         now,
 		claims:      newClaimSet(claimMemorySize, claimMemory),
+		describeAs:  cloneDescription(opts.Describe),
 	}
 }
 
-// ServeHTTP checks the call in the order of the protocol, section 2, before any customer code runs.
+// ServeHTTP checks the call in the order of the protocol, section 2, before any customer code runs. A describe call
+// is checked as far as its signature and the kind of its run id, then answered with the description.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxCallBytes+1))
 	if err != nil || len(body) > maxCallBytes {
@@ -150,6 +155,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := h.now()
 	if refusal := h.verify(r.Header, body, now); refusal != "" {
 		writeRefusal(w, &Refusal{Refusal: refusal})
+		return
+	}
+	if refusal := checkCallKind(r.Header); refusal != nil {
+		writeRefusal(w, refusal)
+		return
+	}
+	if isDescribeCall(r.Header) {
+		h.describe(w, body)
 		return
 	}
 	call, refusal := h.parse(r.Header, body)
