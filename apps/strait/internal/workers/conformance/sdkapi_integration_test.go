@@ -268,6 +268,9 @@ func (p *sdkProject) until(ctx context.Context, what string, done func() (bool, 
 			last = err
 		}
 		if err := pause(ctx, runPollEvery); err != nil {
+			if last == nil {
+				return fmt.Errorf("%s: %w", what, err)
+			}
 			return fmt.Errorf("%s: %w (last error: %w)", what, err, last)
 		}
 	}
