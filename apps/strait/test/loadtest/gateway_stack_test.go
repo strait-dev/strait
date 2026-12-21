@@ -54,9 +54,10 @@ type gatewayLoad struct {
 func gatewayLoadFromEnv(t *testing.T) gatewayLoad {
 	t.Helper()
 	l := gatewayLoad{
-		Workers:        envInt("LOADTEST_GATEWAY_WORKERS", 10_000),
+		// The defaults are the small size; LOAD-026 and WRK-162 are 10,000 workers held for 10 minutes.
+		Workers:        envInt("LOADTEST_GATEWAY_WORKERS", 500),
 		Ramp:           envDuration("LOADTEST_GATEWAY_RAMP", time.Minute),
-		Hold:           envDuration("LOADTEST_GATEWAY_HOLD", 10*time.Minute),
+		Hold:           envDuration("LOADTEST_GATEWAY_HOLD", time.Minute),
 		Rate:           envInt("LOADTEST_GATEWAY_RATE", 200),
 		Heartbeat:      envDuration("LOADTEST_GATEWAY_HEARTBEAT", 10*time.Second),
 		Work:           envDuration("LOADTEST_GATEWAY_WORK", 0),

@@ -9,6 +9,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/leonardomso/tick"
@@ -179,6 +180,9 @@ type fleetWorker struct {
 	id     string
 	key    string
 	probed bool
+	// held is how many assignments the worker holds and has not answered: its heartbeats report the
+	// slots left, as a worker's do, and an assignment beyond its slots is counted.
+	held atomic.Int32
 }
 
 // run keeps the worker connected until the fleet stops. It returns an error only for a
@@ -261,6 +265,7 @@ func (w *fleetWorker) receive(ctx context.Context, g *tick.Group, stream *fleetS
 			continue
 		}
 		w.fleet.recorder.assigned(assignment, received)
+		w.fleet.recorder.holding(w.held.Add(1), w.fleet.cfg.Slots)
 		if w.fleet.cfg.Work <= 0 {
 			w.answer(stream, assignment)
 			continue
@@ -272,6 +277,7 @@ func (w *fleetWorker) receive(ctx context.Context, g *tick.Group, stream *fleetS
 			case <-timer.C:
 				w.answer(stream, assignment)
 			case <-ctx.Done():
+				w.held.Add(-1)
 			}
 		}))
 	}
@@ -328,11 +334,14 @@ func (w *fleetWorker) beat(ctx context.Context, stream *fleetStream, tokens *pro
 
 func (w *fleetWorker) heartbeat(now time.Time) *workerv1.WorkerMessage {
 	return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Heartbeat{
-		Heartbeat: &workerv1.Heartbeat{SlotsAvailable: w.fleet.cfg.Slots, TimestampUnix: now.Unix()},
+		Heartbeat: &workerv1.Heartbeat{SlotsAvailable: max(w.fleet.cfg.Slots-w.held.Load(), 0), TimestampUnix: now.Unix()},
 	}}
 }
 
+// answer sends the result of an assignment. The slot is free once the result is on its way, as a worker's
+// is, so the next assignment may arrive before the send returns.
 func (w *fleetWorker) answer(stream *fleetStream, a *workerv1.TaskAssignment) {
+	w.held.Add(-1)
 	err := stream.send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{
 		RunId: a.GetRunId(), AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(), ClaimGeneration: a.GetClaimGeneration(),
 		Status: protocol.ResultSuccess, OutputJson: []byte(`{"ok":true}`), DurationMs: max(w.fleet.cfg.Work.Milliseconds(), 1),

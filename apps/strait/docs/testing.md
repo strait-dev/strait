@@ -312,7 +312,8 @@ Five places hold load tests, each with its own harness:
   `-configs` pick part of it, and `-capacity-report` renders the report again from the recorded
   cells.
 - `test/loadtest` `TestGatewayLoad` (`-tags "loadtest,integration"`, run by hand with
-  `LOADTEST_GATEWAY=1`): 10,000 workers on one gateway. Its settings and results are in
+  `LOADTEST_GATEWAY=1`): 500 workers on one gateway by default, 10,000 at the full size, with
+  the credit check of WRK-162. Its settings and results are in
   [perf/gateway.md](perf/gateway.md).
 - `test/loadtest` other tests (`-tags "loadtest,integration"`): Vegeta HTTP load per API
   area against an in-process server on the integration containers. The server is wired like
