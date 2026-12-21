@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/leonardomso/tick"
 
+	"strait/internal/publicid"
 	"strait/internal/testutil"
 )
 
@@ -523,15 +524,20 @@ func (ce *ChaosEngine) sampleQueuePeak(ctx context.Context, peak *atomic.Int64) 
 	}
 }
 
-// settle polls Postgres until every accepted run is terminal or the timeout
+// settle is SettleRuns of the scenario's harness.
+func (ce *ChaosEngine) settle(ctx context.Context, accepted []string, timeout time.Duration) (map[string]RunOutcome, error) {
+	return ce.harness.SettleRuns(ctx, accepted, timeout)
+}
+
+// SettleRuns polls Postgres until every accepted run is terminal or the timeout
 // passes. It returns the last state seen for each run with a row. Read errors
 // are retried until the timeout, since the database may still be recovering.
-func (ce *ChaosEngine) settle(ctx context.Context, accepted []string, timeout time.Duration) (map[string]RunOutcome, error) {
+func (h *Harness) SettleRuns(ctx context.Context, accepted []string, timeout time.Duration) (map[string]RunOutcome, error) {
 	deadline := time.Now().Add(timeout)
 	outcomes := make(map[string]RunOutcome, len(accepted))
 	pending := accepted
 	for {
-		got, err := ce.harness.RunOutcomes(ctx, pending)
+		got, err := h.RunOutcomes(ctx, pending)
 		if err != nil {
 			if time.Now().After(deadline) || ctx.Err() != nil {
 				return outcomes, err
@@ -778,8 +784,8 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 		FROM jobs
 		WHERE project_id = $1 AND (slug = $2 OR id::text = $2)
 		LIMIT 1`,
-		ce.projectID,
-		ce.jobSlug,
+		publicid.UUID(ce.projectID),
+		publicid.UUID(ce.jobSlug),
 		floodRunID,
 	)
 	if err != nil {
@@ -1135,8 +1141,8 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 		       NOW() + INTERVAL '24 hours'
 		FROM target_job, generate_series(1, $3)
 		RETURNING id`,
-		ce.projectID,
-		ce.jobSlug,
+		publicid.UUID(ce.projectID),
+		publicid.UUID(ce.jobSlug),
 		clockSkewRows,
 	)
 	if err != nil {

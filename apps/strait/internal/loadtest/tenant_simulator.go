@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/leonardomso/tick"
-
-	"strait/internal/testutil"
 )
 
 // TenantPlan represents the plan tier a tenant is on.
@@ -294,7 +292,8 @@ func poissonInterval(lambda float64) time.Duration {
 	return time.Duration(interval * float64(time.Second))
 }
 
-// GenerateTenants creates a set of tenant profiles with mixed plans.
+// GenerateTenants creates a set of tenant profiles with mixed plans. The ID of each is a label;
+// Harness.CreateTenantProjects gives every tenant a project of its own and sets its ID to it.
 func GenerateTenants(count int) []TenantProfile {
 	tenants := make([]TenantProfile, count)
 	for i := range tenants {
@@ -308,7 +307,7 @@ func GenerateTenants(count int) []TenantProfile {
 		}
 
 		tenants[i] = TenantProfile{
-			ID:              testutil.ID(fmt.Sprintf("tenant-%04d", i)),
+			ID:              fmt.Sprintf("tenant-%04d", i),
 			Plan:            plan,
 			RunsPerMinute:   runsPerMin,
 			BurstProb:       0.05, // 5% chance of burst

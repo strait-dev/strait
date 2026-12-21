@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/leonardomso/tick"
-
-	"strait/internal/testutil"
 )
 
 // EnduranceConfig configures the endurance test runner.
@@ -124,7 +122,7 @@ func (er *EnduranceRunner) Run(ctx context.Context, h *Harness) (*EnduranceResul
 				}
 
 				startTrackedLoadtestTrigger(ctx, g, triggerSlots, func(ctx context.Context) error {
-					return h.TriggerJob(ctx, testutil.ID("loadtest-project"), fastEchoJobID, map[string]any{
+					return h.TriggerJob(ctx, h.ProjectID, fastEchoJobID, map[string]any{
 						"timestamp": time.Now().UnixMilli(),
 					})
 				}, func() {
@@ -164,7 +162,7 @@ func (er *EnduranceRunner) Run(ctx context.Context, h *Harness) (*EnduranceResul
 		// Long-running job goroutines
 		for range er.config.LongRunJobs {
 			g.Go("long run", task(func() {
-				_, status, _, err := h.TriggerAndWait(ctx, testutil.ID("loadtest-project"), slowProcessJobID, map[string]any{
+				_, status, _, err := h.TriggerAndWait(ctx, h.ProjectID, slowProcessJobID, map[string]any{
 					"work_duration": er.config.LongRunMinutes * 60,
 					"timestamp":     time.Now().UnixMilli(),
 				}, longRunWaitTimeout(er.config.LongRunMinutes))

@@ -332,8 +332,11 @@ func (ts *TestServer) handleErrorScenario(w http.ResponseWriter, r *http.Request
 	ts.stats.ErrorScenario.Add(1)
 	ts.stats.Total.Add(1)
 
+	// Strait sends the run's payload as the body. The scenario may also sit under "payload", as
+	// a caller that wraps it sends it.
 	var body struct {
-		Payload struct {
+		Scenario string `json:"scenario"`
+		Payload  struct {
 			Scenario string `json:"scenario"`
 		} `json:"payload"`
 	}
@@ -341,12 +344,62 @@ func (ts *TestServer) handleErrorScenario(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if body.Payload.Scenario == "clean_exit" {
+	if body.Scenario == "" {
+		body.Scenario = body.Payload.Scenario
+	}
+	switch ErrorScenarioAnswer(body.Scenario) {
+	case ErrorAnswerSuccess:
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
-		return
+	case ErrorAnswerHang:
+		// The job's attempt timeout ends the call.
+		<-r.Context().Done()
+	case ErrorAnswerDrop:
+		// A process that dies mid-call: the connection closes with no answer.
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		panic(http.ErrAbortHandler)
+	default:
+		http.Error(w, "simulated "+body.Scenario, http.StatusInternalServerError)
 	}
-	http.Error(w, "simulated "+body.Payload.Scenario, http.StatusInternalServerError)
+}
+
+// ErrorAnswer is how the error scenario endpoint answers a scenario.
+type ErrorAnswer string
+
+const (
+	// ErrorAnswerSuccess answers 200.
+	ErrorAnswerSuccess ErrorAnswer = "success"
+	// ErrorAnswerFail answers 500.
+	ErrorAnswerFail ErrorAnswer = "fail"
+	// ErrorAnswerHang never answers.
+	ErrorAnswerHang ErrorAnswer = "hang"
+	// ErrorAnswerDrop closes the connection without an answer.
+	ErrorAnswerDrop ErrorAnswer = "drop"
+)
+
+// ErrorScenarioTimeoutSecs is the attempt timeout of the error scenario job, which ends the
+// scenarios that hang.
+const ErrorScenarioTimeoutSecs = 5
+
+// ErrorScenarioAnswer is how the endpoint answers each of the 12 error scenarios. An HTTP job
+// sees only the answer, so a crash, a kill and an error of the code all reach Strait as a failed
+// call.
+func ErrorScenarioAnswer(scenario string) ErrorAnswer {
+	switch scenario {
+	case "clean_exit":
+		return ErrorAnswerSuccess
+	case "infinite_loop", "sdk_timeout":
+		return ErrorAnswerHang
+	case "segfault", "exit_code_137":
+		return ErrorAnswerDrop
+	default:
+		return ErrorAnswerFail
+	}
 }
 
 // handleMemoryHeavy allocates memory to simulate heavy responses.

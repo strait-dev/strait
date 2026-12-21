@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"strait/internal/publicid"
 )
 
 // chaosRunStatuses lists the run statuses that end a run. It mirrors
@@ -98,8 +100,9 @@ type RunOutcome struct {
 	FinishedAt time.Time
 }
 
-// RunOutcomes reads the current state of the given runs from Postgres. A run
-// that is missing from the result has no row.
+// RunOutcomes reads the current state of the given runs from Postgres, keyed by the id the
+// caller gave: the API's public id or the UUID of the row. A run that is missing from the
+// result has no row.
 func (h *Harness) RunOutcomes(ctx context.Context, runIDs []string) (map[string]RunOutcome, error) {
 	if h.Pool == nil {
 		return nil, errors.New("run outcomes need a database pool")
@@ -107,9 +110,15 @@ func (h *Harness) RunOutcomes(ctx context.Context, runIDs []string) (map[string]
 	const chunk = 5000
 	out := make(map[string]RunOutcome, len(runIDs))
 	for start := 0; start < len(runIDs); start += chunk {
-		ids := runIDs[start:min(start+chunk, len(runIDs))]
+		given := runIDs[start:min(start+chunk, len(runIDs))]
+		asGiven := make(map[string]string, len(given))
+		ids := make([]string, len(given))
+		for i, id := range given {
+			ids[i] = publicid.UUID(id)
+			asGiven[ids[i]] = id
+		}
 		rows, err := h.Pool.Query(ctx,
-			`SELECT id, state, finished_at FROM runs WHERE id = ANY($1)`, ids)
+			`SELECT id::text, state, finished_at FROM runs WHERE id = ANY($1::uuid[])`, ids)
 		if err != nil {
 			return nil, fmt.Errorf("query run outcomes: %w", err)
 		}
@@ -127,7 +136,7 @@ func (h *Harness) RunOutcomes(ctx context.Context, runIDs []string) (map[string]
 			if finishedAt != nil {
 				o.FinishedAt = *finishedAt
 			}
-			out[id] = o
+			out[asGiven[id]] = o
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
