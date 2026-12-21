@@ -29,7 +29,7 @@ func (s *Stack) CreateChain(ctx context.Context, name string, steps int) (string
 		}
 		definition[i] = step
 	}
-	body := map[string]any{bodyProjectID: s.projectID, bodyName: name, bodySlug: name, bodySteps: definition}
+	body := map[string]any{bodyProjectID: s.ProjectID(), bodyName: name, bodySlug: name, bodySteps: definition}
 	var out struct {
 		ID string `json:"id"`
 	}

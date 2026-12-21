@@ -71,7 +71,7 @@ func (s *Stack) NewPartition(ctx context.Context, target string) (*Partition, er
 // process, so that every connection it has goes through it, those that listen for
 // notifications or hold a lock included.
 func (s *Stack) PartitionPostgres(ctx context.Context, proc *Process) (*Partition, error) {
-	u, err := url.Parse(s.appURL)
+	u, err := url.Parse(s.AppDatabaseURL())
 	if err != nil {
 		return nil, fmt.Errorf("parse stack database url: %w", err)
 	}

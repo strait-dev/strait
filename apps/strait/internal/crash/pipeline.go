@@ -108,7 +108,7 @@ func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline
 	steps = append(steps, map[string]any{bodyStepRef: StepFinish, bodyJobID: jobs[StepFinish], bodyDependsOn: finishDeps})
 
 	body := map[string]any{
-		bodyProjectID: s.projectID,
+		bodyProjectID: s.ProjectID(),
 		bodyName:      spec.Name,
 		bodySlug:      spec.Name,
 		bodySteps:     steps,
@@ -135,9 +135,9 @@ func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline
 // row. The row is written directly because the API generates project ids and
 // the stack has its own. Creating it again is a no-op.
 func (s *Stack) ensureProject(ctx context.Context) error {
-	project := &domain.Project{ID: s.projectID, OrgID: "org-" + s.projectID, Name: s.projectID}
+	project := &domain.Project{ID: s.ProjectID(), OrgID: "org-" + s.ProjectID(), Name: s.ProjectID()}
 	if err := store.New(s.DB).CreateProject(ctx, project); err != nil {
-		return fmt.Errorf("create project %s: %w", s.projectID, err)
+		return fmt.Errorf("create project %s: %w", s.ProjectID(), err)
 	}
 	// An approval is answered by a member whose role may approve.
 	if _, err := s.DB.Exec(ctx, `
@@ -146,8 +146,8 @@ func (s *Stack) ensureProject(ctx context.Context) error {
 			ON CONFLICT DO NOTHING RETURNING id
 		)
 		INSERT INTO project_member_roles (project_id, user_id, role_id) SELECT $1, $2, id FROM approvers`,
-		s.projectID, PipelineApprover, domain.PermissionApprovalsDecide); err != nil {
-		return fmt.Errorf("add the approver to project %s: %w", s.projectID, err)
+		s.ProjectID(), PipelineApprover, domain.PermissionApprovalsDecide); err != nil {
+		return fmt.Errorf("add the approver to project %s: %w", s.ProjectID(), err)
 	}
 	return nil
 }
@@ -157,7 +157,7 @@ func (s *Stack) ensureProject(ctx context.Context) error {
 // restarts until ctx ends, so a lost response never makes a second run.
 func (s *Stack) TriggerPipeline(ctx context.Context, pipelineID, key string) (string, error) {
 	body := map[string]any{
-		bodyProjectID: s.projectID,
+		bodyProjectID: s.ProjectID(),
 		bodyPayload:   map[string]any{pipelineKeyField: key},
 	}
 	return retryTrigger(ctx, fmt.Sprintf("trigger pipeline %s with key %s", pipelineID, key), func(ctx context.Context) (string, int, error) {
@@ -176,7 +176,7 @@ func (s *Stack) ApproveStep(ctx context.Context, pipelineRunID, stepRef string) 
 	if err := s.DB.QueryRow(ctx, `
 		SELECT a.id FROM approvals a JOIN pipeline_step_runs sr ON sr.id = a.pipeline_step_run_id
 		WHERE a.project_id = $1 AND a.run_id = $2 AND sr.step_ref = $3 ORDER BY a.requested_at DESC LIMIT 1`,
-		s.projectID, pipelineRunID, stepRef).Scan(&approvalID); err != nil {
+		s.ProjectID(), pipelineRunID, stepRef).Scan(&approvalID); err != nil {
 		return fmt.Errorf("find the approval of %s of pipeline run %s: %w", stepRef, pipelineRunID, err)
 	}
 	status, err := s.postAs(ctx, "/v2/approvals/"+approvalID+"/decide", "", PipelineApprover,
@@ -262,7 +262,7 @@ func (s *Stack) waitingApprovals(ctx context.Context) ([]string, error) {
 		JOIN runs wr ON wr.id = sr.pipeline_run_id
 		JOIN approvals a ON a.project_id = $1 AND a.run_id = wr.id AND a.pipeline_step_run_id = sr.id
 		WHERE wr.project_id = $1 AND sr.step_ref = $2 AND sr.status = $3 AND a.state = $4`,
-		s.projectID, StepApprove, string(domain.StepWaiting), approvals.StatePending)
+		s.ProjectID(), StepApprove, string(domain.StepWaiting), approvals.StatePending)
 	if err != nil {
 		return nil, fmt.Errorf("read waiting approvals: %w", err)
 	}
@@ -324,7 +324,7 @@ func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 		       EXISTS (SELECT 1 FROM pipeline_versions v, jsonb_array_elements(v.definition -> 'steps') s(step)
 		               WHERE v.pipeline_id = wr.definition_id AND v.version = wr.job_version AND s.step ->> 'step_type' = $2)
 		FROM runs wr
-		WHERE wr.kind = 'pipeline' AND wr.project_id = $1`, s.projectID, string(domain.PipelineStepTypeApproval))
+		WHERE wr.kind = 'pipeline' AND wr.project_id = $1`, s.ProjectID(), string(domain.PipelineStepTypeApproval))
 	if err != nil {
 		return nil, fmt.Errorf("read pipeline runs: %w", err)
 	}
@@ -356,7 +356,7 @@ func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 		JOIN runs wr ON wr.id = sr.pipeline_run_id
 		LEFT JOIN runs rs ON rs.id = sr.job_run_id
 		LEFT JOIN approvals a ON a.project_id = $1 AND a.run_id = wr.id AND a.pipeline_step_run_id = sr.id
-		WHERE wr.project_id = $1`, s.projectID)
+		WHERE wr.project_id = $1`, s.ProjectID())
 	if err != nil {
 		return nil, fmt.Errorf("read pipeline step runs: %w", err)
 	}

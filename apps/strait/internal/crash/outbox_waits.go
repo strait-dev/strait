@@ -74,7 +74,7 @@ func (s *Stack) CreateWaitPipeline(ctx context.Context, name, notifyURL string) 
 		return "", err
 	}
 	body := map[string]any{
-		bodyProjectID: s.projectID,
+		bodyProjectID: s.ProjectID(),
 		bodyName:      name,
 		bodySlug:      name,
 		bodySteps: []map[string]any{{

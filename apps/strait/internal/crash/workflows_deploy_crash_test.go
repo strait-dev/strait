@@ -137,7 +137,7 @@ func TestWorkflowManyWaitingRuns(t *testing.T) {
 	resident := func() map[string]int64 {
 		out := map[string]int64{}
 		for _, p := range engines {
-			b, err := p.residentBytes()
+			b, err := p.ResidentBytes()
 			require.NoError(t, err)
 			out[p.Name()] = b
 		}

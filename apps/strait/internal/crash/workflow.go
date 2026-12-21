@@ -14,10 +14,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -277,7 +275,7 @@ func (s *Stack) TriggerWorkflow(ctx context.Context, workflowID, key string, pay
 
 // apiURL is the address of the first process that serves the API. Its port survives restarts.
 func (s *Stack) apiURL() string {
-	for _, p := range s.procs {
+	for _, p := range s.Processes() {
 		if p.ServesAPI() {
 			return p.BaseURL()
 		}
@@ -542,31 +540,4 @@ func (s *Stack) describeWorkflowRun(ctx context.Context, runID string) string {
 		fmt.Fprintf(&out, "  attempt %d outcome %q claim %v started %v beat %v\n", n, outcome, gen, started, beat)
 	}
 	return out.String()
-}
-
-// residentBytes is the resident memory of the process, from /proc.
-func (p *Process) residentBytes() (int64, error) {
-	p.mu.Lock()
-	pid := 0
-	if p.cmd != nil && p.cmd.Process != nil {
-		pid = p.cmd.Process.Pid
-	}
-	p.mu.Unlock()
-	if pid == 0 {
-		return 0, fmt.Errorf("process %s: not running", p.Name())
-	}
-	body, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-	if err != nil {
-		return 0, fmt.Errorf("process %s: read its status: %w", p.Name(), err)
-	}
-	for line := range strings.Lines(string(body)) {
-		if rest, ok := strings.CutPrefix(line, "VmRSS:"); ok {
-			kb, err := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "kB")), 10, 64)
-			if err != nil {
-				return 0, fmt.Errorf("process %s: read VmRSS: %w", p.Name(), err)
-			}
-			return kb << 10, nil
-		}
-	}
-	return 0, fmt.Errorf("process %s: no VmRSS", p.Name())
 }

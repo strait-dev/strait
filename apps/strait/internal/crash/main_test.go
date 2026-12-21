@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"testing"
+
+	"strait/internal/testutil/stack"
 )
 
 // containerScopeEnv names the scope the shared Postgres and Redis containers
@@ -28,7 +30,7 @@ const prebuildEnv = "STRAIT_CRASH_PREBUILD"
 // per process avoids both. A scope set by the caller is kept.
 func TestMain(m *testing.M) {
 	if os.Getenv(prebuildEnv) == "1" {
-		_, err := buildClockBinary("strait/cmd/strait")
+		_, err := stack.BuildClockBinary("strait/cmd/strait")
 		removeBuiltBinaries()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "crash harness: %v\n", err)

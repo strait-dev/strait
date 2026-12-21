@@ -155,7 +155,7 @@ func killAt(t *testing.T, ctx context.Context, p *Process, point crashpoint.Poin
 func killDown(t *testing.T, procs ...*Process) {
 	t.Helper()
 	for _, p := range procs {
-		_, err := p.signal(syscall.SIGKILL)
+		_, err := p.Signal(syscall.SIGKILL)
 		require.NoError(t, err)
 	}
 	for _, p := range procs {

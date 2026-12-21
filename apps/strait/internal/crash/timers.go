@@ -141,7 +141,7 @@ func (s *Stack) TimerWakes(ctx context.Context) ([]TimerWake, error) {
 			FROM run_events e
 			WHERE e.run_id = r.id AND e.data->>'from' = 'scheduled' AND e.data->>'to' = 'queued'
 		) w ON true
-		WHERE r.project_id = $1 AND r.scheduled_at IS NOT NULL`, s.projectID)
+		WHERE r.project_id = $1 AND r.scheduled_at IS NOT NULL`, s.ProjectID())
 	if err != nil {
 		return nil, fmt.Errorf("read timer wakes: %w", err)
 	}

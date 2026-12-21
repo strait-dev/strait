@@ -1,6 +1,6 @@
-//go:build crash && !linux
+//go:build (integration || crash) && !linux
 
-package crash
+package stack
 
 import (
 	"context"

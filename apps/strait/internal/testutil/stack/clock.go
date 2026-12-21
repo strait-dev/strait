@@ -1,6 +1,6 @@
-//go:build crash
+//go:build integration || crash
 
-package crash
+package stack
 
 import (
 	"context"
@@ -28,7 +28,7 @@ var (
 )
 
 // clockBuildDirs are the temporary directories the clock overlay builds went
-// to, removed by removeBuiltBinaries.
+// to, removed by RemoveBuiltBinaries.
 var clockBuildDirs dirList
 
 type dirList struct {
@@ -192,17 +192,18 @@ func straitCrashClockRead(path string) (int64, bool) {
 func ClockBinary(tb testing.TB) string {
 	tb.Helper()
 	clockBinaryOnce.Do(func() {
-		clockBinaryPath, errClockBinary = buildClockBinary("strait/cmd/strait")
+		clockBinaryPath, errClockBinary = BuildClockBinary("strait/cmd/strait")
 	})
 	if errClockBinary != nil {
-		tb.Fatalf("crash harness: %v", errClockBinary)
+		tb.Fatalf("stack: %v", errClockBinary)
 	}
 	return clockBinaryPath
 }
 
-// buildClockBinary builds target with the clock overlay into a new temporary
-// directory and returns the binary's path.
-func buildClockBinary(target string) (string, error) {
+// BuildClockBinary builds target with the clock overlay into a new temporary
+// directory and returns the binary's path. ClockBinary builds strait/cmd/strait
+// once; a test of the overlay builds a program of its own.
+func BuildClockBinary(target string) (string, error) {
 	out, err := exec.CommandContext(context.Background(), "go", "env", "GOROOT").Output()
 	if err != nil {
 		return "", fmt.Errorf("find GOROOT: %w", err)
@@ -224,7 +225,7 @@ func buildClockBinary(target string) (string, error) {
 	clockBuildDirs.add(dir)
 	patchedPath := filepath.Join(dir, "time.go")
 	addedPath := filepath.Join(dir, "zz_strait_crash_clock.go")
-	if err := os.WriteFile(patchedPath, []byte(patched), 0o600); err != nil { //nolint:gosec // writes into the directory made above
+	if err := os.WriteFile(patchedPath, []byte(patched), 0o600); err != nil {
 		return "", fmt.Errorf("write patched time.go: %w", err)
 	}
 	if err := os.WriteFile(addedPath, []byte(clockOverlaySource), 0o600); err != nil {
@@ -264,9 +265,19 @@ func NewClock(tb testing.TB) *Clock {
 	tb.Helper()
 	c := &Clock{path: filepath.Join(tb.TempDir(), "clock-offset")}
 	if err := c.Set(0); err != nil {
-		tb.Fatalf("crash harness: %v", err)
+		tb.Fatalf("stack: %v", err)
 	}
 	return c
+}
+
+// Path is the offset file, which a process reads through ClockFileEnv.
+func (c *Clock) Path() string { return c.path }
+
+// Offset is the offset last set.
+func (c *Clock) Offset() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.set
 }
 
 // Set moves the clock to real time plus offset, rounded to whole seconds.
@@ -300,7 +311,7 @@ func (c *Clock) WaitApplied(ctx context.Context) error {
 				return nil
 			}
 		}
-		if err := sleepCtx(ctx, 10*time.Millisecond); err != nil {
+		if err := SleepCtx(ctx, 10*time.Millisecond); err != nil {
 			return fmt.Errorf("wait for the process to apply clock offset %ds: %w", want, err)
 		}
 	}

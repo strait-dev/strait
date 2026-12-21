@@ -44,7 +44,7 @@ func (g gatewayStack) throughThreeProcesses(ctx context.Context) func(*testing.T
 		defer g.retire(ctx, t, w)
 		readRun := func(t *testing.T, runID string) domain.JobRun {
 			t.Helper()
-			status, body, err := probe(ctx, api, "/v2/runs/"+runID, g.internalSecret, g.projectID)
+			status, body, err := probe(ctx, api, "/v2/runs/"+runID, g.InternalSecret(), g.ProjectID())
 			require.NoError(t, err)
 			require.Equal(t, http.StatusOK, status, body)
 			var run domain.JobRun

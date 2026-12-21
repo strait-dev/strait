@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/stack"
 )
 
 // clockProbeProgram prints the wall clock's Unix seconds each time it reads a
@@ -43,14 +45,14 @@ func main() {
 func TestClockOverlayAppliesOffset(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "main.go")
 	require.NoError(t, os.WriteFile(src, []byte(clockProbeProgram), 0o600))
-	bin, err := buildClockBinary(src)
+	bin, err := stack.BuildClockBinary(src)
 	require.NoError(t, err)
 
 	clock := NewClock(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin)
-	cmd.Env = append(os.Environ(), ClockFileEnv+"="+clock.path)
+	cmd.Env = append(os.Environ(), ClockFileEnv+"="+clock.Path())
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	stdout, err := cmd.StdoutPipe()

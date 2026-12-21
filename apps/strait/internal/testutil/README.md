@@ -33,7 +33,8 @@ integration, end-to-end and crash test uses it; no product code imports it. Most
 - `MigrationNamed`, `MigrationSQL`: find an embedded migration by its name, so a test of one holds when its number
   changes.
 - `GenerateTest*`: secrets, keys, run and SSE tokens for tests.
-- Subpackages: `tasks` (the goroutines of a test: `New`, `Limit`, `Go`, `Wait`), `leakcheck` (goroutine leak options for `TestMain`), `netfault` (a TCP proxy that cuts
+- Subpackages: [`stack`](stack/README.md) (the real `strait` binary on the shared containers, for the crash harness
+  and the end-to-end journeys), `tasks` (the goroutines of a test: `New`, `Limit`, `Go`, `Wait`), `leakcheck` (goroutine leak options for `TestMain`), `netfault` (a TCP proxy that cuts
   and restores a connection, and cuts it once before a request is read or after it is answered), `telemetrytest` (records spans, metrics and logs in memory), `pgxslow` (a pgx tracer that adds latency to matching queries).
 
 ## Hides

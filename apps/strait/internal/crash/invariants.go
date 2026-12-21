@@ -196,7 +196,7 @@ func (s *Stack) Runs(ctx context.Context) ([]RunState, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT r.id, r.state, r.attempt, COALESCE(r.payload->>'key', r.idempotency_key, '')
 		FROM runs r
-		WHERE r.project_id = $1 AND r.kind <> 'pipeline'`, s.projectID)
+		WHERE r.project_id = $1 AND r.kind <> 'pipeline'`, s.ProjectID())
 	if err != nil {
 		return nil, fmt.Errorf("read runs: %w", err)
 	}

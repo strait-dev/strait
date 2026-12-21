@@ -8,11 +8,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"strait/internal/testutil/stack"
 )
 
 // productionLease reports whether the run uses the shipped claim lease
 // (STRAIT_CRASH_LEASE=production) instead of the harness's short one.
-func productionLease() bool { return os.Getenv(LeaseEnv) == leaseProduction }
+func productionLease() bool { return os.Getenv(LeaseEnv) == stack.LeaseProduction }
 
 // takeoverWait is how long a test waits for a surviving engine process to take
 // over a dead process's run: twice the failover bound on the short lease, and

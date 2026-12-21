@@ -94,7 +94,7 @@ func (s *Stack) replace(ctx context.Context, cfg RollConfig, p *Process) (Replac
 // waitTakesTraffic waits for the check that a load balancer reads. Start has waited for
 // less: that the process answers, or that its executor runs.
 func (s *Stack) waitTakesTraffic(ctx context.Context, p *Process) error {
-	ctx, cancel := context.WithTimeout(ctx, p.readyWait)
+	ctx, cancel := context.WithTimeout(ctx, p.ReadyWait())
 	defer cancel()
 	path := "/readyz"
 	if p.ServesAPI() {
@@ -106,7 +106,7 @@ func (s *Stack) waitTakesTraffic(ctx context.Context, p *Process) error {
 		if err != nil {
 			return fmt.Errorf("readiness request: %w", err)
 		}
-		if resp, err := s.http.Do(req); err == nil {
+		if resp, err := s.HTTPClient().Do(req); err == nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {

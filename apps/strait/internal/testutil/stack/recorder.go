@@ -1,6 +1,6 @@
-//go:build crash
+//go:build integration || crash
 
-package crash
+package stack
 
 import (
 	"context"
@@ -73,24 +73,24 @@ func (s *signal) broadcast() {
 	}
 }
 
-// callLog is the ledger every call recorder keeps, and the one wait primitive
+// CallLog is the ledger every call recorder keeps, and the one wait primitive
 // the tests use: block until a condition on the ledger holds, woken by each
 // change instead of polling. The zero value is ready to use.
-type callLog struct {
+type CallLog struct {
 	mu      sync.Mutex
 	calls   []Call
 	changed signal
 }
 
 // Calls returns a copy of every call so far, in arrival order.
-func (l *callLog) Calls() []Call {
+func (l *CallLog) Calls() []Call {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.calls)
 }
 
 // CallsFor returns the calls that carried key, in arrival order.
-func (l *callLog) CallsFor(key string) []Call {
+func (l *CallLog) CallsFor(key string) []Call {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out []Call
@@ -105,7 +105,7 @@ func (l *callLog) CallsFor(key string) []Call {
 // WaitFor blocks until done holds for the ledger, or ctx ends, and returns the
 // ledger at that moment. done runs under the ledger's lock and must not call
 // back into the recorder. what names the condition in the error.
-func (l *callLog) WaitFor(ctx context.Context, what string, done func([]Call) bool) ([]Call, error) {
+func (l *CallLog) WaitFor(ctx context.Context, what string, done func([]Call) bool) ([]Call, error) {
 	for {
 		l.mu.Lock()
 		ok := done(l.calls)
@@ -124,12 +124,12 @@ func (l *callLog) WaitFor(ctx context.Context, what string, done func([]Call) bo
 }
 
 // WaitCalls blocks until at least n calls arrived and returns them.
-func (l *callLog) WaitCalls(ctx context.Context, n int) ([]Call, error) {
+func (l *CallLog) WaitCalls(ctx context.Context, n int) ([]Call, error) {
 	return l.WaitFor(ctx, fmt.Sprintf("%d calls", n), func(calls []Call) bool { return len(calls) >= n })
 }
 
-// begin records a call that just arrived and returns its index.
-func (l *callLog) begin(c Call) int {
+// Begin records a call that just arrived and returns its index.
+func (l *CallLog) Begin(c Call) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls = append(l.calls, c)
@@ -137,18 +137,18 @@ func (l *callLog) begin(c Call) int {
 	return len(l.calls) - 1
 }
 
-// update changes the call at index i and wakes every waiter.
-func (l *callLog) update(i int, fn func(*Call)) {
+// Update changes the call at index i and wakes every waiter.
+func (l *CallLog) Update(i int, fn func(*Call)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	fn(&l.calls[i])
 	l.changed.broadcast()
 }
 
-// hold is the one hold primitive of the call recorders: while it holds, a call
+// Holder is the one hold primitive of the call recorders: while it holds, a call
 // waits unanswered until Release, a change of what it holds, or until its caller
 // goes away. The zero value holds nothing.
-type hold struct {
+type Holder struct {
 	mu      sync.Mutex
 	on      bool
 	from    int
@@ -157,11 +157,11 @@ type hold struct {
 
 // Hold makes every call, in flight or later, wait unanswered until Release or
 // until its caller goes away.
-func (h *hold) Hold() { h.HoldFrom(0) }
+func (h *Holder) Hold() { h.HoldFrom(0) }
 
 // HoldFrom makes calls of attempt n or later wait, and answers the held calls
 // of earlier attempts. Hold is HoldFrom(0).
-func (h *hold) HoldFrom(n int) {
+func (h *Holder) HoldFrom(n int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.on, h.from = true, n
@@ -169,16 +169,16 @@ func (h *hold) HoldFrom(n int) {
 }
 
 // Release answers every held call and stops holding.
-func (h *hold) Release() {
+func (h *Holder) Release() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.on = false
 	h.changed.broadcast()
 }
 
-// wait blocks while a call of this attempt is held. It returns false when ctx
+// Await blocks while a call of this attempt is held. It returns false when ctx
 // ends first, which is how a held call learns its caller went away.
-func (h *hold) wait(ctx context.Context, attempt int) bool {
+func (h *Holder) Await(ctx context.Context, attempt int) bool {
 	for {
 		h.mu.Lock()
 		held := h.on && attempt >= h.from

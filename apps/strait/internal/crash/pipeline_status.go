@@ -57,10 +57,10 @@ func (s *Stack) ListenToPipelines(ctx context.Context) (*PipelineListener, error
 	s.addCloser(receiver.Close)
 	if err := s.relayExec(ctx, `
 		INSERT INTO webhook_subscriptions (project_id, webhook_url, event_types, kinds, secret)
-		VALUES ($1, $2, ARRAY['run.completed'], ARRAY['pipeline'], 'whsec_crash')`, s.projectID, receiver.URL); err != nil {
+		VALUES ($1, $2, ARRAY['run.completed'], ARRAY['pipeline'], 'whsec_crash')`, s.ProjectID(), receiver.URL); err != nil {
 		return nil, fmt.Errorf("add a webhook subscription: %w", err)
 	}
-	feed, err := s.watchLive(ctx, domain.RealtimeChannel(s.projectID, domain.RealtimePipelineRuns))
+	feed, err := s.watchLive(ctx, domain.RealtimeChannel(s.ProjectID(), domain.RealtimePipelineRuns))
 	if err != nil {
 		return nil, err
 	}

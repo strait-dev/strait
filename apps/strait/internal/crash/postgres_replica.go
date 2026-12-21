@@ -96,7 +96,7 @@ func StartOnPair(tb testing.TB, cfg Config, pairCfg PairConfig) (*Stack, *Postgr
 	}
 	// Registered before the stack's own cleanup, so the stack stops first.
 	tb.Cleanup(pair.close)
-	cfg.postgres = &testutil.TestDB{Pool: pair.admin, ConnStr: pairURL(pair.Proxy.Addr())}
+	cfg.Postgres = &testutil.TestDB{Pool: pair.admin, ConnStr: pairURL(pair.Proxy.Addr())}
 	return Start(tb, cfg), pair
 }
 

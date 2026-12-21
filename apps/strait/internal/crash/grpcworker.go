@@ -29,7 +29,7 @@ const WorkerScope = "workers:connect"
 // an engine, and gateway-1 to gateway-n, with the gRPC address of each gateway. The
 // engine owns every worker-mode run, and the gateway that holds the worker's stream
 // delivers it.
-func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
+func GatewayProcesses(n int) (planes []ProcessSpec, grpcAddrs []string, err error) {
 	gateways, addrs, err := workerPlanes(ModeGateway, n)
 	if err != nil {
 		return nil, nil, err
@@ -39,11 +39,11 @@ func GatewayProcesses(n int) ([]ProcessSpec, []string, error) {
 
 // InProcessGateways returns n all processes, named gateway-1 to gateway-n, that
 // each dispatch to the workers connected to them, and the gRPC address of each.
-func InProcessGateways(n int) ([]ProcessSpec, []string, error) {
+func InProcessGateways(n int) (planes []ProcessSpec, grpcAddrs []string, err error) {
 	return workerPlanes(ModeAll, n)
 }
 
-func workerPlanes(mode Mode, n int) ([]ProcessSpec, []string, error) {
+func workerPlanes(mode Mode, n int) (planes []ProcessSpec, grpcAddrs []string, err error) {
 	specs := make([]ProcessSpec, 0, n)
 	addrs := make([]string, 0, n)
 	for i := range n {
@@ -74,7 +74,7 @@ func (s *Stack) CreateAPIKey(ctx context.Context, name string, scopes []string) 
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	body := map[string]any{
-		bodyProjectID: s.projectID,
+		bodyProjectID: s.ProjectID(),
 		bodyName:      name,
 		"scopes":      scopes,
 		// A key needs a lifetime unless the project sets a maximum.
@@ -509,7 +509,7 @@ func (w *WorkerClient) session(ctx context.Context, addr string) {
 			w.mu.Unlock()
 			attempt := int(a.GetAttempt())
 			tasks.Go("task", func() {
-				if sleepCtx(sctx, w.cfg.Work) != nil || !w.gate.wait(sctx, attempt) {
+				if sleepCtx(sctx, w.cfg.Work) != nil || !w.gate.Await(sctx, attempt) {
 					return
 				}
 				select {

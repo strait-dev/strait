@@ -52,7 +52,7 @@ func newUndoRig(ctx context.Context, t *testing.T, s *Stack, name string) *undoR
 		ID string `json:"id"`
 	}
 	status, err := s.post(ctx, "/v2/pipelines/", "", map[string]any{
-		"project_id": s.projectID, "name": name, "slug": name, "undo_on_failure": true, "steps": steps,
+		"project_id": s.ProjectID(), "name": name, "slug": name, "undo_on_failure": true, "steps": steps,
 	}, &out)
 	require.NoError(t, err)
 	require.NotEmpty(t, out.ID, "create pipeline answered %d", status)
