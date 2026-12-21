@@ -806,14 +806,14 @@ func (ce *ChaosEngine) chaosRunEventFlood(ctx context.Context) error {
 			  AND re.run_id = $2
 			  AND re.type = 'loadtest_flood'
 			  AND re.data @> '{"source":"loadtest","scenario":"run_event_flood"}'::jsonb`,
-			ce.projectID,
+			publicid.UUID(ce.projectID),
 			floodRunID,
 		)
 		_, _ = ce.harness.Pool.Exec(cleanupCtx, `
 			DELETE FROM runs
 			WHERE id = $2
 			  AND project_id = $1`,
-			ce.projectID,
+			publicid.UUID(ce.projectID),
 			floodRunID,
 		)
 	}()
@@ -1166,7 +1166,7 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 	err = ce.harness.Pool.QueryRow(ctx,
 		`SELECT COUNT(*) FROM runs
 		 WHERE project_id = $1 AND created_at > NOW() + INTERVAL '23 hours'`,
-		ce.projectID,
+		publicid.UUID(ce.projectID),
 	).Scan(&remaining)
 	if err != nil {
 		return fmt.Errorf("verify clock skew recovery: %w", err)
@@ -1189,7 +1189,7 @@ func (ce *ChaosEngine) chaosClockSkew(ctx context.Context) error {
 		 WHERE project_id = $1
 		   AND payload @> '{"source":"loadtest","scenario":"clock_skew"}'::jsonb
 		   AND created_at > NOW() + INTERVAL '23 hours'`,
-		ce.projectID,
+		publicid.UUID(ce.projectID),
 	)
 	return nil
 }
