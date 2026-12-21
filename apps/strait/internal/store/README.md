@@ -133,6 +133,9 @@ created by Strait v1 is refused.
   was empty, and an empty call with no attempt left stays running for the reaper. `ServedWorkflowVersions` tells
   the workflow engine whether a live worker serves a code version; `workers.code_version_since` dates the
   version a worker runs, so the run moves only to a version a live worker has served for the whole minute.
+- **A worker's save names no attempt.** `WorkflowSave.Attempt` and `WorkflowWaitOpening.Attempt` are 0 for a save
+  sent on a stream, and both take the one open attempt of the claim; the claim generation is the fence. An
+  opening that names an attempt must name the run's.
 - **A missing record is a typed error.** A getter of one record by its id returns its `Err...NotFound`. A
   lookup that asks whether a record has something (a checkpoint, an event wait, an open worker task) returns
   nil and no error. `nil_id_integration_test.go` lists both kinds with the nil UUID; add a new getter there.
