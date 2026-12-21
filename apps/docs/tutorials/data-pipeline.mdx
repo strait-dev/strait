@@ -57,6 +57,26 @@ Each id begins with `job_`.
 The body of a call is the payload of the step. The answer is the output of the step. This is the handler of `extract-data`:
 
 ```typescript
+import { createHmac, timingSafeEqual } from "node:crypto";
+import express from "express";
+
+const app = express();
+
+function isFromStrait(req: express.Request): boolean {
+  const timestamp = req.header("X-Strait-Timestamp") ?? "";
+  const runId = req.header("X-Run-ID") ?? "";
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {
+    return false;
+  }
+  const digest = createHmac("sha256", process.env.STRAIT_SIGNING_SECRET ?? "")
+    .update(`${timestamp}.${runId}.`)
+    .update(req.body)
+    .digest("hex");
+  const expected = Buffer.from(`v1=${digest}`);
+  const actual = Buffer.from(req.header("X-Strait-Signature") ?? "");
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
 app.post("/jobs/extract-data", express.raw({ type: "*/*" }), async (req, res) => {
   if (!isFromStrait(req)) {
     res.status(401).end();
@@ -73,7 +93,7 @@ app.post("/jobs/extract-data", express.raw({ type: "*/*" }), async (req, res) =>
 });
 ```
 
-[SDK Integration](/guides/sdk-integration#write-a-job-handler) has `isFromStrait`, the check of the signature. The other handlers have the same shape. `read-rules` answers `{ "schema_version": "v2" }`, and `load-data` answers `{ "batch_id": "...", "loaded": 150 }`.
+`isFromStrait` checks the signature, as [Verify the Signature](/concepts/jobs#verify-the-signature) explains. With the [TypeScript SDK](/sdks/typescript), `serve()` does this for you. The other handlers have the same shape. `read-rules` answers `{ "schema_version": "v2" }`, and `load-data` answers `{ "batch_id": "...", "loaded": 150 }`.
 
 ## Step 3: Create the pipeline
 

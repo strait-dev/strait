@@ -34,52 +34,55 @@ The `queue_name` lets you route work to the right set of workers.
 
 ## Write the Handler
 
-<Warning>
-The published TypeScript SDK (`@strait/ts`) and the `strait` CLI still call the routes of v1, so they do not work with Strait v2 yet. Until then, write a worker with the [worker protocol](/reference/worker-protocol).
-</Warning>
-
-A worker-mode handler is the same as an HTTP handler: it receives a run context and the payload, and returns a result. The difference is that the worker process connects to Strait instead of exposing an endpoint. With the TypeScript SDK, define the job once with `defineJob`:
+With the TypeScript SDK, define the job once with `defineJob` and run it on a worker with `createWorker` from `@strait/ts/worker`. The worker opens one gRPC stream to Strait and takes the calls of its queues. It needs no public address and no signing secret. To write a worker in another language, use the [worker protocol](/reference/worker-protocol).
 
 ```typescript
-import { defineJob } from '@strait/ts';
+// src/jobs.ts
+import { defineJob } from "@strait/ts";
+import { z } from "zod";
 
-export const trainModel = defineJob({
-  name: 'train-model',
-  timeout: '30m',
-  handler: async (ctx, payload: { datasetUrl: string }) => {
-    await ctx.log(`Training on ${payload.datasetUrl}`);
-
-    const model = await train(payload.datasetUrl, {
-      onProgress: (pct) => ctx.progress(pct),
+export const trainModel = defineJob(
+  { slug: "train-model", input: z.object({ datasetUrl: z.string() }) },
+  async (input, ctx) => {
+    ctx.log.info("Training", { datasetUrl: input.datasetUrl });
+    const model = await train(input.datasetUrl, {
+      onProgress: (percent: number) => ctx.progress(percent),
     });
-
     return { modelId: model.id, accuracy: model.accuracy };
-  },
-});
+  }
+);
 ```
 
-The handler runs inside your network, so it can reach private databases, local files, and internal services directly. See [SDK Integration](/guides/sdk-integration) for the full run-context API.
+The handler runs inside your network, so it can reach private databases, local files, and internal services directly. The [TypeScript SDK](/sdks/typescript#jobs) lists what `ctx` offers.
 
 ## Start Workers
 
-Workers are run with the Strait CLI, which scans your project's `dirs` for job definitions and drains the configured queue. Set the worker options in `strait.json`:
+Install the worker's peers, then start the worker with the queues it serves:
 
-```json
-{
-  "worker": {
-    "concurrency": 10,
-    "queue_name": "ml"
-  }
-}
+```bash
+bun add @strait/ts @bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node
 ```
 
-| Field | Description |
-| :--- | :--- |
-| `worker.concurrency` | How many runs one worker process executes at once. |
-| `worker.queue_name` | The queue this worker drains. Must match the job's `queue_name`. |
-| `worker.grpc_url` | gRPC endpoint for the worker connection. Defaults to a value derived from `sdk.base_url`. When Strait runs as [separate processes](/guides/deployment#process-modes), point it at a `gateway`. |
+```typescript
+// src/main.ts
+import { createWorker } from "@strait/ts/worker";
+import { trainModel } from "./jobs";
 
-See [SDK Configuration](/sdks/configuration) for the full `worker` block and environment-variable overrides.
+// Reads STRAIT_API_KEY (with the permission workers:connect) and STRAIT_WORKER_ADDR.
+const worker = createWorker({ queues: ["ml"], slots: 10, jobs: [trainModel] });
+
+process.on("SIGTERM", () => void worker.drain());
+await worker.start();
+await worker.closed;
+```
+
+| Option | Description |
+| :--- | :--- |
+| `queues` | The queues this worker takes calls from. One must match the job's `queue_name`. |
+| `slots` | How many calls one worker process runs at once. |
+| `address` | The worker gateway, or `STRAIT_WORKER_ADDR`. When Strait runs as [separate processes](/guides/deployment#process-modes), point it at a `gateway`. |
+
+[SDK Configuration](/sdks/configuration#createworker-options) lists every option, and [Workers in Kubernetes](/guides/sdk-integration#workers-in-kubernetes) shows a deployment that drains on SIGTERM.
 
 ## Scale Workers
 
@@ -121,7 +124,7 @@ Each task carries `timeout_secs`, the time Strait waits for that attempt: the ru
 A worker can also run [code-first workflows](/concepts/durable-workflows): one function that Strait calls, saves step by step, and calls again after a wait, a crash or a deploy. The worker does not need an HTTP endpoint or a signing secret. The stream carries the calls, and TLS with the API key authenticates it.
 
 <Note>
-No published Strait SDK runs code-first workflows on a worker yet. The messages below are the [Workflow Protocol](/reference/workflow-protocol) on the worker stream, as `apps/strait/proto/worker/v1/worker.proto` defines them. The reference client, `apps/strait/internal/workflowclient`, serves calls over HTTP today. It has no worker stream transport yet, so the Go code on this page shows the shape of a workflow function and is not a package you can import.
+The TypeScript SDK runs code-first workflows on a worker: pass them to `createWorker({ workflows })`, as the [TypeScript SDK](/sdks/typescript#workflows) shows. The messages below are the [Workflow Protocol](/reference/workflow-protocol) on the worker stream, as `apps/strait/proto/worker/v1/worker.proto` defines them, for a worker in another language. The reference client, `apps/strait/internal/workflowclient`, serves calls over HTTP today. It has no worker stream transport yet, so the Go code on this page shows the shape of a workflow function and is not a package you can import.
 </Note>
 
 ### Register Workflows

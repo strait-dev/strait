@@ -15,9 +15,9 @@ Use this page when private worker jobs stay queued or worker logs show reconnect
 
 ## 1. Confirm the Queue Name
 
-The job `queue_name` must match the worker `worker.queue_name`.
+The job `queue_name` must be one of the queues of the worker.
 
-Fetch the job and compare its `queue_name` against the `worker.queue_name` in the worker's `strait.json`:
+Fetch the job and compare its `queue_name` against the `queues` the worker passes to `createWorker`:
 
 ```bash
 curl -sS "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID" \
