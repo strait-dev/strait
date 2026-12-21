@@ -29,7 +29,7 @@ what only crash tests use: the exclusion of runs from the checks and the helpers
   process when the test failed. Helpers register with the stack, not with the test. A goroutine of
   a helper that panicked fails the test there, and the steps after it still run.
 - `Process(name)`, `Processes()`, `ProjectID()`, `DB` (a pool for checks), `Endpoint`.
-- `Binary(tb)` builds `strait/cmd/strait` with `-tags crash` once per test binary, or uses
+- `stack.Binary(tb)` builds `strait/cmd/strait` with `-tags crash` once per test binary, or uses
   `STRAIT_CRASH_BINARY`. `STRAIT_CRASH_LEASE=production` starts every process with the shipped
   stale threshold and reaper interval; unset or `short` keeps 4 s and 1 s.
 

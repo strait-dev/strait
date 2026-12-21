@@ -49,7 +49,7 @@ jobs:
             first: "^TestJobs_"
             second: "^(TestMixed_|TestJobGroups_)"
           - job: 2
-            first: "^TestRuns_"
+            first: "^(TestRuns_|TestWorkflows_)"
             second: "^(TestEdge_|TestEnvironments_)"
           - job: 3
             first: "^(TestPipelines_|TestPipelineRuns_)"

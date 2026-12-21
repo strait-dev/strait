@@ -28,7 +28,6 @@ strait/internal/loadtest.NewCompletionTracker
 strait/internal/loadtest.TenantSimulator.CurrentRate
 strait/internal/loadtest.TenantSimulator.TotalRuns
 strait/internal/loadtest.WriteResults
-strait/internal/loadtest.percentileDuration
 
 # Product code with no caller, to delete or wire up.
 strait/internal/domain.AllRegionCodes
