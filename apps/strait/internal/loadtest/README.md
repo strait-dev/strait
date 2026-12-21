@@ -231,8 +231,10 @@ scenarios), `tenant_simulator.go` (multi-tenant traffic), `endurance.go` (stabil
 detection), `chaos.go` (scenario actions and runner), `checks.go` (what the row checks read and judge), `chaos_outcome.go` (ledger, outcome
 reads, `chaosExpectations`, `evaluateChaos`), `server.go` (customer endpoint), `metrics.go`
 (Go runtime, Postgres pool, and Redis samples), `report.go` and `markdown_report.go` (reports),
-`worker_scenario.go` (worker-mode load), `workerfleet*.go` (a fleet of idle
-workers for one gateway, also a command in [cmd/workerfleet](cmd/workerfleet/README.md)), `audit_loadtest.go` (audit emit harness),
+`worker_scenario.go` (worker-mode load), `workerfleet*.go` (a fleet of
+workers for one gateway, also a command in [cmd/workerfleet](cmd/workerfleet/README.md); each worker
+counts the tasks it holds, reports its free slots in its heartbeats, and the `FleetReport` keeps
+`MostHeld` and `OverSlots` for the credit check of WRK-162), `audit_loadtest.go` (audit emit harness),
 `queue_bloat_gate.go` and `queue_benchmark_report.go` (queue engine acceptance),
 `performance_baseline_report.go` and `runtime_profiles.go` (baseline report and pprof capture).
 
