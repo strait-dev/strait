@@ -559,13 +559,15 @@ type startRecorder struct {
 	// inFlight is how many calls the endpoint holds now, and mostInFlight the most it held at once.
 	inFlight     atomic.Int64
 	mostInFlight atomic.Int64
-	// failed holds the runs whose first call a ?fail_first=1 URL answered 500.
-	failed map[string]bool
+	// failed holds the runs whose first call a ?fail_first=N URL answered 500, and failedAt counts them by
+	// URL: such a URL fails the first call of the first N runs it sees.
+	failed   map[string]bool
+	failedAt map[string]int
 }
 
 func newStartRecorder(t *testing.T) *startRecorder {
 	t.Helper()
-	rec := &startRecorder{first: make(map[string]time.Time), failed: make(map[string]bool)}
+	rec := &startRecorder{first: make(map[string]time.Time), failed: make(map[string]bool), failedAt: make(map[string]int)}
 	srv := httptest.NewUnstartedServer(rec)
 	srv.Config.ReadHeaderTimeout = 10 * time.Second
 	srv.Start()
@@ -586,17 +588,19 @@ func (r *startRecorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			break
 		}
 	}
-	failFirst := req.URL.Query().Get("fail_first") == "1"
+	failFirst, _ := strconv.Atoi(req.URL.Query().Get("fail_first"))
 	if id := publicid.UUID(req.Header.Get("X-Run-Id")); id != "" {
 		r.mu.Lock()
-		if _, seen := r.first[id]; seen {
+		_, seen := r.first[id]
+		if seen {
 			r.duplicates.Add(1)
 		} else {
 			r.first[id] = now
 		}
-		fail := failFirst && !r.failed[id]
+		fail := !seen && r.failedAt[req.URL.String()] < failFirst
 		if fail {
 			r.failed[id] = true
+			r.failedAt[req.URL.String()]++
 		}
 		r.mu.Unlock()
 		if fail {
