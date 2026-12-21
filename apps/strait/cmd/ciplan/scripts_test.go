@@ -184,6 +184,10 @@ func TestEveryLoadTestRunsInOneLane(t *testing.T) {
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		require.NoError(t, err)
+		// A test that starts its own P0 stack is a capacity check, not an attack on the shared server.
+		if strings.Contains(string(data), "startP0Stack(") {
+			continue
+		}
 		for _, m := range regexp.MustCompile(`(?m)^func (Test\w+)\(`).FindAllStringSubmatch(string(data), -1) {
 			tests = append(tests, m[1])
 		}

@@ -54,14 +54,7 @@ const (
 // ErrNoAPI means no process that serves the API is running.
 var ErrNoAPI = stack.ErrNoAPI
 
-// Binary returns the path of a strait binary built with -tags crash, so kill
-// points are armed. The build runs once per test binary.
-func Binary(tb testing.TB) string {
-	tb.Helper()
-	return stack.Binary(tb)
-}
-
-// ClockBinary returns a strait binary built like Binary with the clock overlay.
+// ClockBinary returns a strait binary built like stack.Binary with the clock overlay.
 func ClockBinary(tb testing.TB) string {
 	tb.Helper()
 	return stack.ClockBinary(tb)

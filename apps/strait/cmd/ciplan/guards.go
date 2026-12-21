@@ -27,7 +27,7 @@ type guard struct {
 // fails while one is not here.
 var sourceGuards = []guard{
 	{dir: "cmd/ciplan"},
-	{dir: "cmd/protocompat", tests: []string{"TestCommittedPagesAreCurrent", "TestRunWritesWhatIsStale"}},
+	{dir: "cmd/protocompat", tests: []string{"TestCommittedPagesAreCurrent", "TestRunWritesWhatIsStale", "TestSDK155AnSDKRowNeedsAPassingResult"}},
 	{dir: "cmd/strait", tests: []string{
 		"TestComposeRuntimeContract", "TestComposeGRPCDefaultsRefusePublicPlaintext", "TestDevComposeRunsTheServerAsTheAppRole_CFG070",
 		"TestWRK220_SelfhostSplitProfile", "TestMigrateCreateNumbersAfterTheEmbeddedHistory",
