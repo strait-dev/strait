@@ -23,6 +23,9 @@ the `TokenKeeper` of a worker it holds no state, and it does no input or output.
 - `Errors()`: every error code with its gRPC status and what the worker does. `Status(detail)` is the status
   that closes a stream with that detail.
 - The limits are the constants of `limits.go`.
+- `ConformanceResult`, `ParseConformanceResult`, `CheckSDKResults(list, dir)`: the result file the SDK conformance
+  suite writes, and the check that every SDK row of a release list has a passing one in `dir`. The committed
+  results are in [`conformance`](conformance), one file for each SDK release, named `<sdk>-<version>.json`.
 
 ## Invariants and gotchas
 
@@ -36,7 +39,8 @@ the `TokenKeeper` of a worker it holds no state, and it does no input or output.
 - A tool's input schema comes from a customer, so compiling it never follows a reference out of the schema: no
   file is read and no address is called. The nesting limit bounds the recursion of the compiler.
 - `releases.json` is checked when the process starts: a malformed list panics.
-- An SDK gets a row in `releases.json` when its release states a protocol version.
+- An SDK gets a row in `releases.json` when its release states a protocol version and its result of the
+  conformance suite is committed in `conformance/`. `cmd/protocompat` refuses a row without one.
 - A new error code needs a line in `errors.go`, and a test fails without it.
 
 ## Testing
