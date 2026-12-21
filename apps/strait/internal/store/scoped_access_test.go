@@ -446,7 +446,9 @@ func TestRequestCodeCannotReachSystemAccess(t *testing.T) {
 var platformAccess = map[string]int{
 	// Background services, each started under its reason, and the checks the
 	// process runs on itself.
-	"cmd/strait/main.go runServe":                       1,
+	"cmd/strait/main.go runServe": 1,
+	// strait seed-dev reads whether the instance is empty and creates the first tenant, in development only.
+	"cmd/strait/main.go runSeedDev":                     1,
 	"cmd/strait/pools.go goPlatform":                    1,
 	"cmd/strait/pools.go CountAuditEventsDeadletter":    1,
 	"cmd/strait/services.go registerWorkerHealthChecks": 1,

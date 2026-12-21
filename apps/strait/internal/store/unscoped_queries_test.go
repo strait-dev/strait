@@ -187,6 +187,9 @@ var unscopedStatements = map[string][]string{
 	"looked up by a secret before the caller has a project": {
 		"ExchangeDeviceCode",
 	},
+	"asks whether the instance has any tenant at all, for the development seed under a platform reason": {
+		"InstanceIsEmpty",
+	},
 	"writes no tenant row, or creates the tenant": {
 		"AdvisoryXactLock", "AuditEventsDMLRestricted", "BumpCacheNamespaceVersion",
 		"CanDispatchEndpoint", "CheckMigrationState", "ClaimEndpointHealthProbe", "CreateProject", "DatabaseTime", "DeliveriesPaused",
