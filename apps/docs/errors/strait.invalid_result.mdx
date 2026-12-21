@@ -1,0 +1,19 @@
+---
+title: "strait.invalid_result"
+description: "A step result does not fit the schema of the step, on the first run or on a replay."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API).
+
+## What it means
+
+A step result does not fit the schema of the step, on the first run or on a replay.
+
+## When it happens
+
+- `step.run(name, fn, { schema })` whose `fn` returned another shape.
+- A schema changed after a run saved the step.
+
+## What to do
+
+- Change the schema or the step so they agree. A saved result is not run again.

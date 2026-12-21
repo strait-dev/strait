@@ -1,495 +1,306 @@
 ---
-title: "TypeScript"
-description: "Install, configure, and build jobs and workflows with the TypeScript SDK."
+title: "TypeScript SDK"
+description: "@strait/ts: define jobs and durable workflows in TypeScript, run them behind HTTPS or on a worker, and call the Strait API."
 icon: "js"
 og:image: "/images/og.png"
 ---
 
-<Warning>
-The published TypeScript SDK (`@strait/ts`) and the `strait` CLI still call the routes of v1, so they do not work with Strait v2 yet. Until their v2 versions are out, call the [REST API](/sdks/other-languages).
-</Warning>
+`@strait/ts` is the TypeScript SDK of Strait. With it you:
 
-The TypeScript SDK (`@strait/ts`) provides a typed client, a code-first authoring DSL for jobs and workflows, typed errors, composition helpers, middleware hooks, and a test harness.
+- define **jobs** (`defineJob`) and durable **workflows** (`defineWorkflow`),
+- run them on your own infrastructure, behind an HTTPS route with `serve()` or on a long-lived **worker** with `createWorker()`,
+- test them offline with `@strait/ts/testing`,
+- call every operation of the Strait REST API with `createClient()`.
 
-## Installation
+Strait runs no customer code. It calls your code, keeps the state of each run, and retries what fails.
+
+<Note>
+`@strait/ts` 0.7.0 and later need a **Strait v2 server**. Versions below 0.7.0 speak v1 and are
+deprecated. Moving from an earlier version? Read
+[Migrating from versions before 0.7](/guides/sdk-integration#migrating-from-earlier-versions).
+</Note>
+
+## Install
 
 <CodeGroup>
-```bash npm
-npm install @strait/ts
-```
 ```bash bun
 bun add @strait/ts
-```
-```bash yarn
-yarn add @strait/ts
 ```
 ```bash pnpm
 pnpm add @strait/ts
 ```
+```bash npm
+npm install @strait/ts
+```
 </CodeGroup>
 
-## Quick Start
+Or start a new project from a template:
 
-```ts
-import { createClientFromConfigFile } from "@strait/ts/node";
-
-const client = await createClientFromConfigFile();
-
-// Trigger a job and get the run back
-const run = await client.triggerJob({
-  pathParams: { jobID: "job_sync" },
-  body: { payload: { sku: "ABC-123" } },
-});
-
-console.log(run.id, run.status);
+```bash
+bunx create-strait@latest
 ```
 
-This assumes a [`strait.json`](/sdks/configuration) config file exists at your project root and `STRAIT_API_KEY` is set.
+- The package is **ESM only**. `require("@strait/ts")` does not work.
+- It runs on **Node 22 or later**, **Bun**, **Deno**, **Cloudflare Workers**, **Vercel Edge** and **Netlify**.
+- Workers need three more packages. They are optional peers, so a project that only uses `serve()` does not install
+  them:
 
-## Configuration
+  ```bash
+  bun add @bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node
+  ```
 
-Three ways to create a client, in order of preference.
+- Schemas: pass an Effect Schema (`Schema.Struct(...)`) or any Standard Schema (Zod 3.24+, Valibot 1+, ArkType 2+)
+  directly. To use Effect Schema, install the same `effect` version the SDK uses: `bun add effect@4.2.1`.
 
-### From `strait.json` (recommended)
+Every public export has TSDoc with an example: hover it in your editor, or read `dist/**/*.d.ts`.
 
-```ts
-import { createClientFromConfigFile } from "@strait/ts/node";
+## Entry points
 
-// Auto-discovers strait.json in cwd
-const client = await createClientFromConfigFile();
+| Import | What |
+| --- | --- |
+| `@strait/ts` | `defineJob`, `defineWorkflow`, `defineError`, `serve`, `createClient`, `register`, schemas. Promises only. |
+| `@strait/ts/serve/cloudflare`, `/lambda`, `/express`, `/fastify`, `/sveltekit`, `/next-pages` | Host adapters. Next.js App Router, Bun, Deno, Hono, Netlify and Vercel Edge need none. |
+| `@strait/ts/worker` | `createWorker`. Also install `@bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node`. |
+| `@strait/ts/testing` | `testWorkflow`, `testJob`: offline, no server, no key. |
+| `@strait/ts/effect` | The same names returning Effects, for Effect code. |
+| `@strait/ts/ai` | Cost tracking for the Vercel AI SDK. |
 
-// Or specify a path
-const client = await createClientFromConfigFile({
-  configPath: "./config/strait.json",
-});
-```
+`@strait/ts/serve` holds `serve()` and `verifyRequest`. `@strait/ts/node` holds the helpers that read the environment
+(`createClientFromEnv`, `readStraitEnv`, `registerFromEnv`), `writeBundle`, and `createRecordingFetch` and
+`createReplayFetch` for tests. `@strait/ts/otel` holds the OpenTelemetry helpers.
 
-See [Configuration](/sdks/configuration) for the full `strait.json` schema, env var overrides, and file discovery rules.
+## Words
 
-### From environment variables
+| Word | Meaning |
+| --- | --- |
+| Job | A function Strait runs once per attempt: `defineJob`. Retries are Strait's. |
+| Workflow | A durable function made of steps: `defineWorkflow`. Strait calls it again after each wait; saved steps return their saved value without running. |
+| Step | One saved unit of a workflow: `step.run`, `step.sleep`, `step.waitForEvent`, and others. |
+| Endpoint | Your HTTPS route that `serve()` answers. Strait signs each call with the endpoint signing secret. |
+| Worker | A long-lived process that takes runs over a gRPC stream: `createWorker`. No public URL needed. |
+| Declared error | An error type you define with `defineError`. Strait records its type and data and knows whether to retry. |
 
-```ts
-import { createClientFromEnv } from "@strait/ts/node";
-
-// Reads STRAIT_BASE_URL, STRAIT_API_KEY, STRAIT_AUTH_TYPE, STRAIT_TIMEOUT_MS
-const client = createClientFromEnv();
-```
-
-### Inline
-
-```ts
-import { createClient } from "@strait/ts";
-
-const client = createClient({
-  baseUrl: "http://localhost:8080",
-  auth: { type: "bearer", token: process.env.STRAIT_API_KEY! },
-  timeoutMs: 30_000,
-});
-```
-
-## Define Jobs
-
-Use `defineJob` to declare a job, its schema, retry policy, and `run` handler in a single object. The definition can register itself, trigger runs, and wait for completion.
+## Jobs
 
 ```ts
-import { defineJob, zodSchema } from "@strait/ts";
-import { z } from "zod";
+// src/jobs.ts
+import { defineError, defineJob } from "@strait/ts";
+import { Schema } from "effect";
 
-const syncInventory = defineJob({
-  name: "Sync Inventory",
-  slug: "sync-inventory",
-  endpointUrl: "https://worker.dev/jobs/sync",
-  projectId: "prj_01ma47ahe7fhfrztc0j3r8me8g",
+export const InvalidEmail = defineError("invalid_email", { retry: false });
 
-  // Schema validation via adapter: Zod, ArkType, or Valibot.
-  schema: zodSchema(z.object({ sku: z.string() })),
-
-  // Retry and concurrency
-  maxConcurrency: 5,
-  maxAttempts: 5,
-  retryStrategy: "exponential",
-  timeoutSecs: 300,
-
-  // Run handler. Receives validated payload and RunContext.
-  run: async (payload, ctx) => {
-    ctx.logger.info("Starting sync", { sku: payload.sku });
-    await ctx.reportProgress(0.5);
-    const result = await fetchInventory(payload.sku);
-    return { synced: true, count: result.items.length };
-  },
-
-  // Lifecycle callbacks
-  onSuccess: async ({ output }) => {
-    console.log("Synced", output.count, "items");
-  },
-  onFailure: async ({ error }) => {
-    alertOncall(error);
-  },
-});
-```
-
-### Schema Adapters
-
-The SDK ships with three schema adapters:
-
-| Adapter | Import | Usage |
-|---|---|---|
-| Zod | `zodSchema` | `zodSchema(z.object({ ... }))` |
-| ArkType | `arkSchema` | `arkSchema(type({ ... }))` |
-| Valibot | `valibotSchema` | `valibotSchema(v.object({ ... }))` |
-
-### Register, Trigger, Wait
-
-```ts
-// Register the job definition with Strait
-await syncInventory.register(client);
-
-// Trigger a run
-const run = await syncInventory.trigger(client, {
-  payload: { sku: "ABC-123" },
-});
-
-// Trigger and block until the run completes or fails
-const completed = await syncInventory.triggerAndWait(client, {
-  payload: { sku: "ABC-123" },
-});
-```
-
-## Define Workflows
-
-Use `defineWorkflow` to declare a multi-step workflow. The SDK validates the dependency graph at definition time, so cycles and missing references are caught before any API call.
-
-```ts
-import { defineWorkflow, step } from "@strait/ts";
-
-const pipeline = defineWorkflow({
-  name: "Order Pipeline",
-  slug: "order-pipeline",
-  projectId: "prj_01ma47ahe7fhfrztc0j3r8me8g",
-  steps: [
-    step.job("validate", "job_validate"),
-    step.job("charge", "job_charge", { dependsOn: ["validate"] }),
-    step.approval("review", {
-      dependsOn: ["charge"],
-      approvalTimeoutSecs: 3600,
-    }),
-    step.waitForEvent("shipping", "shipping.confirmed", {
-      dependsOn: ["review"],
-    }),
-    step.sleep("cooldown", 60, { dependsOn: ["shipping"] }),
-    step.subWorkflow("notify", "wf_notifications", {
-      dependsOn: ["cooldown"],
-    }),
-  ],
-});
-```
-
-### Step Types
-
-| Step Type | Factory | Description |
-|---|---|---|
-| Job | `step.job(ref, jobId, opts?)` | Execute a job. The step completes when the job run finishes. |
-| Approval | `step.approval(ref, opts?)` | Pause until a human or system approves. Configurable timeout. |
-| Wait for Event | `step.waitForEvent(ref, eventName, opts?)` | Pause until a matching event is received. |
-| Sleep | `step.sleep(ref, seconds, opts?)` | Pause for a fixed duration. |
-| Sub-workflow | `step.subWorkflow(ref, workflowId, opts?)` | Trigger a child workflow and wait for it to complete. |
-
-All step types accept `dependsOn` to declare dependencies. Steps with no dependencies run immediately when the workflow starts.
-
-## Event Definitions
-
-Define typed events that jobs and workflows can emit and listen for:
-
-```ts
-import { defineEvent } from "@strait/ts";
-
-const orderShipped = defineEvent({
-  name: "order.shipped",
-  schema: zodSchema(
-    z.object({
-      orderId: z.string(),
-      carrier: z.string(),
-      trackingNumber: z.string(),
-    })
-  ),
-});
-
-// Emit the event from a job run
-await ctx.sendEvent(orderShipped, {
-  orderId: "ord_123",
-  carrier: "fedex",
-  trackingNumber: "TRACK-456",
-});
-```
-
-## Run Context
-
-The `run` handler receives a `RunContext` (`ctx`) with methods for reporting progress, logging, spawning child runs, and more.
-
-| Method | Description |
-|---|---|
-| `ctx.logger.info(msg, meta?)` | Structured log (also `.warn`, `.error`, `.debug`) |
-| `ctx.reportProgress(fraction)` | Report progress as a number between 0 and 1 |
-| `ctx.checkpoint(state)` | Persist intermediate state for durable execution |
-| `ctx.sendEvent(event, payload)` | Emit a typed event |
-| `ctx.spawnRun(jobOrRef, payload)` | Spawn a child run |
-| `ctx.waitForEvent(eventName, opts?)` | Pause until a matching event arrives |
-| `ctx.heartbeat()` | Signal liveness to prevent timeout |
-| `ctx.output(partial)` | Stream partial output back to the caller |
-| `ctx.isCancelled()` | Check if the run has been cancelled |
-
-## Test Harness
-
-`createTestContext` provides a fake `RunContext` for unit testing job handlers without a running Strait server.
-
-```ts
-import { createTestContext } from "@strait/ts/testing";
-import { syncInventory } from "./jobs/sync-inventory";
-
-const ctx = createTestContext();
-
-// Run the handler directly
-const result = await syncInventory.run({ sku: "ABC-123" }, ctx);
-
-// Assert against recorded interactions
-expect(result).toEqual({ synced: true, count: 42 });
-expect(ctx.progress).toEqual([0.5]);
-expect(ctx.logs).toContainEqual(
-  expect.objectContaining({ level: "info", message: "Starting sync" })
-);
-expect(ctx.events).toHaveLength(0);
-expect(ctx.spawnedRuns).toHaveLength(0);
-```
-
-The test context records calls to `reportProgress`, `logger`, `sendEvent`, `spawnRun`, and `checkpoint` so you can assert on side effects without mocking.
-
-## Composition Helpers
-
-Utility functions for common patterns. Import from `@strait/ts`.
-
-### Retry with Backoff
-
-```ts
-import { withRetry } from "@strait/ts";
-
-const run = await withRetry(
-  () => client.triggerJob({
-    pathParams: { jobID: "job_abc123" },
-    body: { payload: { sku: "A" } },
-  }),
-  { attempts: 5, delayMs: 250, jitter: "full" }
-);
-```
-
-### Wait for Run Completion
-
-```ts
-import { waitForRun } from "@strait/ts";
-
-await waitForRun(client.getRun, run.id, {
-  timeoutMs: 120_000,
-  pollIntervalMs: 2_000,
-});
-```
-
-### Paginate
-
-```ts
-import { paginate, collectAll } from "@strait/ts";
-
-// Async iterator
-for await (const run of paginate((q) => client.listRuns({ query: q }))) {
-  console.log(run.id, run.status);
-}
-
-// Collect all pages into an array
-const allRuns = await collectAll(
-  paginate((q) => client.listRuns({ query: q }))
-);
-```
-
-### Trigger and Wait
-
-```ts
-import { triggerAndWait } from "@strait/ts";
-
-const completed = await triggerAndWait(client, "job_sync", {
-  payload: { sku: "ABC-123" },
-  timeoutMs: 60_000,
-});
-```
-
-### Idempotent Operations
-
-```ts
-import { withIdempotency } from "@strait/ts";
-
-// Wraps a trigger call with an idempotency key. Safe to retry on network errors.
-const run = await withIdempotency(
-  "order-123-sync",
-  () => client.triggerJob({
-    pathParams: { jobID: "job_sync" },
-    body: { payload: { orderId: "order-123" } },
-  })
-);
-```
-
-### Cost Budget
-
-```ts
-import { withCostBudget } from "@strait/ts";
-
-// Abort if accumulated external API cost exceeds the budget
-const result = await withCostBudget(
-  { maxCostUsd: 10.00 },
-  async (budget) => {
-    const run = await parserJob.trigger(client, { payload: { documentId: "doc_123" } });
-    budget.track(run.usage);
-    return run;
+export const sendWelcomeEmail = defineJob(
+  { slug: "send-welcome-email", input: Schema.Struct({ userId: Schema.String, email: Schema.String }) },
+  async (input, ctx) => {
+    if (!input.email.includes("@")) throw new InvalidEmail();
+    await ctx.checkpoint({ step: "validated" });
+    return { sent: true, email: input.email };
   }
 );
 ```
 
-### Checkpoint Resume
+- The input is checked before the handler runs. A bad input never reaches it and fails the run with
+  `strait.invalid_input`, which is not retried.
+- Return JSON. `undefined` is saved as no output. Give `output` in the definition to check the result too.
+- A thrown `defineError` class is a declared error: `retry: false` stops retries. Any other throw is retried by the
+  job's retry policy in Strait.
+- Retries, timeouts and queues are settings of the job in Strait, not of the code.
+- `ctx` is the run: `ctx.log`, `ctx.progress`, `ctx.heartbeat()`, `ctx.checkpoint()`, `ctx.lastCheckpoint` (on a
+  retry), `ctx.data` (run data), `ctx.memory` (job memory), `ctx.spawn`, `ctx.secrets`, and `ctx.signal`, which aborts
+  at the deadline or when Strait ends the run. Pass `ctx.signal` to `fetch`.
+
+## Serve over HTTPS
+
+`serve({ jobs, workflows })` returns one `(request: Request) => Promise<Response>`. It checks the signature of each
+call, routes it to the job named by `?strait_job=<slug>`, checks the input and runs the handler.
 
 ```ts
-import { withCheckpointResume } from "@strait/ts";
+// Next.js App Router: app/api/strait/route.ts
+import { serve } from "@strait/ts";
+import { sendWelcomeEmail } from "../../../src/jobs";
 
-// Resume from the last checkpoint if the process restarts
-await withCheckpointResume(client, run.id, async (state, save) => {
-  let cursor = state?.cursor ?? 0;
-  while (cursor < items.length) {
-    await processItem(items[cursor]);
-    cursor++;
-    await save({ cursor });
-  }
-});
+export const POST = serve({ jobs: [sendWelcomeEmail] });
 ```
 
-## Error Handling
+`serve()` reads `STRAIT_SIGNING_SECRET` and refuses to start without it, except with `NODE_ENV=development`. Never
+parse and serialize the body again before `serve()`, and forward every `X-*` and `Strait-*` header unchanged. Every
+host, with its adapter, is in the [integration guide](/guides/sdk-integration).
 
-All errors extend `Data.TaggedError`, which means you can pattern-match on `_tag` or use `instanceof`.
+## Workers
 
-### Error Types
-
-| Error | HTTP Status | Description |
-|---|---|---|
-| `TransportError` | | Network failure (DNS, connection refused, socket timeout) |
-| `DecodeError` | | Response body could not be parsed as JSON |
-| `ValidationError` | | Configuration or input validation failed before the request was sent |
-| `UnauthorizedError` | 401, 403 | Authentication or authorization failure |
-| `NotFoundError` | 404 | Resource not found |
-| `ConflictError` | 409 | Duplicate resource or version conflict |
-| `RateLimitedError` | 429 | Rate limit exceeded. The error includes `retryAfterMs`. |
-| `ApiError` | other | Any other HTTP error not covered by a specific type |
-| `TimeoutError` | | Polling or wait operation timed out |
-| `DagValidationError` | | Invalid workflow dependency graph (cycles, missing step references) |
-
-### Tagged Errors
+A worker opens one gRPC stream to the Strait worker gateway and gets calls pushed to it. It needs no public URL.
 
 ```ts
-import { NotFoundError, RateLimitedError } from "@strait/ts";
+// src/main.ts
+import { createWorker } from "@strait/ts/worker";
+import { transcodeVideo } from "./jobs";
 
-try {
-  await client.getJob({ pathParams: { jobID: "nonexistent" } });
-} catch (e) {
-  if (e instanceof NotFoundError) {
-    console.log("Not found:", e.message);
-  }
-  if (e instanceof RateLimitedError) {
-    console.log("Retry after:", e.retryAfterMs, "ms");
-  }
+// Reads STRAIT_API_KEY (scope workers:connect) and STRAIT_WORKER_ADDR.
+export const makeWorker = () => createWorker({ queues: ["media"], slots: 4, jobs: [transcodeVideo] });
+
+if (import.meta.main) {
+  const worker = makeWorker();
+  process.on("SIGTERM", () => void worker.drain().then(() => process.exit(0)));
+  await worker.start();
 }
 ```
 
-### Result Variants
+`drain()` finishes the calls in hand and takes no new ones. A bad key or a refused protocol version stops the worker
+with a `WorkerError`; everything else reconnects. Set `STRAIT_CODE_VERSION` on workers (see
+[code versions](#register-and-code-versions)).
 
-Non-GET operations have `*Result` variants that return `{ ok, data, error }` instead of throwing:
+## Workflows
 
 ```ts
-const result = await client.createJobResult({
-  body: {
-    name: "Sync",
-    slug: "sync",
-    endpoint_url: "https://worker.dev/sync",
-  },
+import { defineError, defineWorkflow } from "@strait/ts";
+import { Schema } from "effect";
+
+export const CardDeclined = defineError("card_declined", {
+  data: Schema.Struct({ last4: Schema.String }),
+  retry: false,
 });
 
-if (!result.ok) {
-  // result.error is a typed error. Same types as above.
-  console.error(result.error._tag, result.error.message);
-} else {
-  console.log("Created:", result.data.id);
-}
-```
-
-## Middleware
-
-Attach middleware hooks when creating a client. Each hook fires on every request, response, or error.
-
-```ts
-const client = createClient(
-  {
-    baseUrl: "http://localhost:8080",
-    auth: { type: "bearer", token: "..." },
-  },
-  {
-    middleware: [
-      {
-        onRequest: ({ method, url, headers }) => {
-          console.log(`-> ${method} ${url}`);
-        },
-        onResponse: ({ status, durationMs, headers }) => {
-          console.log(`<- ${status} (${durationMs}ms)`);
-        },
-        onError: ({ error }) => {
-          console.error("Request failed:", error.message);
-        },
-      },
-    ],
+export const onboardUser = defineWorkflow(
+  { name: "onboard-user", errors: [CardDeclined] },
+  async (input: { userId: string }, step) => {
+    const { accountId } = await step.run("create-account", () => ({ accountId: `acc_${input.userId}` }));
+    await step.sleep("wait-a-day", "1d");
+    const verified = await step.waitForEvent("verified", { event: "user.verified", timeout: "3d" });
+    if (verified === null) {
+      await step.run("send-reminder", () => ({ sent: input.userId }));
+      return { status: "reminded", accountId };
+    }
+    return { status: "verified", accountId };
   }
 );
 ```
 
-You can pass multiple middleware objects. They execute in order for requests and in reverse order for responses (onion model).
+Serve a workflow with `serve({ workflows: [onboardUser] })` or run it on a worker with
+`createWorker({ workflows: [onboardUser] })`. The rules that matter:
 
-### Custom Fetch
+1. **Code outside a step runs again on every call.** Put every side effect, and everything that changes between
+   calls (the clock, random numbers, network reads), inside `step.run`.
+2. **Same steps, same order.** A run whose saved steps no longer fit the code ends `dead_letter` with
+   [`code_changed`](/errors/code_changed). To change a running workflow, use `step.patched()`.
+3. **Parallel work goes through `step.all`, `step.race` or `step.select`.** `Promise.all` over steps throws
+   [`strait.invalid_step`](/errors/strait.invalid_step).
+4. **Declared errors cross runs.** A child that throws `CardDeclined` makes `step.invoke` in the parent throw
+   `CardDeclined`.
+5. **Values are JSON.** A `Date` comes back as a string unless you pass `options.schema`.
+6. `waitForEvent` gives `null` on timeout.
+7. Names have 1 to 255 characters. A workflow's `name` is its slug in Strait.
 
-Replace the default `fetch` implementation for environments that need a custom HTTP client:
+| Step | What it does |
+| --- | --- |
+| `step.run(name, fn, options?)` | Runs `fn` once and saves its value. |
+| `step.sleep(name, duration)` | Waits for milliseconds or `"30s"`, `"5m"`, `"1h"`, `"1d"`, up to 30 days. |
+| `step.sleepUntil(name, time)` | Waits until a `Date` or an RFC 3339 time. |
+| `step.waitForEvent(name, { event, timeout?, filter?, schema? })` | Waits for an event and gives its payload, or `null` after the timeout. |
+| `step.invoke(name, target, input, options?)` | Starts a child run of a workflow, job or pipeline and gives its output. |
+| `step.all(name, branches, options?)` | Runs branches at the same time and gives each value. |
+| `step.race(name, branches)` | Runs branches at the same time; the first that ends decides. |
+| `step.select(name, waits)` | Waits for the first of several sleeps and events. |
+| `step.patched(id)` | Whether this run takes the new way of a code change. |
+| `step.defer(name, cleanup)` | Registers a cleanup that runs after the run ended. |
+
+The older list of jobs with dependencies is `definePipeline`.
+
+## Testing
+
+`@strait/ts/testing` runs jobs and workflows in the test process, with no server, no key and no network. A workflow
+runs on the same engine as in production. The clock moves only with `advance()`, so a 3-day wait takes no real time.
 
 ```ts
-import { createClient } from "@strait/ts";
+import { expect, test } from "bun:test";
+import { testJob, testWorkflow } from "@strait/ts/testing";
+import { onboardUser } from "../src/workflows";
+import { sendWelcomeEmail } from "../src/jobs";
 
-const client = createClient({
-  baseUrl: "http://localhost:8080",
-  auth: { type: "bearer", token: "..." },
-  fetch: customFetchImplementation,
+test("a user who never verifies gets a reminder", async () => {
+  const run = testWorkflow(onboardUser, { input: { userId: "u_1" } });
+  expect((await run.drive()).status).toBe("waiting");
+  await run.advance("1d");
+  expect(await run.advance("3d")).toMatchObject({ status: "completed", output: { status: "reminded" } });
+  expect(run.journal().map((row) => row.name)).toContain("send-reminder");
+});
+
+test("a job", async () => {
+  expect(await testJob(sendWelcomeEmail, { userId: "u_1", email: "a@b.co" })).toMatchObject({ status: "completed" });
 });
 ```
 
-## State Machines
+The run handle has `drive()`, `advance(by?)`, `sendEvent(event, payload?)`, `resolveInvoke(step, result)`,
+`crash(at?)`, `replaceCode(workflow)`, `journal()` and `outcome()`. A use the engine cannot follow fails with a
+`TestEngineError` whose `code` starts with `strait.test_`.
 
-State machines for run and workflow-run lifecycle validation. Useful for building UIs that need to know which transitions are legal.
+## The client
 
 ```ts
-import {
-  canTransitionRun,
-  isTerminalRunStatus,
-} from "@strait/ts";
+import { createClient, JobId } from "@strait/ts";
 
-canTransitionRun("executing", "COMPLETE"); // true
-canTransitionRun("completed", "EXECUTE"); // false
-isTerminalRunStatus("completed"); // true
-isTerminalRunStatus("executing"); // false
+const client = createClient({ baseUrl: "https://api.strait.dev", apiKey: process.env.STRAIT_API_KEY ?? "" });
+const jobId = JobId("job_01HX8BQNP4");
+
+// Trigger and wait for the end.
+const ended = await client.triggerAndWait({ path: { job_id: jobId }, body: { payload: { userId: "u_1" } } });
+console.log(ended.status);
+
+// Or trigger and follow it. A debounced or batched trigger starts no run yet, so `id` can be missing.
+const triggered = await client.jobs.trigger({ path: { job_id: jobId }, body: { payload: { userId: "u_2" } } });
+if (triggered.id !== undefined) {
+  for await (const message of client.subscribe(triggered.id)) console.log(message.type, message.status);
+}
 ```
 
-## Export Paths
+- Every REST operation is a method: `client.<domain>.<method>({ path, query, body })`.
+- Lists return `{ data, has_more, next_cursor }`. `client.paginate` walks them.
+- Errors are one class, `StraitError`, with `code`, `message`, `field`, `requestId` and `status`. The message says
+  the fix and links to the page of the code.
+- The client retries 429 and 503, and adds an idempotency key to operations that take one, so a retry never runs a
+  job twice.
+- Never put an API key in browser code.
 
-The SDK uses subpath exports to keep your bundle lean. Import from the path that matches your environment:
+## Register and code versions
 
-| Export Path | Contents |
-|---|---|
-| `@strait/ts` | Core client, types, errors, composition helpers, state machines |
-| `@strait/ts/node` | `createClientFromConfigFile`, `createClientFromEnv` (requires Node/Bun APIs) |
-| `@strait/ts/testing` | Test harness: `createTestContext` |
-| `@strait/ts/schema` | Schema adapters: `zodSchema`, `arkSchema`, `valibotSchema` |
+- `register(client, { url, jobs, workflows })` syncs jobs and workflows to Strait after a deploy. The same code a
+  second time changes nothing. In a `create-strait` project, run `bun run register`. The CLI's `strait deploy` does
+  the same through a signed describe call that `serve()` answers.
+- Each job is registered at the endpoint URL with `?strait_job=<slug>`.
+- The code version comes from the running code: the `codeVersion` option, else `STRAIT_CODE_VERSION`, else the
+  host's git commit (Vercel, Cloudflare Pages, Render, Railway, Netlify, GitHub Actions), else a hash of the
+  definitions. Runs are pinned to the version they started on. See
+  [code version resolution](/sdks/configuration#code-version).
+
+## Environment variables
+
+| Variable | Used by |
+| --- | --- |
+| `STRAIT_SIGNING_SECRET` | `serve()`: the endpoint signing secret. Required outside `NODE_ENV=development`. |
+| `STRAIT_API_KEY` | `createClientFromEnv()`, `register` scripts, the worker (scope `workers:connect`) |
+| `STRAIT_API_URL` | the client from the environment and the run API; default `https://api.strait.dev` |
+| `STRAIT_WORKER_ADDR` | the worker gateway |
+| `STRAIT_CODE_VERSION` | the code version, above the host's commit |
+| `STRAIT_TEST=1` | set by the CLI's `strait test`. The SDK does not read it: `@strait/ts/testing` runs offline either way. |
+
+Never print or commit `STRAIT_API_KEY` or `STRAIT_SIGNING_SECRET`. Every variable and option is on the
+[configuration page](/sdks/configuration).
+
+## When something fails
+
+| You see | Do |
+| --- | --- |
+| [`strait.missing_secret`](/errors/strait.missing_secret) at start | Set `STRAIT_SIGNING_SECRET`, or `serve({ secret })`. |
+| 401 [`strait.bad_signature`](/errors/strait.bad_signature) | The secret is not the endpoint's, or a body parser changed the body. |
+| 500 [`strait.raw_body_missing`](/errors/strait.raw_body_missing) | Mount Strait's route before the JSON body parser. |
+| [`strait.missing_run_token`](/errors/missing_run_token) | A proxy dropped `X-Run-Token`: forward headers unchanged. |
+| [`strait.invalid_step`](/errors/strait.invalid_step) | Two steps at once on one branch, the outer `step` in a branch, or a bad name or duration. |
+| [`code_changed`](/errors/code_changed) | Use `step.patched()` for the change, or deploy it as a new code version. |
+| `Cannot find module '@bufbuild/protobuf'` | Install the worker's peers (see [Install](#install)). |
+
+Each error code has a page under [`/errors`](/errors).
+
+## Next
+
+- [Quickstart](/sdks/typescript-quickstart): from zero to a run in five minutes.
+- [Configuration](/sdks/configuration): every option and environment variable.
+- [Integration guide](/guides/sdk-integration): every host, workers in Kubernetes, and migrating from before 0.7.

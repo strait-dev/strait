@@ -256,6 +256,142 @@
               {
                 "group": "SDK Reference",
                 "pages": ["sdks/configuration", "sdks/typescript"]
+              },
+              {
+                "group": "Error Codes",
+                "pages": [
+                  "errors/index",
+                  {
+                    "group": "Client and Run Context",
+                    "pages": [
+                      "errors/already_finished",
+                      "errors/decode",
+                      "errors/http_status",
+                      "errors/invalid_config",
+                      "errors/invalid_input",
+                      "errors/missing_run_token",
+                      "errors/replay_exhausted",
+                      "errors/replay_mismatch",
+                      "errors/timeout",
+                      "errors/transport"
+                    ]
+                  },
+                  {
+                    "group": "Server Codes",
+                    "pages": [
+                      "errors/analytics_not_configured",
+                      "errors/analytics_timeout",
+                      "errors/analytics_unavailable",
+                      "errors/authentication_required",
+                      "errors/bad_request",
+                      "errors/claim_lost",
+                      "errors/code_changed",
+                      "errors/code_version_conflict",
+                      "errors/conflict",
+                      "errors/enqueue_throttled",
+                      "errors/forbidden",
+                      "errors/gateway_timeout",
+                      "errors/gone",
+                      "errors/internal_error",
+                      "errors/invalid_run_status",
+                      "errors/length_required",
+                      "errors/limit_exceeded",
+                      "errors/method_not_allowed",
+                      "errors/not_found",
+                      "errors/not_implemented",
+                      "errors/not_supported_for_kind",
+                      "errors/payload_too_large",
+                      "errors/rate_limited",
+                      "errors/result_schema_validation_failed",
+                      "errors/run_cost_cap_exceeded",
+                      "errors/run_ended",
+                      "errors/server_older",
+                      "errors/service_degraded",
+                      "errors/service_unavailable",
+                      "errors/too_large",
+                      "errors/too_many_steps",
+                      "errors/unsupported_step_type",
+                      "errors/upgrade_required",
+                      "errors/url_not_allowed",
+                      "errors/validation_failed",
+                      "errors/value_missing"
+                    ]
+                  },
+                  {
+                    "group": "Workflow Error Types",
+                    "pages": [
+                      "errors/strait.branch_canceled",
+                      "errors/strait.child_failed",
+                      "errors/strait.cleanup_failed",
+                      "errors/strait.depth_exceeded",
+                      "errors/strait.invalid_input",
+                      "errors/strait.invalid_output",
+                      "errors/strait.invalid_result",
+                      "errors/strait.invalid_step",
+                      "errors/strait.not_json",
+                      "errors/strait.protocol_error",
+                      "errors/strait.quota_exceeded",
+                      "errors/strait.target_not_found",
+                      "errors/strait.too_many_steps",
+                      "errors/strait.unsupported_step_type",
+                      "errors/strait.value_limit",
+                      "errors/strait.value_too_large",
+                      "errors/strait.value_unavailable",
+                      "errors/strait.wait_too_long"
+                    ]
+                  },
+                  {
+                    "group": "serve() Answers",
+                    "pages": [
+                      "errors/strait.bad_signature",
+                      "errors/strait.call_too_large",
+                      "errors/strait.deadline_exceeded",
+                      "errors/strait.duplicate_job",
+                      "errors/strait.duplicate_workflow",
+                      "errors/strait.invalid_call",
+                      "errors/strait.invalid_code_version",
+                      "errors/strait.invalid_workflow",
+                      "errors/strait.job_failed",
+                      "errors/strait.malformed_signature",
+                      "errors/strait.method_not_allowed",
+                      "errors/strait.missing_run_id",
+                      "errors/strait.missing_secret",
+                      "errors/strait.missing_signature",
+                      "errors/strait.raw_body_missing",
+                      "errors/strait.stale_signature",
+                      "errors/strait.unknown_job",
+                      "errors/strait.unreadable_environment",
+                      "errors/version_gone"
+                    ]
+                  },
+                  {
+                    "group": "Worker Errors",
+                    "pages": [
+                      "errors/auth_failed",
+                      "errors/credential_ended",
+                      "errors/invalid_message",
+                      "errors/output_too_large",
+                      "errors/quota_exceeded",
+                      "errors/reconnects_exhausted",
+                      "errors/strait.tool_output_invalid",
+                      "errors/tool_catalog_invalid",
+                      "errors/version_invalid",
+                      "errors/worker_config_invalid",
+                      "errors/worker_id_in_use"
+                    ]
+                  },
+                  {
+                    "group": "Testing",
+                    "pages": [
+                      "errors/strait.test_invalid_journal",
+                      "errors/strait.test_invalid_option",
+                      "errors/strait.test_no_wait",
+                      "errors/strait.test_not_a_workflow",
+                      "errors/strait.test_not_json",
+                      "errors/strait.test_runaway"
+                    ]
+                  }
+                ]
               }
             ]
           },
@@ -431,6 +567,50 @@
     {
       "source": "/guides/message-queues-vs-orchestration",
       "destination": "/compare/message-queues"
+    },
+    {
+      "source": "/errors/strait.transport",
+      "destination": "/errors/transport"
+    },
+    {
+      "source": "/errors/strait.timeout",
+      "destination": "/errors/timeout"
+    },
+    {
+      "source": "/errors/strait.decode",
+      "destination": "/errors/decode"
+    },
+    {
+      "source": "/errors/strait.invalid_config",
+      "destination": "/errors/invalid_config"
+    },
+    {
+      "source": "/errors/strait.http_status",
+      "destination": "/errors/http_status"
+    },
+    {
+      "source": "/errors/strait.already_finished",
+      "destination": "/errors/already_finished"
+    },
+    {
+      "source": "/errors/strait.missing_run_token",
+      "destination": "/errors/missing_run_token"
+    },
+    {
+      "source": "/errors/strait.replay_exhausted",
+      "destination": "/errors/replay_exhausted"
+    },
+    {
+      "source": "/errors/strait.replay_mismatch",
+      "destination": "/errors/replay_mismatch"
+    },
+    {
+      "source": "/sdk/typescript/serve",
+      "destination": "/guides/sdk-integration"
+    },
+    {
+      "source": "/sdk/typescript/jobs",
+      "destination": "/sdks/typescript#jobs"
     }
   ]
 }

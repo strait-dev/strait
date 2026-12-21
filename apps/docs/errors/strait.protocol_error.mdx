@@ -1,0 +1,20 @@
+---
+title: "strait.protocol_error"
+description: "Strait refused a message of the SDK as malformed, or as of a protocol version it does not take."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API).
+
+## What it means
+
+Strait refused a message of the SDK as malformed, or as of a protocol version it does not take.
+
+## When it happens
+
+- A save that Strait answers with `bad_request`, `upgrade_required`, `server_older` or `too_large`.
+- The SDK and the server are of versions that do not speak to each other.
+
+## What to do
+
+- Read the message: it says which side to update.
+- Upgrade `@strait/ts`, or the server. The protocol versions of each release are in `docs/compatibility.md`.

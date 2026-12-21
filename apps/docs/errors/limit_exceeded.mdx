@@ -1,0 +1,21 @@
+---
+title: "limit_exceeded"
+description: "A per-project limit was reached."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+A limit of the project refused the call. Status 429, with the limit in the body: `kind` names it (such as `runs_per_month` or `jobs`), `limit` is its maximum, `current` what was used, and `reset_at` when a limit with a period resets. `Retry-After` gives the seconds until then.
+
+## When it happens
+
+- A trigger past a run limit of the project, such as runs per month.
+- A create past a count limit, such as the number of jobs. A count has no period, so the body has no `reset_at`.
+- With status 409 instead of 429: an event source that has as many subscriptions as it may (`subscriptions_per_source`), and a run that uploaded as many large values as it may (200 values or 500 MB, with `details` `reason=value_limit`). Waiting does not lift these.
+
+## What to do
+
+- For a limit with a period, wait until `reset_at`. The client waits for `Retry-After` only when it is at most `retry.maxDelayMs`.
+- For a count, delete what you no longer need, or ask for a higher limit.

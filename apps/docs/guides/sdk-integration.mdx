@@ -1,155 +1,425 @@
 ---
 title: "SDK Integration"
-description: "Write job handlers that receive payloads, report progress, and return results."
+description: "Mount serve() on every host, keep the raw body and headers intact, run workers in Kubernetes, and move from versions before 0.7."
+icon: "plug"
+og:image: "/images/og.png"
 ---
 
-This guide shows how to write a job handler. Your code runs on your servers. Strait calls it, tracks the run, and gives it a short-lived token to report back.
+`serve()` from `@strait/ts` returns one Web handler, `(request: Request) => Promise<Response>`. It uses only WebCrypto
+and the Fetch API, so the same code runs on Node 22 or later, Bun, Deno, Cloudflare Workers, Vercel Edge and Netlify.
 
-<Warning>
-The published TypeScript SDK (`@strait/ts`) still calls the routes of v1, so it does not work with Strait v2 yet. The examples here use plain HTTP, which works from any language.
-</Warning>
+Every example on this page serves this job:
 
-## Set Up
+```ts
+// src/jobs.ts
+import { defineJob } from "@strait/ts";
+import { z } from "zod";
 
-You need an API key and the address of your Strait:
-
-```bash
-export STRAIT_API_KEY="strait_..."
-export STRAIT_BASE_URL="http://localhost:8080"
+export const syncInventory = defineJob(
+  { slug: "sync-inventory", input: z.object({ sku: z.string() }) },
+  async (input, ctx) => {
+    ctx.log.info("Syncing", { sku: input.sku, attempt: ctx.attempt });
+    await ctx.checkpoint({ stage: "synced", sku: input.sku });
+    return { sku: input.sku };
+  }
+);
 ```
 
-Keep the signing secret of the job too. Strait shows it once, when you create the job or rotate the secret:
+Each host reads `STRAIT_SIGNING_SECRET` from the environment unless you pass `secret`.
 
-```bash
-export STRAIT_SIGNING_SECRET="..."
+## Hosts that take a Web Request
+
+These hosts pass a Web `Request` and want a `Response`. Mount `serve()` as it is. No adapter.
+
+### Next.js App Router
+
+```ts
+// app/api/strait/route.ts
+import { serve } from "@strait/ts/serve";
+import { syncInventory } from "../../../src/jobs";
+
+// Works on the Node and the Edge runtime alike.
+export const POST = serve({ jobs: [syncInventory] });
 ```
 
----
+### Vercel Edge
 
-## Write a Job Handler
+An App Router route on the Edge runtime is the same handler:
 
-Strait sends a `POST` to the `endpoint_url` of the job. The body is the payload of the trigger, byte for byte. The facts about the run are in headers.
+```ts
+// app/api/strait/route.ts
+import { serve } from "@strait/ts/serve";
+import { syncInventory } from "../../../src/jobs";
 
-```typescript
-import { createHmac, timingSafeEqual } from "node:crypto";
-import express from "express";
+export const runtime = "edge";
+export const POST = serve({ jobs: [syncInventory] });
+```
 
-const app = express();
+### Bun
 
-function isFromStrait(req: express.Request): boolean {
-  const timestamp = req.header("X-Strait-Timestamp") ?? "";
-  const runId = req.header("X-Run-ID") ?? "";
-  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {
-    return false;
-  }
-  const digest = createHmac("sha256", process.env.STRAIT_SIGNING_SECRET ?? "")
-    .update(`${timestamp}.${runId}.`)
-    .update(req.body)
-    .digest("hex");
-  const expected = Buffer.from(`v1=${digest}`);
-  const actual = Buffer.from(req.header("X-Strait-Signature") ?? "");
-  return expected.length === actual.length && timingSafeEqual(expected, actual);
-}
+```ts
+import { serve } from "@strait/ts/serve";
+import { syncInventory } from "./jobs";
 
-app.post("/jobs/send-email", express.raw({ type: "*/*" }), async (req, res) => {
-  if (!isFromStrait(req)) {
-    res.status(401).end();
-    return;
-  }
+const strait = serve({ jobs: [syncInventory] });
 
-  const payload = JSON.parse(req.body.toString());
-  const result = await sendEmail(payload);
-
-  res.json({ sent: true, message_id: result.id });
+Bun.serve({
+  port: Number(process.env.PORT ?? 3000),
+  routes: { "/api/strait": { POST: strait } },
+  fetch: () => new Response("Not Found", { status: 404 }),
 });
 ```
 
-The headers that a handler uses most:
+### Deno
 
-| Header | Use it for |
-|---|---|
-| `X-Run-ID` | The id of the run. |
-| `X-Attempt` | Which attempt this is. It starts at 1. |
-| `X-Run-Token` | The token for the calls below. |
-| `Strait-Idempotency-Key` | Doing the work only once. It is the same on every attempt of a run. |
-| `Strait-Deadline` | When the call must be over. |
+```ts
+import { serve } from "@strait/ts/serve";
+import { syncInventory } from "./jobs.ts";
 
-[What your endpoint receives](/concepts/jobs#what-your-endpoint-receives) lists all of them, and [how the response is read](/concepts/jobs#how-the-response-is-read) says which answers are retried.
+Deno.serve(serve({ jobs: [syncInventory] }));
+```
 
----
+### Hono
 
-## Report Back to Strait
+Hono runs on any runtime. Pass `c.req.raw`, the Web Request, with the body bytes Strait signed.
 
-While the handler works, it can call the routes of its own run with the run token:
+```ts
+import { Hono } from "hono";
+import { serve } from "@strait/ts/serve";
+import { syncInventory } from "./jobs";
 
-| Route | Purpose |
-|---|---|
-| `POST /v2/sdk/runs/{run_id}/events` | Write log lines and annotations to the timeline of the run |
-| `POST /v2/sdk/runs/{run_id}/progress` | Report how far the run is |
-| `POST /v2/sdk/runs/{run_id}/heartbeat` | Say that a long run is alive. Send it every 30 seconds |
-| `POST /v2/sdk/runs/{run_id}/checkpoints` | Save where the work is |
-| `POST /v2/sdk/runs/{run_id}/outputs` | Save a named output |
-| `POST /v2/sdk/runs/{run_id}/spawn` | Start a child run |
-| `POST /v2/sdk/runs/{run_id}/wait-for-event` | Wait until an event arrives |
+const strait = serve({ jobs: [syncInventory] });
 
-### A Long Job
+const app = new Hono();
+app.post("/api/strait", (c) => strait(c.req.raw));
 
-This job reports its progress after every 100 rows. A small function is all the client it needs:
+export default app;
+```
 
-```typescript
-async function report(runId: string, token: string, route: string, body?: unknown) {
-  const res = await fetch(`${process.env.STRAIT_BASE_URL}/v2/sdk/runs/${runId}/${route}`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) {
-    throw new Error(`strait answered ${res.status} to ${route}`);
+### Netlify
+
+Netlify Functions 2.0 take a Web Request and return a Response, so `serve()` is the function:
+
+```ts
+// netlify/functions/strait.ts
+import { serve } from "@strait/ts/serve";
+import { syncInventory } from "../../src/jobs";
+
+export default serve({ jobs: [syncInventory] });
+
+export const config = { path: "/api/strait" };
+```
+
+## Hosts with an adapter
+
+These hosts have their own request shape. A small adapter builds the Web `Request` from the raw bytes. Each takes the
+same options as `serve()`.
+
+| Host | Import | Function |
+| --- | --- | --- |
+| Cloudflare Workers | `@strait/ts/serve/cloudflare` | `toCloudflareHandler` |
+| AWS Lambda | `@strait/ts/serve/lambda` | `toLambdaHandler` |
+| Express | `@strait/ts/serve/express` | `toExpressHandler` |
+| Fastify | `@strait/ts/serve/fastify` | `toFastifyPlugin` |
+| SvelteKit | `@strait/ts/serve/sveltekit` | `toSvelteKitHandler` |
+| Next.js Pages Router | `@strait/ts/serve/next-pages` | `toNextPagesHandler` |
+
+### Cloudflare Workers
+
+Workers get their secrets as bindings, not `process.env`, so pass the secret in. `toCloudflareHandler` also passes the
+Worker's `env` to `serve()` for the code version and the build URL.
+
+```ts
+// src/worker.ts
+import { toCloudflareHandler } from "@strait/ts/serve/cloudflare";
+import { syncInventory } from "./jobs";
+
+type Env = {
+  readonly STRAIT_SIGNING_SECRET: string;
+};
+
+export default toCloudflareHandler((env: Env) => ({
+  jobs: [syncInventory],
+  secret: env.STRAIT_SIGNING_SECRET,
+}));
+```
+
+### AWS Lambda
+
+Works behind API Gateway (REST and HTTP APIs) and Lambda function URLs, including base64 bodies.
+
+```ts
+import { toLambdaHandler } from "@strait/ts/serve/lambda";
+import { syncInventory } from "./jobs";
+
+export const handler = toLambdaHandler({ jobs: [syncInventory] });
+```
+
+### Express
+
+Mount the Strait route **before** `express.json()`. The signature covers the exact bytes Strait sent.
+
+```ts
+import express from "express";
+import { toExpressHandler } from "@strait/ts/serve/express";
+import { syncInventory } from "./jobs";
+
+const app = express();
+
+// Before app.use(express.json()), so the body reaches Strait's check as raw bytes.
+app.post("/api/strait", toExpressHandler({ jobs: [syncInventory] }));
+app.use(express.json());
+
+app.listen(3000);
+```
+
+If a JSON parser must run first, give the Strait route `express.raw({ type: "*/*" })`.
+
+### Fastify
+
+The plugin reads the raw body inside its own prefix, so the rest of the app keeps Fastify's JSON parser.
+
+```ts
+import Fastify from "fastify";
+import { toFastifyPlugin } from "@strait/ts/serve/fastify";
+import { syncInventory } from "./jobs";
+
+const app = Fastify({ logger: true });
+
+await app.register(toFastifyPlugin({ jobs: [syncInventory] }), {
+  prefix: "/api/strait",
+});
+
+await app.listen({ port: Number(process.env.PORT ?? 3000), host: "0.0.0.0" });
+```
+
+### SvelteKit
+
+```ts
+// src/routes/api/strait/+server.ts
+import { env } from "$env/dynamic/private";
+import { toSvelteKitHandler } from "@strait/ts/serve/sveltekit";
+import { syncInventory } from "$lib/jobs";
+
+export const POST = toSvelteKitHandler({
+  jobs: [syncInventory],
+  secret: env.STRAIT_SIGNING_SECRET,
+});
+```
+
+### Next.js Pages Router
+
+Turn off the body parser of the route, or the adapter cannot check the signature.
+
+```ts
+// pages/api/strait.ts
+import { toNextPagesHandler } from "@strait/ts/serve/next-pages";
+import { syncInventory } from "../../src/jobs";
+
+export const config = { api: { bodyParser: false } };
+export default toNextPagesHandler({ jobs: [syncInventory] });
+```
+
+## Raw body and headers
+
+Two rules hold on every host.
+
+**Keep the body raw.** The signature in `X-Strait-Signature` is an HMAC-SHA256 over `timestamp.run_id.body`, with the
+exact bytes Strait sent. A body that was parsed and serialized again does not match, even when it holds the same JSON.
+
+- Never parse the body before `serve()` sees it.
+- When a Node framework parsed the body before the adapter, the adapter does not serialize it again. It answers 500
+  [`strait.raw_body_missing`](/errors/strait.raw_body_missing) and logs the fix for that host. Strait retries the
+  call after you fix it.
+- A body that changed on the way fails with 401 [`strait.bad_signature`](/errors/strait.bad_signature).
+
+**Forward every `X-*` and `Strait-*` header unchanged.** A proxy, load balancer or host in front of `serve()` must not
+drop or rewrite them. The ones that matter most:
+
+| Header | Why |
+| --- | --- |
+| `X-Strait-Signature`, `X-Strait-Timestamp`, `X-Run-Id` | The signature and what it covers. Without them the call is refused. |
+| `X-Run-Token` | The token of the run, for `ctx.data`, checkpoints, memory and logs. Without it, the first run context call fails with [`strait.missing_run_token`](/errors/missing_run_token), not retried. |
+| `X-Job-Id`, `X-Attempt` | The job and the attempt, on `ctx`. |
+| `Strait-Deadline` | When the attempt must end. `ctx.signal` aborts then. |
+| `Strait-Idempotency-Key` | The same on every attempt of a run: `ctx.idempotencyKey`. |
+| `X-Secret-<name>` | The secrets of the run: `ctx.secrets`. |
+| `traceparent`, `tracestate`, `baggage` | The trace context: `ctx.trace`. |
+
+The timestamp must be within 300 seconds of the host's clock, either way, or the call fails with
+[`strait.stale_signature`](/errors/strait.stale_signature). Keep the host clock in sync.
+
+### Routing
+
+One endpoint serves every job and workflow you pass to `serve()`. Strait names the job with `?strait_job=<slug>` on the
+endpoint URL, then `X-Job-Id`. `register()` writes these URLs for you. A call for a job the handler does not serve
+answers 404 [`strait.unknown_job`](/errors/strait.unknown_job) with the slugs it serves.
+
+### Checking a signature yourself
+
+For a notification webhook, or any route that is not `serve()`, use `verifyRequest`. It runs on every runtime.
+
+```ts
+import { SignatureRefusal, verifyRequest } from "@strait/ts/serve";
+
+export async function POST(request: Request) {
+  try {
+    await verifyRequest(request.clone(), process.env.STRAIT_SIGNING_SECRET ?? "");
+  } catch (error) {
+    if (error instanceof SignatureRefusal) return new Response(error.code, { status: 401 });
+    throw error;
   }
-}
-
-async function processFile(runId: string, token: string, rows: Row[]) {
-  for (const [i, row] of rows.entries()) {
-    await processRow(row);
-
-    const done = i + 1;
-    if (done % 100 === 0) {
-      await report(runId, token, "checkpoints", { state: { done } });
-      await report(runId, token, "progress", {
-        percent: Math.round((done / rows.length) * 100),
-        message: `${done} of ${rows.length} rows`,
-      });
-      await report(runId, token, "heartbeat");
-    }
-  }
+  return Response.json(await request.json());
 }
 ```
 
-A `409` or a `410` says that the run is no longer yours: it was canceled, it ended, or another attempt took over. Stop the work.
+During a secret rotation, pass both secrets as a list.
 
----
+## Workers in Kubernetes
 
-## Test a Handler
+A worker needs no public URL. It opens one gRPC stream to the worker gateway and gets calls pushed to it. Install the
+worker's peers first:
 
-A handler is an HTTP endpoint, so test it like one. Send it a payload, sign the request with a test secret, and check the answer. Point `STRAIT_BASE_URL` at a small fake server to see what the handler reports.
+<CodeGroup>
+```bash bun
+bun add @bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node
+```
+```bash pnpm
+pnpm add @bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node
+```
+```bash npm
+npm install @bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node
+```
+</CodeGroup>
 
-`POST /v2/jobs/{job_id}/endpoint/verify` sends a signed test request to the real endpoint and says whether it answered.
+```ts
+// index.ts
+import { createWorker } from "@strait/ts/worker";
+import { syncInventory } from "./jobs";
 
----
+// Reads STRAIT_API_KEY and STRAIT_WORKER_ADDR from the environment.
+const worker = createWorker({
+  workerId: process.env.HOSTNAME,
+  name: "billing-worker",
+  queues: ["default"],
+  slots: 8,
+  jobs: [syncInventory],
+  onNotice: (notice) => console.warn(notice.message),
+});
 
-## Next Steps
+process.on("SIGTERM", () => void worker.drain());
+process.on("SIGINT", () => void worker.drain());
 
-<CardGroup cols={2}>
-  <Card title="Create a Production Job" icon="briefcase" href="/guides/production-job">
-    Create the job that calls your handler.
-  </Card>
-  <Card title="Other Languages" icon="globe" href="/sdks/other-languages">
-    Check the signature and report back from another language.
-  </Card>
-  <Card title="Run Private Workers" icon="server" href="/guides/private-workers">
-    Run the code in a worker, with no public address.
-  </Card>
-  <Card title="TypeScript Reference" icon="js" href="/sdks/typescript">
-    Read what the TypeScript SDK offers.
-  </Card>
-</CardGroup>
+await worker.start();
+try {
+  await worker.closed;
+} catch (error) {
+  console.error(error);
+  process.exit(1);
+}
+```
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing-worker
+spec:
+  replicas: 3
+  selector:
+    matchLabels: { app: billing-worker }
+  template:
+    metadata:
+      labels: { app: billing-worker }
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: worker
+          image: ghcr.io/your-org/billing-worker:latest
+          env:
+            - name: STRAIT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: strait
+                  key: api-key
+            - name: STRAIT_WORKER_ADDR
+              value: "gateway.example.com:443" # your worker gateway
+            - name: STRAIT_CODE_VERSION
+              value: "<the git commit of the image>"
+```
+
+How it behaves:
+
+- **Drain on SIGTERM.** Kubernetes sends SIGTERM before it stops a pod. `drain()` tells the gateway to stop sending
+  calls, waits for running calls up to `drainTimeoutMs` (default 30 seconds), waits for the gateway to confirm, and
+  closes the stream. Then `closed` resolves. Keep `terminationGracePeriodSeconds` above `drainTimeoutMs`.
+- **One id per pod.** `workerId` must be unique among live workers of the project. The pod's `HOSTNAME` is. Two
+  processes with one id stop with [`worker_id_in_use`](/errors/worker_id_in_use).
+- **Set `STRAIT_CODE_VERSION`** to the build of the image. Without it, the version is a hash of the job definitions,
+  which does not change when only the code inside a job does.
+- **Reconnects are automatic.** When the stream drops, running calls keep running and are reported on the next
+  registration. The worker stops only with a `WorkerError`, such as [`auth_failed`](/errors/auth_failed),
+  [`upgrade_required`](/errors/upgrade_required), [`worker_config_invalid`](/errors/worker_config_invalid) or
+  [`reconnects_exhausted`](/errors/reconnects_exhausted). Exit non-zero on it, as above, so Kubernetes restarts or
+  reports the pod.
+- **When the gateway drains**, the worker finishes its calls and reconnects to another gateway on its own.
+
+## Migrating from earlier versions
+
+0.7.0 speaks to a **Strait v2 server**. Earlier versions speak v1 and are deprecated: keep them only while your server
+is v1. Move the server and the SDK together. The full guide, with a before and after for each change, is
+[`docs/migrate-0.7.md`](https://github.com/strait-dev/strait-ts/blob/main/docs/migrate-0.7.md) in the SDK repository.
+A coding agent can do the move: point it at that file and the root `AGENTS.md`.
+
+```bash
+bun add @strait/ts@^0.7.0 effect@4.2.1
+```
+
+The short version:
+
+| Before 0.7 | 0.7 |
+| --- | --- |
+| `defineJob({ name, slug, projectId, executionMode, schema, run })` | `defineJob({ slug, input }, handler)` |
+| `zodSchema(...)` and other wrappers around a schema | Pass the schema itself as `input` |
+| `ctx.state` | `ctx.data` |
+| `createServeHandler({ signingSecret, jobs })` and most host adapters | `serve({ jobs })`, which reads `STRAIT_SIGNING_SECRET` |
+| `@strait/ts/serve/vercel`, `/netlify`, `/hono`, `/bun` | Removed: `serve()` is already a fetch handler |
+| `signatureHeader`, `timestampHeader`, `jobIds` options | Removed |
+| `verifyWebhookSignature` and friends from `@strait/ts/node` | `verifyRequest` from `@strait/ts/serve` |
+| Worker `slotsTotal`, `transportFactory`, `clientFactory` | `createWorker({ queues, slots, jobs })` |
+| Worker `taskSigningSecret`, `backoff` | `signingSecret`, `reconnect` |
+| Worker `onPermanentFailure`, `onReconnect`, `onTaskResult`, `onError`, `logger` | The `WorkerError` from `start()`, `onNotice`, and the spans of `@strait/ts/otel` |
+| `job.trigger(client, ...)` | `client.jobs.trigger({ path, body: { payload } })` |
+| `client.subscribeToRun(...)` | `client.subscribe(...)` |
+| Many error classes | One `StraitError` with `code`, `message`, `field`, `requestId`, `status` |
+| `STRAIT_BASE_URL` | `STRAIT_API_URL` (the old name still works) |
+| `@strait/ts/admin` | Removed: its operations are on the client |
+| `defineWorkflow` with a list of steps | `definePipeline`; `defineWorkflow` is now a durable workflow in code |
+| `defineAgent`, `createStraitTools`, `@strait/ts/fsm` | Removed |
+| `strait.json` | Removed: use code and environment variables |
+| `require("@strait/ts")` | ESM only, Node 22 or later |
+
+Other changes to check:
+
+- Strait routes to a job with `?strait_job=<slug>` on the endpoint URL. One endpoint serves every job.
+- The signature is over `timestamp.run_id.body`, in `X-Strait-Signature: v1=<hex>`.
+- Forward every `X-*` and `Strait-*` header unchanged.
+- Ids have prefixes (`job_`, `run_`, `wf_`) and brand types: build them with `JobId(...)`, `RunId(...)` and the other
+  constructors.
+- A worker can run workflows too: pass them in `workflows`.
+- `@strait/react` moves to 0.7.0 with it.
+- The v1 test client and run context fakes are gone. Use `testJob` and `testWorkflow` from `@strait/ts/testing`.
+
+```ts
+// After: a job on 0.7
+import { defineJob } from "@strait/ts";
+import { Schema } from "effect";
+
+export const summarize = defineJob(
+  { slug: "summarize", input: Schema.Struct({ text: Schema.String }) },
+  async (input, ctx) => {
+    await ctx.heartbeat();
+    return { summary: input.text.slice(0, 80) };
+  }
+);
+```

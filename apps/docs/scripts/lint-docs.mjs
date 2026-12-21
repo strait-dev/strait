@@ -36,7 +36,7 @@ const BACKTICK_RE = /`/g;
 const NON_SLUG_RE = /[^a-z0-9 -]/g;
 const MULTI_SPACE_RE = / +/g;
 const LEADING_SLASH_RE = /^\//;
-const LINK_RE = /(?:\]\(|href=")(\/[a-zA-Z0-9/_#-]+)/g;
+const LINK_RE = /(?:\]\(|href=")(\/[a-zA-Z0-9/_#.-]+)/g;
 const MARKDOWN_LINK_RE = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
 const DOC_HTTP_URL_RE =
   /\b(GET|POST|PUT|PATCH|DELETE)\s+(?:http:\/\/localhost:8080|\$STRAIT_BASE_URL)?(\/v2\/[^\s`'")]+)/g;
@@ -895,6 +895,8 @@ const OLD_WORD_LINES = [
   ["concepts/clickhouse-analytics.mdx", "RENAME COLUMN dispatch_mode TO"],
   // The server writes this text in the error of a run.
   ["configuration/environment-variables.mdx", "`dlq overflow`"],
+  // The API version of a Kubernetes Deployment.
+  ["guides/sdk-integration.mdx", "apiVersion: apps/v1"],
 ];
 
 function checkOldWords() {

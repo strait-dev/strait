@@ -5,15 +5,15 @@ icon: "code"
 og:image: "/images/og.png"
 ---
 
-<Warning>
-The published TypeScript SDK (`@strait/ts`) and the `strait` CLI still call the routes of v1, so they do not work with Strait v2 yet. Until their v2 versions are out, call the [REST API](/sdks/other-languages).
-</Warning>
+Strait has one SDK, for TypeScript: `@strait/ts`. It defines jobs and durable workflows, runs them behind an HTTPS route with `serve()` or on a worker, tests them offline, and calls the REST API with a typed client. From any other language, use the [REST API and the worker protocol](/sdks/other-languages).
 
-Strait has one SDK, for TypeScript. It is a typed client with helpers for job handlers and code-first workflows. From any other language, use the [REST API and the worker protocol](/sdks/other-languages).
+<Note>
+`@strait/ts` 0.7.0 and later need a Strait v2 server. Versions below 0.7.0 speak v1 and are deprecated: see [Migrating from versions before 0.7](/guides/sdk-integration#migrating-from-earlier-versions).
+</Note>
 
 | Language | Use |
 |---|---|
-| TypeScript | `npm install @strait/ts` |
+| TypeScript | `npm install @strait/ts`, then the [quickstart](/sdks/typescript-quickstart) |
 | Any other language | [The REST API and the worker protocol](/sdks/other-languages) |
 
 ## Configure
@@ -40,7 +40,7 @@ curl -X POST "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID/trigger" \
 
 ## Report Progress from a Job
 
-When Strait calls your endpoint, the header `X-Run-Token` holds a short-lived token for that run. Use it to write logs, save checkpoints and send heartbeats. [SDK Integration](/guides/sdk-integration) has a complete handler.
+When Strait calls your endpoint, the header `X-Run-Token` holds a short-lived token for that run. Use it to write logs, save checkpoints and send heartbeats. With the TypeScript SDK, `serve()` reads it for you and `ctx` makes the calls. From another language, [Report from a Running Job](/sdks/other-languages#report-from-a-running-job) lists the routes.
 
 The run token is a JWT, and its issuer is exactly `strait:run-token`. A client should refuse a token with any other issuer before it uses it.
 
@@ -52,12 +52,15 @@ The source of the TypeScript SDK is in [strait-dev/strait-ts](https://github.com
 
 <CardGroup cols={2}>
   <Card title="TypeScript Quickstart" icon="js" href="/sdks/typescript-quickstart">
-    Install the SDK, create a client, and trigger a job.
+    Define a job, serve it, register it, and trigger a run.
+  </Card>
+  <Card title="Error Codes" icon="circle-x" href="/errors">
+    Look up a code the SDK or the API returned.
   </Card>
   <Card title="Other Languages" icon="globe" href="/sdks/other-languages">
     Use the REST API and the worker protocol.
   </Card>
   <Card title="SDK Integration" icon="code" href="/guides/sdk-integration">
-    Write job handlers that report logs, heartbeats, checkpoints, and results.
+    Mount serve() on every host, and run workers in Kubernetes.
   </Card>
 </CardGroup>

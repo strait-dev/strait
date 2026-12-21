@@ -1,0 +1,20 @@
+---
+title: "strait.value_limit"
+description: "The run may not upload more large values."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API).
+
+## What it means
+
+The run may not upload more large values.
+
+## When it happens
+
+- A result too large to go inline is uploaded as a large value, and one run uploads at most 200 values and 500 MB in all. The server refuses the next upload with [`limit_exceeded`](/errors/limit_exceeded) (status 409, `reason=value_limit`).
+
+## What to do
+
+- Return smaller results, which go inline, or fewer large ones from one run.
+- Store large data outside Strait and return its address.
+- Split the work into child runs with `step.invoke`: each run has its own limit.

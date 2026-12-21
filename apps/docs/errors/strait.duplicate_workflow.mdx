@@ -1,0 +1,18 @@
+---
+title: "strait.duplicate_workflow"
+description: "Two workflows passed to serve({ workflows }) have one name."
+---
+
+**Raised as:** A `ServeConfigError` that `serve()` throws when it starts.
+
+## What it means
+
+Two workflows passed to `serve({ workflows })` have one name.
+
+## When it happens
+
+- A workflow listed twice, or two workflows with the same `name`.
+
+## What to do
+
+- Give each workflow its own name. The name is the workflow's slug in Strait.

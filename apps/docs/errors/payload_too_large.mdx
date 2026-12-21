@@ -1,0 +1,21 @@
+---
+title: "payload_too_large"
+description: "The request body, or the payload in it, is larger than the server takes."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+A size limit refused the request. Status 413.
+
+## When it happens
+
+- A request body over the server's `MAX_REQUEST_BODY_SIZE` (1 MiB by default).
+- The payload of a job trigger over 10 MiB.
+- The upload of a large value over 10 MiB.
+
+## What to do
+
+- Send less. A trigger takes a payload up to 10 MiB; for more, store the data outside Strait and send its address in the payload.
+- On a server you run, `MAX_REQUEST_BODY_SIZE` sets the limit of other request bodies.

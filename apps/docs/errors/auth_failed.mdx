@@ -1,0 +1,19 @@
+---
+title: "auth_failed"
+description: "The gateway refused the API key."
+---
+
+**Raised as:** A `WorkerError` from `createWorker()` (`@strait/ts/worker`). Its message links here. The worker stops.
+
+## What it means
+
+The gateway refused the API key.
+
+## When it happens
+
+- `STRAIT_API_KEY` is wrong, revoked, or lacks the `workers:connect` scope.
+- A gateway error with no code, which the worker reads as a refused key.
+
+## What to do
+
+- Check that `STRAIT_API_KEY` (or `apiKey`) is an active key with the `workers:connect` scope.

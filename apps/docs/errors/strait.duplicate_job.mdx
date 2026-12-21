@@ -1,0 +1,18 @@
+---
+title: "strait.duplicate_job"
+description: "Two jobs passed to serve({ jobs }) have one slug."
+---
+
+**Raised as:** A `ServeConfigError` that `serve()` throws when it starts. A worker with two jobs of one slug fails `start()` with `worker_config_invalid`.
+
+## What it means
+
+Two jobs passed to `serve({ jobs })` have one slug.
+
+## When it happens
+
+- A job listed twice, or two jobs with the same `slug`.
+
+## What to do
+
+- Give each job its own slug.

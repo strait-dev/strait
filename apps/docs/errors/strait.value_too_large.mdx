@@ -1,0 +1,18 @@
+---
+title: "strait.value_too_large"
+description: "A value is larger than 10 MiB."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API). Also the failure of a job on a worker or `serve()`.
+
+## What it means
+
+A value is larger than 10 MiB.
+
+## When it happens
+
+- A step result, a job output or a workflow output over the cap. Values over the inline limit are uploaded; above 10 MiB they are refused.
+
+## What to do
+
+- Return less. Store the large data elsewhere (object storage, a database) and return a reference to it.

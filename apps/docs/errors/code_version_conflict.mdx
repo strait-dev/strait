@@ -1,0 +1,19 @@
+---
+title: "code_version_conflict"
+description: "This code version was registered before with other content."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+This code version was registered before with other content.
+
+## When it happens
+
+- `register()` or `registerWorkflows()` with a code version that already exists, but with other workflows.
+- A fixed `codeVersion` or `STRAIT_CODE_VERSION` that was not changed after the code changed.
+
+## What to do
+
+- Build a new code version: give the new code a new `codeVersion`, or let the SDK take the host's git commit or the hash of the definitions.

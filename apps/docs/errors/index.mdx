@@ -1,0 +1,149 @@
+---
+title: "Error codes"
+description: "Every error code @strait/ts raises or links to, with what it means and what to do."
+---
+
+Every error the SDK raises has a stable `code` and a message that says the fix. Most messages end with a link to
+the page of their code on this site. Look up a code below.
+
+## SDK errors of the client and the run context
+
+A `StraitError`. The page name drops the `strait.` prefix of the code.
+
+| Code | Means |
+| --- | --- |
+| [`strait.already_finished`](/errors/already_finished) | The attempt was already ended: `complete()` or `fail()` was called for it before. |
+| [`strait.decode`](/errors/decode) | The answer of the server did not match the API contract the SDK was built from. |
+| [`strait.http_status`](/errors/http_status) | The server answered with an HTTP status the client could not read as a Strait error body. |
+| [`strait.invalid_config`](/errors/invalid_config) | The options of the client, of `register()` or of `resolveCodeVersion()` are not valid. `field` names the option. |
+| [`strait.invalid_input`](/errors/invalid_input) | A value does not match its schema, or a value you gave a method is not valid. `field` names the first bad field. |
+| [`strait.missing_run_token`](/errors/missing_run_token) | A call was signed by Strait but came without its `X-Run-Token` header. The run context (`ctx.data`, checkpoints, memory, logs) cannot reach the run without it. |
+| [`strait.replay_exhausted`](/errors/replay_exhausted) | The code under test sent more requests than the recording has. |
+| [`strait.replay_mismatch`](/errors/replay_mismatch) | The code under test sent a request of another method or URL than the next one in the recording. |
+| [`strait.timeout`](/errors/timeout) | One attempt of a call took longer than the client's timeout. |
+| [`strait.transport`](/errors/transport) | The request did not reach the Strait API, or the connection broke before an answer. |
+
+## Server codes
+
+A `StraitError` with the code the server answered.
+
+| Code | Means |
+| --- | --- |
+| [`analytics_not_configured`](/errors/analytics_not_configured) | This server has no ClickHouse, so it has no analytics. |
+| [`analytics_timeout`](/errors/analytics_timeout) | An analytics query took too long. |
+| [`analytics_unavailable`](/errors/analytics_unavailable) | ClickHouse did not answer an analytics query. |
+| [`authentication_required`](/errors/authentication_required) | No API key, or one that is not valid. |
+| [`bad_request`](/errors/bad_request) | The server could not accept the request as sent. |
+| [`claim_lost`](/errors/claim_lost) | Another attempt holds the run now. |
+| [`code_changed`](/errors/code_changed) | The code no longer fits the steps a workflow run already saved. |
+| [`code_version_conflict`](/errors/code_version_conflict) | This code version was registered before with other content. |
+| [`conflict`](/errors/conflict) | The request conflicts with the current state of a resource. |
+| [`enqueue_throttled`](/errors/enqueue_throttled) | The project starts runs faster than its enqueue rate allows. |
+| [`forbidden`](/errors/forbidden) | The key is valid but may not do this. |
+| [`gateway_timeout`](/errors/gateway_timeout) | The server took too long to answer. |
+| [`gone`](/errors/gone) | The run has ended, or the attempt was taken over. |
+| [`internal_error`](/errors/internal_error) | The server failed. |
+| [`invalid_run_status`](/errors/invalid_run_status) | The run is not in a status that allows this. |
+| [`length_required`](/errors/length_required) | The upload of a large value has no `Content-Length`. |
+| [`limit_exceeded`](/errors/limit_exceeded) | A per-project limit was reached. |
+| [`method_not_allowed`](/errors/method_not_allowed) | The route does not take this HTTP method. |
+| [`not_found`](/errors/not_found) | The resource does not exist, or not in the project of the key. |
+| [`not_implemented`](/errors/not_implemented) | This server does not have the part the operation needs, such as object storage. |
+| [`not_supported_for_kind`](/errors/not_supported_for_kind) | This operation does not apply to this kind of run. |
+| [`payload_too_large`](/errors/payload_too_large) | The request body, or the payload in it, is larger than the server takes. |
+| [`rate_limited`](/errors/rate_limited) | Too many requests. The client retried with backoff and stopped at its bound. |
+| [`result_schema_validation_failed`](/errors/result_schema_validation_failed) | The output does not match the job's output schema. |
+| [`run_cost_cap_exceeded`](/errors/run_cost_cap_exceeded) | A cost report would take the run past the project's cap on reported cost. |
+| [`run_ended`](/errors/run_ended) | The run ended: finished, canceled or timed out. |
+| [`server_older`](/errors/server_older) | This SDK speaks a newer protocol version than the server. |
+| [`service_degraded`](/errors/service_degraded) | The usage service could not check a limit, so the call was refused. |
+| [`service_unavailable`](/errors/service_unavailable) | The server is not available now. |
+| [`too_large`](/errors/too_large) | A value of a workflow is above a size limit. |
+| [`too_many_steps`](/errors/too_many_steps) | The journal of the workflow run is full. |
+| [`unsupported_step_type`](/errors/unsupported_step_type) | Strait does not know this type of step. |
+| [`upgrade_required`](/errors/upgrade_required) | This SDK speaks a protocol version the server no longer accepts. |
+| [`url_not_allowed`](/errors/url_not_allowed) | Strait will not call this URL. |
+| [`validation_failed`](/errors/validation_failed) | A field of the request is not valid. |
+| [`value_missing`](/errors/value_missing) | A workflow save named a large value the server does not have. |
+
+## Workflow error types
+
+The `type` of a failed step or run.
+
+| Code | Means |
+| --- | --- |
+| [`strait.branch_canceled`](/errors/strait.branch_canceled) | Another branch decided the race or the all, so this branch was canceled. |
+| [`strait.child_failed`](/errors/strait.child_failed) | The child run of `step.invoke` ended other than completed, and its error has no type. |
+| [`strait.cleanup_failed`](/errors/strait.cleanup_failed) | A cleanup registered with `step.defer` used up its tries. |
+| [`strait.depth_exceeded`](/errors/strait.depth_exceeded) | `step.invoke` would start a run at depth 11. |
+| [`strait.invalid_input`](/errors/strait.invalid_input) | The input of a workflow run does not fit the `input` schema of the workflow. |
+| [`strait.invalid_output`](/errors/strait.invalid_output) | The output of a workflow does not fit its `output` schema. |
+| [`strait.invalid_result`](/errors/strait.invalid_result) | A step result does not fit the schema of the step, on the first run or on a replay. |
+| [`strait.invalid_step`](/errors/strait.invalid_step) | A use of the step API against the rules. |
+| [`strait.not_json`](/errors/strait.not_json) | A value cannot become JSON. |
+| [`strait.protocol_error`](/errors/strait.protocol_error) | Strait refused a message of the SDK as malformed, or as of a protocol version it does not take. |
+| [`strait.quota_exceeded`](/errors/strait.quota_exceeded) | The child of `step.invoke` found its project at a run quota until the invoke's timeout or the run's deadline passed. |
+| [`strait.target_not_found`](/errors/strait.target_not_found) | `step.invoke` names a job, pipeline, workflow or version that this project does not have. |
+| [`strait.too_many_steps`](/errors/strait.too_many_steps) | The journal of the run is full. |
+| [`strait.unsupported_step_type`](/errors/strait.unsupported_step_type) | Strait does not know this type of step. |
+| [`strait.value_limit`](/errors/strait.value_limit) | The run may not upload more large values. |
+| [`strait.value_too_large`](/errors/strait.value_too_large) | A value is larger than 10 MiB. |
+| [`strait.value_unavailable`](/errors/strait.value_unavailable) | A large value could not be read. |
+| [`strait.wait_too_long`](/errors/strait.wait_too_long) | A sleep is longer than 30 days. |
+
+## serve() answers and start errors
+
+From `serve()`, its adapters and `verifyRequest`.
+
+| Code | Means |
+| --- | --- |
+| [`strait.bad_signature`](/errors/strait.bad_signature) | The signature does not match. |
+| [`strait.call_too_large`](/errors/strait.call_too_large) | The body of the call is larger than the handler takes, or could not be read. |
+| [`strait.deadline_exceeded`](/errors/strait.deadline_exceeded) | The attempt reached its deadline (`Strait-Deadline`). |
+| [`strait.duplicate_job`](/errors/strait.duplicate_job) | Two jobs passed to `serve({ jobs })` have one slug. |
+| [`strait.duplicate_workflow`](/errors/strait.duplicate_workflow) | Two workflows passed to `serve({ workflows })` have one name. |
+| [`strait.invalid_call`](/errors/strait.invalid_call) | The call is not one `serve()` can read. |
+| [`strait.invalid_code_version`](/errors/strait.invalid_code_version) | The code version is not one the protocol takes. |
+| [`strait.invalid_workflow`](/errors/strait.invalid_workflow) | A workflow in `serve({ workflows })` cannot be registered with Strait. |
+| [`strait.job_failed`](/errors/strait.job_failed) | The job threw an error that is not a declared error. |
+| [`strait.malformed_signature`](/errors/strait.malformed_signature) | A signature header is not in the right form. |
+| [`strait.method_not_allowed`](/errors/strait.method_not_allowed) | Strait calls the endpoint with POST only. |
+| [`strait.missing_run_id`](/errors/strait.missing_run_id) | The request has no `X-Run-Id` header, so it is not a call from Strait. |
+| [`strait.missing_secret`](/errors/strait.missing_secret) | `serve()` has no endpoint signing secret. |
+| [`strait.missing_signature`](/errors/strait.missing_signature) | The request has no `X-Strait-Signature` or `X-Strait-Timestamp` header. |
+| [`strait.raw_body_missing`](/errors/strait.raw_body_missing) | A JSON body parser consumed the body before the adapter, so the signature cannot be checked on the bytes Strait sent. |
+| [`strait.stale_signature`](/errors/strait.stale_signature) | `X-Strait-Timestamp` is more than 300 seconds from the host's clock, either way. |
+| [`strait.unknown_job`](/errors/strait.unknown_job) | The handler serves no job with the name of the call. |
+| [`strait.unreadable_environment`](/errors/strait.unreadable_environment) | `serve()` could not read `STRAIT_API_URL` or `STRAIT_BASE_URL` from the environment. |
+| [`version_gone`](/errors/version_gone) | Strait called a deploy for a code version it no longer runs. |
+
+## Worker errors and notices
+
+From `createWorker()`.
+
+| Code | Means |
+| --- | --- |
+| [`auth_failed`](/errors/auth_failed) | The gateway refused the API key. |
+| [`credential_ended`](/errors/credential_ended) | The API key of the open stream was revoked or expired. |
+| [`invalid_message`](/errors/invalid_message) | The gateway refused a message of the worker as malformed. |
+| [`output_too_large`](/errors/output_too_large) | The output of a result is larger than Strait accepts, and the run failed. |
+| [`quota_exceeded`](/errors/quota_exceeded) | A worker connection limit of the project or of the key is reached. |
+| [`reconnects_exhausted`](/errors/reconnects_exhausted) | The worker could not keep a stream to the gateway after `reconnect.maxAttempts` failed streams in a row. |
+| [`strait.tool_output_invalid`](/errors/strait.tool_output_invalid) | The output of a tool does not fit its `output` schema. |
+| [`tool_catalog_invalid`](/errors/tool_catalog_invalid) | A typed tool of the worker breaks the gateway's rules. |
+| [`version_invalid`](/errors/version_invalid) | The gateway could not read the protocol version of this SDK. |
+| [`worker_config_invalid`](/errors/worker_config_invalid) | The worker cannot start with its options. |
+| [`worker_id_in_use`](/errors/worker_id_in_use) | Another live worker has this worker id. |
+
+## Testing
+
+A `TestEngineError` from `@strait/ts/testing`.
+
+| Code | Means |
+| --- | --- |
+| [`strait.test_invalid_journal`](/errors/strait.test_invalid_journal) | A row of `options.journal` is not a row of the protocol. |
+| [`strait.test_invalid_option`](/errors/strait.test_invalid_option) | An option or a duration of `advance` cannot be read. |
+| [`strait.test_no_wait`](/errors/strait.test_no_wait) | `resolveInvoke` named a step with no open invoke. |
+| [`strait.test_not_a_workflow`](/errors/strait.test_not_a_workflow) | The value is not a workflow from `defineWorkflow`, or new code of another workflow. |
+| [`strait.test_not_json`](/errors/strait.test_not_json) | An input or a payload that JSON cannot carry. |
+| [`strait.test_runaway`](/errors/strait.test_runaway) | The run took 1000 calls without waiting or ending. |

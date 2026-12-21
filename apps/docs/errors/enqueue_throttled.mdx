@@ -1,0 +1,19 @@
+---
+title: "enqueue_throttled"
+description: "The project starts runs faster than its enqueue rate allows."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+Each project has a rate at which it may put new runs on the queue. A trigger that comes when that rate is used up is refused. Status 429, with `Retry-After` and `retry_after_seconds` in `details`.
+
+## When it happens
+
+- A burst of triggers, or a bulk trigger, above the enqueue rate of the project.
+
+## What to do
+
+- The client retries a 429 after `Retry-After` on its own. You see this code when the retries ran out.
+- Spread the triggers out, or batch them.

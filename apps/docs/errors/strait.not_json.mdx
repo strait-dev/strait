@@ -1,0 +1,19 @@
+---
+title: "strait.not_json"
+description: "A value cannot become JSON."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API). Also the declared error of `serve()` when a job returns something that is not JSON. Not retried.
+
+## What it means
+
+A value cannot become JSON.
+
+## When it happens
+
+- A step, a job or a workflow returned a function, a `bigint`, a symbol, a number that is not finite, or an object with a cycle.
+
+## What to do
+
+- Return plain data: objects, arrays, strings, finite numbers, booleans and null.
+- A `Date` becomes a string. Pass a `schema` to `step.run` to get a `Date` back.

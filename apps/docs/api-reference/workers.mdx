@@ -28,18 +28,17 @@ Expected result: a job with `dispatch_mode: "worker"` and a queue name.
 
 ## Start a Worker
 
-Set the queue name in `strait.json`:
+Start a worker that takes calls from the job's queue. With the TypeScript SDK:
 
-```json
-{
-  "worker": {
-    "concurrency": 10,
-    "queue_name": "ml"
-  }
-}
+```typescript
+import { createWorker } from "@strait/ts/worker";
+import { trainModel } from "./jobs";
+
+const worker = createWorker({ queues: ["ml"], slots: 10, jobs: [trainModel] });
+await worker.start();
 ```
 
-Start the worker with the Strait CLI or SDK worker runtime.
+[Run Private Workers](/guides/private-workers) has the whole setup, and the [worker protocol](/reference/worker-protocol) the messages for a worker in another language.
 
 ## Common Operations
 

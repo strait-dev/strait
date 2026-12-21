@@ -1,0 +1,20 @@
+---
+title: "strait.quota_exceeded"
+description: "The child of step.invoke found its project at a run quota until the invoke's timeout or the run's deadline passed."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API). Set by Strait. Not retried.
+
+## What it means
+
+The child of `step.invoke` found its project at a run quota until the invoke's timeout or the run's deadline passed.
+
+## When it happens
+
+- The project of the child reached its daily or monthly run limit. The step fails at once, and the message names the limit and when it resets.
+- The project of the child stayed at another of its run quotas, or at its daily cost budget, until the invoke's timeout or the run's deadline passed. Until then Strait tried to start the child again, first after 1 second and then up to every 60 seconds.
+
+## What to do
+
+- Raise the limit or the quota of the project, or start fewer children at once.
+- For the second case, give the invoke a longer timeout, so the child can wait for room.

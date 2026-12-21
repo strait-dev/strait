@@ -1,0 +1,18 @@
+---
+title: "strait.unreadable_environment"
+description: "serve() could not read STRAIT_API_URL or STRAIT_BASE_URL from the environment."
+---
+
+**Raised as:** A `ServeConfigError` that `serve()` throws when it starts.
+
+## What it means
+
+`serve()` could not read `STRAIT_API_URL` or `STRAIT_BASE_URL` from the environment.
+
+## When it happens
+
+- A runtime whose environment cannot be read the usual way.
+
+## What to do
+
+- Pass `serve({ apiUrl })`, or `serve({ env })` with the variables.

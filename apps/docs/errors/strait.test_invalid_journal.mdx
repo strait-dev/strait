@@ -1,0 +1,18 @@
+---
+title: "strait.test_invalid_journal"
+description: "A row of options.journal is not a row of the protocol."
+---
+
+**Raised as:** A `TestEngineError` from `@strait/ts/testing`.
+
+## What it means
+
+A row of `options.journal` is not a row of the protocol.
+
+## When it happens
+
+- A hand-written journal row with a wrong field.
+
+## What to do
+
+- Build rows with the field names of the protocol. `run.journal()` of another test shows the shape.

@@ -294,4 +294,5 @@ and [architecture.mdx](../../../docs/architecture.mdx); self-hosting is in
 | Monitoring | `concepts/clickhouse-analytics.mdx`, `concepts/audit-logging.mdx`, `concepts/log-drains.mdx`, `concepts/notifications.mdx`, `concepts/debug-bundles.mdx`, `concepts/slos.mdx`, `guides/audit-events.mdx` |
 | Security | `guides/authentication.mdx`, `guides/rbac.mdx`, `guides/security.mdx`, `guides/idempotency.mdx` |
 | Integration and operations | `guides/sdk-integration.mdx`, `guides/deployment.mdx`, `guides/handle-failed-runs.mdx` |
+| SDK and error codes | `sdks/`, and `errors/`: one page for each code the TypeScript SDK links to, server codes included. A new or changed error code of the API or a protocol changes its page. |
 | Reference | `api-reference/`, the runtime OpenAPI document at `/reference/openapi.json`, `configuration/environment-variables.mdx`, and `.env.example` |
