@@ -288,7 +288,8 @@ func TestRunsTriggerDedupWindowEdge(t *testing.T) {
 	const window = 300
 	// The earlier run was created `age` before the trigger. The mock store answers
 	// the way the SQL does: a run is a duplicate only when it is newer than the
-	// `since` cutoff the handler computed from the job's window.
+	// cutoff of the window the handler passes. It compares the fixed age, not the
+	// wall clock, so a slow machine cannot move a run across the edge.
 	cases := []struct {
 		name     string
 		age      time.Duration
@@ -305,7 +306,7 @@ func TestRunsTriggerDedupWindowEdge(t *testing.T) {
 			h := newRunsTriggerHarness(t, runsTriggerOptions{
 				job: domain.Job{DedupWindowSecs: window},
 				recentByHash: func(window time.Duration, _ json.RawMessage) *domain.JobRun {
-					if time.Since(earlier.CreatedAt) > window {
+					if tc.age > window {
 						return nil
 					}
 					return earlier
