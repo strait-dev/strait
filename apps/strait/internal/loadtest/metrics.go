@@ -113,7 +113,7 @@ type MetricsCollectorConfig struct {
 
 	// Harness provides HTTP access to the Strait API for AppMetrics collection.
 	Harness *Harness
-	// ProjectID is the project used when querying /v1/stats.
+	// ProjectID is the project used when querying /v2/stats.
 	ProjectID string
 }
 

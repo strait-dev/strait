@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -247,4 +248,85 @@ func TestLoadStore_ListingWithPagination(t *testing.T) {
 		t.Logf("Pagination (limit=%d): %d items in %d pages in %v (%.0f items/sec)",
 			limit, total, pages, elapsed, float64(total)/elapsed.Seconds())
 	}
+}
+
+// TestLoadStore_RacingTransitionsLoseNoUpdate is LOAD-024: racers move the same runs at once, queued to
+// running and then running to completed. Every run ends completed with both of its times written, and each
+// move is applied exactly once: one run.state_changed event per run and state. A racer whose move another
+// already made is answered success (UpdateRunStatus is idempotent for a repeated move) or a conflict, never
+// a second write.
+func TestLoadStore_RacingTransitionsLoseNoUpdate(t *testing.T) { //nolint:paralleltest // mustClean truncates the database every e2e test shares
+	mustClean(t)
+	ctx := context.Background()
+	volume := loadVolume() / 5
+	racers := 4
+	projectID := testutil.ID("proj-ls-race-" + strconv.FormatInt(time.Now().UnixNano(), 10))
+
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
+		`{"project_id":%q,"name":"store-race","slug":"store-race-%d","endpoint_url":"https://example.com/race","max_attempts":1,"timeout_secs":30}`,
+		projectID, time.Now().UnixNano(),
+	))
+	require.Equal(t, 201, w.Code)
+	jobID := asString(t, mustDecodeObject(t, w), "id")
+
+	runIDs := make([]string, volume)
+	for i := range volume {
+		resp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger", fmt.Sprintf(`{"payload":{"i":%d}}`, i))
+		require.Equal(t, 201, resp.Code)
+		runIDs[i] = asString(t, mustDecodeObject(t, resp), "id")
+	}
+
+	var started, completed, refused atomic.Int64
+	group := tasks.New(t)
+	begin := time.Now()
+	for _, id := range runIDs {
+		for range racers {
+			group.Go(func() {
+				err := testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
+					"started_at": time.Now().UTC(),
+				})
+				if err != nil {
+					refused.Add(1)
+				} else {
+					started.Add(1)
+				}
+				err = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
+					"finished_at": time.Now().UTC(),
+				})
+				if err != nil {
+					refused.Add(1)
+				} else {
+					completed.Add(1)
+				}
+			})
+		}
+	}
+	group.Wait()
+	elapsed := time.Since(begin)
+
+	var final, withTimes int
+	require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE state = 'completed'),
+		       count(*) FILTER (WHERE started_at IS NOT NULL AND finished_at IS NOT NULL AND finished_at >= started_at)
+		FROM runs WHERE id = ANY($1::uuid[])`, runIDs).Scan(&final, &withTimes))
+	var runningEvents, completedEvents, runsWithOneEach int
+	require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `
+		WITH per_run AS (
+			SELECT aggregate_id,
+			       count(*) FILTER (WHERE payload->>'state' = 'running') AS running,
+			       count(*) FILTER (WHERE payload->>'state' = 'completed') AS completed
+			FROM event_outbox
+			WHERE topic = 'run.state_changed' AND aggregate_id = ANY($1::text[])
+			GROUP BY aggregate_id)
+		SELECT coalesce(sum(running), 0), coalesce(sum(completed), 0),
+		       count(*) FILTER (WHERE running = 1 AND completed = 1)
+		FROM per_run`, runIDs).Scan(&runningEvents, &completedEvents, &runsWithOneEach))
+	t.Logf("LOAD-024 %d runs x %d racers in %v: answered success started=%d completed=%d, conflicts=%d; stored completed=%d with both times=%d; state events running=%d completed=%d runs with exactly one of each=%d",
+		volume, racers, elapsed, started.Load(), completed.Load(), refused.Load(), final, withTimes, runningEvents, completedEvents, runsWithOneEach)
+	assert.Equal(t, int64(2*volume*racers), started.Load()+completed.Load()+refused.Load())
+	assert.Equal(t, volume, final, "LOAD-024: a run did not end completed")
+	assert.Equal(t, volume, runsWithOneEach, "LOAD-024: a move was applied more or less than once")
+	assert.Equal(t, volume, runningEvents, "LOAD-024: a queued to running move was written twice or lost")
+	assert.Equal(t, volume, completedEvents, "LOAD-024: a running to completed move was written twice or lost")
+	assert.Equal(t, volume, withTimes, "LOAD-024: a run lost its started_at or finished_at")
 }

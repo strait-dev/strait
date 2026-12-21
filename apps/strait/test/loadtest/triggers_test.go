@@ -54,21 +54,32 @@ func TestTriggers_WithUniqueIdempotencyKeys(t *testing.T) {
 		return nil
 	}
 
+	// LOAD-015: each key is new, so each accepted trigger makes exactly one run.
+	created := 0
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "trigger-idem-unique", tgt)
+		created += m.StatusCodes["201"]
 		assertLatencySLA(t, m)
 		assertSuccessRate(t, m, 0.99)
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-idem-unique", tgt)
+		created += m.StatusCodes["201"]
 		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "trigger-idem-unique", tgt)
+		created += m.StatusCodes["201"]
 		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
+
+	runs, err := testStore.CountRunsForJobSince(context.Background(), jobID, time.Hour)
+	require.NoError(t, err)
+	t.Logf("LOAD-015 unique keys: %d triggers answered 201, %d runs written", created, runs)
+	assert.Positive(t, created)
+	assert.Equal(t, created, runs, "LOAD-015: a trigger with a new key must make exactly one run")
 }
 
 func TestTriggers_SameIdempotencyKey(t *testing.T) {
@@ -112,7 +123,8 @@ func TestTriggers_SameIdempotencyKey(t *testing.T) {
 
 	runs, err := testStore.CountRunsForJobSince(context.Background(), jobID, time.Hour)
 	require.NoError(t, err)
-	assert.Equal(t, 1, runs, "every request carried the same key")
+	t.Logf("LOAD-015 same key: %d runs written", runs)
+	assert.Equal(t, 1, runs, "LOAD-015: every request carried the same key, so they make one run")
 }
 
 func TestTriggers_DelayedScheduling(t *testing.T) {

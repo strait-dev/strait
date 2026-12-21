@@ -28,9 +28,27 @@ Entry points are the `Test*` functions in `loadtest_test.go`, run through `make 
 | `loadtest-unit` | unit tests of the framework itself | under 1 min |
 | `loadtest-flush` | delete queued and running load test runs from Postgres | |
 
-Other tests run directly: `TestProductionSimulation` (`LOADTEST_TENANTS`, `LOADTEST_DURATION`),
-`TestBreakingPoint`, `TestEnduranceWeekend`, and `TestProductionValidation` (needs
-`LOADTEST_STRAIT_URL` of a deployed instance).
+Other tests run directly: `TestEnduranceWeekend` and `TestProductionValidation` (needs
+`LOADTEST_STRAIT_URL` of a deployed instance). The tests of the LOAD rows check the row's expected
+result. Each size is a setting whose default is a small run a 4 vCPU sandbox holds; the full size of
+the row is next to it. Run them against a server started as below, with
+`LOADTEST_UNSIGNED_DISPATCH=true` (see the gotchas):
+
+| Row | Test | Check | Small default | Full size |
+|---|---|---|---|---|
+| LOAD-004 | `TestProductionSimulation` | Every tenant, a project of its own, gets its runs started; the slowest tenant's trigger to start p99 is at most `LOADTEST_FAIRNESS_RATIO` (3) times the median tenant's, taken of at least `LOADTEST_FAIRNESS_FLOOR` (100ms) | `LOADTEST_TENANTS=20`, `LOADTEST_DURATION=1m`, `LOADTEST_TENANT_RATE_SCALE=20` | 500 to 2,000 tenants, 4h, scale 1, `LOADTEST_TIME_OF_DAY=true` |
+| LOAD-005 | `TestBreakingPoint` | Adds tenants until the error rate passes 0.1%; every refusal is 429 or 503; no accepted run is lost within `LOADTEST_SETTLE` (2m) | `LOADTEST_BREAK_TENANTS=10`, `LOADTEST_BREAK_STEP_TENANTS=10`, `LOADTEST_BREAK_STEP=30s`, `LOADTEST_BREAK_STEPS=3` | 100, 100, 30m, 0 (until it breaks) |
+| LOAD-006 | `TestErrorScenarios` | Each of the 12 scenarios ends every run in its state: `completed` for a success, `dead_letter` for an error, a call that never answers, or a dropped connection | `LOADTEST_ERROR_RUNS=5` | 100 |
+| LOAD-007 | `TestBackpressureCeiling` | Past the project's enqueue cap (`project_rate_limits`) triggers get 429 or 503 and nothing else; accepted runs stay within the cap, its refill and `LOADTEST_BACKPRESSURE_LEASE_SLACK` (64); the server heap grows at most `LOADTEST_BACKPRESSURE_HEAP_GROWTH_MB` (256) | `LOADTEST_BACKPRESSURE_CAP=200`, `LOADTEST_BACKPRESSURE_REFILL=20`, `LOADTEST_BACKPRESSURE_RATE=200`, `LOADTEST_BACKPRESSURE_DURATION=30s` | rate 2,000, 10m |
+
+A server for them, on the stack of `make dev-up` or the chaos stack below, with its rate limits off:
+
+```bash
+STRAIT_ENV=development MODE=all DATABASE_URL=... REDIS_URL=... INTERNAL_SECRET=loadtest-secret-that-is-long-enough \
+  JWT_SIGNING_KEY=... ENCRYPTION_KEY=... SECRET_ENCRYPTION_KEY=... ALLOW_PRIVATE_ENDPOINTS=true \
+  RATE_LIMIT_REQUESTS=0 TRIGGER_RATE_LIMIT_REQUESTS=0 PORT=7676 strait
+LOADTEST_UNSIGNED_DISPATCH=true go test -tags=loadtest -run 'TestProductionSimulation|TestBreakingPoint|TestErrorScenarios|TestBackpressureCeiling' -timeout 30m -v ./internal/loadtest/
+```
 
 Exported types a test builds on:
 
@@ -38,7 +56,12 @@ Exported types a test builds on:
   result writer. `Harness.Healthy`, `RunOutcomes`, `ReaperCycles`, and `WaitRunStreamEvent`
   (`chaos_outcome.go`) read the state a chaos verdict needs.
 - `TestServer` (`server.go`): the customer endpoint, with seven job endpoints and a dispatch
-  ledger keyed by `X-Run-ID`.
+  ledger keyed by `X-Run-ID`. `ErrorScenarioAnswer` says how `/error-scenario` answers each of
+  the 12 error scenarios: success, a 500, no answer, or a dropped connection.
+- `Harness.CreateProject` and `Harness.CreateTenantProjects` create projects through the API;
+  `Setup` creates the project the standard jobs run in (`Harness.ProjectID`) unless
+  `HarnessConfig.ProjectID` names one. `SettleRuns`, `StartLatencies`, `EvaluateFairness` and
+  `ServerMetric` (`checks.go`) read what the row checks judge.
 - `ChaosEngine` with `AllChaosScenarios` and `RunScenario`; the result is a `ChaosResult` with a
   `Verdict` of `PASS` or `FAIL` and one violation per missed bar.
 
@@ -51,8 +74,15 @@ Environment variables:
 | `LOADTEST_DATABASE_URL` | `$DATABASE_URL` | PostgreSQL for metrics and run outcomes |
 | `LOADTEST_REDIS_URL` | `$REDIS_URL` | Redis for metrics |
 | `LOADTEST_QUICK` | unset | `true` for the quick validation (up to 3 min) |
-| `LOADTEST_TENANTS` | `500` | Tenant count for the production simulation |
-| `LOADTEST_DURATION` | `4h` | Duration of simulation and endurance tests |
+| `LOADTEST_TENANTS` | `20` | Tenant count for the production simulation (full: 500 to 2,000) |
+| `LOADTEST_DURATION` | `1m` for the simulation, `24h` for endurance | Duration of simulation and endurance tests (full simulation: 4h) |
+| `LOADTEST_TENANT_RATE_SCALE` | `20` | Multiplies each simulated tenant's 1 to 25 runs a minute (full: 1) |
+| `LOADTEST_TIME_OF_DAY` | unset | `true` applies the time of day curve to the simulation |
+| `LOADTEST_FAIRNESS_RATIO`, `LOADTEST_FAIRNESS_FLOOR` | `3`, `100ms` | LOAD-004 bound |
+| `LOADTEST_SETTLE` | `2m` | How long accepted runs get to start or end before they count as lost |
+| `LOADTEST_BREAK_*` | see the table above | LOAD-005 steps |
+| `LOADTEST_ERROR_RUNS` | `5` | Runs of each error scenario |
+| `LOADTEST_BACKPRESSURE_*` | see the table above | LOAD-007 cap, refill, rate, duration and bounds |
 | `LOADTEST_TARGET_RATE` | auto | Overrides the endurance target rate |
 | `LOADTEST_POSTGRES_CONTAINER` | `strait-postgres` | Container the chaos scenarios kill for Postgres |
 | `LOADTEST_REDIS_CONTAINER` | `strait-redis` | Container the chaos scenarios kill for Redis |
@@ -76,14 +106,16 @@ a unit test can replace it.
 
 ## Edges
 
-Imports `internal/domain`, `internal/testutil` (the deterministic `ID` for fixture ids), and the
+Imports `internal/domain`, `internal/publicid` (the UUID of a public id, for the database reads),
+`internal/testutil` (the deterministic `ID` for fixture ids), and the
 generated worker-plane protobuf package (`workers/proto/workerv1`) only; it reaches Strait through HTTP, Postgres, and Redis. Imported
 by its own tests and `cmd/report`. It does not import `internal/rest`, so a harness bug cannot
 share a defect with the code it measures.
 
 ## Data
 
-Owns no tables. It reads `runs` for run outcomes and `pg_stat_activity`,
+Owns no tables. It creates its projects and jobs through the API, and LOAD-007 writes the
+`project_rate_limits` row of its own project. It reads `runs` for run outcomes and start times, and `pg_stat_activity`,
 `pg_locks`, and the reaper counter `strait_reaper_operations_total` from `/metrics`. Chaos
 scenarios insert and then delete their own rows in `runs` and `run_events`, marked
 by the `clock_skew` or `run_event_flood` scenario in their JSON or by the `loadtest_flood`
@@ -157,6 +189,13 @@ make loadtest-chaos-stack-down
 - A Postgres that runs out of room for its WAL stops and cannot start again until there is
   some. `disk_full` then stops the container, frees the space from a helper container that
   mounts the same image, and starts it again.
+- The API refuses work in a project it does not know and a bare UUID in a path, so every test
+  works in projects it created through the API and with the public ids the API answered. A
+  database read turns them into UUIDs with `publicid.UUID`.
+- Every LOAD-006 run calls an endpoint URL of its own: the health gate of an endpoint that keeps
+  failing holds its later runs until they expire, and the outcome of a run would depend on the
+  runs before it.
+- Strait sends the run's payload as the dispatch body; `/error-scenario` reads `scenario` there.
 - `LOADTEST_UNSIGNED_DISPATCH=true` creates the load test jobs without an endpoint signing
   secret. Dispatches served from the worker's job cache are sent without signature headers, so a
   signing test endpoint rejects every run after the first with 401 and the endpoint health check
@@ -189,11 +228,13 @@ LOADTEST_UNSIGNED_DISPATCH=true go test -tags=loadtest -run TestChaosScenarios/w
 
 File map: `harness.go` (infrastructure), `ramp.go` and `scenarios.go` (ramps and tier
 scenarios), `tenant_simulator.go` (multi-tenant traffic), `endurance.go` (stability and leak
-detection), `chaos.go` (scenario actions and runner), `chaos_outcome.go` (ledger, outcome
+detection), `chaos.go` (scenario actions and runner), `checks.go` (what the row checks read and judge), `chaos_outcome.go` (ledger, outcome
 reads, `chaosExpectations`, `evaluateChaos`), `server.go` (customer endpoint), `metrics.go`
 (Go runtime, Postgres pool, and Redis samples), `report.go` and `markdown_report.go` (reports),
-`worker_scenario.go` (worker-mode load), `workerfleet*.go` (a fleet of idle
-workers for one gateway, also a command in [cmd/workerfleet](cmd/workerfleet/README.md)), `audit_loadtest.go` (audit emit harness),
+`worker_scenario.go` (worker-mode load), `workerfleet*.go` (a fleet of
+workers for one gateway, also a command in [cmd/workerfleet](cmd/workerfleet/README.md); each worker
+counts the tasks it holds, reports its free slots in its heartbeats, and the `FleetReport` keeps
+`MostHeld` and `OverSlots` for the credit check of WRK-162), `audit_loadtest.go` (audit emit harness),
 `queue_bloat_gate.go` and `queue_benchmark_report.go` (queue engine acceptance),
 `performance_baseline_report.go` and `runtime_profiles.go` (baseline report and pprof capture).
 

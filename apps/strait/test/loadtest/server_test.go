@@ -13,12 +13,15 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/crypto"
+	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/pipelines"
 	"strait/internal/projects"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/rest"
 	"strait/internal/store"
+	"strait/internal/workflows"
 )
 
 const internalSecret = "test-secret-value"
@@ -140,6 +143,19 @@ func (h *harness) start() error {
 		return fmt.Errorf("redis client: %w", err)
 	}
 	h.events = pubsub.NewRedisPublisher(client)
+	// Code-first workflows, built as the binary builds them, so the workflows route group is served.
+	flows, err := workflows.New(workflows.Config{
+		Store:    queries,
+		CheckURL: httputil.AllowPrivate(h.config.AllowPrivateEndpoints).WithRequireTLS(h.config.EndpointRequireTLS).Validate,
+		RunCreated: func(ctx context.Context, tx store.DBTX, run *domain.WorkflowRun) error {
+			return runs.WorkflowRunCreatedInTx(ctx, tx, queue.WorkflowRunReady{
+				RunID: run.ID, ProjectID: run.ProjectID, Priority: run.Priority, Mode: run.DispatchMode,
+			})
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("workflows: %w", err)
+	}
 
 	h.server = rest.NewServer(rest.ServerDeps{
 		Config:           h.config,
@@ -151,6 +167,7 @@ func (h *harness) start() error {
 		PipelineEngine:   engine,
 		PipelineCallback: callback,
 		AnalyticsStore:   h.analytics,
+		Workflows:        flows,
 	})
 	if err := h.server.SetRunControls(rest.RunControlsDeps{Store: queries, Queue: runs, Engine: engine, Callback: callback}); err != nil {
 		return fmt.Errorf("run controls: %w", err)

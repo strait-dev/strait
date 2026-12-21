@@ -4,16 +4,20 @@ package loadtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // SDK seeding helpers
@@ -505,4 +509,80 @@ func TestSDK_MultiRunLogFanOut(t *testing.T) {
 		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
+}
+
+// TestSDK_HeartbeatFlood is LOAD-016: many runs beat at once, and no accepted heartbeat is dropped. After
+// the flood, each run's open attempt holds a heartbeat_at no earlier than the last heartbeat it was answered
+// 200 for, less the clock tolerance between this process and the database.
+func TestSDK_HeartbeatFlood(t *testing.T) {
+	runs := envInt("LOADTEST_HEARTBEAT_RUNS", 50)   // full: 1,000 runs
+	beats := envInt("LOADTEST_HEARTBEAT_BEATS", 40) // heartbeats sent by each run
+	tolerance := envDuration("LOADTEST_HEARTBEAT_CLOCK_SKEW", time.Second)
+
+	projectID := newProject(t)
+	jobID := seedJob(t, projectID)
+	runIDs, runTokens := seedManyExecutingRuns(t, jobID, runs)
+
+	lastOK := make([]time.Time, runs)
+	codes := make([]map[int]int, runs)
+	errs := make([]error, runs)
+	start := time.Now()
+	group := tasks.New(t)
+	for i := range runs {
+		codes[i] = map[int]int{}
+		group.Go(func() {
+			for range beats {
+				sentAt := time.Now()
+				req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+					baseURL+"/v2/sdk/runs/"+runIDs[i]+"/heartbeat", http.NoBody)
+				if err != nil {
+					errs[i] = err
+					return
+				}
+				req.Header.Set("Authorization", "Bearer "+runTokens[i])
+				resp, err := httpClient.Do(req)
+				if err != nil {
+					errs[i] = err
+					return
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+				codes[i][resp.StatusCode]++
+				if resp.StatusCode == http.StatusOK {
+					lastOK[i] = sentAt
+				}
+			}
+		})
+	}
+	group.Wait()
+	require.NoError(t, errors.Join(errs...))
+	took := time.Since(start)
+
+	total := map[int]int{}
+	for _, c := range codes {
+		for code, n := range c {
+			total[code] += n
+		}
+	}
+	dropped, missing := 0, 0
+	for i, runID := range runIDs {
+		if lastOK[i].IsZero() {
+			continue
+		}
+		var beat *time.Time
+		require.NoError(t, testEnv.DB.Pool.QueryRow(context.Background(),
+			`SELECT max(heartbeat_at) FROM run_attempts WHERE run_id = $1 AND outcome IS NULL`, runID).Scan(&beat))
+		switch {
+		case beat == nil:
+			missing++
+		case beat.Before(lastOK[i].Add(-tolerance)):
+			dropped++
+			t.Logf("LOAD-016 run %s: heartbeat_at %s is before the last accepted heartbeat sent at %s", runID, beat, lastOK[i])
+		}
+	}
+	t.Logf("LOAD-016 %d runs x %d heartbeats in %s (%.0f/s): codes=%v runs without a heartbeat_at=%d runs whose last heartbeat was dropped=%d",
+		runs, beats, took, float64(runs*beats)/took.Seconds(), total, missing, dropped)
+	assert.Equal(t, runs*beats, total[http.StatusOK], "LOAD-016: a heartbeat of an open attempt was refused")
+	assert.Zero(t, missing, "LOAD-016: a run's open attempt holds no heartbeat_at after the flood")
+	assert.Zero(t, dropped, "LOAD-016: an accepted heartbeat was not written")
 }

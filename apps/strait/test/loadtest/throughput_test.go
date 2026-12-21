@@ -155,7 +155,7 @@ type ceilingStep struct {
 func TestP0ThroughputCeiling(t *testing.T) {
 	tier := p0TierFromEnv()
 
-	t.Run("LOAD-001 throughput per vCPU is at least the recorded P0 baseline", func(t *testing.T) {
+	t.Run("LOAD-001 LOAD-003 throughput per vCPU is at least the recorded P0 baseline and the knee crashes no process", func(t *testing.T) {
 		// The per-project enqueue token bucket (BACKPRESSURE_DEFAULT_*,
 		// 500 per second by default) would cap a one-project ramp at its
 		// refill rate. It is raised here so the ramp finds the engine's
@@ -210,6 +210,7 @@ func TestP0ThroughputCeiling(t *testing.T) {
 
 		perVCPU := float64(ceiling) / float64(runtime.NumCPU())
 		recordP0Result(t, "load-001-throughput-ceiling", map[string]any{
+			"server_alive_after_ramp":       stack.alive(),
 			"ceiling_runs_per_sec":          ceiling,
 			"ceiling_runs_per_sec_per_vcpu": perVCPU,
 			"step_duration_sec":             tier.CeilingStepDuration.Seconds(),
@@ -218,6 +219,10 @@ func TestP0ThroughputCeiling(t *testing.T) {
 		})
 		t.Logf("LOAD-001 %s ceiling=%d runs/s on %d vCPU = %.2f runs/s per vCPU", tier.Name, ceiling, runtime.NumCPU(), perVCPU)
 
+		// LOAD-003: the ramp ends at the knee, the first step that is not sustained, and the
+		// server must still be running and healthy after it.
+		assert.True(t, stack.alive(), "LOAD-003: the server process died under the ramp")
+		assert.True(t, stack.healthy(), "LOAD-003: the server does not answer its health check after the ramp")
 		require.Positivef(t, ceiling, "the first step (%d/s) was not sustained", tier.CeilingSteps[0])
 		baseline := ceilingFloor(tier, runtime.NumCPU())
 		assert.GreaterOrEqualf(t, perVCPU, baseline,

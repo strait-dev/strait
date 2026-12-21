@@ -150,6 +150,18 @@ type p0Stack struct {
 	ProjectID string
 	Endpoint  *startRecorder
 	client    *http.Client
+	// exited is closed when the server process ends.
+	exited <-chan struct{}
+}
+
+// alive reports whether the server process is still running: a load that crashed it is no result.
+func (s *p0Stack) alive() bool {
+	select {
+	case <-s.exited:
+		return false
+	default:
+		return true
+	}
 }
 
 var (
@@ -245,6 +257,7 @@ func startP0Stack(t *testing.T, extraEnv ...map[string]string) *p0Stack {
 		URL:       fmt.Sprintf("http://127.0.0.1:%d", port),
 		ProjectID: testutil.ID("proj-p0-" + newID()),
 		Endpoint:  recorder,
+		exited:    exited,
 		client: &http.Client{
 			Timeout:   p0AttackTimeout,
 			Transport: publicidtest.Transport{Next: &http.Transport{MaxIdleConnsPerHost: 64}},
@@ -384,6 +397,12 @@ func (s *p0Stack) createJob(t *testing.T, name, mode string) string {
 // createJobAt is createJob with the URL its runs are sent to.
 func (s *p0Stack) createJobAt(t *testing.T, name, mode, endpointURL string) string {
 	t.Helper()
+	return s.createJobWith(t, name, mode, endpointURL, nil)
+}
+
+// createJobWith is createJobAt with settings that replace the defaults, such as max_concurrency.
+func (s *p0Stack) createJobWith(t *testing.T, name, mode, endpointURL string, settings map[string]any) string {
+	t.Helper()
 	slug := name + "-" + newID()
 	body := map[string]any{
 		"project_id":    s.ProjectID,
@@ -394,6 +413,7 @@ func (s *p0Stack) createJobAt(t *testing.T, name, mode, endpointURL string) stri
 		"max_attempts":  1,
 		"timeout_secs":  30,
 	}
+	maps.Copy(body, settings)
 	if mode == "worker" {
 		body["queue_name"] = "p0-" + slug
 	}
@@ -536,11 +556,18 @@ type startRecorder struct {
 	first      map[string]time.Time
 	calls      atomic.Int64
 	duplicates atomic.Int64
+	// inFlight is how many calls the endpoint holds now, and mostInFlight the most it held at once.
+	inFlight     atomic.Int64
+	mostInFlight atomic.Int64
+	// failed holds the runs whose first call a ?fail_first=N URL answered 500, and failedAt counts them by
+	// URL: such a URL fails the first call of the first N runs it sees.
+	failed   map[string]bool
+	failedAt map[string]int
 }
 
 func newStartRecorder(t *testing.T) *startRecorder {
 	t.Helper()
-	rec := &startRecorder{first: make(map[string]time.Time)}
+	rec := &startRecorder{first: make(map[string]time.Time), failed: make(map[string]bool), failedAt: make(map[string]int)}
 	srv := httptest.NewUnstartedServer(rec)
 	srv.Config.ReadHeaderTimeout = 10 * time.Second
 	srv.Start()
@@ -553,14 +580,33 @@ func (r *startRecorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	now := time.Now()
 	_, _ = io.Copy(io.Discard, req.Body)
 	r.calls.Add(1)
+	held := r.inFlight.Add(1)
+	defer r.inFlight.Add(-1)
+	for {
+		most := r.mostInFlight.Load()
+		if held <= most || r.mostInFlight.CompareAndSwap(most, held) {
+			break
+		}
+	}
+	failFirst, _ := strconv.Atoi(req.URL.Query().Get("fail_first"))
 	if id := publicid.UUID(req.Header.Get("X-Run-Id")); id != "" {
 		r.mu.Lock()
-		if _, seen := r.first[id]; seen {
+		_, seen := r.first[id]
+		if seen {
 			r.duplicates.Add(1)
 		} else {
 			r.first[id] = now
 		}
+		fail := !seen && r.failedAt[req.URL.String()] < failFirst
+		if fail {
+			r.failed[id] = true
+			r.failedAt[req.URL.String()]++
+		}
 		r.mu.Unlock()
+		if fail {
+			http.Error(w, "first call of the run fails", http.StatusInternalServerError)
+			return
+		}
 	}
 	if delay, err := time.ParseDuration(req.URL.Query().Get("delay")); err == nil {
 		select {

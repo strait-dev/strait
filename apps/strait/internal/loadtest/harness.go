@@ -25,7 +25,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
-	"strait/internal/testutil"
+	"strait/internal/domain"
+	"strait/internal/publicid"
 )
 
 // ExecutionMode controls which type of jobs the harness creates and triggers.
@@ -56,6 +57,9 @@ type Harness struct {
 	TestServer *TestServer
 	Metrics    *MetricsCollector
 	ResultsDir string
+	// ProjectID is the public id of the project the standard load runs in. Setup creates it
+	// through the API unless HarnessConfig.ProjectID names one that exists.
+	ProjectID  string
 	httpClient *http.Client
 	jobIDsMu   sync.RWMutex
 	jobIDs     map[string]string
@@ -95,6 +99,14 @@ type HarnessConfig struct {
 	// receiver. When empty, NewHarness generates a per-run secret.
 	EndpointSigningSecret string
 
+	// ProjectID is an existing project to run the standard load in. Empty creates a project
+	// through the API in Setup.
+	ProjectID string
+
+	// OrganizationID is the organization the projects the harness creates belong to. Empty
+	// is an organization of its own for this process.
+	OrganizationID string
+
 	// UnsignedDispatch creates jobs without an endpoint signing secret and
 	// lets the test endpoint accept unsigned dispatches. Opt-in only: it
 	// exists so the chaos scenarios can run while dispatches served from the
@@ -116,6 +128,9 @@ func NewHarness(cfg HarnessConfig) *Harness {
 	}
 	if cfg.EndpointSigningSecret == "" {
 		cfg.EndpointSigningSecret = generateLoadTestSecret()
+	}
+	if cfg.OrganizationID == "" {
+		cfg.OrganizationID = domain.NewIDString()
 	}
 
 	return &Harness{
@@ -181,6 +196,16 @@ func (h *Harness) Setup(ctx context.Context) error {
 		return fmt.Errorf("starting test server: %w", err)
 	}
 
+	// The API refuses work in a project it does not know, so the load runs in one it created.
+	h.ProjectID = h.Config.ProjectID
+	if h.ProjectID == "" {
+		id, err := h.CreateProject(ctx, "loadtest")
+		if err != nil {
+			return fmt.Errorf("creating the load test project: %w", err)
+		}
+		h.ProjectID = id
+	}
+
 	// Start metrics collector
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
 		Pool:      h.Pool,
@@ -188,7 +213,7 @@ func (h *Harness) Setup(ctx context.Context) error {
 		OutputDir: filepath.Join(h.ResultsDir, "raw"),
 		Interval:  h.Config.MetricsInterval,
 		Harness:   h,
-		ProjectID: testutil.ID("loadtest-project"),
+		ProjectID: h.ProjectID,
 	})
 	if err != nil {
 		return fmt.Errorf("creating metrics collector: %w", err)
@@ -219,9 +244,9 @@ func (h *Harness) Teardown() error {
 	}
 
 	// Flush queued/running runs left over from load tests
-	if h.Pool != nil {
+	if h.Pool != nil && h.ProjectID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, err := h.Pool.Exec(ctx, "DELETE FROM runs WHERE state IN ('queued', 'running') AND project_id = $1", testutil.ID("loadtest-project"))
+		_, err := h.Pool.Exec(ctx, "DELETE FROM runs WHERE state IN ('queued', 'running') AND project_id = $1", publicid.UUID(h.ProjectID))
 		cancel()
 		setErr(err)
 	}
@@ -347,6 +372,36 @@ func (h *Harness) CreateJob(ctx context.Context, projectID string, job JobConfig
 		select {
 		case <-ctx.Done():
 			return "", fmt.Errorf("create job throttled: %w", ctx.Err())
+		case <-time.After(retryAfter):
+		}
+	}
+}
+
+// CreateProject creates a project of the harness's organization through the API and returns its
+// public id. name is made unique, so a later process against the same database creates its own.
+func (h *Harness) CreateProject(ctx context.Context, name string) (string, error) {
+	slug := strings.ToLower(name) + "-" + strings.ToLower(generateLoadTestSecret()[len("loadtest_"):][:12])
+	body, err := json.Marshal(map[string]string{"organization_id": h.Config.OrganizationID, "name": slug, "slug": slug})
+	if err != nil {
+		return "", fmt.Errorf("marshaling project: %w", err)
+	}
+	for attempt := 1; ; attempt++ {
+		var project struct {
+			ID string `json:"id"`
+		}
+		retryAfter, err := h.post(ctx, "/v2/projects", "", body, &project)
+		if err == nil {
+			if project.ID == "" {
+				return "", errors.New("create project: no id in the answer")
+			}
+			return project.ID, nil
+		}
+		if retryAfter < 0 || attempt == createJobAttempts {
+			return "", fmt.Errorf("create project %s: %w", slug, err)
+		}
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("create project throttled: %w", ctx.Err())
 		case <-time.After(retryAfter):
 		}
 	}
@@ -527,7 +582,8 @@ func standardLoadTestJobConfigs(projectID, testServerURL, signingSecret string) 
 			EndpointSigningSecret: signingSecret,
 			ExecutionMode:         "http",
 			MaxAttempts:           1,
-			TimeoutSecs:           30,
+			// The hanging scenarios end at this attempt timeout.
+			TimeoutSecs: ErrorScenarioTimeoutSecs,
 		},
 	}
 }
@@ -623,6 +679,9 @@ func (h *Harness) GetRun(ctx context.Context, runID string) (status string, err 
 	}
 
 	req.Header.Set("X-Internal-Secret", h.Config.InternalSecret)
+	if h.ProjectID != "" {
+		req.Header.Set("X-Project-Id", h.ProjectID)
+	}
 
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
@@ -678,6 +737,46 @@ func (h *Harness) FindJobBySlug(ctx context.Context, projectID, slug string) (st
 	}
 
 	return "", fmt.Errorf("job with slug %q not found", slug)
+}
+
+// post sends one management request and decodes its answer into out. retryAfter is how long a
+// 429 asked to wait, and negative for every other answer.
+func (h *Harness) post(ctx context.Context, path, projectID string, body []byte, out any) (retryAfter time.Duration, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.Config.StraitURL+path, bytes.NewReader(body))
+	if err != nil {
+		return -1, fmt.Errorf("creating request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Internal-Secret", h.Config.InternalSecret)
+	if projectID != "" {
+		req.Header.Set("X-Project-Id", projectID)
+	}
+	resp, err := h.httpClient.Do(req)
+	if err != nil {
+		return -1, fmt.Errorf("POST %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxStatsResponseBytes))
+	if err != nil {
+		return -1, fmt.Errorf("reading POST %s: %w", path, err)
+	}
+	if resp.StatusCode >= 400 {
+		retryAfter = -1
+		if resp.StatusCode == http.StatusTooManyRequests {
+			seconds, convErr := strconv.Atoi(resp.Header.Get("Retry-After"))
+			if convErr != nil {
+				seconds = 1
+			}
+			retryAfter = time.Duration(seconds) * time.Second
+		}
+		return retryAfter, fmt.Errorf("POST %s returned status %d: %s", path, resp.StatusCode, raw)
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return -1, fmt.Errorf("decoding POST %s: %w", path, err)
+		}
+	}
+	return -1, nil
 }
 
 // postJob sends one job create. retryAfter is how long the server asked to wait

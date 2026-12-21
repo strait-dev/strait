@@ -1,8 +1,9 @@
 # 10,000 workers on one gateway
 
-`TestGatewayLoad` (LOAD-026) connects a fleet of workers to one gateway, holds them with heartbeats,
-sends them runs at a set rate and lets them leave. This page says how to run it, how to read it and what
-it measured.
+`TestGatewayLoad` (LOAD-026, WRK-162) connects a fleet of workers to one gateway, holds them with
+heartbeats, sends them runs at a set rate and lets them leave. This page says how to run it, how to read
+it and what it measured. Its defaults are the small size, 500 workers held for a minute; the full size
+below sets `LOADTEST_GATEWAY_WORKERS=10000` and `LOADTEST_GATEWAY_HOLD=10m`.
 
 It passes. With an api, an engine and a gateway process at 5f4ec1dd6, 10,000 workers for 10 minutes at
 200 runs a second:
@@ -17,14 +18,22 @@ It passes. With an api, an engine and a gateway process at 5f4ec1dd6, 10,000 wor
 | Triggers refused | 1% | 0.19% |
 | Queue health | the limits of [queue-health.md](queue-health.md) | none broken |
 
+The credit check of WRK-162 came later. Each fleet worker counts the tasks it holds, reports its free
+slots in its heartbeats and counts an assignment that reaches it with every slot taken; after the drain
+no `worker_tasks` row of the job may be open. At the small size (500 workers of 8 slots, 200 runs a
+second for a minute) no worker held more than 2 tasks, none was over its slots and no task was left open.
+Saturated (20 workers of 2 slots, 1 s of work, 30 runs a second) the most a worker held was 2 of 2.
+
 ## Run it
 
-It needs a machine for itself, with Docker. The defaults are the load of LOAD-026. From `apps/strait`:
+It needs a machine for itself, with Docker. The command below runs the full load of LOAD-026; without the
+two size settings it runs the small one. From `apps/strait`:
 
 ```bash
 STRAIT_TEST_FRESH_CONTAINER=1 \
 STRAIT_TEST_POSTGRES_ARGS="shared_preload_libraries=pg_stat_statements max_connections=400 fsync=on" \
 LOADTEST_GATEWAY=1 LOADTEST_GATEWAY_TOPOLOGY=split LOADTEST_SERVER_LOG_LEVEL=warn \
+LOADTEST_GATEWAY_WORKERS=10000 LOADTEST_GATEWAY_HOLD=10m \
 LOADTEST_RESULTS_DIR=/tmp/gateway-load \
 go test -count=1 -timeout 40m -tags loadtest,integration -run '^TestGatewayLoad$' -v ./test/loadtest/
 ```
@@ -35,9 +44,9 @@ records the setting. The results directory gets the result, the raw health serie
 | Variable | Default | What it sets |
 |---|---|---|
 | `LOADTEST_GATEWAY_TOPOLOGY` | `all` | `split` runs `api`, `engine` and `gateway` processes; `all` runs one |
-| `LOADTEST_GATEWAY_WORKERS` | 10000 | Workers, each with one stream |
+| `LOADTEST_GATEWAY_WORKERS` | 500 | Workers, each with one stream; the full size is 10000 |
 | `LOADTEST_GATEWAY_RAMP` | 60s | The time they connect over, evenly |
-| `LOADTEST_GATEWAY_HOLD` | 10m | How long they stay while runs are sent |
+| `LOADTEST_GATEWAY_HOLD` | 1m | How long they stay while runs are sent; the full size is 10m |
 | `LOADTEST_GATEWAY_RATE` | 200 | Runs triggered a second |
 | `LOADTEST_GATEWAY_HEARTBEAT` | 10s | How often a worker sends a heartbeat |
 | `LOADTEST_GATEWAY_WORK` | 0 | How long a worker takes for a run |

@@ -26,6 +26,10 @@ type FleetReport struct {
 	ConnectTook []time.Duration   `json:"connect_took_ns,omitempty"`
 	Assignments []FleetAssignment `json:"assignments,omitempty"`
 	Beats       []FleetBeat       `json:"beats,omitempty"`
+	// MostHeld is the most tasks one worker held at once, and OverSlots how many assignments reached a
+	// worker that held all its slots already: the credit check of WRK-162, made where the credits are spent.
+	MostHeld  int32 `json:"most_held,omitempty"`
+	OverSlots int64 `json:"over_slots,omitempty"`
 }
 
 // FleetAssignment is one assignment as it reached a worker.
@@ -90,6 +94,16 @@ func (r *fleetRecorder) assigned(a *workerv1.TaskAssignment, at time.Time) {
 	r.record(func(n *FleetReport) { n.Assignments = append(n.Assignments, got) })
 }
 
+// holding records that a worker holds held tasks, of its slots, after an assignment reached it.
+func (r *fleetRecorder) holding(held, slots int32) {
+	r.record(func(n *FleetReport) {
+		n.MostHeld = max(n.MostHeld, held)
+		if held > slots {
+			n.OverSlots++
+		}
+	})
+}
+
 func (r *fleetRecorder) beat(worker string, at time.Time, probed bool) {
 	r.record(func(n *FleetReport) {
 		n.Heartbeats++
@@ -113,6 +127,8 @@ func (r *FleetReport) add(next *FleetReport, ahead time.Duration) {
 	r.Connects += next.Connects
 	r.Heartbeats += next.Heartbeats
 	r.Results += next.Results
+	r.MostHeld = max(r.MostHeld, next.MostHeld)
+	r.OverSlots += next.OverSlots
 	r.Refused = addCounts(r.Refused, next.Refused)
 	r.Lost = addCounts(r.Lost, next.Lost)
 	r.ConnectTook = append(r.ConnectTook, next.ConnectTook...)

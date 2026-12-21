@@ -42,7 +42,7 @@ func TestGatewayLoad(t *testing.T) {
 	if os.Getenv("LOADTEST_GATEWAY") == "" {
 		t.Skip("set LOADTEST_GATEWAY=1 to run the gateway load test")
 	}
-	t.Run("LOAD-026 one gateway holds its workers with heartbeats and dispatch in bound", func(t *testing.T) {
+	t.Run("LOAD-026 WRK-162 one gateway holds its workers with heartbeats, dispatch in bound and credits correct", func(t *testing.T) {
 		runGatewayLoad(t, gatewayLoadFromEnv(t))
 	})
 }
@@ -69,6 +69,35 @@ func runGatewayLoad(t *testing.T, l gatewayLoad) {
 	held := holdGatewayFleet(t, stack, controller, cfg, jobID, l, result)
 	drainGatewayFleet(t, stack, controller, jobID, held, result)
 	assertGatewayBounds(t, l, controller.Total(), held)
+	result["credits"] = assertGatewayCredits(t, jobID, l, controller.Total())
+}
+
+// gatewayCredits is what WRK-162's credit check found.
+type gatewayCredits struct {
+	Slots          int32 `json:"slots"`
+	MostHeld       int32 `json:"most_held_by_one_worker"`
+	OverSlots      int64 `json:"assignments_over_slots"`
+	Tasks          int   `json:"tasks"`
+	OpenAfterDrain int   `json:"tasks_open_after_drain"`
+}
+
+// assertGatewayCredits is the credit check of WRK-162. The workers count the tasks they hold: no
+// assignment reached a worker whose slots were all taken, so no credit was handed out twice. The
+// database's worker_tasks hold no task still open after the drain, so no credit was lost.
+func assertGatewayCredits(t *testing.T, jobID string, l gatewayLoad, total fleet.FleetReport) gatewayCredits {
+	t.Helper()
+	credits := gatewayCredits{Slots: int32(l.Slots), MostHeld: total.MostHeld, OverSlots: total.OverSlots}
+	require.NoError(t, testEnv.DB.Pool.QueryRow(context.Background(), `
+		SELECT count(*), count(*) FILTER (WHERE w.status NOT IN ('completed', 'failed'))
+		FROM worker_tasks w JOIN runs r ON r.id = w.run_id WHERE r.definition_id = $1`, jobID).Scan(
+		&credits.Tasks, &credits.OpenAfterDrain))
+	t.Logf("WRK-162 credits: %d tasks; the most one worker held at once %d of %d slots; assignments over a worker's slots %d; tasks open after the drain %d",
+		credits.Tasks, credits.MostHeld, l.Slots, credits.OverSlots, credits.OpenAfterDrain)
+	assert.Positive(t, credits.Tasks, "WRK-162: no task was assigned to a worker")
+	assert.Zero(t, credits.OverSlots, "WRK-162: an assignment reached a worker that held all its slots")
+	assert.LessOrEqual(t, credits.MostHeld, credits.Slots, "WRK-162: a worker held more tasks at once than its slots")
+	assert.Zero(t, credits.OpenAfterDrain, "WRK-162: a task is still open after the drain, its credit lost")
+	return credits
 }
 
 // connectGatewayFleet runs the ramp and records what a connected, idle worker costs.

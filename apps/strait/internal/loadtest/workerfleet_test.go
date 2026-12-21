@@ -347,3 +347,27 @@ func TestWorkerFleetReportsALostClient(t *testing.T) {
 	require.ErrorContains(t, controller.Err(), "doomed")
 	assert.Zero(t, controller.Open())
 }
+
+// TestWorkerFleetCountsHeldTasks is the credit check of WRK-162 in the report: the most tasks one worker
+// held, and the assignments that reached a worker whose slots were all taken, are kept across takes and
+// merged over clients by maximum and by sum.
+func TestWorkerFleetCountsHeldTasks(t *testing.T) {
+	t.Parallel()
+	r := newFleetRecorder()
+	r.holding(1, 2)
+	r.holding(2, 2)
+	first := r.take()
+	r.holding(3, 2)
+	second := r.take()
+
+	assert.Equal(t, int32(2), first.MostHeld)
+	assert.Zero(t, first.OverSlots)
+	assert.Equal(t, int32(3), second.MostHeld)
+	assert.Equal(t, int64(1), second.OverSlots)
+
+	var total FleetReport
+	total.add(&first, 0)
+	total.add(&second, 0)
+	assert.Equal(t, int32(3), total.MostHeld)
+	assert.Equal(t, int64(1), total.OverSlots)
+}
