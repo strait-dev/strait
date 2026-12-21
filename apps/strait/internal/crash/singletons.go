@@ -114,8 +114,8 @@ func (s *Stack) Metric(ctx context.Context, p *Process, name string) (float64, e
 	if err != nil {
 		return 0, fmt.Errorf("build metrics request: %w", err)
 	}
-	req.Header.Set("X-Internal-Secret", s.internalSecret)
-	resp, err := s.http.Do(req)
+	req.Header.Set("X-Internal-Secret", s.InternalSecret())
+	resp, err := s.HTTPClient().Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("read the metrics of %s: %w", p.Name(), err)
 	}

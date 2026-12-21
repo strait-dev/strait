@@ -52,7 +52,7 @@ func shapePipeline(ctx context.Context, t *testing.T, s *Stack, name string, ste
 		ID string `json:"id"`
 	}
 	status, err := s.post(ctx, "/v2/pipelines/", "", map[string]any{
-		"project_id": s.projectID, "name": name, "slug": name, "steps": steps,
+		"project_id": s.ProjectID(), "name": name, "slug": name, "steps": steps,
 	}, &out)
 	require.NoError(t, err)
 	require.NotEmpty(t, out.ID, "create pipeline answered %d", status)

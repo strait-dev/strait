@@ -71,7 +71,7 @@ func TestModeSmoke(t *testing.T) {
 			answers(t, name, "/health", "", http.StatusOK)
 			answers(t, name, "/health/ready", "", http.StatusOK)
 			answers(t, name, "/metrics", "", http.StatusUnauthorized)
-			answers(t, name, "/metrics", s.internalSecret, http.StatusOK)
+			answers(t, name, "/metrics", s.InternalSecret(), http.StatusOK)
 			answers(t, name, "/v2/jobs", "", http.StatusUnauthorized)
 		}
 		for _, name := range []string{"engine", "gateway-1"} {
@@ -83,8 +83,8 @@ func TestModeSmoke(t *testing.T) {
 			}, 10*time.Second, 50*time.Millisecond)
 			answers(t, name, "/livez", "", http.StatusOK)
 			answers(t, name, "/metrics", "", http.StatusUnauthorized)
-			answers(t, name, "/metrics", s.internalSecret, http.StatusOK)
-			answers(t, name, "/v2/jobs", s.internalSecret, http.StatusNotFound)
+			answers(t, name, "/metrics", s.InternalSecret(), http.StatusOK)
+			answers(t, name, "/v2/jobs", s.InternalSecret(), http.StatusNotFound)
 		}
 		for _, addr := range []string{splitAddrs[0], allAddrs[0]} {
 			conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", addr)
@@ -96,9 +96,9 @@ func TestModeSmoke(t *testing.T) {
 	t.Run("WRK-218 the health command of a container finds the listener of its mode", func(t *testing.T) {
 		for _, name := range []string{"api", "engine", "gateway-1", "all"} {
 			p := s.Process(name)
-			env := maps.Clone(p.baseEnv)
-			maps.Copy(env, map[string]string{"MODE": string(p.spec.Mode), "PORT": portOf(t, p), "OPS_PORT": portOf(t, p)})
-			cmd := exec.CommandContext(ctx, p.binary, "health", "--quiet")
+			env := p.BaseEnv()
+			maps.Copy(env, map[string]string{"MODE": string(p.Spec().Mode), "PORT": portOf(t, p), "OPS_PORT": portOf(t, p)})
+			cmd := exec.CommandContext(ctx, p.BinaryPath(), "health", "--quiet")
 			cmd.Env = os.Environ()
 			for k, v := range env {
 				cmd.Env = append(cmd.Env, k+"="+v)
@@ -109,9 +109,9 @@ func TestModeSmoke(t *testing.T) {
 	})
 
 	t.Run("WRK-217 the renamed worker mode is refused and names engine", func(t *testing.T) {
-		cmd := exec.CommandContext(ctx, s.Process("api").binary, "serve", "--mode", "worker")
+		cmd := exec.CommandContext(ctx, s.Process("api").BinaryPath(), "serve", "--mode", "worker")
 		cmd.Env = os.Environ()
-		for k, v := range s.Process("api").baseEnv {
+		for k, v := range s.Process("api").BaseEnv() {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 		out, err := cmd.CombinedOutput()

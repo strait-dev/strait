@@ -1,6 +1,6 @@
-//go:build crash
+//go:build integration || crash
 
-package crash
+package stack
 
 import (
 	"bytes"

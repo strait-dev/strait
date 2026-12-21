@@ -182,7 +182,7 @@ func RunKills(ctx context.Context, plan KillPlan) (KillStats, error) {
 // no exit of it, such as between two blocks. A loop asks before it starts the
 // target again, which forgets how the last incarnation ended.
 func countCrash(p *Process, stats *KillStats) {
-	if p.diedOnItsOwn() {
+	if p.DiedOnItsOwn() {
 		stats.Unexpected++
 	}
 }
@@ -213,7 +213,7 @@ func killVictim(p *Process, stats *KillStats) error {
 // then starts them all again in order and waits until each is ready.
 func KillAll(ctx context.Context, procs []*Process) error {
 	for _, p := range procs {
-		if _, err := p.signal(syscall.SIGKILL); err != nil {
+		if _, err := p.Signal(syscall.SIGKILL); err != nil {
 			return err
 		}
 	}

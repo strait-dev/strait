@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/stack"
 )
 
 // timerWakeBound is the P0 timer bar (DUR-007): p99 of wake minus due time.
@@ -255,7 +256,7 @@ func TestP0BarFailover(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 
-	s := Start(t, Config{Env: productionLeaseEnv})
+	s := Start(t, Config{Env: stack.ProductionLeaseEnv})
 	ep := s.NewEndpoint(EndpointConfig{})
 	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "failover", TimeoutSecs: 600}, JobOptions{EndpointURL: ep.URL()})
 	require.NoError(t, err)

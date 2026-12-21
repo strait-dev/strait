@@ -28,15 +28,15 @@ type CallTap struct {
 // NewCallTap starts a tap in front of the stack's fake endpoint and closes it
 // with the stack.
 func (s *Stack) NewCallTap() *CallTap {
-	target, err := url.Parse(s.Endpoint.server.URL)
+	target, err := url.Parse(s.Endpoint.ServerURL())
 	if err != nil {
-		s.tb.Fatalf("crash harness: parse endpoint url: %v", err)
+		s.TB().Fatalf("crash harness: parse endpoint url: %v", err)
 	}
 	t := &CallTap{}
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	t.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		i := t.begin(Call{Key: publicid.UUID(r.Header.Get(KeyHeader)), IdempotencyKey: r.Header.Get(IdempotencyHeader), At: time.Now()})
-		defer t.update(i, func(c *Call) { c.AnsweredAt = time.Now() })
+		i := t.Begin(Call{Key: publicid.UUID(r.Header.Get(KeyHeader)), IdempotencyKey: r.Header.Get(IdempotencyHeader), At: time.Now()})
+		defer t.Update(i, func(c *Call) { c.AnsweredAt = time.Now() })
 		proxy.ServeHTTP(w, r)
 	}))
 	s.addCloser(t.server.Close)

@@ -16,6 +16,7 @@ import (
 
 	"strait/internal/scheduler"
 	"strait/internal/store"
+	"strait/internal/testutil/stack"
 )
 
 // threeEngineEnv keeps the four processes of a stack under the 100 connections of the
@@ -50,7 +51,7 @@ func TestDUR056_HolderOfEachSingletonKilled(t *testing.T) {
 	defer cancel()
 	s, _, owners := startThreeEngines(ctx, t, Config{
 		Endpoint: EndpointConfig{Dedupe: true, MaxLatency: 200 * time.Millisecond},
-		Env:      productionLeaseEnv,
+		Env:      stack.ProductionLeaseEnv,
 	})
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "singletons"})
 	require.NoError(t, err)

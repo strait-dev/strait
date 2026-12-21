@@ -25,8 +25,8 @@ type OutageStats struct {
 // again. The shared Postgres server and other databases stay up. The
 // database is always reopened, even when ctx ends first.
 func (s *Stack) DatabaseOutage(ctx context.Context, down time.Duration) (OutageStats, error) {
-	admin := s.env.DB.Pool
-	name := pgx.Identifier{s.dbName}.Sanitize()
+	admin := s.Dependencies().DB.Pool
+	name := pgx.Identifier{s.DatabaseName()}.Sanitize()
 	if _, err := admin.Exec(ctx, "ALTER DATABASE "+name+" WITH ALLOW_CONNECTIONS false"); err != nil {
 		return OutageStats{}, fmt.Errorf("refuse connections to the stack database: %w", err)
 	}
@@ -44,7 +44,7 @@ func (s *Stack) DatabaseOutage(ctx context.Context, down time.Duration) (OutageS
 	err := admin.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE pg_terminate_backend(pid))
 		FROM pg_stat_activity
-		WHERE datname = $1 AND pid <> pg_backend_pid()`, s.dbName).Scan(&stats.Terminated)
+		WHERE datname = $1 AND pid <> pg_backend_pid()`, s.DatabaseName()).Scan(&stats.Terminated)
 	if err != nil {
 		if rerr := reopen(); rerr != nil {
 			return stats, fmt.Errorf("close stack database connections: %w (and %w)", err, rerr)

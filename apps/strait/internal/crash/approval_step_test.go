@@ -65,7 +65,7 @@ func TestApprovalStepHeldAcrossCrashes(t *testing.T) {
 			UPDATE approvals SET requested_at = requested_at - interval '3 days', expires_at = expires_at - interval '3 days',
 				escalate_at = escalate_at - interval '3 days' WHERE project_id = $1 RETURNING id
 		)
-		UPDATE timers SET fire_at = fire_at - interval '3 days' WHERE subject_id IN (SELECT id::text FROM moved)`, s.projectID)
+		UPDATE timers SET fire_at = fire_at - interval '3 days' WHERE subject_id IN (SELECT id::text FROM moved)`, s.ProjectID())
 	require.NoError(t, err)
 	before := readApproval(ctx, t, s, downtime)
 	for range 2 {

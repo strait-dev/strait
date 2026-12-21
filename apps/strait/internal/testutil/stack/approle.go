@@ -1,6 +1,6 @@
-//go:build crash
+//go:build integration || crash
 
-package crash
+package stack
 
 import (
 	"context"
@@ -19,9 +19,10 @@ import (
 // install does, so row level security holds them to what each context asks for.
 const (
 	appRole         = "strait_app"
-	appRolePassword = "strait-app-crash" //nolint:gosec // the password of a throwaway test database role
-	// appRoleLock serializes changes to the role, which every stack of the
-	// cluster shares.
+	appRolePassword = "strait-app-crash"
+	// appRoleLock serializes the preparation of stack databases. Migrations and
+	// the role grant change roles, which every database of the cluster shares, and
+	// two at once fail with "tuple concurrently updated".
 	appRoleLock = 0x57a17a99
 )
 
@@ -29,6 +30,12 @@ const (
 // under test, grants the application role, and arms the tripwire that fails any
 // statement reaching a tenant table with no scope.
 func (s *Stack) prepareDatabase(ctx context.Context, binary string, env map[string]string) error {
+	unlock, err := s.lockPreparation(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	migrate := exec.CommandContext(ctx, binary, "migrate", "up")
 	migrate.Env = os.Environ()
 	for name, value := range env {
@@ -41,20 +48,19 @@ func (s *Stack) prepareDatabase(ctx context.Context, binary string, env map[stri
 
 	if err := pgx.BeginFunc(ctx, s.env.DB.Pool, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, fmt.Sprintf(`
-			SELECT pg_advisory_xact_lock(%d);
 			DO $$ BEGIN
 				IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '%s') THEN
 					CREATE ROLE %s NOLOGIN;
 				END IF;
 			END $$;
 			ALTER ROLE %s LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '%s'`,
-			appRoleLock, appRole, appRole, appRole, appRolePassword), pgx.QueryExecModeSimpleProtocol)
+			appRole, appRole, appRole, appRolePassword), pgx.QueryExecModeSimpleProtocol)
 		return err
 	}); err != nil {
 		return fmt.Errorf("prepare application role: %w", err)
 	}
 
-	owner, err := openCheckerPool(ctx, s.dbURL)
+	owner, err := OpenCheckerPool(ctx, s.dbURL)
 	if err != nil {
 		return err
 	}
@@ -63,6 +69,29 @@ func (s *Stack) prepareDatabase(ctx context.Context, binary string, env map[stri
 		return fmt.Errorf("grant application role: %w", err)
 	}
 	return testutil.TripUnscopedAccess(ctx, owner)
+}
+
+// lockPreparation takes appRoleLock in the cluster's postgres database, which
+// every stack shares: an advisory lock holds only within one database, and each
+// stack's own databases differ. The returned function releases it; closing the
+// connection drops the lock even when the unlock fails.
+func (s *Stack) lockPreparation(ctx context.Context) (func(), error) {
+	u, err := url.Parse(s.env.DB.ConnStr)
+	if err != nil {
+		return nil, fmt.Errorf("parse database url: %w", err)
+	}
+	u.Path = "/postgres"
+	conn, err := pgx.Connect(ctx, u.String())
+	if err != nil {
+		return nil, fmt.Errorf("connect for the preparation lock: %w", err)
+	}
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", appRoleLock); err != nil {
+		_ = conn.Close(context.WithoutCancel(ctx))
+		return nil, fmt.Errorf("take the preparation lock: %w", err)
+	}
+	return func() {
+		_ = conn.Close(context.WithoutCancel(ctx))
+	}, nil
 }
 
 // appURL is databaseURL signed in as the application role.
@@ -80,18 +109,18 @@ func appURL(databaseURL string) (string, error) {
 func (s *Stack) checkNoUnscopedAccess(ctx context.Context) {
 	n, err := testutil.UnscopedAccessCount(ctx, s.DB)
 	if err != nil {
-		s.tb.Errorf("crash harness: %v", err)
+		s.tb.Errorf("stack: %v", err)
 		return
 	}
 	if n == 0 {
 		return
 	}
-	s.tb.Errorf("crash harness: %d statements reached a tenant table with no scope\n%s", n, strings.Join(s.refusedStatements(), "\n"))
+	s.tb.Errorf("stack: %d statements reached a tenant table with no scope\n%s", n, strings.Join(s.RefusedStatements(), "\n"))
 }
 
-// refusedStatements returns the log lines of every process about statements row
+// RefusedStatements returns the log lines of every process about statements row
 // level security refused.
-func (s *Stack) refusedStatements() []string {
+func (s *Stack) RefusedStatements() []string {
 	var lines []string
 	for _, p := range s.procs {
 		for _, line := range p.RefusedStatementLogs() {

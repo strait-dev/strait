@@ -354,11 +354,11 @@ type RelayStandIn struct {
 func (s *Stack) LockRelayFence(ctx context.Context) (*RelayStandIn, error) {
 	r := &RelayStandIn{}
 	var err error
-	if r.fence, err = pgx.Connect(ctx, s.dbURL); err != nil {
+	if r.fence, err = pgx.Connect(ctx, s.DatabaseURL()); err != nil {
 		return nil, fmt.Errorf("connect the stand-in relay: %w", err)
 	}
 	s.addCloser(r.Close)
-	if r.lock, err = pgx.Connect(ctx, s.dbURL); err != nil {
+	if r.lock, err = pgx.Connect(ctx, s.DatabaseURL()); err != nil {
 		return nil, fmt.Errorf("connect the stand-in relay: %w", err)
 	}
 	for _, statement := range []string{`BEGIN`, `SELECT fence FROM event_outbox_relay WHERE id FOR UPDATE`} {
@@ -417,10 +417,10 @@ func (r *RelayStandIn) Close() {
 	})
 }
 
-// LogsStaleFenceBesides reports whether the process logged, in a line that is not
+// LogsStaleFenceBesides reports whether p logged, in a line that is not
 // one of known, that a pass of its relay found another relay had taken over. The
 // log tail spans restarts, so a caller passes the lines it already had.
-func (p *Process) LogsStaleFenceBesides(known []string) bool {
+func LogsStaleFenceBesides(p *Process, known []string) bool {
 	return slices.ContainsFunc(p.LogTail(), func(line string) bool {
 		return strings.Contains(line, relayStaleFenceLog) && !slices.Contains(known, line)
 	})
@@ -446,7 +446,7 @@ func (s *Stack) WatchRuns(ctx context.Context, projectID string) (*RelayFeed, er
 }
 
 func (s *Stack) watchLive(ctx context.Context, channel string) (*RelayFeed, error) {
-	client := redis.NewClient(&redis.Options{Addr: s.env.Redis.Addr, DB: s.env.Redis.DB})
+	client := redis.NewClient(&redis.Options{Addr: s.Dependencies().Redis.Addr, DB: s.Dependencies().Redis.DB})
 	sub := client.Subscribe(ctx, channel)
 	if _, err := sub.Receive(ctx); err != nil {
 		return nil, errors.Join(fmt.Errorf("watch live updates: %w", err), sub.Close(), client.Close())
@@ -460,7 +460,7 @@ func (s *Stack) watchLive(ctx context.Context, channel string) (*RelayFeed, erro
 				ID string `json:"id"`
 			}
 			if err := json.Unmarshal([]byte(message.Payload), &update); err != nil {
-				s.tb.Errorf("crash harness: a live update on %s is not readable: %v", channel, err)
+				s.TB().Errorf("crash harness: a live update on %s is not readable: %v", channel, err)
 				continue
 			}
 			f.mu.Lock()
@@ -768,14 +768,14 @@ type RedisProxy = PostgresProxy
 // ProxyRedis routes every process of the stack to Redis through a proxy and
 // restarts each so it reconnects through it.
 func (s *Stack) ProxyRedis(ctx context.Context) (*RedisProxy, error) {
-	proxy, err := newPostgresProxy(ctx, s.env.Redis.Addr)
+	proxy, err := newPostgresProxy(ctx, s.Dependencies().Redis.Addr)
 	if err != nil {
 		return nil, err
 	}
 	s.addCloser(proxy.Close)
 
-	proxied := url.URL{Scheme: "redis", Host: proxy.Addr(), Path: fmt.Sprintf("/%d", s.env.Redis.DB)}
-	for _, p := range s.procs {
+	proxied := url.URL{Scheme: "redis", Host: proxy.Addr(), Path: fmt.Sprintf("/%d", s.Dependencies().Redis.DB)}
+	for _, p := range s.Processes() {
 		p.SetEnv("REDIS_URL", proxied.String())
 		if err := p.Restart(ctx); err != nil {
 			return nil, fmt.Errorf("restart %s through the redis proxy: %w", p.Name(), err)

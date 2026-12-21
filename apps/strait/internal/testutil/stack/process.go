@@ -1,6 +1,6 @@
-//go:build crash
+//go:build integration || crash
 
-package crash
+package stack
 
 import (
 	"bufio"
@@ -36,9 +36,9 @@ const (
 	ModeAll     Mode = config.ModeAll
 )
 
-// executorReadyLog is the log message a process writes once its executor polls
+// ExecutorReadyLog is the log message a process writes once its executor polls
 // the queue. Only engine and all processes run an executor.
-const executorReadyLog = "executor started"
+const ExecutorReadyLog = "executor started"
 
 // gatewayReadyLog is the log message of a gateway process, which has no executor, once workers can
 // connect to it.
@@ -83,7 +83,7 @@ type Process struct {
 
 	// life holds the goroutine that reaps each incarnation. It ends when the
 	// kernel reports the exit, which Kill always forces; Stack.Stop waits for it.
-	life goroutines
+	life Goroutines
 
 	mu       sync.Mutex
 	cmd      *exec.Cmd
@@ -103,7 +103,9 @@ type Process struct {
 	stopped bool
 }
 
-func newProcess(binary string, spec ProcessSpec, port int, baseEnv map[string]string, readyWait time.Duration) *Process {
+// NewProcess makes a process of binary that is not started yet. A stack makes its own; a test of the harness
+// makes one of a stub binary.
+func NewProcess(binary string, spec ProcessSpec, port int, baseEnv map[string]string, readyWait time.Duration) *Process {
 	return &Process{
 		binary:    binary,
 		spec:      spec,
@@ -114,6 +116,54 @@ func newProcess(binary string, spec ProcessSpec, port int, baseEnv map[string]st
 		extraEnv:  make(map[string]string),
 	}
 }
+
+// BinaryPath is the binary the next start runs.
+func (p *Process) BinaryPath() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.binary
+}
+
+// WaitReaped waits until the goroutine that reaps each incarnation has ended,
+// which is after the process exited and its logs were read.
+func (p *Process) WaitReaped() { p.life.Wait() }
+
+// ResidentBytes is the resident memory of the process, from /proc.
+func (p *Process) ResidentBytes() (int64, error) {
+	p.mu.Lock()
+	pid := 0
+	if p.cmd != nil && p.cmd.Process != nil {
+		pid = p.cmd.Process.Pid
+	}
+	p.mu.Unlock()
+	if pid == 0 {
+		return 0, fmt.Errorf("process %s: not running", p.Name())
+	}
+	body, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	if err != nil {
+		return 0, fmt.Errorf("process %s: read its status: %w", p.Name(), err)
+	}
+	for line := range strings.Lines(string(body)) {
+		if rest, ok := strings.CutPrefix(line, "VmRSS:"); ok {
+			kb, err := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "kB")), 10, 64)
+			if err != nil {
+				return 0, fmt.Errorf("process %s: read VmRSS: %w", p.Name(), err)
+			}
+			return kb << 10, nil
+		}
+	}
+	return 0, fmt.Errorf("process %s: no VmRSS", p.Name())
+}
+
+// Spec is the spec the process was made from.
+func (p *Process) Spec() ProcessSpec { return p.spec }
+
+// ReadyWait bounds each start of the process.
+func (p *Process) ReadyWait() time.Duration { return p.readyWait }
+
+// BaseEnv is a copy of the stack environment the process starts with, before
+// its spec and SetEnv add to it.
+func (p *Process) BaseEnv() map[string]string { return maps.Clone(p.baseEnv) }
 
 // Name returns the process name from its spec.
 func (p *Process) Name() string { return p.spec.Name }
@@ -222,8 +272,6 @@ func (p *Process) SelfKilled() bool {
 // Start launches the process and waits until it is ready: an API process
 // answers /health, an engine process logged that its executor started, and a
 // gateway that it listens. It fails if the process is already running.
-//
-//nolint:maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (p *Process) Start(ctx context.Context) error {
 	if p.Running() {
 		return fmt.Errorf("process %s: already running", p.spec.Name)
@@ -233,7 +281,7 @@ func (p *Process) Start(ctx context.Context) error {
 	markReady := func() { readyOnce.Do(func() { close(ready) }) }
 
 	// The process outlives the start deadline: Kill and Stop end it.
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), p.binary, "serve", "--mode", string(p.spec.Mode)) //nolint:gosec // the harness runs the binary it built
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), p.binary, "serve", "--mode", string(p.spec.Mode))
 	p.mu.Lock()
 	env := maps.Clone(p.baseEnv)
 	maps.Copy(env, p.spec.Env)
@@ -285,7 +333,7 @@ func (p *Process) Start(ctx context.Context) error {
 		p.mu.Unlock()
 		close(done)
 		// A log nobody read can have held a kill point, or a refused statement.
-		raise(readErr)
+		Raise(readErr)
 	})
 
 	if err := p.waitReady(ctx, ready, done); err != nil {
@@ -311,7 +359,7 @@ func (p *Process) Kill() error {
 // itself, at a kill point, before the signal; it then waits for that exit so
 // SelfKilled is settled when it returns.
 func (p *Process) TryKill() (sent bool, err error) {
-	sent, err = p.signal(syscall.SIGKILL)
+	sent, err = p.Signal(syscall.SIGKILL)
 	if err != nil {
 		return false, err
 	}
@@ -338,7 +386,7 @@ func (p *Process) Terminate(ctx context.Context) error {
 	if err := p.Resume(); err != nil {
 		return err
 	}
-	sent, err := p.signal(syscall.SIGTERM)
+	sent, err := p.Signal(syscall.SIGTERM)
 	if err != nil || !sent {
 		return err
 	}
@@ -360,7 +408,7 @@ func (p *Process) Terminate(ctx context.Context) error {
 // The wait matters: kill returns when the signal is queued, and on a busy
 // machine the process goes on serving requests until its threads take it.
 func (p *Process) Pause() error {
-	sent, err := p.signal(syscall.SIGSTOP)
+	sent, err := p.Signal(syscall.SIGSTOP)
 	if err != nil || !sent {
 		return err
 	}
@@ -394,7 +442,7 @@ func (p *Process) Resume() error {
 	if !paused {
 		return nil
 	}
-	if _, err := p.signal(syscall.SIGCONT); err != nil {
+	if _, err := p.Signal(syscall.SIGCONT); err != nil {
 		return err
 	}
 	p.mu.Lock()
@@ -412,15 +460,44 @@ func (p *Process) Restart(ctx context.Context) error {
 	return p.Start(ctx)
 }
 
-// diedOnItsOwn reports whether the last incarnation is down although the
+// DiedOnItsOwn reports whether the last incarnation is down although the
 // harness did not signal it and it did not die at a kill point.
-func (p *Process) diedOnItsOwn() bool {
+func (p *Process) DiedOnItsOwn() bool {
 	if p.Running() {
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.done != nil && !p.selfKilled && !p.stopped
+}
+
+// Signal sends sig to the current incarnation's process group. It returns false
+// when the process is not running.
+func (p *Process) Signal(sig syscall.Signal) (bool, error) {
+	p.mu.Lock()
+	cmd := p.cmd
+	done := p.done
+	p.mu.Unlock()
+	if cmd == nil || cmd.Process == nil || done == nil {
+		return false, nil
+	}
+	select {
+	case <-done:
+		return false, nil
+	default:
+	}
+	if err := syscall.Kill(-cmd.Process.Pid, sig); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return false, nil
+		}
+		return true, fmt.Errorf("process %s: send %v: %w", p.spec.Name, sig, err)
+	}
+	if sig == syscall.SIGKILL || sig == syscall.SIGTERM {
+		p.mu.Lock()
+		p.stopped = true
+		p.mu.Unlock()
+	}
+	return true, nil
 }
 
 // writeLogFile appends line to the process's file under LogDirEnv. The caller holds p.mu.
@@ -430,10 +507,10 @@ func (p *Process) writeLogFile(line string) {
 		return
 	}
 	if p.logFile == nil {
-		if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // the log directory the person running the suite named; CI reads it
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return
 		}
-		f, err := os.OpenFile(filepath.Join(dir, p.spec.Name+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // process logs are build artifacts under that same directory
+		f, err := os.OpenFile(filepath.Join(dir, p.spec.Name+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
 			return
 		}
@@ -446,7 +523,7 @@ func (p *Process) readyLog() string {
 	if p.spec.Mode == ModeGateway {
 		return gatewayReadyLog
 	}
-	return executorReadyLog
+	return ExecutorReadyLog
 }
 
 // scanLogs reads the log until the process closes it. After an error it still empties the
@@ -481,7 +558,6 @@ func (p *Process) scanLogs(r io.Reader, markReady func()) error {
 	return nil
 }
 
-//nolint:cyclop,gocognit,gocyclo // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (p *Process) waitReady(ctx context.Context, ready, done <-chan struct{}) error {
 	ctx, cancel := context.WithTimeout(ctx, p.readyWait)
 	defer cancel()
@@ -538,33 +614,4 @@ func (p *Process) lastExitErr() error {
 		return errors.New("exit status 0")
 	}
 	return p.exitErr
-}
-
-// signal sends sig to the current incarnation. It returns false when the
-// process is not running.
-func (p *Process) signal(sig syscall.Signal) (bool, error) {
-	p.mu.Lock()
-	cmd := p.cmd
-	done := p.done
-	p.mu.Unlock()
-	if cmd == nil || cmd.Process == nil || done == nil {
-		return false, nil
-	}
-	select {
-	case <-done:
-		return false, nil
-	default:
-	}
-	if err := syscall.Kill(-cmd.Process.Pid, sig); err != nil {
-		if errors.Is(err, syscall.ESRCH) {
-			return false, nil
-		}
-		return true, fmt.Errorf("process %s: send %v: %w", p.spec.Name, sig, err)
-	}
-	if sig == syscall.SIGKILL || sig == syscall.SIGTERM {
-		p.mu.Lock()
-		p.stopped = true
-		p.mu.Unlock()
-	}
-	return true, nil
 }

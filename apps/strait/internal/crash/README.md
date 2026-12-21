@@ -9,7 +9,13 @@ repeated beyond its idempotency key. Only crash tests call it; no product code i
 
 Everything except `doc.go` builds only with `-tags crash`.
 
-**Stack** (`stack.go`)
+The stack itself, its processes, the customer endpoint, and the clock overlay live in
+[`internal/testutil/stack`](../testutil/stack/README.md), which the end-to-end journeys share.
+`stack.go` here names them with type aliases (`Config`, `ProcessSpec`, `Process`, `Endpoint`,
+`Clock`, ...), so a crash test reads as before. The crash `Stack` embeds `*stack.Stack` and adds
+what only crash tests use: the exclusion of runs from the checks and the helpers below.
+
+**Stack** (`stack.go`, over `testutil/stack`)
 
 - `Start(tb, Config) *Stack` brings up Postgres and Redis (shared `testutil` containers), an
   empty database, a fake customer endpoint, and `Config.Processes` (default
@@ -17,7 +23,7 @@ Everything except `doc.go` builds only with `-tags crash`.
   the rest start together. `Config.Env` adds environment to every process,
   `ProcessSpec.Env` to one; `Config.ReadyTimeout` bounds each start (60 s).
 - The processes connect as the application role `strait_app` and validate the migrations the
-  harness ran as the owner (`approle.go`). `Stack.DB` stays the owner's.
+  harness ran as the owner (`testutil/stack`). `Stack.DB` stays the owner's.
 - `Stop` runs on `tb.Cleanup`: it kills every process, runs the closers of the helpers below
   (gates, taps, loads, approvers, proxies, extra endpoints), then logs the last 200 lines of each
   process when the test failed. Helpers register with the stack, not with the test. A goroutine of
@@ -27,7 +33,7 @@ Everything except `doc.go` builds only with `-tags crash`.
   `STRAIT_CRASH_BINARY`. `STRAIT_CRASH_LEASE=production` starts every process with the shipped
   stale threshold and reaper interval; unset or `short` keeps 4 s and 1 s.
 
-**Process** (`process.go`): one strait process; its HTTP port survives restarts.
+**Process** (`testutil/stack`): one strait process; its HTTP port survives restarts.
 
 - `Name()`, `BaseURL()`, `ServesAPI()`, `Start(ctx)` (waits until ready), `Restart(ctx)`.
 - `Kill()` (SIGKILL, bounded wait), `TryKill()` (also says whether it sent a signal; false
@@ -55,7 +61,7 @@ Everything except `doc.go` builds only with `-tags crash`.
   load then ended early. The stack ends a load left running.
 - `JobRuns`, `WaitRunStatus` (a timeout wraps `ErrRunNotFinished`), `ScheduleRuns`.
 
-**Recorders** (`recorder.go`, `endpoint.go`, `gate.go`, `calltap.go`): all four log the same
+**Recorders** (`testutil/stack` for the endpoint and the call log, `gate.go`, `calltap.go`): all four log the same
 `Call` (key, idempotency key, attempt, arrival and answer times, status, effect, signed, and the gate's
 `Forwarded`, `Abandoned`, `Failed`) and share `Calls()`, `CallsFor(key)`, `WaitFor(ctx, what,
 pred)`, `WaitCalls(ctx, n)`, and `ByKey(calls)`; the endpoint and gate also share `Hold()`,
@@ -136,7 +142,7 @@ that each depend on the one before, and `ChainStepRef(i)` names step i. Run alon
 chain reach the endpoint in step order, so `Endpoint.Calls()` gives the handoffs.
 `TestStepHandoffLatency` measures them with a poll that never comes in the test.
 
-**Timers and clocks** (`timers.go`, `clock.go`): `TimerWakes(ctx)` reads every scheduled run with
+**Timers and clocks** (`timers.go`, the clock from `testutil/stack`): `TimerWakes(ctx)` reads every scheduled run with
 its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, `Clock.Set`,
 `Clock.WaitApplied(ctx)`, and `Process.UseClock(binary, clock)` skew one process's wall clock.
 
@@ -184,7 +190,7 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
   `FailRelayDelivery(ctx, runID)` makes one run's notification fail until repaired, and `RelayOwed` reads what
   the relay noted about it.
   `LockRelayFence` and `RelayStandIn.TakeOver` move the fence as a successor would, and
-  `Process.LogsStaleFenceBesides` reads the log line of the relay that lost it.
+  `LogsStaleFenceBesides(p, known)` reads the log line of the relay that lost it.
 - `NewRelayProject` or `RelayProjectFor` give a project with a webhook subscription and a
   notification channel: `Publish`, `Completed`, `Sinks`, and `WaitPublished` read what each sink
   holds. `WatchRuns` collects the live updates from Redis, and `StartStream` publishes at a
@@ -196,7 +202,7 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
 
 ## Hides
 
-How the binary is built and configured: the environment (short lease timings, private endpoints
+Through `testutil/stack`: how the binary is built and configured: the environment (short lease timings, private endpoints
 allowed, gRPC off, rate limits off), free port choice, process groups, and log
 scanning for readiness and kill point hits.
 
@@ -211,7 +217,8 @@ scanning for readiness and kill point hits.
 
 ## Edges
 
-Calls `internal/testutil` (shared containers), `internal/crashpoint` (point names and the hit
+Calls `internal/testutil/stack` (the stack, its processes, the endpoint and the clock),
+`internal/testutil` (shared containers), `internal/crashpoint` (point names and the hit
 marker), `internal/domain` (run states), `internal/store` and `internal/clickhouse`
 (reading what the processes wrote), `internal/events` (publishing and the live update
 channels), and `internal/workers/proto/workerv1` (the gRPC worker plane, for the fake worker),
@@ -315,7 +322,7 @@ database.
   the same notification, and the one restarted to be armed mostly loses the claim.
 - Goroutines: every helper's goroutines end through its owner, which is `Stop` of the helper or
   the stack's closers, and a process's log readers end when the process exits. `RunKills` polls in
-  the caller's goroutine. A helper starts them with `goroutines` (`goroutines.go`), never with a
+  the caller's goroutine. A helper starts them with `goroutines` (`stack.Goroutines`), never with a
   bare `go`, so that a panic in one reaches the test.
 - Signals go to the process group. The harness is Unix only (`syscall.Kill`). Run crash tests in
   one `go test` call: the shared Postgres container is removed by the previous binary's reaper.

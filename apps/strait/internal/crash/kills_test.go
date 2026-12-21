@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/crashpoint"
+	"strait/internal/testutil/stack"
 )
 
 // stubProcess starts a shell script as an engine process. The script logs
@@ -39,16 +40,16 @@ crash)
 	exec sleep 600
 	;;
 esac
-`, executorReadyLog, crashpoint.HitMarker, crashpoint.WorkerAfterClaim)
+`, stack.ExecutorReadyLog, crashpoint.HitMarker, crashpoint.WorkerAfterClaim)
 	path := filepath.Join(t.TempDir(), "strait-stub")
 	require.NoError(t, os.WriteFile(path, []byte(script), 0o700))
-	p := newProcess(path, ProcessSpec{Name: "stub-" + mode, Mode: ModeEngine}, 1, map[string]string{"STUB_MODE": mode}, 10*time.Second)
+	p := stack.NewProcess(path, ProcessSpec{Name: "stub-" + mode, Mode: ModeEngine}, 1, map[string]string{"STUB_MODE": mode}, 10*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	require.NoError(t, p.Start(ctx))
 	t.Cleanup(func() {
 		_ = p.Kill()
-		p.life.Wait()
+		p.WaitReaped()
 	})
 	return p
 }

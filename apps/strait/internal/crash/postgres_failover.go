@@ -77,7 +77,7 @@ func newPostgresProxy(ctx context.Context, target string) (*PostgresProxy, error
 // PostgresProxy and restarts each process so it reconnects through it. Call
 // it before load starts. The proxy closes on test cleanup.
 func (s *Stack) ProxyPostgres(ctx context.Context) (*PostgresProxy, error) {
-	return s.proxyPostgres(ctx, s.procs...)
+	return s.proxyPostgres(ctx, s.Processes()...)
 }
 
 // ProxyPostgresOf is ProxyPostgres for one process, so that the proxy tells which
@@ -87,7 +87,7 @@ func (s *Stack) ProxyPostgresOf(ctx context.Context, proc *Process) (*PostgresPr
 }
 
 func (s *Stack) proxyPostgres(ctx context.Context, procs ...*Process) (*PostgresProxy, error) {
-	u, err := url.Parse(s.appURL)
+	u, err := url.Parse(s.AppDatabaseURL())
 	if err != nil {
 		return nil, fmt.Errorf("parse stack database url: %w", err)
 	}

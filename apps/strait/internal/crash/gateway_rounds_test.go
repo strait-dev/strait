@@ -33,7 +33,7 @@ const (
 // roomyGateways is GatewayProcesses with room for the streams of every gateway a scenario kills. A
 // stream keeps its place in the limit of its API key, 100 when not set, for up to 20 s after its
 // gateway died, so without it a scenario that kills quickly refuses its own workers.
-func roomyGateways(n int) ([]ProcessSpec, []string, error) {
+func roomyGateways(n int) (planes []ProcessSpec, grpcAddrs []string, err error) {
 	specs, addrs, err := GatewayProcesses(n)
 	for _, spec := range specs {
 		if spec.Mode == ModeGateway {
@@ -46,7 +46,7 @@ func roomyGateways(n int) ([]ProcessSpec, []string, error) {
 // quickAnswerGateways is roomyGateways with less of a wait for an answer whose engine died. An engine
 // applies one once it is WORKER_HEARTBEAT_TIMEOUT old, so with the default times such a run ends 30 to
 // 40 s after the kill.
-func quickAnswerGateways(n int) ([]ProcessSpec, []string, error) {
+func quickAnswerGateways(n int) (planes []ProcessSpec, grpcAddrs []string, err error) {
 	specs, addrs, err := roomyGateways(n)
 	for i := range specs {
 		if specs[i].Env == nil {

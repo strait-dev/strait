@@ -1,6 +1,6 @@
-//go:build crash
+//go:build integration || crash
 
-package crash
+package stack
 
 import (
 	"context"
@@ -11,13 +11,13 @@ import (
 	"github.com/leonardomso/tick"
 )
 
-// goroutines are the goroutines of one helper: a proxy, a load, a fake worker. Its zero
+// Goroutines are the goroutines of one helper: a proxy, a load, a fake worker. Its zero
 // value is ready. It is safe for concurrent use, and can be used again after a Wait.
 //
 // The goroutines are independent, so the connections of a proxy go on when one of them
 // panics. Wait raises that panic again: a test whose proxy, load or worker was gone must
 // not pass.
-type goroutines struct {
+type Goroutines struct {
 	mu    sync.Mutex
 	scope *tick.Scope
 	// started only grows, so that several calls of Wait each see every goroutine.
@@ -27,7 +27,7 @@ type goroutines struct {
 // Go starts f. The helper stops f, never the group: f gets no context.
 //
 //nolint:contextcheck,nolintlint // contextcheck reads this itself, so it looks unused: a helper outlives the call that starts it, and ends through its owner
-func (g *goroutines) Go(name string, f func()) {
+func (g *Goroutines) Go(name string, f func()) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.scope == nil {
@@ -45,7 +45,7 @@ func (g *goroutines) Go(name string, f func()) {
 
 // Wait waits for every goroutine, also for those that another one starts meanwhile, and
 // panics if one of them did.
-func (g *goroutines) Wait() {
+func (g *Goroutines) Wait() {
 	var failed error
 	for i := 0; ; i++ {
 		g.mu.Lock()
@@ -58,17 +58,18 @@ func (g *goroutines) Wait() {
 		ended, err := task.Wait()
 		failed = errors.Join(failed, ended.Err, err)
 	}
-	raise(failed)
+	Raise(failed)
 }
 
-// raise panics with err, and with the stack of the goroutine that panicked.
-func raise(err error) {
+// Raise panics with err, and with the stack of the goroutine that panicked.
+func Raise(err error) {
 	if err != nil {
-		panic(describe(err))
+		panic(Describe(err))
 	}
 }
 
-func describe(err error) string {
+// Describe is err's text, with the stack of the goroutine that panicked when err is a panic.
+func Describe(err error) string {
 	if p, ok := errors.AsType[*tick.PanicError](err); ok {
 		return fmt.Sprintf("%v\n%s", err, p.Stack)
 	}

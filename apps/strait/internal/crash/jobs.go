@@ -17,7 +17,7 @@ func (s *Stack) JobRuns(ctx context.Context, jobID string) ([]RunState, error) {
 		SELECT r.id, r.state, r.attempt, COALESCE(r.payload->>'key', r.idempotency_key, '')
 		FROM runs r
 		WHERE r.project_id = $1 AND r.definition_id = $2
-		ORDER BY r.created_at, r.id`, s.projectID, jobID)
+		ORDER BY r.created_at, r.id`, s.ProjectID(), jobID)
 	if err != nil {
 		return nil, fmt.Errorf("read runs of job %s: %w", jobID, err)
 	}

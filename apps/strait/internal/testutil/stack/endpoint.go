@@ -1,6 +1,6 @@
-//go:build crash
+//go:build integration || crash
 
-package crash
+package stack
 
 import (
 	"io"
@@ -51,8 +51,8 @@ type EndpointConfig struct {
 // endpoint, and Stack.NewEndpoint makes more: the invariant check counts the
 // effects of all of them.
 type Endpoint struct {
-	callLog
-	hold
+	CallLog
+	Holder
 
 	cfg    EndpointConfig
 	server *httptest.Server
@@ -67,6 +67,9 @@ func newEndpoint(cfg EndpointConfig) *Endpoint {
 	return e
 }
 
+// ServerURL is the root address of the endpoint's server.
+func (e *Endpoint) ServerURL() string { return e.server.URL }
+
 // URL is the address jobs dispatch to.
 func (e *Endpoint) URL() string { return e.server.URL + "/run" }
 
@@ -79,7 +82,7 @@ func (e *Endpoint) Effects() map[string]int {
 	return out
 }
 
-// close releases every held call and stops the server.
+// close releases every held call and stops the server. The stack runs it from Stop.
 func (e *Endpoint) close() {
 	e.Release()
 	e.server.Close()
@@ -91,19 +94,19 @@ func (e *Endpoint) serve(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(io.Discard, r.Body)
 	key := publicid.UUID(r.Header.Get(KeyHeader))
 	attempt, _ := strconv.Atoi(r.Header.Get("X-Attempt"))
-	i := e.begin(Call{
+	i := e.Begin(Call{
 		Key: key, IdempotencyKey: r.Header.Get(IdempotencyHeader), Attempt: attempt, At: time.Now(),
 		Signed: r.Header.Get("X-Strait-Signature") != "",
 	})
-	gone := func() { e.update(i, func(c *Call) { c.AnsweredAt = time.Now() }) }
+	gone := func() { e.Update(i, func(c *Call) { c.AnsweredAt = time.Now() }) }
 
-	if !e.hold.wait(r.Context(), attempt) {
+	if !e.Await(r.Context(), attempt) {
 		gone()
 		return
 	}
 	if e.cfg.MaxLatency > 0 {
-		delay := rand.N(e.cfg.MaxLatency) //nolint:gosec // test timing needs no cryptographic randomness
-		if err := sleepCtx(r.Context(), delay); err != nil {
+		delay := rand.N(e.cfg.MaxLatency)
+		if err := SleepCtx(r.Context(), delay); err != nil {
 			gone()
 			return
 		}
@@ -115,7 +118,7 @@ func (e *Endpoint) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case key == "":
 		status = http.StatusBadRequest
-	case e.cfg.FailRate > 0 && rand.Float64() < e.cfg.FailRate: //nolint:gosec // test fault injection needs no cryptographic randomness
+	case e.cfg.FailRate > 0 && rand.Float64() < e.cfg.FailRate:
 		status = http.StatusInternalServerError
 	case e.cfg.FailAttempts > 0 && attempt <= e.cfg.FailAttempts:
 		status = http.StatusInternalServerError
@@ -127,11 +130,11 @@ func (e *Endpoint) serve(w http.ResponseWriter, r *http.Request) {
 		e.effects[key]++
 	}
 	e.effectMu.Unlock()
-	e.update(i, func(c *Call) {
+	e.Update(i, func(c *Call) {
 		c.Status, c.Effect, c.AnsweredAt = status, effect, time.Now()
 	})
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`{"key":"` + key + `"}`)) //nolint:gosec // a fake endpoint answering the harness, not a browser
+	_, _ = w.Write([]byte(`{"key":"` + key + `"}`))
 }

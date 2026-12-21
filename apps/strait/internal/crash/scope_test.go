@@ -154,9 +154,9 @@ func sweepServerStatements(t *testing.T, maxConns string) {
 		}{
 			{name: "api key", header: http.Header{"Authorization": {"Bearer " + key}}},
 			{name: "internal secret and project", header: http.Header{
-				"X-Internal-Secret": {s.internalSecret}, "X-Project-Id": {s.ProjectID()}, "X-Actor-Id": {PipelineApprover},
+				"X-Internal-Secret": {s.InternalSecret()}, "X-Project-Id": {s.ProjectID()}, "X-Actor-Id": {PipelineApprover},
 			}},
-			{name: "internal secret alone", header: http.Header{"X-Internal-Secret": {s.internalSecret}}},
+			{name: "internal secret alone", header: http.Header{"X-Internal-Secret": {s.InternalSecret()}}},
 		} {
 			t.Run(caller.name, func(t *testing.T) {
 				// An id that no path takes is a parameter that got another name.
@@ -166,7 +166,7 @@ func sweepServerStatements(t *testing.T, maxConns string) {
 			})
 		}
 		t.Run("the operator of the instance", func(t *testing.T) {
-			used := s.sweepOperations(ctx, t, instanceDocument, ids, api, http.Header{"X-Internal-Secret": {s.internalSecret}})
+			used := s.sweepOperations(ctx, t, instanceDocument, ids, api, http.Header{"X-Internal-Secret": {s.InternalSecret()}})
 			assert.ElementsMatch(t, []string{"project_id", "organization_id"}, used)
 		})
 	})
@@ -177,7 +177,7 @@ func sweepServerStatements(t *testing.T, maxConns string) {
 	n, err := testutil.UnscopedAccessCount(ctx, s.DB)
 	require.NoError(t, err)
 	assert.Zero(t, n, "statements that reached a tenant table with no scope")
-	assert.Empty(t, s.refusedStatements(), "statements row level security refused")
+	assert.Empty(t, s.RefusedStatements(), "statements row level security refused")
 }
 
 var pathParam = regexp.MustCompile(`\{([A-Za-z_]+)\}`)
@@ -195,8 +195,8 @@ func (s *Stack) sweepOperations(ctx context.Context, t *testing.T, document stri
 	}{}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL()+document, http.NoBody)
 	require.NoError(t, err)
-	req.Header.Set("X-Internal-Secret", s.internalSecret)
-	resp, err := s.http.Do(req)
+	req.Header.Set("X-Internal-Secret", s.InternalSecret())
+	resp, err := s.HTTPClient().Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&spec))
@@ -231,7 +231,7 @@ func (s *Stack) sweepOperations(ctx context.Context, t *testing.T, document stri
 				req.Header.Set("Content-Type", "application/json")
 			}
 			// A stream answers until the deadline, which is not a failure.
-			if resp, err := s.http.Do(req); err == nil {
+			if resp, err := s.HTTPClient().Do(req); err == nil {
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 				_ = resp.Body.Close()
 				if resp.StatusCode >= http.StatusInternalServerError {

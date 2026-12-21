@@ -89,9 +89,9 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 		restart(t)
 
 		require.NoError(t, analytics.WaitRow(ctx, RelayFailoverBound, "the approved row", func(ctx context.Context) (int, error) {
-			return analytics.ApprovalRows(ctx, s.projectID, approvalID, "approved")
+			return analytics.ApprovalRows(ctx, s.ProjectID(), approvalID, "approved")
 		}))
-		pending, err := analytics.ApprovalRows(ctx, s.projectID, approvalID, "pending")
+		pending, err := analytics.ApprovalRows(ctx, s.ProjectID(), approvalID, "pending")
 		require.NoError(t, err)
 		assert.GreaterOrEqual(t, pending, 1, "the request itself")
 	})
@@ -118,7 +118,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 
 		require.NoError(t, receiver.WaitReceived(ctx, triggerID, RelayFailoverBound))
 		require.NoError(t, analytics.WaitRow(ctx, RelayFailoverBound, "the waiting row", func(ctx context.Context) (int, error) {
-			return analytics.WaitRows(ctx, s.projectID, triggerID, "waiting")
+			return analytics.WaitRows(ctx, s.ProjectID(), triggerID, "waiting")
 		}))
 		var deliveries int
 		require.NoError(t, s.DB.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries WHERE event_trigger_id = $1`, triggerID).Scan(&deliveries))
@@ -145,7 +145,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 		restart(t)
 
 		require.NoError(t, analytics.WaitRow(ctx, RelayFailoverBound, "the "+status+" row", func(ctx context.Context) (int, error) {
-			return analytics.WaitRows(ctx, s.projectID, triggerID, status)
+			return analytics.WaitRows(ctx, s.ProjectID(), triggerID, status)
 		}))
 	}
 

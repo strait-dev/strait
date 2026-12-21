@@ -3,12 +3,8 @@
 package crash
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -46,9 +42,6 @@ type JobOptions struct {
 	Fields map[string]any
 }
 
-// ErrNoAPI means no process that serves the API is running.
-var ErrNoAPI = errors.New("no running api process")
-
 // CreateJob creates an HTTP job on the stack's endpoint and returns its ID.
 func (s *Stack) CreateJob(ctx context.Context, spec JobSpec) (string, error) {
 	return s.CreateJobWith(ctx, spec, JobOptions{})
@@ -69,7 +62,7 @@ func (s *Stack) CreateJobWith(ctx context.Context, spec JobSpec, opts JobOptions
 		endpoint = s.Endpoint.URL()
 	}
 	body := map[string]any{
-		bodyProjectID:  s.projectID,
+		bodyProjectID:  s.ProjectID(),
 		bodyName:       spec.Name,
 		bodySlug:       spec.Name,
 		"endpoint_url": endpoint,
@@ -193,71 +186,6 @@ func retryTrigger(ctx context.Context, what string, send func(context.Context) (
 // when sent again with the same key.
 func retryableTrigger(status int) bool {
 	return status == 0 || status == http.StatusConflict || status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
-}
-
-func (s *Stack) apiProcess() *Process {
-	for _, p := range s.procs {
-		if p.ServesAPI() && p.Running() {
-			return p
-		}
-	}
-	return nil
-}
-
-// post sends a JSON POST as the harness's internal client.
-func (s *Stack) post(ctx context.Context, path, idempotencyKey string, body, out any) (int, error) {
-	return s.postAs(ctx, path, idempotencyKey, "", body, out)
-}
-
-// postAs is post with an optional actor. The internal management secret
-// trusts X-Actor-Id, which the approve route needs as the approver.
-func (s *Stack) postAs(ctx context.Context, path, idempotencyKey, actor string, body, out any) (int, error) {
-	header := http.Header{}
-	if idempotencyKey != "" {
-		header.Set("Idempotency-Key", idempotencyKey)
-	}
-	if actor != "" {
-		header.Set("X-Actor-Id", actor)
-	}
-	return s.postWithHeader(ctx, path, header, body, out)
-}
-
-// postWithHeader is post with headers of the caller's own.
-func (s *Stack) postWithHeader(ctx context.Context, path string, header http.Header, body, out any) (int, error) {
-	p := s.apiProcess()
-	if p == nil {
-		return 0, ErrNoAPI
-	}
-	data, err := json.Marshal(body)
-	if err != nil {
-		return 0, fmt.Errorf("encode request: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL()+path, bytes.NewReader(data))
-	if err != nil {
-		return 0, fmt.Errorf("build request: %w", err)
-	}
-	maps.Copy(req.Header, header)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", s.internalSecret)
-	req.Header.Set("X-Project-Id", s.projectID)
-	resp, err := s.http.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("post %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
-	if err != nil {
-		return resp.StatusCode, fmt.Errorf("read response: %w", err)
-	}
-	if resp.StatusCode >= http.StatusMultipleChoices {
-		return resp.StatusCode, fmt.Errorf("post %s: status %d: %s", path, resp.StatusCode, bytes.TrimSpace(raw))
-	}
-	if out != nil {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return resp.StatusCode, fmt.Errorf("decode response: %w", err)
-		}
-	}
-	return resp.StatusCode, nil
 }
 
 // triggerAnswers counts every answer retryTrigger saw, by HTTP status (0 for no

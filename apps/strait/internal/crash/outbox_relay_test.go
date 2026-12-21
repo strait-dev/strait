@@ -396,7 +396,7 @@ func TestOutboxRelayZombie(t *testing.T) {
 		logged := s.a.LogTail()
 		require.NoError(t, s.a.Resume())
 
-		require.Eventually(t, func() bool { return s.a.LogsStaleFenceBesides(logged) },
+		require.Eventually(t, func() bool { return LogsStaleFenceBesides(s.a, logged) },
 			2*relayPollBound, 100*time.Millisecond, "the pass did not report the stale fence")
 		require.NoError(t, sleepCtx(ctx, relayPollBound))
 		assertNothingCommitted(ctx, t, p, len(ids))

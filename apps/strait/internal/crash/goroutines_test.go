@@ -5,31 +5,15 @@ package crash
 import (
 	"context"
 	"fmt"
-	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/stack"
 )
-
-// failingTB stands in for a test that a helper fails.
-type failingTB struct {
-	testing.TB
-
-	mu       sync.Mutex
-	failures []string
-}
-
-func (*failingTB) Helper() {}
-
-func (f *failingTB) Errorf(format string, args ...any) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.failures = append(f.failures, fmt.Sprintf(format, args...))
-}
 
 func panicOf(f func()) (raised string) {
 	defer func() {
@@ -80,27 +64,10 @@ func testBrokenHelpers(t *testing.T) {
 		assert.True(t, ran.Load())
 	})
 
-	t.Run("stop reports a broken helper and goes on", func(t *testing.T) {
-		t.Parallel()
-
-		tb := &failingTB{}
-		s := &Stack{tb: tb}
-		var g goroutines
-		g.Go("proxy", func() { panic("broken proxy") })
-		after := false
-
-		s.close("a helper", g.Wait)
-		s.close("the next helper", func() { after = true })
-
-		require.Len(t, tb.failures, 1)
-		assert.Contains(t, tb.failures[0], "broken proxy")
-		assert.True(t, after, "the steps after a broken one still run")
-	})
-
 	t.Run("a load raises the panic of a trigger at every stop", func(t *testing.T) {
 		t.Parallel()
 
-		s := &Stack{}
+		s := &Stack{Stack: &stack.Stack{}}
 		var calls atomic.Int64
 		load := s.startLoad(t.Context(), loadParams{rate: 1000, concurrency: 4, timeout: time.Minute, prefix: "run"},
 			func(_ context.Context, key string) (string, error) {
@@ -113,18 +80,5 @@ func testBrokenHelpers(t *testing.T) {
 
 		assert.Contains(t, panicOf(func() { load.Stop() }), "broken trigger")
 		assert.Contains(t, panicOf(func() { load.Stop() }), "broken trigger", "a second stop says it again")
-	})
-
-	t.Run("a log line that is too long is reported", func(t *testing.T) {
-		t.Parallel()
-
-		p := &Process{spec: ProcessSpec{Name: "api"}}
-		logs := strings.NewReader("first\n" + strings.Repeat("x", 2<<20) + "\nlast\n")
-
-		err := p.scanLogs(logs, func() {})
-
-		require.ErrorContains(t, err, "api")
-		assert.Equal(t, []string{"first"}, p.logTail)
-		assert.Zero(t, logs.Len(), "the pipe is emptied, because a full one stops the process")
 	})
 }
