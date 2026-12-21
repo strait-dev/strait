@@ -114,10 +114,11 @@ func TestSaver_ResultRefTakesItsValue_WFL048(t *testing.T) {
 		db := &takingSaveStore{verdict: store.WorkflowSaved}
 		sum, err := hex.DecodeString(ref.SHA256)
 		require.NoError(t, err)
-		req := saveRequestOf(&workerv1.StepSave{Steps: []*workerv1.StepWrite{{
+		req, refusal := saveRequestOf(&workerv1.StepSave{Steps: []*workerv1.StepWrite{{
 			Name: "big", Type: "run", State: StepCompleted,
 			ResultRef: &workerv1.ValueRef{Uri: ref.Key, SizeBytes: ref.Size, Sha256: sum},
 		}}})
+		require.Nil(t, refusal)
 		_, err = NewSaver(db).Save(t.Context(), caller, req)
 		require.NoError(t, err)
 		require.Len(t, db.taking, 1)

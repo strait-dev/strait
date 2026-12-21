@@ -161,6 +161,9 @@ the store directly, with the same definition checks from `internal/domain`.
   signed token, over HTTP and on workers, so a replay of the parent that runs on past its journal starts no step of
   the parent (`specs/workflowcleanup`, NoNewStep). A save on a worker stream has no token and takes the flag of its
   run, read once for each run (`Saver.saveStream`). Only that token reads the parent's journal, found from its own run.
+- A save on a worker stream is written as the JSON of the HTTP route (`saveRequestOf`), waits included, so both go
+  through the same checks. A protobuf map keeps no order, so the branches of a select saved on a stream are ordered by
+  label, and that order decides between two waits met at once. Over HTTP the order the client wrote decides.
 - A cleanup run that ends `failed`, `dead_letter` or `timed_out` left a cleanup undone. The transaction that ends it, of
   the call, of the lease sweep or of the deadline timer, writes the event `cleanup.failed` and a Record entry
   (`store.Queries.PublishCleanupsFailed`; `specs/workflowcleanup`, FailureIsTold). A cancel by a person writes neither. The

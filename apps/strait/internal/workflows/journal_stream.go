@@ -1,11 +1,15 @@
 package workflows
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -23,7 +27,11 @@ func (s *Saver) SaveStreamSteps(ctx context.Context, workerID, projectID, enviro
 		reply.Error = &workerv1.WorkflowError{Code: CodeBadRequest, Message: "a save names its run, assignment and claim"}
 		return reply
 	}
-	req := saveRequestOf(msg)
+	req, refusal := saveRequestOf(msg)
+	if refusal != nil {
+		reply.Error = workflowErrorOf(refusal)
+		return reply
+	}
 	caller := Caller{
 		RunID: runID, ProjectID: projectID, EnvironmentID: environmentID,
 		Claim: msg.GetClaimGeneration(), WorkerID: workerID, AssignmentID: msg.GetAssignmentId(),
@@ -89,22 +97,21 @@ func workflowErrorOf(e *ProtocolError) *workerv1.WorkflowError {
 	return &workerv1.WorkflowError{Code: e.Code, Message: e.Message, Field: e.Field, RetryAfterMs: e.RetryAfterMs}
 }
 
-// saveRequestOf reads a StepSave as the save of the HTTP route, so both go through the same checks.
-func saveRequestOf(msg *workerv1.StepSave) *SaveRequest {
+// saveRequestOf reads a StepSave as the save of the HTTP route, so both go through the same checks. A wait and the
+// branches of a select are written as the JSON the route takes; a value in them that is not JSON is refused here.
+func saveRequestOf(msg *workerv1.StepSave) (*SaveRequest, *ProtocolError) {
 	req := &SaveRequest{Seen: int(msg.GetSeen()), Steps: make([]StepWrite, 0, len(msg.GetSteps()))}
 	if msg.Met != nil {
 		met := int(msg.GetMet())
 		req.Met = &met
 	}
-	for _, step := range msg.GetSteps() {
+	for i, step := range msg.GetSteps() {
 		write := StepWrite{
 			Branch: step.GetBranch(), Name: step.GetName(), Counter: int(step.GetCounter()), Type: step.GetType(),
 			State: step.GetState(), Attempt: int(step.GetAttempt()), TookMs: step.GetTookMs(),
 			Result: rawJSON(step.GetResultJson()), Retry: rawJSON(step.GetRetryJson()), DecidedBy: step.GetDecidedBy(),
 		}
-		if ref := step.GetResultRef(); ref != nil {
-			write.ResultRef = &domain.ValueRef{Key: ref.GetUri(), Size: ref.GetSizeBytes(), SHA256: hex.EncodeToString(ref.GetSha256())}
-		}
+		write.ResultRef = streamValueRef(step.GetResultRef())
 		if e := step.GetError(); e != nil {
 			write.Error = &StepError{
 				Type: e.GetType(), Message: e.GetMessage(), RetryAfterMs: e.GetRetryAfterMs(),
@@ -115,14 +122,88 @@ func saveRequestOf(msg *workerv1.StepSave) *SaveRequest {
 				write.Error.Retry = &retry
 			}
 		}
-		if step.GetWait() != nil || len(step.GetBranches()) > 0 {
-			// Waits are not saved yet, and checkSave refuses their types; a marker keeps a wait on a type
-			// that may be saved from passing as a plain step.
-			write.Wait = json.RawMessage(`{}`)
+		if refusal := setStreamWaits(&write, step, fmt.Sprintf("steps[%d]", i)); refusal != nil {
+			return nil, refusal
 		}
 		req.Steps = append(req.Steps, write)
 	}
-	return req
+	return req, nil
+}
+
+// setStreamWaits writes the wait and the branches of a select of one stream step as the JSON the HTTP route reads.
+func setStreamWaits(write *StepWrite, step *workerv1.StepWrite, field string) *ProtocolError {
+	if wait := step.GetWait(); wait != nil {
+		raw, err := json.Marshal(waitWireOf(wait))
+		if err != nil {
+			return refuse(CodeBadRequest, field+".wait", "has a filter or input that is not JSON")
+		}
+		write.Wait = raw
+	}
+	if branches := step.GetBranches(); len(branches) > 0 {
+		raw, refusal := branchesJSON(branches, field+".branches")
+		if refusal != nil {
+			return refusal
+		}
+		write.Branches = raw
+	}
+	return nil
+}
+
+// waitWireOf is the wait of a stream save as the HTTP route reads it. A zero timeout is no timeout, as an absent
+// field is over HTTP.
+func waitWireOf(w *workerv1.StepWait) WaitWire {
+	wire := WaitWire{
+		Event: w.GetEvent(), Filter: rawJSON(w.GetFilterJson()), Input: rawJSON(w.GetInputJson()),
+		InputRef: streamValueRef(w.GetInputRef()),
+	}
+	if w.Ms != nil {
+		ms := w.GetMs()
+		wire.Ms = &ms
+	}
+	if w.GetUntil() != nil {
+		until := w.GetUntil().AsTime()
+		wire.Until = &until
+	}
+	if inv := w.GetInvoke(); inv != nil {
+		wire.Invoke = &InvokeWire{Kind: inv.GetKind(), Slug: inv.GetSlug(), Version: inv.GetVersion()}
+	}
+	if t := w.GetTimeoutMs(); t != 0 {
+		wire.TimeoutMs = &t
+	}
+	return wire
+}
+
+// branchesJSON writes the branches of a select as the object the HTTP route reads. A protobuf map keeps no order,
+// and the order of the branches decides between two waits met at once, so a stream save orders them by label.
+func branchesJSON(branches map[string]*workerv1.StepWait, field string) (json.RawMessage, *ProtocolError) {
+	labels := slices.Sorted(maps.Keys(branches))
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for i, label := range labels {
+		key, err := json.Marshal(label)
+		if err != nil {
+			return nil, refuse(CodeBadRequest, field, "a label is not a string")
+		}
+		wait, err := json.Marshal(waitWireOf(branches[label]))
+		if err != nil {
+			return nil, refuse(CodeBadRequest, field+"."+label, "has a filter or input that is not JSON")
+		}
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.Write(key)
+		buf.WriteByte(':')
+		buf.Write(wait)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+func streamValueRef(ref *workerv1.ValueRef) *domain.ValueRef {
+	if ref == nil {
+		return nil
+	}
+	return &domain.ValueRef{Key: ref.GetUri(), Size: ref.GetSizeBytes(), SHA256: hex.EncodeToString(ref.GetSha256())}
 }
 
 func rawJSON(b []byte) json.RawMessage {
