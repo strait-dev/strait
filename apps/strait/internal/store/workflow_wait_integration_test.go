@@ -220,6 +220,40 @@ func TestConform_WaitsOpenOnlyUnderTheClaimOfTheRun(t *testing.T) {
 	shape.conform(t, rec)
 }
 
+// WRK-144: a worker's save on its stream names no attempt. Its wait opens under the open attempt of its claim and
+// renews that attempt's lease; under another claim, or naming another attempt, it is refused and writes nothing.
+func TestWorkflowWaits_WRK144_AStreamSaveThatNamesNoAttemptTakesTheOpenAttemptOfItsClaim(t *testing.T) {
+	w := newWorkflowWaits(t)
+	nap := waitStepOf("nap", domain.StepTypeSleep, store.WorkflowWaitSpec{Kind: store.WorkflowWaitSleep, Sleep: time.Hour})
+	opening := func(run string, attempt int, claim int64) store.WorkflowSaveAnswer {
+		t.Helper()
+		answer, err := w.q.OpenWorkflowWaits(t.Context(), store.WorkflowWaitOpening{
+			RunID: run, ProjectID: w.project, Attempt: attempt, Claim: claim, Met: 0, MaxSteps: 1000,
+			Steps: []store.WorkflowWaitStep{nap},
+		}, nil)
+		require.NoError(t, err)
+		return answer
+	}
+
+	stale := w.runningWorkflow(t)
+	assert.Equal(t, store.WorkflowClaimLost, opening(stale, 0, 2).Verdict, "another claim")
+	assert.Equal(t, store.WorkflowClaimLost, opening(stale, 2, 1).Verdict, "another attempt")
+	assert.Empty(t, w.waitRows(t, stale))
+
+	run := w.runningWorkflow(t)
+	answer := opening(run, 0, 1)
+	require.Equal(t, store.WorkflowSaved, answer.Verdict)
+	require.Len(t, answer.Steps, 1)
+	assert.Equal(t, store.StepStateWaiting, answer.Steps[0].State)
+	rows := w.waitRows(t, run)
+	require.Len(t, rows, 1)
+	assert.Equal(t, store.WorkflowWaitOpen, rows[0].State)
+	var saved bool
+	require.NoError(t, w.Pool.QueryRow(t.Context(),
+		`SELECT saved_steps FROM run_attempts WHERE run_id = $1 AND attempt_number = 1`, run).Scan(&saved))
+	assert.True(t, saved, "the opening renews the lease of the attempt it took")
+}
+
 // decideRace saves the row of a race of the run, at the top level, that the branch winner decided.
 func (w *workflowWaits) decideRace(t *testing.T, run, name, winner string) {
 	t.Helper()

@@ -27,6 +27,7 @@ func TestTRIG034_SessionAdvisoryLocksAreTakenOnlyWhereTheSessionIsKeptAlive(t *t
 		"internal/crash/outbox_relay.go":          "a crash test tool that holds locks on purpose",
 		"internal/loadtest/chaos.go":              "a load test that probes whether the reaper lock is held",
 		"internal/testutil/testdb.go":             "test database setup, held for a moment",
+		"internal/testutil/stack/approle.go":      "real-binary test stacks prepare the shared app role one at a time",
 	}
 	root := filepath.Join("..", "..")
 	var offenders []string

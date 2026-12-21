@@ -54,7 +54,9 @@ const (
 type WorkflowWaitOpening struct {
 	RunID, ProjectID string
 	// EnvironmentID is the environment the caller is bound to, or empty for every environment of the project.
-	EnvironmentID          string
+	EnvironmentID string
+	// Attempt is the attempt of the call, or 0 for the one open attempt of the claim, as a worker's save names
+	// none. The claim fences the save either way: an attempt is open under one claim at a time.
 	Attempt                int
 	Claim                  int64
 	WorkerID, AssignmentID string
@@ -158,9 +160,11 @@ type WaitFilter func(filter, payload json.RawMessage) bool
 
 // workflowWaitRun is the run of an opening, read under its lock.
 type workflowWaitRun struct {
-	state         domain.RunStateName
-	generation    int64
-	attempt       int
+	state      domain.RunStateName
+	generation int64
+	attempt    int
+	// attemptOpen is the number of the open attempt the claim holds, as locked.
+	attemptOpen   int
 	createdAt     time.Time
 	depth         int
 	environmentID *string
@@ -177,8 +181,8 @@ WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow'
 FOR NO KEY UPDATE`
 
 const workflowWaitAttemptLockSQL = `
-SELECT a.pause_requested, a.waits_resolved FROM run_attempts a
-WHERE a.run_id = $1::uuid AND a.attempt_number = $2 AND a.project_id = $3::uuid AND a.claim_generation = $4
+SELECT a.pause_requested, a.waits_resolved, a.attempt_number FROM run_attempts a
+WHERE a.run_id = $1::uuid AND ($2::int = 0 OR a.attempt_number = $2::int) AND a.project_id = $3::uuid AND a.claim_generation = $4
   AND a.outcome IS NULL
   AND ($5 = '' OR a.environment_id = NULLIF($5, '')::uuid)
   AND ($7 = '' OR EXISTS (
@@ -224,6 +228,8 @@ func (q *Queries) openWorkflowWaits(ctx context.Context, projectID string, open 
 	if err != nil || verdict != WorkflowSaved {
 		return WorkflowSaveAnswer{Verdict: verdict}, err
 	}
+	// The reads and writes below name the attempt; a save on a stream names none until the lock found it.
+	open.Attempt = run.attempt
 	answer := WorkflowSaveAnswer{Verdict: WorkflowSaved, Pause: run.pause, WaitsResolved: run.waitsResolved}
 	read, err := q.getWorkflowOpening(ctx, projectID, run, open)
 	if err != nil {
@@ -292,6 +298,7 @@ func (q *Queries) lockWorkflowWaitRun(ctx context.Context, projectID string, ope
 		run                    workflowWaitRun
 		state                  string
 		attempt, depth, waits  int32
+		attemptOpen            int32
 		runFound, attemptFound bool
 	)
 	err := q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
@@ -303,7 +310,7 @@ func (q *Queries) lockWorkflowWaitRun(ctx context.Context, projectID string, ope
 		if runFound = !errors.Is(err, pgx.ErrNoRows); runFound && err != nil {
 			return fmt.Errorf("lock run: %w", err)
 		}
-		err = results.QueryRow().Scan(&run.pause, &waits)
+		err = results.QueryRow().Scan(&run.pause, &waits, &attemptOpen)
 		if attemptFound = !errors.Is(err, pgx.ErrNoRows); attemptFound && err != nil {
 			return fmt.Errorf("lock attempt: %w", err)
 		}
@@ -313,18 +320,22 @@ func (q *Queries) lockWorkflowWaitRun(ctx context.Context, projectID string, ope
 		return workflowWaitRun{}, "", err
 	}
 	run.state, run.attempt, run.depth, run.waitsResolved = domain.RunStateName(state), int(attempt), int(depth), int(waits)
+	run.attemptOpen = int(attemptOpen)
 	if verdict := judgeWorkflowWaitRun(&run, open, runFound, attemptFound); verdict != WorkflowSaved {
 		return workflowWaitRun{}, verdict, nil
 	}
 	return run, WorkflowSaved, nil
 }
 
-// judgeWorkflowWaitRun checks the claim of an opening on its run and attempt, as read under their locks.
+// judgeWorkflowWaitRun checks the claim of an opening on its run and attempt, as read under their locks. An
+// opening that names no attempt, as a worker's save on its stream does, takes the open attempt of its claim, which
+// must be the attempt of the run.
 func judgeWorkflowWaitRun(run *workflowWaitRun, open WorkflowWaitOpening, runFound, attemptFound bool) WorkflowSaveVerdict {
 	switch {
 	case !runFound || run.state.IsFinal():
 		return WorkflowRunEnded
-	case run.state != domain.RunStateRunning || run.generation != open.Claim || run.attempt != open.Attempt || !attemptFound:
+	case run.state != domain.RunStateRunning || run.generation != open.Claim || !attemptFound ||
+		run.attemptOpen != run.attempt || (open.Attempt != 0 && open.Attempt != run.attempt):
 		return WorkflowClaimLost
 	default:
 		return WorkflowSaved
