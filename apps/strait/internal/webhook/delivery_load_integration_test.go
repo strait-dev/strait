@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -115,8 +117,8 @@ type loadEndpoints struct {
 	slow string
 }
 
-func startLoadEndpoints(b *testing.B, seen *arrivals, slowDown bool) loadEndpoints {
-	b.Helper()
+func startLoadEndpoints(tb testing.TB, seen *arrivals, slowDown bool) loadEndpoints {
+	tb.Helper()
 	handler := func(latency time.Duration) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			seen.record(publicid.UUID(r.Header.Get("X-Strait-Delivery-Id")))
@@ -131,7 +133,7 @@ func startLoadEndpoints(b *testing.B, seen *arrivals, slowDown bool) loadEndpoin
 	var out loadEndpoints
 	for range loadFastEndpoints {
 		srv := httptest.NewServer(handler(loadFastLatency))
-		b.Cleanup(srv.Close)
+		tb.Cleanup(srv.Close)
 		out.fast = append(out.fast, srv.URL)
 	}
 	slowLatency := loadFastLatency
@@ -139,14 +141,14 @@ func startLoadEndpoints(b *testing.B, seen *arrivals, slowDown bool) loadEndpoin
 		slowLatency = time.Minute
 	}
 	slow := httptest.NewServer(handler(slowLatency))
-	b.Cleanup(slow.Close)
-	b.Cleanup(slow.CloseClientConnections)
+	tb.Cleanup(slow.Close)
+	tb.Cleanup(slow.CloseClientConnections)
 	out.slow = slow.URL
 	return out
 }
 
-func loadDelivery(b *testing.B, ctx context.Context, q *store.Queries, url string) string {
-	b.Helper()
+func loadDelivery(tb testing.TB, ctx context.Context, q *store.Queries, url string) string {
+	tb.Helper()
 	due := time.Now().Add(-time.Second)
 	d := &domain.WebhookDelivery{
 		WebhookURL:  url,
@@ -156,7 +158,7 @@ func loadDelivery(b *testing.B, ctx context.Context, q *store.Queries, url strin
 		NextRetryAt: &due,
 		Payload:     []byte(`{"type":"run.completed"}`),
 	}
-	require.NoError(b, q.CreateWebhookDelivery(ctx, d))
+	require.NoError(tb, q.CreateWebhookDelivery(ctx, d))
 	return d.ID
 }
 
@@ -230,32 +232,35 @@ func BenchmarkWebhookDeliveryRate(b *testing.B) {
 }
 
 type loadResult struct {
-	rate                  float64
-	p50, p99, worst       time.Duration
+	rate            float64
+	p50, p99, worst time.Duration
+	// arrived is how many deliveries arrived while the worker ran, and missed how many of them were not
+	// attempted inside the window.
+	arrived, missed       int
 	dbTripsPerDelivery    float64
 	redisTripsPerDelivery float64
 }
 
-func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrivalShape) loadResult {
-	b.Helper()
+func runDeliveryLoad(tb testing.TB, backlogSize int, slowDown bool, shape arrivalShape) loadResult {
+	tb.Helper()
 	ctx := context.Background()
-	require.NoError(b, testDB.CleanTables(ctx))
+	require.NoError(tb, testDB.CleanTables(ctx))
 
 	db := &testutil.RoundTrips{ScopedOnly: true}
 	pool, err := testDB.TracedPool(ctx, db)
-	require.NoError(b, err)
+	require.NoError(tb, err)
 	defer pool.Close()
 	seed := store.New(testDB.Pool)
 	// The arrivals are written as the server writes, so their commits wake.
-	arriving := store.New(testutil.WakingPool(b, testDB.ConnStr))
+	arriving := store.New(testutil.WakingPool(tb, testDB.ConnStr))
 	listener, err := pgx.Connect(ctx, testDB.ConnStr)
-	require.NoError(b, err)
+	require.NoError(tb, err)
 	defer func() { _ = listener.Close(context.Background()) }()
 	_, err = listener.Exec(ctx, "LISTEN "+wake.WebhookQueue)
-	require.NoError(b, err)
+	require.NoError(tb, err)
 
 	tr, err := testutil.SetupTestRedis(ctx)
-	require.NoError(b, err)
+	require.NoError(tb, err)
 	defer tr.Cleanup(ctx)
 	rdb := redis.NewClient(tr.Options())
 	defer func() { _ = rdb.Close() }()
@@ -263,16 +268,16 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrival
 	rdb.AddHook(kv)
 
 	seen := &arrivals{first: map[string]time.Time{}}
-	endpoints := startLoadEndpoints(b, seen, slowDown)
+	endpoints := startLoadEndpoints(tb, seen, slowDown)
 
 	// The slow endpoint's rows are the oldest, as they are once it has been down
 	// for a while.
 	for range loadBacklogSlow {
-		loadDelivery(b, ctx, seed, endpoints.slow)
+		loadDelivery(tb, ctx, seed, endpoints.slow)
 	}
 	backlog := make([]string, 0, backlogSize)
 	for i := range backlogSize {
-		backlog = append(backlog, loadDelivery(b, ctx, seed, endpoints.fast[i%loadFastEndpoints]))
+		backlog = append(backlog, loadDelivery(tb, ctx, seed, endpoints.fast[i%loadFastEndpoints]))
 	}
 
 	worker := webhook.NewDeliveryWorker(store.New(pool), slog.New(slog.DiscardHandler),
@@ -282,7 +287,7 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrival
 		webhook.WithHTTPTransport(10*time.Second, time.Minute, 100, 50),
 	)
 	runCtx, cancel := context.WithCancel(db.Scope(ctx))
-	wg := tasks.New(b)
+	wg := tasks.New(tb)
 	defer wg.Wait()
 	defer cancel()
 	started := time.Now()
@@ -309,7 +314,7 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrival
 	created := make(map[string]time.Time, shape.count)
 	ids := make([]string, 0, shape.count)
 	var feeding sync.Mutex
-	producers := tasks.New(b)
+	producers := tasks.New(tb)
 	for p := range shape.producers {
 		producers.Go(func() {
 			ticker := time.NewTicker(shape.every)
@@ -317,10 +322,10 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrival
 			for i := p; i < shape.count; i += shape.producers {
 				<-ticker.C
 				if shape.slowEvery > 0 && i%shape.slowEvery == 0 {
-					loadDelivery(b, ctx, arriving, endpoints.slow)
+					loadDelivery(tb, ctx, arriving, endpoints.slow)
 				}
 				at := time.Now()
-				id := loadDelivery(b, ctx, arriving, endpoints.fast[i%loadFastEndpoints])
+				id := loadDelivery(tb, ctx, arriving, endpoints.fast[i%loadFastEndpoints])
 				feeding.Lock()
 				created[id] = at
 				ids = append(ids, id)
@@ -335,11 +340,13 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrival
 	}
 
 	waits := make([]time.Duration, 0, len(ids))
+	result.arrived = len(ids)
 	for _, id := range ids {
 		at, ok := seen.at(id)
 		if !ok {
 			// Never attempted inside the window: count what it has waited.
 			at = time.Now()
+			result.missed++
 		}
 		waits = append(waits, at.Sub(created[id]))
 	}
@@ -352,4 +359,25 @@ func runDeliveryLoad(b *testing.B, backlogSize int, slowDown bool, shape arrival
 		result.redisTripsPerDelivery = float64(kv.n.Load()) / float64(delivered)
 	}
 	return result
+}
+
+// TestWebhookDeliveryFirstAttemptP99 is EVT-135: with healthy endpoints and a normal load, every delivery
+// is attempted, and the p99 from its commit to its first attempt is under the operations target of 10 s.
+// LOADTEST_WEBHOOK_SHAPE=high sends 1,000 a second for 5 s in place of the steady 20 a second.
+func TestWebhookDeliveryFirstAttemptP99(t *testing.T) { //nolint:paralleltest // runDeliveryLoad truncates the database the package shares
+	shape, name := steadyArrivals, "steady"
+	if os.Getenv("LOADTEST_WEBHOOK_SHAPE") == "high" {
+		shape, name = highArrivals, "high"
+	}
+	bound := 10 * time.Second
+	if v, err := time.ParseDuration(os.Getenv("LOADTEST_WEBHOOK_P99")); err == nil {
+		bound = v
+	}
+
+	r := runDeliveryLoad(t, 0, false, shape)
+	t.Logf("EVT-135 %s: %d deliveries, missed=%d, first attempt p50=%s p99=%s max=%s (bound %s), %.1f pg and %.1f redis round trips each",
+		name, r.arrived, r.missed, r.p50, r.p99, r.worst, bound, r.dbTripsPerDelivery, r.redisTripsPerDelivery)
+	assert.Equal(t, shape.count, r.arrived)
+	assert.Zero(t, r.missed, "EVT-135: a delivery to a healthy endpoint was not attempted within %s", loadWindow)
+	assert.Less(t, r.p99, bound, "EVT-135: the p99 from commit to first attempt is over the bound")
 }
