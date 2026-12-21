@@ -13,6 +13,9 @@ jobs of `test.yml`; `e2e.yml` is the dashboard's browser suite, not this package
 orchestration and pipelines, event triggers, job groups, race conditions, crash recovery in process,
 resource exhaustion, SDK tokens, webhook secrets, pipeline dead letters, and load-shaped tests.
 
+The subpackage [journey](journey/README.md) runs one customer flow per test against the real `strait` binary in
+`all` mode, as the crash harness does: `go test -tags integration ./internal/e2e/journey/...`.
+
 ## Hides
 
 How the environment is wired (store, queue, server, keys and projects), which matches `cmd/strait` closely

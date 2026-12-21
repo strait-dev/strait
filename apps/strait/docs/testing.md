@@ -16,6 +16,7 @@ moving parts, and the higher layers run less often in CI.
 | integration | SQL, locks, the queue, pub/sub on real Postgres 19 and Redis 8 | `integration`: `go test -tags integration ./...` | `ci:integration`; under the race detector instead with `ci:full` |
 | crash | no run lost, stuck, or repeated when a process dies | `crash`: `go test -tags crash ./internal/crash/...` | `ci:crash`, see below |
 | e2e | a flow across the API server, queue, and worker in one process | `integration`: `./internal/e2e/...` | with integration |
+| journey | one user flow against the real `strait` binary in `all` mode, over its REST API | `integration`: `go test -tags integration ./internal/e2e/journey/...` | with integration |
 | load | throughput, latency, timer wake, and soak limits | `loadtest`, see [Load tests](#load-tests) | `ci:load`; Chaos by hand |
 | bench | the cost of one hot function | none: `go test -bench . -run '^$'` | Benchmarks, manual |
 
@@ -31,6 +32,12 @@ How to choose between neighbors:
 - **e2e or integration.** `internal/e2e` wires the API server, queue, and worker in one test
   process on the integration containers. Use it when a scenario spans an HTTP request and
   the run it creates; a single module's behavior belongs in that module's package.
+- **e2e or journey.** A journey (`internal/e2e/journey`) runs the built binary as a customer
+  would meet it, on the stack of [internal/testutil/stack](../internal/testutil/stack/README.md)
+  that the crash harness also uses. Use it for a flow a customer follows from end to end, named by
+  its `E2E-` row. Time that the database clock keeps (cron fires, delays, TTLs, the webhook retry
+  delay) and the webhook breaker's minute do not move with the stack's clock overlay, so a journey
+  that needs them waits for them, kept short where the product allows.
 - **Fuzz.** A `Fuzz*` target's seed corpus (`f.Add` and `testdata/fuzz`) runs as part of
   `go test ./...`. On the `ci:full` label and the release pull request CI also searches for new
   inputs, for up to 30 s a target, and a job that fails uploads what it found as the artifact
@@ -161,7 +168,8 @@ carries its ID, and a test that names an ID with no row fails. Run it as
 
 ## Crash tests
 
-The crash harness starts the real `strait` binary as separate processes, kills them with
+The crash harness starts the real `strait` binary as separate processes (the stack lives in
+[internal/testutil/stack](../internal/testutil/stack/README.md)), kills them with
 SIGKILL at kill points and at random times, restarts them, and checks the result from the
 database. Read [internal/crash/README.md](../internal/crash/README.md) for its API, and
 [internal/crashpoint/README.md](../internal/crashpoint/README.md) to add a kill point.
