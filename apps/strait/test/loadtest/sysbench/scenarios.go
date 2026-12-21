@@ -285,31 +285,34 @@ func (e *env) batchJobs(ctx context.Context, project string, specs []jobSpec) ([
 		end := min(start+group, len(specs))
 		jobs := lo.Map(specs[start:end], func(s jobSpec, _ int) map[string]any { return s.body() })
 		var out struct {
-			Created []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"created"`
-			Errors []struct {
-				Message string `json:"message"`
-			} `json:"errors"`
+			Results []struct {
+				Index int `json:"index"`
+				Job   *struct {
+					ID string `json:"id"`
+				} `json:"job"`
+				Error *struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			} `json:"results"`
 		}
 		_, err := e.client.doSetup(ctx, http.MethodPost, "/v2/jobs/bulk-create", project, map[string]any{"jobs": jobs}, &out)
-		if err == nil && len(out.Created) != end-start {
-			msg := "no detail"
-			if len(out.Errors) > 0 {
-				msg = out.Errors[0].Message
+		if err == nil {
+			created, msg := 0, "no detail"
+			for _, r := range out.Results {
+				switch {
+				case r.Job != nil && r.Index >= 0 && r.Index < end-start:
+					ids[start+r.Index] = r.Job.ID
+					created++
+				case r.Error != nil && msg == "no detail":
+					msg = r.Error.Message
+				}
 			}
-			err = fmt.Errorf("batch created %d of %d jobs: %s", len(out.Created), end-start, msg)
+			if created != end-start {
+				err = fmt.Errorf("batch created %d of %d jobs: %s", created, end-start, msg)
+			}
 		}
 		if err != nil {
 			return err
-		}
-		byName := make(map[string]string, len(out.Created))
-		for _, j := range out.Created {
-			byName[j.Name] = j.ID
-		}
-		for i := start; i < end; i++ {
-			ids[i] = byName[specs[i].Name]
 		}
 		return nil
 	})
