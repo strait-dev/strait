@@ -17,8 +17,14 @@ compares it on the way. It also holds each message against the
 - `Worker`: starts a worker for one `Session`. `ReferenceWorker` is the client of this package. For an SDK,
   it starts a process of the SDK with the address, the key and the names of the session.
 - `Client`: the reference worker. It connects again only when `Reconnect` closes, not when its stream ends, and
-  it ignores the server's `drain`, because no session has it yet. `cancel_task` ends the context of the call,
+  it ignores the server's `drain`, because no session has it yet. `WithBackoff` (and `BackoffWorker`) makes it connect
+  again after an error: it waits what a quota refusal names in `retry_after_ms`, backs off with jitter after an error
+  the protocol says to connect again after, and stops after any other. A new stream then starts afresh. `cancel_task` ends the context of the call,
   and the call runs on until its handler has returned.
+- `Refuser`, `ReconnectRefusals`, `CheckReconnects`: a gateway that refuses every stream, the refusals of the
+  reconnect session (a quota with `retry_after_ms`, four `UNAVAILABLE`, then `UPGRADE_REQUIRED`), and the check of
+  the times a worker opened its streams: at least `retry_after_ms` after the quota, each later gap longer than the
+  one before and not grown by one fixed factor (jitter), none under 50 ms, and no stream after the upgrade refusal.
 - `Server`: the addresses, the project and the API key of the Strait under test. `Runner.HTTP` is the client for
   its REST API. The package builds none, so the caller decides which addresses it reaches.
 
@@ -70,9 +76,66 @@ needs nothing more from the worker. If its context does not end, `Handle` return
 - The tests build the `strait` binary. The second protocol release they need is a `releases.json` put in place
   with `go build -overlay`.
 
+## Testing an SDK
+
+`TestSDK` (tag `integration`) runs the conformance app of an SDK against the real binary. It is skipped unless
+`-app-dir` names the app. From a checkout of this repository, in a sandbox with Go, Docker and Bun, with the SDK
+installed in its app (for `strait-ts`: `sh test/conformance-app/pack.sh`):
+
+```sh
+cd apps/strait
+go test -tags integration -count=1 -timeout 90m ./internal/workers/conformance/ -run 'TestSDK$' -args \
+  -app-dir /path/to/strait-ts/test/conformance-app -sdk @strait/ts -sdk-version 0.7.0 \
+  -result /path/to/conformance-result.json
+```
+
+| Flag | Variable | What it is |
+|---|---|---|
+| `-app-dir` | `STRAIT_SDK_APP_DIR` | The app. Every command runs there. |
+| `-app-cmd` | `STRAIT_SDK_APP_CMD` | The command, `bun main.ts` by default. The suite adds `start` or `register`. |
+| `-sdk-tarball` | `STRAIT_SDK_TARBALL` | A tarball to install first, with `STRAIT_TS_TARBALL=<it> sh pack.sh` in the app. |
+| `-sdk`, `-sdk-version` | `STRAIT_SDK_NAME`, `STRAIT_SDK_VERSION` | Written to the result. |
+| `-result` | `STRAIT_SDK_RESULT` | Where the result goes. None is written without it. |
+| `-strait-commit` | `STRAIT_COMMIT` | The commit for the result; `git rev-parse HEAD` by default. |
+
+Each process of the app gets `STRAIT_CONFORMANCE_MODE` (`serve` or `worker`), `STRAIT_CODE_VERSION` (`v1` or `v2`),
+`PORT` (a free port), `STRAIT_API_URL` (the API of the binary), `STRAIT_API_KEY` (a project-wide key of a project
+of its own), `STRAIT_CONFORMANCE_URL` (`http://127.0.0.1:<PORT>/api/strait`), in serve mode
+`STRAIT_SIGNING_SECRET`, in worker mode `STRAIT_WORKER_ADDR` (a recording proxy in front of the gateway), and in
+the crash cases `STRAIT_CONFORMANCE_CRASH_AFTER=charge`. The app is ready when `/healthz` answers 200 and it printed
+its ready line. The key is not bound to an environment: such a key may create a job only with its `environment_id`,
+which `register` does not send.
+
+The cases, each asserting the state the REST API shows:
+
+- Serve mode, against the binary as one process and as an api, an engine and a gateway: `conformance-flow` and
+  `conformance-flow-effect` on v1 (output, every journal row, the child runs of both invokes, and the cleanup run
+  with its `cleanup release` row); the event wait ends when the suite sends `conformance.shipped:<orderId>`; a run of
+  v1 held at its event ends on v1 after v2 is registered, and a new run takes `patched v2-shipping` and `ship-v2`;
+  the crash at `charge` (exit 86, a new process ends the run, each step saved once); and the four jobs (echo
+  completes, decline fails `non_retryable` after one of three attempts, context saves its heartbeat, checkpoint and
+  run data, slow ends at its 2 s timeout).
+- Worker mode, in the same deployments: the same cases on workers with the rows `dispatch_mode: worker` the suite
+  creates, every stream held against the state table of the protocol, and three transcripts (WRK-146): each runs a
+  worker alone and compares its stream with a session script of `sessions/1.0` adapted to the app by `sdkSteps`
+  (its jobs and workflows in the registration, its `credits`, the input and output of the job, the drain of a
+  SIGTERM, and the heartbeat after a call that ends before the first one): `completed` with `conformance-echo`,
+  `non_retryable` with `conformance-decline`, `drained` with `conformance-slow`. `canceled`, `reconnected` and
+  `retried` need the runner to make a worker reconnect or a handler fail once, which the app cannot be told.
+- Worker mode against a server of 1.0 and 1.1 (SDK-154, WRK-025): the same cases, and the SDK gets and reports the
+  upgrade notice. The workflow protocol has only 1.0 (Q4 of P8).
+- The reconnect session (WRK-142) against `Refuser`, with no server.
+
+The result is a `protocol.ConformanceResult`: `sdk`, `version`, `strait_commit`, `at`, `protocols` (the worker and
+workflow protocol versions every case of that mode passed), `passed` (every case passed), and `cases` (`release`,
+`deployment`, `mode`, `name`, `passed`). Committed under `internal/workers/protocol/conformance`, it is what
+`cmd/protocompat` needs before an SDK row of `releases.json` may stand.
+
 ## Testing
 
 `go test ./internal/workers/conformance/` covers the scripts and the comparison without a server. With
 `-tags integration` the sessions run against the binary, as one process and as an `api`, an `engine` and a
 `gateway`, and the self test runs clients that break one rule
-each. The scenario IDs are `PROTO-046` to `PROTO-048`, `PROTO-055` and `PROTO-056`.
+each. The scenario IDs are `PROTO-046` to `PROTO-048`, `PROTO-055` and `PROTO-056`. `TestWRK142ReferenceWorkerBacksOffAfterRefusals`
+proves the reconnect check with the reference worker, and `TestWRK142CheckFailsAWorkerWithoutBackoff` shows it
+fails workers without backoff, with no server.

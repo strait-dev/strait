@@ -44,9 +44,13 @@ type checker struct {
 	// state is where the current stream is in the state table of the protocol.
 	state protocol.StreamState
 	// begun says that the worker has sent its first message on the current stream.
-	begun    bool
-	vars     bindings
-	seen     []string
+	begun bool
+	vars  bindings
+	seen  []string
+	// transcript are the messages taken, with their fields.
+	transcript []Step
+	// record follows a stream without a script: each message is held only against the state table.
+	record   bool
 	diverged *DivergenceError
 	// changed is closed and replaced on every change.
 	changed chan struct{}
@@ -133,6 +137,15 @@ func (c *checker) take(got Step, invalid error) {
 	if c.diverged != nil {
 		return
 	}
+	if c.record {
+		if invalid != nil {
+			c.diverge(got.String() + " where " + invalid.Error())
+			return
+		}
+		c.seen, c.transcript = append(c.seen, got.String()), append(c.transcript, got)
+		c.notify()
+		return
+	}
 	want, repeated := c.expected(got)
 	switch {
 	case want == nil:
@@ -151,7 +164,7 @@ func (c *checker) take(got Step, invalid error) {
 	if !repeated {
 		c.at++
 	}
-	c.seen = append(c.seen, got.String())
+	c.seen, c.transcript = append(c.seen, got.String()), append(c.transcript, got)
 	c.notify()
 }
 
