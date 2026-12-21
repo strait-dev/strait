@@ -804,9 +804,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	)
 
 	resp := map[string]any{
-		fieldStatus:  "ok",
-		fieldVersion: s.version,
-		"timestamp":  time.Now().UTC().Format(time.RFC3339),
+		fieldStatus:       "ok",
+		fieldVersion:      s.version,
+		"timestamp":       time.Now().UTC().Format(time.RFC3339),
+		"api_version":     APIVersion,
+		"min_cli_version": MinCLIVersion,
 	}
 
 	// Detailed subsystem checks are only exposed to authenticated internal callers.

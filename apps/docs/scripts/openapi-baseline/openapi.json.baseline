@@ -2391,7 +2391,8 @@
      }
     },
     "required": [
-     "name"
+     "name",
+     "scopes"
     ],
     "type": "object"
    },
@@ -5023,6 +5024,39 @@
     },
     "required": [
      "status"
+    ],
+    "type": "object"
+   },
+   "HealthOutputBody": {
+    "additionalProperties": false,
+    "properties": {
+     "$schema": {
+      "format": "uri",
+      "readOnly": true,
+      "type": "string"
+     },
+     "api_version": {
+      "type": "string"
+     },
+     "min_cli_version": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "timestamp": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "version",
+     "timestamp",
+     "api_version",
+     "min_cli_version"
     ],
     "type": "object"
    },
@@ -16834,7 +16868,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/HealthCheckOutputBody"
+         "$ref": "#/components/schemas/HealthOutputBody"
         }
        }
       }

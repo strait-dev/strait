@@ -342,3 +342,22 @@ func TestREST169_AProbeDoesNotWaitForADependency(t *testing.T) {
 		assert.Zero(t, calls.Load(), "only the sampler runs checks")
 	})
 }
+
+// CLI-010: GET /health names the version of the API and the oldest CLI that works with the server, as
+// major.minor.patch strings, beside the fields it had before.
+func TestCLI010_HealthNamesTheAPIAndTheOldestCLI(t *testing.T) {
+	t.Parallel()
+	s := &Server{version: "v1.2.3", startedAt: time.Now(), config: &config.Config{InternalSecret: "test-secret"}}
+
+	rr := httptest.NewRecorder()
+	s.handleHealth(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil))
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.NewDecoder(rr.Body).Decode(&resp))
+	assert.Equal(t, "2.0.0", resp["api_version"])
+	assert.Equal(t, "0.2.0", resp["min_cli_version"])
+	assert.Equal(t, "ok", resp["status"])
+	assert.Equal(t, "v1.2.3", resp["version"])
+	assert.Contains(t, resp, "timestamp")
+}

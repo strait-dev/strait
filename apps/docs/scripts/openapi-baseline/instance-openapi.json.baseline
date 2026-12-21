@@ -96,10 +96,17 @@
       "readOnly": true,
       "type": "string"
      },
+     "read_at": {
+      "format": "date-time",
+      "type": "string"
+     },
      "role": {
       "type": "string"
      }
     },
+    "required": [
+     "read_at"
+    ],
     "type": "object"
    },
    "CreateAPIKeyResponse": {
@@ -236,7 +243,8 @@
      }
     },
     "required": [
-     "name"
+     "name",
+     "scopes"
     ],
     "type": "object"
    },
@@ -651,10 +659,15 @@
        "array",
        "null"
       ]
+     },
+     "read_at": {
+      "format": "date-time",
+      "type": "string"
      }
     },
     "required": [
-     "members"
+     "members",
+     "read_at"
     ],
     "type": "object"
    },

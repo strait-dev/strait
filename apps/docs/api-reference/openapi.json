@@ -2602,6 +2602,7 @@
             "type": "string"
           },
           "expires_in_days": {
+            "description": "Days until the key ends, 1 to 36500. Required unless the project sets max_key_lifetime_days, which then gives a key that names none that lifetime.",
             "format": "int64",
             "type": "integer"
           },
@@ -2623,6 +2624,7 @@
             "type": "string"
           },
           "scopes": {
+            "description": "The permissions of the key, at least one",
             "items": {
               "type": "string"
             },
@@ -2633,7 +2635,8 @@
           }
         },
         "required": [
-          "name"
+          "name",
+          "scopes"
         ],
         "type": "object"
       },
@@ -5581,6 +5584,57 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "HealthOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/HealthOutputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "api_version": {
+            "description": "The version of the HTTP API, major.minor.patch. A client that knows another major version does not know this API.",
+            "examples": [
+              "2.0.0"
+            ],
+            "type": "string"
+          },
+          "min_cli_version": {
+            "description": "The oldest Strait CLI that works with this server, major.minor.patch",
+            "examples": [
+              "0.2.0"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "Service health status",
+            "examples": [
+              "ok"
+            ],
+            "type": "string"
+          },
+          "timestamp": {
+            "description": "The time of the answer, RFC 3339 in UTC",
+            "type": "string"
+          },
+          "version": {
+            "description": "The build of the server",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version",
+          "timestamp",
+          "api_version",
+          "min_cli_version"
         ],
         "type": "object"
       },
@@ -18547,14 +18601,14 @@
   "paths": {
     "/health": {
       "get": {
-        "description": "Returns the service health status.\n\nPermission: none. Anyone may ask.",
+        "description": "Returns the service health status, the version of the API and the oldest Strait CLI that works with this server.\n\nPermission: none. Anyone may ask.",
         "operationId": "health-check",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HealthCheckOutputBody"
+                  "$ref": "#/components/schemas/HealthOutputBody"
                 }
               }
             },

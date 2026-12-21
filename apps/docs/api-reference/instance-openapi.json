@@ -110,11 +110,19 @@
             "readOnly": true,
             "type": "string"
           },
+          "read_at": {
+            "description": "When the caller read its own member list, by the clock of its own database. A change that is older than one applied before is refused with 409: read the list again and send it again. At most 5 minutes in the future",
+            "format": "date-time",
+            "type": "string"
+          },
           "role": {
             "description": "owner, admin, or member (the default). A comma separated list counts as its highest role.",
             "type": "string"
           }
         },
+        "required": [
+          "read_at"
+        ],
         "type": "object"
       },
       "CreateAPIKeyResponse": {
@@ -234,6 +242,7 @@
             "type": "string"
           },
           "expires_in_days": {
+            "description": "Days until the key ends, 1 to 36500. Required unless the project sets max_key_lifetime_days, which then gives a key that names none that lifetime.",
             "format": "int64",
             "type": "integer"
           },
@@ -252,6 +261,7 @@
             "type": "string"
           },
           "scopes": {
+            "description": "The permissions of the key, at least one",
             "items": {
               "type": "string"
             },
@@ -262,7 +272,8 @@
           }
         },
         "required": [
-          "name"
+          "name",
+          "scopes"
         ],
         "type": "object"
       },
@@ -746,10 +757,16 @@
               "array",
               "null"
             ]
+          },
+          "read_at": {
+            "description": "When the caller read its own member list, by the clock of its own database. A change that is older than one applied before is refused with 409: read the list again and send it again. At most 5 minutes in the future",
+            "format": "date-time",
+            "type": "string"
           }
         },
         "required": [
-          "members"
+          "members",
+          "read_at"
         ],
         "type": "object"
       },

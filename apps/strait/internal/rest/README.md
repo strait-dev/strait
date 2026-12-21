@@ -18,6 +18,9 @@ builds one `Server` per `api` or `all` process, and an `OpsHandler` per `engine`
   operator, with the internal secret only. Any other caller gets the 404 of a path with no route there, so the instance
   does not say what it has. `openapi.json` describes the first two and `instance-openapi.json` the third. `/v1` has no
   route.
+- `GET /health` answers `status`, `version`, `timestamp`, `api_version` and `min_cli_version`. The last two are
+  `APIVersion` and `MinCLIVersion` of `api_version.go`, the one place they are kept: a CLI reads them before it sends
+  anything else (CLI-010).
 - `NewOpsHandler(OpsHandlerDeps)` (`ops.go`): `/livez`, `/readyz` and `/metrics` for a process with no HTTP API.
   `SetReady` opens readiness, `Drain` refuses it for good. `/metrics` asks for the internal secret with the
   same lockout as here; a health probe that presents a wrong `X-Internal-Secret` counts toward that
