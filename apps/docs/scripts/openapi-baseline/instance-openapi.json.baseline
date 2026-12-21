@@ -41,7 +41,13 @@
        "value_missing",
        "unsupported_step_type",
        "run_cost_cap_exceeded",
-       "result_schema_validation_failed"
+       "result_schema_validation_failed",
+       "environment_not_found",
+       "ssrf_blocked",
+       "endpoint_unreachable",
+       "describe_signature_invalid",
+       "describe_invalid",
+       "signing_secret_required"
       ],
       "type": "string"
      },
@@ -57,6 +63,9 @@
        "array",
        "null"
       ]
+     },
+     "field": {
+      "type": "string"
      },
      "kind": {
       "type": "string"

@@ -318,7 +318,7 @@ func workflowAPIError(err error) error {
 	if !ok {
 		return err
 	}
-	apiErr := APIError{Code: refusal.Code, Message: refusal.Message}
+	apiErr := APIError{Code: refusal.Code, Message: refusal.Message, Field: refusal.Field}
 	if refusal.Field != "" {
 		apiErr.Details = []string{"field: " + refusal.Field}
 	}

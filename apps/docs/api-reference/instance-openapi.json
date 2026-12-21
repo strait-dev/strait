@@ -42,7 +42,13 @@
               "value_missing",
               "unsupported_step_type",
               "run_cost_cap_exceeded",
-              "result_schema_validation_failed"
+              "result_schema_validation_failed",
+              "environment_not_found",
+              "ssrf_blocked",
+              "endpoint_unreachable",
+              "describe_signature_invalid",
+              "describe_invalid",
+              "signing_secret_required"
             ],
             "type": "string"
           },
@@ -60,6 +66,10 @@
               "array",
               "null"
             ]
+          },
+          "field": {
+            "description": "The field of the request the error is about, when it is about one",
+            "type": "string"
           },
           "kind": {
             "description": "The limit that was reached, such as runs_per_month or jobs",

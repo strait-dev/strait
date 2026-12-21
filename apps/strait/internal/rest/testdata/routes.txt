@@ -70,6 +70,7 @@ POST /v2/deployments/{deployment_id}/rollback rollback-deployment customer 200 n
 POST /v2/device-codes create-device-code public 201 public
 POST /v2/device-codes/approve approve-device-code customer 200 api-keys:manage
 POST /v2/device-codes/token poll-device-token public 200 public
+POST /v2/endpoints/sync sync-endpoint customer 200 deployments:write
 GET /v2/environments list-environments customer 200 environments:read
 POST /v2/environments create-environment customer 201 environments:write
 DELETE /v2/environments/{environment_id} delete-environment customer 204 environments:write

@@ -36,4 +36,6 @@ func (s *Server) registerWorkflows(t *Table) {
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeInternalError, CodeServiceUnavailable},
 		Handle: s.handleGetWorkflow,
 	})
+
+	endpointSyncAPI{s}.register(t)
 }

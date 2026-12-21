@@ -3379,6 +3379,23 @@ POST /v2/device-codes/token
 	requestTimeout
 	requireUUIDPath
 
+POST /v2/endpoints/sync
+	customer
+	apiKeyOrSecretAuth
+	requireJSONAccept
+	requireJSONContentType
+	projectRateLimit
+	usageHeaders
+	storeLargePayloads
+	rlsTxMiddleware
+	requestTimeout
+	refuseUnwritableProject
+	requireUUIDPath
+	requireProjectContext
+	deployments:write
+	idempotencyMiddleware
+	limit 600 a minute
+
 POST /v2/environments
 	customer
 	apiKeyOrSecretAuth

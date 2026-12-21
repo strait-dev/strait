@@ -23,6 +23,7 @@ const (
 	CodeNotImplemented
 	CodeServiceUnavailable
 	CodeGatewayTimeout
+	CodeBadGateway
 )
 
 // status is the HTTP status the code is answered with, and 0 for CodeAny, which stands for no one status.
@@ -42,6 +43,7 @@ func (c ErrorCode) status() int {
 		CodeNotImplemented:         http.StatusNotImplemented,
 		CodeServiceUnavailable:     http.StatusServiceUnavailable,
 		CodeGatewayTimeout:         http.StatusGatewayTimeout,
+		CodeBadGateway:             http.StatusBadGateway,
 	}[c]
 }
 

@@ -262,6 +262,7 @@ stream-run admin operator viewer triggerer - - -
 stream-run-chunks admin operator viewer triggerer - - -
 stream-run-logs admin operator viewer triggerer - - -
 stream-wait admin operator viewer triggerer - - -
+sync-endpoint admin operator - - - - -
 test-webhook admin - - - - - -
 test-webhook-subscription admin - - - - - -
 trigger-job admin operator - triggerer - - -

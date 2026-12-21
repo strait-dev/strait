@@ -42,7 +42,13 @@
               "value_missing",
               "unsupported_step_type",
               "run_cost_cap_exceeded",
-              "result_schema_validation_failed"
+              "result_schema_validation_failed",
+              "environment_not_found",
+              "ssrf_blocked",
+              "endpoint_unreachable",
+              "describe_signature_invalid",
+              "describe_invalid",
+              "signing_secret_required"
             ],
             "type": "string"
           },
@@ -60,6 +66,10 @@
               "array",
               "null"
             ]
+          },
+          "field": {
+            "description": "The field of the request the error is about, when it is about one",
+            "type": "string"
           },
           "kind": {
             "description": "The limit that was reached, such as runs_per_month or jobs",
@@ -15403,6 +15413,139 @@
         ],
         "type": "object"
       },
+      "SyncEndpointRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/SyncEndpointRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "environment": {
+            "description": "The slug of the environment of the project that receives the code.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "signing_secret": {
+            "description": "The signing secret of the endpoint, 32 to 4096 bytes. Needed when the endpoint is new to Strait or its secret changed. Setting it needs secrets:write.",
+            "maxLength": 4096,
+            "minLength": 32,
+            "type": "string"
+          },
+          "url": {
+            "description": "Where serve() answers, such as https://app.example.com/api/strait. It must pass the SSRF guard.",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "environment"
+        ],
+        "type": "object"
+      },
+      "SyncEndpointResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/SyncEndpointResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "code_version": {
+            "description": "The code version the endpoint reported.",
+            "type": "string"
+          },
+          "jobs": {
+            "description": "One entry for each job the endpoint answered with.",
+            "items": {
+              "$ref": "#/components/schemas/SyncedItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "missing_workflows": {
+            "description": "The workflows of the environment the endpoint no longer answers with. They stay.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "per_build_url": {
+            "description": "The address of this one build, which the code version and the jobs are registered at. Absent when the host of the endpoint gives none.",
+            "type": "string"
+          },
+          "status": {
+            "description": "created when a code version is new for the environment, updated when the sync changed something else, unchanged when it changed nothing.",
+            "enum": [
+              "created",
+              "updated",
+              "unchanged"
+            ],
+            "type": "string"
+          },
+          "url": {
+            "description": "The address the sync called.",
+            "type": "string"
+          },
+          "workflows": {
+            "description": "One entry for each workflow the endpoint answered with.",
+            "items": {
+              "$ref": "#/components/schemas/SyncedItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code_version",
+          "url",
+          "status",
+          "workflows",
+          "jobs",
+          "missing_workflows"
+        ],
+        "type": "object"
+      },
+      "SyncedItem": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "status": {
+            "description": "created: a new code version or job. updated: a known code version made current again or moved, or a job whose address, schemas or secret changed. unchanged: nothing.",
+            "enum": [
+              "created",
+              "updated",
+              "unchanged"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "status"
+        ],
+        "type": "object"
+      },
       "TagCost": {
         "additionalProperties": false,
         "properties": {
@@ -27216,6 +27359,148 @@
         ],
         "x-strait-permission": {
           "none": "The device has no key yet: a person approves its code."
+        }
+      }
+    },
+    "/v2/endpoints/sync": {
+      "post": {
+        "description": "Makes the signed describe call to the address where serve() answers and registers what it answers with: its code version, its per-build URL, its workflows and its jobs, all or none. The code version becomes current, also a known one, so a sync of an older build rolls back; running runs keep their version. The same code version with the same definitions changes nothing. Workflows the endpoint no longer has are listed in missing_workflows and stay. A new endpoint needs signing_secret, and setting it needs secrets:write, as does moving a workflow or a job with secrets to another address. Errors: 404 environment_not_found, 422 ssrf_blocked, signing_secret_required or describe_invalid, 502 endpoint_unreachable or describe_signature_invalid.\n\nPermission: `deployments:write`.",
+        "operationId": "sync-endpoint",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncEndpointRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncEndpointResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Sync an endpoint",
+        "tags": [
+          "Workflows"
+        ],
+        "x-strait-permission": {
+          "all": [
+            "deployments:write"
+          ]
         }
       }
     },

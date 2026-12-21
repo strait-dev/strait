@@ -1258,6 +1258,8 @@ func newWorkflows(queries *store.Queries, cfg *config.Config, runQueue *queue.Pg
 		Store:      queries,
 		CheckURL:   httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.EndpointRequireTLS).Validate,
 		RunCreated: created,
+		// The describe call of a sync dials through the same guard as every call of a run.
+		AllowPrivateEndpoints: cfg.AllowPrivateEndpoints,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("workflows: %w", err)
