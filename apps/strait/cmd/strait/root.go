@@ -33,6 +33,7 @@ func newRootCommand() *cobra.Command {
 	cmd.AddCommand(newMigrateCommand())
 	cmd.AddCommand(newVersionCommand())
 	cmd.AddCommand(newHealthCommand())
+	cmd.AddCommand(newSeedDevCommand())
 
 	rawArgs := os.Args[1:]
 	cmd.SetArgs(normalizeLegacyArgs(rawArgs))
@@ -46,12 +47,13 @@ func normalizeLegacyArgs(args []string) []string {
 	}
 
 	subcommands := map[string]struct{}{
-		serveCommand: {},
-		"server":     {},
-		"migrate":    {},
-		"version":    {},
-		"health":     {},
-		"help":       {},
+		serveCommand:   {},
+		"server":       {},
+		"migrate":      {},
+		"version":      {},
+		"health":       {},
+		seedDevCommand: {},
+		"help":         {},
 	}
 
 	first := args[0]

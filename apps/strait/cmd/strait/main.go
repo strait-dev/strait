@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -22,6 +23,7 @@ import (
 	"strait/internal/eventfilter"
 	"strait/internal/health"
 	"strait/internal/pipelines"
+	"strait/internal/projects"
 	"strait/internal/queue"
 	"strait/internal/rest"
 	"strait/internal/scheduler"
@@ -558,3 +560,24 @@ func logAuditDMLGuardStartup(ctx context.Context, checker health.AuditDMLPrivile
 // usageWork is the platform reason of the usage loops, named here because
 // usage.go is not a wiring file and does not import the store.
 var usageWork = store.PlatformScheduler
+
+// runSeedDev opens the pools of cfg as serve does and runs the development seed on the API path, under the scope of
+// the operator: the seed reads every tenant to see that there is none. It prints the seed on stdout and logs nothing
+// there.
+func runSeedDev(ctx context.Context, cfg *config.Config, stdout io.Writer) error {
+	pools, err := connectDatabasePools(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer pools.Close()
+	if err := pools.checkScopes(ctx); err != nil {
+		return err
+	}
+	queries := store.NewWithContextRouting(pools.apiDB)
+	seed, err := projects.SeedDevelopment(store.PlatformContext(ctx, store.PlatformOperator), queries, time.Now())
+	if err != nil {
+		return err
+	}
+	slog.InfoContext(ctx, "seeded the development instance", "organization_id", seed.OrganizationID, "project_id", seed.ProjectID)
+	return writeSeedResult(stdout, seed)
+}
