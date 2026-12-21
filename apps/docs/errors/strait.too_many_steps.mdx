@@ -1,0 +1,20 @@
+---
+title: "strait.too_many_steps"
+description: "The journal of the run is full."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API).
+
+## What it means
+
+The journal of the run is full.
+
+## When it happens
+
+- A run that saved more steps than the project's step limit (1000 to start with; a project can raise it to 10000).
+- A loop that makes a new step on every turn.
+
+## What to do
+
+- Do more work in one step, or split the work into child runs with `step.invoke`.
+- Or raise the step limit of the project.

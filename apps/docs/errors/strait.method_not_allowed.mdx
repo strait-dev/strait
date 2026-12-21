@@ -1,0 +1,18 @@
+---
+title: "strait.method_not_allowed"
+description: "Strait calls the endpoint with POST only."
+---
+
+**Raised as:** An answer of `serve()` with `{ error: { code, message } }`. No job code runs. Status 405, with `Allow: POST`.
+
+## What it means
+
+Strait calls the endpoint with POST only.
+
+## When it happens
+
+- A GET or other method on the Strait route, such as a health check or a browser.
+
+## What to do
+
+- Send only POST to the route. Mount it as a POST handler.

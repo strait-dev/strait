@@ -1,0 +1,20 @@
+---
+title: "authentication_required"
+description: "No API key, or one that is not valid."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+No API key, or one that is not valid.
+
+## When it happens
+
+- `apiKey` is empty or wrong, or `STRAIT_API_KEY` is not set.
+- A run token used for another run. A run token works only for its own run.
+- `register()` checks the key before it writes anything.
+
+## What to do
+
+- Set a valid API key: the `apiKey` option or `STRAIT_API_KEY`.

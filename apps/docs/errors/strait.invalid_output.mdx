@@ -1,0 +1,18 @@
+---
+title: "strait.invalid_output"
+description: "The output of a workflow does not fit its output schema."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API). Not retried.
+
+## What it means
+
+The output of a workflow does not fit its `output` schema.
+
+## When it happens
+
+- The workflow function returned a value of another shape.
+
+## What to do
+
+- Return a value that fits the schema, or change the schema. The run ends `dead_letter` at once.

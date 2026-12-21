@@ -1,0 +1,18 @@
+---
+title: "version_invalid"
+description: "The gateway could not read the protocol version of this SDK."
+---
+
+**Raised as:** A `WorkerError` from `createWorker()` (`@strait/ts/worker`). Its message links here. The worker stops.
+
+## What it means
+
+The gateway could not read the protocol version of this SDK.
+
+## When it happens
+
+- The SDK sent a protocol version the gateway cannot read.
+
+## What to do
+
+- Upgrade `@strait/ts` to the latest version.

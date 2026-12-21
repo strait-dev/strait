@@ -1,0 +1,18 @@
+---
+title: "not_found"
+description: "The resource does not exist, or not in the project of the key."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The resource does not exist, or not in the project of the key.
+
+## When it happens
+
+- A wrong id, or an id of another project or environment.
+
+## What to do
+
+- Check the id and that it belongs to the project of the key.

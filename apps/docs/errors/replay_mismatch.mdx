@@ -1,0 +1,18 @@
+---
+title: "strait.replay_mismatch"
+description: "The code under test sent a request of another method or URL than the next one in the recording."
+---
+
+**Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here. Raised by `createReplayFetch(recording, { strict: true })`.
+
+## What it means
+
+The code under test sent a request of another method or URL than the next one in the recording.
+
+## When it happens
+
+- The code sends other requests, or in another order, than when it was recorded.
+
+## What to do
+
+- Record again with `createRecordingFetch`.

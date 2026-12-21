@@ -1,0 +1,18 @@
+---
+title: "result_schema_validation_failed"
+description: "The output does not match the job's output schema."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The output does not match the job's output schema.
+
+## When it happens
+
+- A job registered with an `output` schema returned a value of another shape.
+
+## What to do
+
+- Return a value of the declared shape, or change the `output` schema and register again.

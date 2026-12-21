@@ -1,0 +1,20 @@
+---
+title: "strait.missing_run_token"
+description: "A call was signed by Strait but came without its X-Run-Token header. The run context (ctx.data, checkpoints, memory, logs) cannot reach the run without it."
+---
+
+**Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here. In `serve()` it is a declared error, not retried (422).
+
+## What it means
+
+A call was signed by Strait but came without its `X-Run-Token` header. The run context (`ctx.data`, checkpoints, memory, logs) cannot reach the run without it.
+
+## When it happens
+
+- A proxy, load balancer or host between Strait and `serve()` dropped the header.
+- It fails the first run context call of the job, so data does not vanish without a word.
+
+## What to do
+
+- Forward every `X-*` and `Strait-*` header of the call to `serve()` unchanged.
+- Check the proxy, load balancer or host in front of it.

@@ -1,0 +1,18 @@
+---
+title: "run_ended"
+description: "The run ended: finished, canceled or timed out."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. From a run route (410) it ends the attempt.
+
+## What it means
+
+The run ended: finished, canceled or timed out.
+
+## When it happens
+
+- The run context of an attempt whose run was canceled or timed out while it ran.
+
+## What to do
+
+- Nothing to fix: this attempt stops, `ctx.signal` aborts and its result is dropped. Pass `ctx.signal` to long calls so they stop too.

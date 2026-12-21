@@ -1,0 +1,20 @@
+---
+title: "bad_request"
+description: "The server could not accept the request as sent."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The server could not accept the request as sent.
+
+## When it happens
+
+- A body or query that breaks the API schema.
+- A workflow registration whose input schema is not a JSON Schema.
+- In a workflow, a save the server refused ends the call failed with `strait.protocol_error`.
+
+## What to do
+
+- Check the request against the API reference. `details` may name the problem.

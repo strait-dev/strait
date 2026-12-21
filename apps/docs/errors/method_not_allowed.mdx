@@ -1,0 +1,18 @@
+---
+title: "method_not_allowed"
+description: "The route does not take this HTTP method."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The path is a route of the API, but not with this method. Status 405. The `Allow` header lists the methods the path takes.
+
+## When it happens
+
+- A raw request with the wrong method. Client methods always send the right one.
+
+## What to do
+
+- Use a method from the `Allow` header, as the API reference gives it for the route.

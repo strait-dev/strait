@@ -1,0 +1,20 @@
+---
+title: "strait.invalid_input"
+description: "The input of a workflow run does not fit the input schema of the workflow."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API). Never tried again.
+
+## What it means
+
+The input of a workflow run does not fit the `input` schema of the workflow.
+
+## When it happens
+
+- A run started with an input of another shape than the `input` schema. It is checked at the start of each call, before any step.
+- The message and `data.field` name the field. For a job's input, see [`invalid_input`](/errors/invalid_input).
+
+## What to do
+
+- Start the run with an input that fits the schema, or change the schema.
+- A workflow run with this error ends `dead_letter` at once.

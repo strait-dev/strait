@@ -1,0 +1,18 @@
+---
+title: "too_many_steps"
+description: "The journal of the workflow run is full."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. A workflow save with it ends the call failed with `strait.too_many_steps`.
+
+## What it means
+
+The journal of the workflow run is full.
+
+## When it happens
+
+- A run that saved more steps than the project's step limit (1000 to start with).
+
+## What to do
+
+- See [`strait.too_many_steps`](/errors/strait.too_many_steps).

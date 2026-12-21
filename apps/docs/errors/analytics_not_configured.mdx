@@ -1,0 +1,19 @@
+---
+title: "analytics_not_configured"
+description: "This server has no ClickHouse, so it has no analytics."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The analytics routes need ClickHouse, and this deployment does not have it. Status 503.
+
+## When it happens
+
+- A call of an analytics route, such as `GET /v2/analytics/costs` or the pipeline analytics, on a server without ClickHouse.
+
+## What to do
+
+- On a server you run, set `CLICKHOUSE_ENABLED=true` and `CLICKHOUSE_URL`.
+- Otherwise do not call the analytics routes on this server. Trying again does not help.

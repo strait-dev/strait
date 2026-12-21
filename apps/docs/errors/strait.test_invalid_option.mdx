@@ -1,0 +1,18 @@
+---
+title: "strait.test_invalid_option"
+description: "An option or a duration of advance cannot be read."
+---
+
+**Raised as:** A `TestEngineError` from `@strait/ts/testing`.
+
+## What it means
+
+An option or a duration of `advance` cannot be read.
+
+## When it happens
+
+- `advance("3 days")` instead of `"3d"`, or a bad `now`.
+
+## What to do
+
+- Use milliseconds or `"30s"`, `"5m"`, `"1h"`, `"1d"`. `now` is a `Date`, an ISO string or epoch milliseconds.

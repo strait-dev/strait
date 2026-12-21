@@ -1,0 +1,18 @@
+---
+title: "strait.tool_output_invalid"
+description: "The output of a tool does not fit its output schema."
+---
+
+**Raised as:** The failure of a typed tool call on a worker (`defineTool`). No output is sent.
+
+## What it means
+
+The output of a tool does not fit its `output` schema.
+
+## When it happens
+
+- The tool function returned a value of another shape.
+
+## What to do
+
+- Return a value that fits the `output` schema, or change the schema.

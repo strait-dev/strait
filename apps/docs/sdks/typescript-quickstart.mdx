@@ -1,90 +1,210 @@
 ---
 title: "TypeScript Quickstart"
-description: "Install the TypeScript SDK and trigger your first run."
+description: "From zero to a Strait run in five minutes with @strait/ts and serve()."
 icon: "js"
+og:image: "/images/og.png"
 ---
 
-<Warning>
-The published TypeScript SDK (`@strait/ts`) and the `strait` CLI still call the routes of v1, so they do not work with Strait v2 yet. Until their v2 versions are out, call the [REST API](/sdks/other-languages).
-</Warning>
+This page takes you from an empty folder to a finished run. You will define one job, serve it over HTTPS, register it
+with Strait, trigger it and follow the run.
 
-Use the TypeScript SDK when your app, API, or worker is written in TypeScript.
+You need:
 
-This page shows the shortest path: install the package, create a client, trigger a job, and inspect the run.
+- Node 22 or later, or Bun.
+- A Strait v2 project, with an API key of the project and the endpoint signing secret Strait shows for it.
+- A public HTTPS URL for your app (a deploy, or a tunnel to your machine).
 
-## Install
+## 1. Create the project
+
+The fast way is a template:
+
+```bash
+bunx create-strait@latest my-app --template=serve-vercel
+cd my-app
+bun install
+```
+
+The templates are `serve-vercel` (Next.js App Router), `serve-bun`, `serve-hono`, `serve-cloudflare` and `worker`.
+Run `bunx create-strait` with no arguments to choose one. Each serve template already has `src/jobs.ts`,
+the route, and a `bun run register` script. If you used a template, skip to [step 4](#4-set-the-signing-secret).
+
+To add Strait to an app you already have, install the SDK. It is ESM only.
 
 <CodeGroup>
-```bash npm
-npm install @strait/ts
-```
 ```bash bun
-bun add @strait/ts
+bun add @strait/ts zod
 ```
 ```bash pnpm
-pnpm add @strait/ts
+pnpm add @strait/ts zod
+```
+```bash npm
+npm install @strait/ts zod
 ```
 </CodeGroup>
 
-## Configure
+## 2. Define a job
 
-Set your API key:
+```ts
+// src/jobs.ts
+import { defineJob } from "@strait/ts";
+import { z } from "zod";
+
+export const summarize = defineJob(
+  {
+    slug: "summarize",
+    name: "Summarize",
+    input: z.object({ text: z.string() }),
+    output: z.object({ summary: z.string() }),
+  },
+  async (input) => ({ summary: input.text.slice(0, 80) })
+);
+
+/** Every job this handler serves: serve() and the register script read this list. */
+export const jobs = [summarize];
+```
+
+The `slug` names the job in Strait. `serve()` checks the input against the schema before the handler runs. Any
+Standard Schema (Zod, Valibot, ArkType) or an Effect Schema works.
+
+## 3. Serve it
+
+On the **Next.js App Router**, `serve()` is the route handler:
+
+```ts
+// app/api/strait/route.ts
+import { serve } from "@strait/ts";
+import { jobs } from "../../../src/jobs";
+
+export const POST = serve({ jobs });
+```
+
+On **Bun**:
+
+```ts
+// src/server.ts
+import { serve } from "@strait/ts";
+import { jobs } from "./jobs";
+
+const strait = serve({ jobs });
+
+Bun.serve({
+  port: Number(process.env.PORT ?? 3000),
+  routes: { "/api/strait": { POST: strait } },
+  fetch: () => new Response("Not Found", { status: 404 }),
+});
+```
+
+Other hosts (Express, Fastify, Lambda, Cloudflare, SvelteKit, and more) are in the
+[integration guide](/guides/sdk-integration).
+
+## 4. Set the signing secret
+
+Strait signs every call to your endpoint. `serve()` checks the signature with the endpoint signing secret, which it
+reads from `STRAIT_SIGNING_SECRET`:
 
 ```bash
-export STRAIT_API_KEY="strait_..."
-export STRAIT_BASE_URL="http://localhost:8080"
+export STRAIT_SIGNING_SECRET=...   # the endpoint signing secret shown in Strait
 ```
 
-Create a client from the environment:
+Set the same variable on your host (for Vercel, as an environment variable of the project). Without it, `serve()`
+throws [`strait.missing_secret`](/errors/strait.missing_secret) at start. The one exception is
+`NODE_ENV=development`: then `serve()` logs a warning and accepts unsigned calls, for local work only.
+
+Start the app (`bun run dev`) and deploy it.
+
+## 5. Register the job
+
+Registration tells Strait where your job lives. Run it after each deploy. The same code a second time changes nothing.
 
 ```ts
+// scripts/register.ts
+// Reads STRAIT_API_URL, STRAIT_API_KEY and STRAIT_SIGNING_SECRET, and STRAIT_HANDLER_URL, the public URL of the handler.
+import { register } from "@strait/ts";
 import { createClientFromEnv } from "@strait/ts/node";
 
-const client = createClientFromEnv();
+import { jobs } from "../src/jobs";
+
+const url = process.env.STRAIT_HANDLER_URL;
+if (url === undefined || url === "") {
+  throw new Error(
+    "Set STRAIT_HANDLER_URL to the public URL of the handler, such as https://my-app.example.com/api/strait"
+  );
+}
+
+const result = await register(createClientFromEnv(), {
+  url,
+  jobs,
+  // Sent only when a job is created; rotate it later with client.jobs.updateEndpoint.
+  signingSecret: process.env.STRAIT_SIGNING_SECRET,
+});
+for (const job of result.jobs) {
+  console.log(`${job.slug}: ${job.status} ${job.id}`);
+}
 ```
 
-## Trigger a Job
+```bash
+export STRAIT_API_URL=https://api.strait.dev
+export STRAIT_API_KEY=...            # an API key of the project
+export STRAIT_HANDLER_URL=https://<your-domain>/api/strait
+bun run scripts/register.ts
+```
 
-Trigger by the job `id`, which the create response returns and `GET /v2/jobs?slug=send-welcome-email` looks up. A slug in its place answers `400`.
+It prints each job with `created`, `updated` or `unchanged` and its id, such as `job_01HX8BQNP4`. Strait now calls
+`https://<your-domain>/api/strait?strait_job=summarize` for runs of `summarize`.
+
+## 6. Trigger a run and follow it
 
 ```ts
-const run = await client.triggerJob({
-  pathParams: { jobID: "job_01ma47ahe7fhfrztc0j3r8me8g" },
-  body: {
-    payload: {
-      user_id: "user_abc123",
-      email: "customer@example.com",
-    },
-  },
+// scripts/trigger.ts
+import { createClient, JobId } from "@strait/ts";
+
+const client = createClient({
+  baseUrl: process.env.STRAIT_API_URL ?? "https://api.strait.dev",
+  apiKey: process.env.STRAIT_API_KEY ?? "",
+});
+const jobId = JobId(process.env.JOB_ID ?? "");
+
+const triggered = await client.jobs.trigger({
+  path: { job_id: jobId },
+  body: { payload: { text: "Strait calls your code and keeps the state of each run." } },
 });
 
-console.log(run.id, run.status);
+// A debounced or batched trigger starts no run yet, so `id` can be missing.
+if (triggered.id !== undefined) {
+  for await (const message of client.subscribe(triggered.id)) {
+    console.log(message.type, message.status);
+  }
+}
 ```
 
-The response returns a run ID. Use it to check status or link to the run in your own UI.
-
-## Write a Job Handler
-
-When Strait calls your endpoint, the body is the payload. The run id and a token for the calls of this run are in headers. The token works only for this run.
-
-```ts
-app.post("/jobs/send-welcome-email", express.json(), async (req, res) => {
-  const ctx = createRunContext({
-    token: req.header("X-Run-Token"),
-  });
-
-  await ctx.log("Sending welcome email");
-
-  const result = await sendWelcomeEmail(req.body);
-
-  res.json({ sent: true, message_id: result.id });
-});
+```bash
+JOB_ID=job_01HX8BQNP4 bun run scripts/trigger.ts
 ```
 
-Before you use this in production, [check the signature](/guides/sdk-integration#write-a-job-handler) of the call.
+`client.subscribe` gives the messages of the run until it ends. To wait without the messages, use
+`client.triggerAndWait(...)`, which triggers and resolves with the ended run.
+
+A trigger body is `{ payload }`, not the payload itself. The same trigger over plain HTTP:
+
+```bash
+curl -X POST https://api.strait.dev/v2/jobs/$JOB_ID/trigger \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"payload":{"text":"long article text"}}'
+```
+
+## If it fails
+
+| You see | Do |
+| --- | --- |
+| [`strait.missing_secret`](/errors/strait.missing_secret) at start | Set `STRAIT_SIGNING_SECRET`. |
+| 401 [`strait.bad_signature`](/errors/strait.bad_signature) | The secret is not the endpoint's, or something changed the body. |
+| 404 [`strait.unknown_job`](/errors/strait.unknown_job) | The endpoint URL lacks `?strait_job=<slug>`, or the job is not in `serve({ jobs })`. |
+| [`authentication_required`](/errors/authentication_required) from `register` | Set a valid `STRAIT_API_KEY`. |
 
 ## Next
 
-- [SDK Integration](/guides/sdk-integration)
-- [TypeScript Reference](/sdks/typescript)
-- [Create a Production Job](/guides/production-job)
+- Add a [workflow](/sdks/typescript#workflows): steps, sleeps and events.
+- Test offline with [`@strait/ts/testing`](/sdks/typescript#testing).
+- Run jobs on a [worker](/guides/sdk-integration#workers-in-kubernetes) instead of an HTTPS route.
+- Read every [option and environment variable](/sdks/configuration).

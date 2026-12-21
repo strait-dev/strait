@@ -1,0 +1,19 @@
+---
+title: "claim_lost"
+description: "Another attempt holds the run now."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. From a run route (409) it ends the attempt.
+
+## What it means
+
+Another attempt holds the run now.
+
+## When it happens
+
+- The attempt ran past its claim, for example after a long pause, and Strait gave the run to another attempt.
+
+## What to do
+
+- Nothing to fix in most cases: this attempt stops, `ctx.signal` aborts, its result is dropped, and the run goes on in the other attempt.
+- Make side effects safe to repeat with `ctx.idempotencyKey`.

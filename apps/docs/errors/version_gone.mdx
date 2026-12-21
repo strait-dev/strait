@@ -1,0 +1,19 @@
+---
+title: "version_gone"
+description: "Strait called a deploy for a code version it no longer runs."
+---
+
+**Raised as:** The refusal of a workflow call: `serve()` answers 410 with `Strait-Refusal: version_gone`, a worker answers the outcome `version_gone`. It is not an error of your code.
+
+## What it means
+
+Strait called a deploy for a code version it no longer runs.
+
+## When it happens
+
+- A run started on an older deploy, and that deploy is gone. The answer carries `code_version`, the version that is there now.
+
+## What to do
+
+- Nothing in most cases. Strait moves the run to the version that answered (`move_on`) or holds it (`hold`), as the workflow's `version_gone_policy` says.
+- To finish old runs on old code, keep the old deploy reachable until its runs end.

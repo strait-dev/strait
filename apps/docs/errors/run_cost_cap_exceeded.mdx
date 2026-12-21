@@ -1,0 +1,20 @@
+---
+title: "run_cost_cap_exceeded"
+description: "A cost report would take the run past the project's cap on reported cost."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The project caps what one run may report it spent. A cost report that would take the run past that cap is refused and records nothing. Status 400, not retried.
+
+## When it happens
+
+- A cost report of the run (`ctx.reportCost`, which the cost tracking of `@strait/ts/ai` also calls) whose total, with what earlier attempts of the run reported, is above the project setting `max_reported_cost_per_run_microusd`. The default is 10,000 US dollars.
+
+## What to do
+
+- Check the numbers the run reports: a report is the total of the attempt so far, not an increment.
+- If the run really costs that much, raise `max_reported_cost_per_run_microusd` in the settings of the project.
+- To stop a run when it spends too much, use a per-run cost budget, which ends or holds the run instead of refusing the report.

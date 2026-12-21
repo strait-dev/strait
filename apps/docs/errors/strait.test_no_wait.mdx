@@ -1,0 +1,18 @@
+---
+title: "strait.test_no_wait"
+description: "resolveInvoke named a step with no open invoke."
+---
+
+**Raised as:** A `TestEngineError` from `@strait/ts/testing`.
+
+## What it means
+
+`resolveInvoke` named a step with no open invoke.
+
+## When it happens
+
+- A wrong step name, or the run has not reached the invoke yet.
+
+## What to do
+
+- Read the message: it lists the open waits. Call `run.drive()` first, and use the name of the `step.invoke`.

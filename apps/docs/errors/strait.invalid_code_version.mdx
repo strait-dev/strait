@@ -1,0 +1,18 @@
+---
+title: "strait.invalid_code_version"
+description: "The code version is not one the protocol takes."
+---
+
+**Raised as:** A `ServeConfigError` that `serve()` throws when it starts.
+
+## What it means
+
+The code version is not one the protocol takes.
+
+## When it happens
+
+- A `codeVersion` option, `STRAIT_CODE_VERSION` or host commit variable that is longer than 128 characters, starts with a sign, or has other characters.
+
+## What to do
+
+- Use 1 to 128 letters, digits and `._:+/@-`, starting with a letter or a digit. A git commit SHA always fits.
