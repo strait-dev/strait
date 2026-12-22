@@ -88,8 +88,10 @@ cost with the final move and `usage` settles what is left owed (`RunMove.Charge`
    (`holdAtGate`, `waitRun`); a setup error that may pass (dispatch inputs not available yet, a pipeline step run not visible yet)
    spends a snooze, bounded by `MAX_SNOOZE_COUNT` and `maxSnoozeDelay` (24 h), and the wake time is held to
    the run's expiry in SQL.
-5. **Complete.** `completeRunWithWebhook` builds a `store.RunMove` (the state change, the endpoint circuit to close, the dead-letter trim limits, and `Charge`) and submits it to the
-   completion coalescer.
+5. **Complete.** `completeRunWithWebhook` builds a `store.RunMove` (the state change, the endpoint circuit to close, the dead-letter trim limits, `Charge`, and in worker mode the
+   `Task` whose answer it applies) and submits it to the completion coalescer. The task closes in the statement that
+   ends the run, so a crash leaves both or neither. An answer that ends no run, one that is retried or was refused,
+   closes its task after it (`completeWorkerTask`).
 
 ### Completion group commit
 

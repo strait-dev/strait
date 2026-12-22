@@ -47,7 +47,10 @@ func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.J
 	if completion.recordEndpointSuccess && e.shouldRecordCircuitSuccess(endpointKey, time.Now()) {
 		move.ClosedCircuit = endpointKey
 	}
+	applied := appliedTaskOf(ctx, run.ID)
+	move.Task = applied.closedBy(completion.to)
 	err := e.completions.submit(ctx, move)
+	applied.moved(err)
 	if err != nil && move.ClosedCircuit != "" {
 		e.clearCircuitSuccessSample(endpointKey)
 	}

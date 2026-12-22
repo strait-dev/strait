@@ -76,6 +76,7 @@ var claimedTableWriters = map[writerKey]string{
 
 	{"AcknowledgeWorkerTasks", "worker_tasks"}:                    lockOrdered,
 	{"requeueLostWorkerRunsSQL", "worker_tasks"}:                  lockOrdered,
+	{"runTaskClose", "worker_tasks"}:                              lockOrdered,
 	{"ClaimRecoverableWorkerTaskResults", "worker_tasks"}:         lockOrdered,
 	{"CreateWorkerTask", "worker_tasks"}:                          lockInsert,
 	{"CreateWorkerTasks", "worker_tasks"}:                         lockInsert,

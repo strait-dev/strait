@@ -129,6 +129,65 @@ func TestMoveRuns(t *testing.T) {
 		assert.Equal(t, domain.RunStateCompleted, runState(t, ctx, q, c.ID))
 	})
 
+	t.Run("WRK-192 the task of an answer closes with the move of its run and with no other", func(t *testing.T) {
+		mustClean(t, ctx)
+		project := testutil.ID("project-batch-task")
+		require.NoError(t, q.RegisterWorker(ctx, &domain.Worker{
+			ID: "w", ProjectID: project, QueueName: "default", Hostname: "h", Version: "1", Status: domain.WorkerStatusActive,
+		}))
+		answeredTask := func(run *domain.JobRun) string {
+			id := newID()
+			require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+				ID: id, WorkerID: "w", RunID: run.ID, ProjectID: project, Attempt: 1, Status: domain.WorkerTaskStatusResultReceived,
+			}))
+			return id
+		}
+		task := func(id string) *domain.WorkerTask {
+			got, err := q.GetWorkerTask(ctx, id)
+			require.NoError(t, err)
+			return got
+		}
+		answering := func(run *domain.JobRun, claim int64, taskID string, status domain.WorkerTaskStatus) store.RunMove {
+			move := completion(run, claim)
+			move.Task = &store.AnsweredTask{ID: taskID, Status: status}
+			return move
+		}
+		won, wonClaim := batchRun(t, ctx, q, project)
+		lost, lostClaim := batchRun(t, ctx, q, project)
+		other, otherClaim := batchRun(t, ctx, q, project)
+		bad, badClaim := batchRun(t, ctx, q, project)
+		wonTask, lostTask, otherTask, badTask := answeredTask(won), answeredTask(lost), answeredTask(other), answeredTask(bad)
+
+		results, err := q.MoveRuns(ctx, []store.RunMove{
+			answering(won, wonClaim, wonTask, domain.WorkerTaskStatusCompleted),
+			answering(lost, lostClaim-1, lostTask, domain.WorkerTaskStatusCompleted),
+			answering(other, otherClaim, lostTask, domain.WorkerTaskStatusFailed),
+			answering(bad, badClaim, badTask, domain.WorkerTaskStatusAccepted),
+		})
+		require.NoError(t, err)
+
+		require.NoError(t, results[0])
+		assert.Equal(t, domain.WorkerTaskStatusCompleted, task(wonTask).Status)
+		assert.NotNil(t, task(wonTask).FinishedAt)
+		require.ErrorIs(t, results[1], store.ErrRunConflict)
+		require.NoError(t, results[2])
+		assert.Equal(t, domain.WorkerTaskStatusResultReceived, task(lostTask).Status, "a refused answer leaves its task, and no other run closes it")
+		assert.Equal(t, domain.WorkerTaskStatusResultReceived, task(otherTask).Status)
+		require.ErrorContains(t, results[3], "does not close it")
+		assert.Equal(t, domain.RunStateRunning, runState(t, ctx, q, bad.ID))
+
+		// The answer to the first try of a write was lost, or another mover ended the run under the same claim.
+		results, err = q.MoveRuns(ctx, []store.RunMove{
+			answering(won, wonClaim, wonTask, domain.WorkerTaskStatusCompleted),
+			answering(other, otherClaim, otherTask, domain.WorkerTaskStatusCompleted),
+		})
+		require.NoError(t, err)
+		require.NoError(t, results[0])
+		require.NoError(t, results[1])
+		assert.Equal(t, domain.WorkerTaskStatusCompleted, task(wonTask).Status)
+		assert.Equal(t, domain.WorkerTaskStatusCompleted, task(otherTask).Status, "a repeated move closes a task that is still open")
+	})
+
 	t.Run("RUNS-092 two moves of one run apply in order and the second is judged against the first", func(t *testing.T) {
 		mustClean(t, ctx)
 		run, claim := batchRun(t, ctx, q, testutil.ID("project-batch-twice"))
