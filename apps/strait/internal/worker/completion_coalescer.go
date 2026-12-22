@@ -90,10 +90,9 @@ func (c *completionCoalescer) submit(ctx context.Context, move store.RunMove) er
 	scope := completionScopeOf(ctx)
 
 	c.mu.Lock()
-	batch := c.open[scope]
-	leader := batch == nil
+	batch, joins := c.open[scope]
 	alone := false
-	if leader {
+	if !joins {
 		batch = &completionBatch{scope: scope, closed: make(chan struct{}), done: make(chan struct{})}
 		c.open[scope] = batch
 		// With no other batch unanswered there is nothing to wait behind.
@@ -108,7 +107,7 @@ func (c *completionCoalescer) submit(ctx context.Context, move store.RunMove) er
 	}
 	c.mu.Unlock()
 
-	if leader {
+	if !joins {
 		c.lead(ctx, batch)
 	}
 	<-batch.done
