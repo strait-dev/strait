@@ -149,6 +149,9 @@ func (a endpointSyncAPI) handleSyncEndpoint(ctx context.Context, input *SyncEndp
 	if err != nil {
 		return nil, err
 	}
+	if out == nil {
+		return nil, internalError("the sync committed without an outcome", nil)
+	}
 	a.afterSync(ctx, out)
 	return &SyncEndpointOutput{Body: out.response}, nil
 }
