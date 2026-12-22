@@ -8,6 +8,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
@@ -176,15 +177,7 @@ func (q *Queries) ListAuditEventsScoped(ctx context.Context, scope ProjectScope,
 		args = append(args, value)
 		query += fmt.Sprintf(" AND "+clause, len(args))
 	}
-	if actorID != "" {
-		filter("e.actor_id = $%d", actorID)
-	}
-	if resourceType != "" {
-		filter("e.subject_type = $%d", resourceType)
-	}
-	if resourceID != "" {
-		filter("e.subject_id = $%d", resourceID)
-	}
+	query += recordFilter(&args, actorID, resourceType, resourceID)
 	// Two appends in the same microsecond give their entries one created_at, so the sequence
 	// of the cursor's entry breaks the tie. A trimmed entry has no sequence left, and the
 	// cursor then selects from its instant.
@@ -213,6 +206,45 @@ func (q *Queries) ListAuditEventsScoped(ctx context.Context, scope ProjectScope,
 		return nil, fmt.Errorf("list audit events: %w", err)
 	}
 	return events, nil
+}
+
+// recordFilter is the conditions of the entries of an actor and a subject. An empty value selects all.
+//
+// The index of the actors leaves out the entries of the relay, so the filter says when it wants none of
+// them. They are most of a chain, and a list of them goes by the time.
+func recordFilter(args *sqlArgs, actorID, subjectType, subjectID string) string {
+	var where string
+	if actorID != "" {
+		where += " AND e.actor_id = " + args.add(actorID)
+		if actorID != RecordRelayActor {
+			where += " AND e.actor_id <> '" + RecordRelayActor + "'"
+		}
+	}
+	if subjectType != "" {
+		where += " AND e.subject_type = " + args.add(subjectType)
+	}
+	if subjectID != "" {
+		where += " AND e.subject_id = " + args.add(subjectID)
+	}
+	return where + recordSubjectIndexed(args, subjectType, subjectID)
+}
+
+// recordSubjectIndexed is the condition that lets the filter of a subject use an index: the entries
+// whose subject is a run have its id in run_id and are found by it, and the others are in an index
+// of the entries with none. It is true of every entry that the filter selects.
+func recordSubjectIndexed(args *sqlArgs, subjectType, subjectID string) string {
+	run, err := uuid.Parse(subjectID)
+	names := subjectID != "" && err == nil
+	switch {
+	case subjectType == recordSubjectRun && names:
+		return " AND e.run_id = " + args.add(run.String()) + "::uuid"
+	case subjectType == recordSubjectRun && subjectID == "", subjectType == "" && subjectID == "":
+		return ""
+	case subjectType == "" && names:
+		return " AND (e.run_id IS NULL OR e.run_id = " + args.add(run.String()) + "::uuid)"
+	default:
+		return " AND e.run_id IS NULL"
+	}
 }
 
 // GetAuditEvent returns one entry by id, scoped to a project, so an id from
@@ -270,7 +302,7 @@ func (q *Queries) StreamAuditEvents(ctx context.Context, projectID string, filte
 
 	query := `SELECT ` + recordEntryColumns + ` FROM record_entries e
 		WHERE e.project_id = $1::uuid AND e.created_at >= $2 AND e.created_at <= $3 AND e.seq > $4`
-	args := []any{auditProjectKey(projectID), filter.From, filter.To, filter.AfterSeq}
+	args := sqlArgs{auditProjectKey(projectID), filter.From, filter.To, filter.AfterSeq}
 	add := func(clause string, value any) {
 		args = append(args, value)
 		query += fmt.Sprintf(" AND "+clause, len(args))
@@ -278,13 +310,7 @@ func (q *Queries) StreamAuditEvents(ctx context.Context, projectID string, filte
 	if filter.UntilSeq > 0 {
 		add("e.seq <= $%d", filter.UntilSeq)
 	}
-	if filter.ActorID != "" {
-		add("e.actor_id = $%d", filter.ActorID)
-	}
-	if filter.ResourceType != "" {
-		add("e.subject_type = $%d", filter.ResourceType)
-	}
-	query += " ORDER BY e.seq"
+	query += recordFilter(&args, filter.ActorID, filter.ResourceType, "") + " ORDER BY e.seq"
 
 	if err := q.eachRecordEntry(ctx, fn, query, args...); err != nil {
 		return fmt.Errorf("stream audit events: %w", err)

@@ -26,7 +26,7 @@ const projectDeleteTimeLayout = "2006-01-02T15:04:05.000000Z"
 const projectDeleteUnannounced = `t.deleted_at > now() - interval '30 days' AND NOT EXISTS (
 	SELECT 1 FROM record_entries e
 	WHERE e.project_id = '00000000-0000-0000-0000-000000000000'
-	  AND e.subject_type = 'project' AND e.subject_id = t.project_id::text
+	  AND e.subject_type = 'project' AND e.subject_id = t.project_id::text AND e.run_id IS NULL
 	  AND e.action = 'project.delete_requested'
 	  AND e.data->>'deleted_at' = to_char(t.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))`
 

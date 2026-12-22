@@ -44,8 +44,13 @@ const (
 	// recordAggregate is the outbox aggregate type of a chain.
 	recordAggregate = "record"
 
+	// RecordRelayActor is the actor of the entries the event relay writes, two for each run. The
+	// index of the actors leaves them out by this name (migrations/000174).
+	RecordRelayActor = "system:events"
+
 	recordKindAuditEvent = "audit_event"
-	// recordSubjectRun marks the subject whose id fills run_id.
+	// recordSubjectRun marks the subject whose id fills run_id, when it is a UUID. No other entry
+	// has a run_id.
 	recordSubjectRun = "run"
 
 	recordCanonicalPrefix  = "record:v1"

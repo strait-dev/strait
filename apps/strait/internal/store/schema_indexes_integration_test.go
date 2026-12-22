@@ -111,9 +111,9 @@ var schemaIndexesByProjectOnly = map[string][]string{
 	},
 	"an environment table from before environment scoping, whose reads this order serves": {
 		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_run_waits_project",
-		"idx_jobs_project_enabled_created", "record_entries_project_action_id", "record_entries_project_actor_created",
+		"idx_jobs_project_enabled_created", "record_entries_project_action_id", "record_entries_project_other_actor_created",
 		"record_entries_project_created", "record_entries_project_run_seq",
-		"record_entries_project_subject_created",
+		"record_entries_project_other_subject_created",
 	},
 }
 
