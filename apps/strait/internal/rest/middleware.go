@@ -1292,7 +1292,9 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		// The body is read before the transaction can take a connection: a caller that sends it slowly
 		// would hold the connection for as long, and a pool of them would stop every other request.
 		slot := dbSlotFrom(r.Context())
-		slot.lend()
+		if r.ContentLength != 0 {
+			slot.lend()
+		}
 		s.peekRequestBody(r)
 		ctx, proceed := s.admitEnqueueBeforeTx(w, r, projectID)
 		if !proceed {

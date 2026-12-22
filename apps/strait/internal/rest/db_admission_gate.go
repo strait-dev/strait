@@ -236,30 +236,55 @@ func (g *dbAdmissionGate) acquire(ctx context.Context, class dbAdmissionClass) (
 		return g.ticket(class), dbAdmissionVerdict{Admitted: true}
 	}
 
-	depth := len(lane.queue)
-	drain := lane.drainLocked(depth, limit)
-	if g.maxWait <= 0 {
+	if refusal, refused := g.refusalLocked(lane, limit); refused {
 		lane.mu.Unlock()
-		return nil, dbAdmissionVerdict{
-			Reason: dbBackpressureReasonOccupancy, QueueDepth: depth, RetryAfterSeconds: drainRetryAfterSeconds(drain),
-		}
-	}
-	// The estimate says how fast a line drains, so it counts only behind one. A request that finds
-	// nobody waiting joins: when the last requests were slow, a cold start or one long write, the
-	// estimate stayed high with nothing to correct it, and refused requests at an idle gate.
-	if (depth > 0 && drain > g.maxWait) || depth >= limit*g.maxQueuePerSlot {
-		lane.mu.Unlock()
-		return nil, dbAdmissionVerdict{
-			Reason: dbBackpressureReasonQueueDepth, QueueDepth: depth, RetryAfterSeconds: drainRetryAfterSeconds(drain),
-		}
+		return nil, refusal
 	}
 
+	depth := len(lane.queue)
 	waiter := &dbAdmissionWaiter{granted: make(chan struct{})}
 	lane.queue = append(lane.queue, waiter)
 	lane.mu.Unlock()
 	g.armRecheck(class)
 
 	return g.await(ctx, class, waiter, limit, depth)
+}
+
+// refusalLocked is the refusal of a request that finds no free slot and may not join the line either.
+func (g *dbAdmissionGate) refusalLocked(lane *dbAdmissionLane, limit int) (verdict dbAdmissionVerdict, refused bool) {
+	depth := len(lane.queue)
+	drain := lane.drainLocked(depth, limit)
+	verdict = dbAdmissionVerdict{QueueDepth: depth, RetryAfterSeconds: drainRetryAfterSeconds(drain)}
+	switch {
+	case g.maxWait <= 0:
+		verdict.Reason = dbBackpressureReasonOccupancy
+	// The estimate says how fast a line drains, so it counts only behind one. A request that finds
+	// nobody waiting joins: when the last requests were slow, a cold start or one long write, the
+	// estimate stayed high with nothing to correct it, and refused requests at an idle gate.
+	case depth > 0 && drain > g.maxWait, depth >= limit*g.maxQueuePerSlot:
+		verdict.Reason = dbBackpressureReasonQueueDepth
+	default:
+		return dbAdmissionVerdict{}, false
+	}
+	return verdict, true
+}
+
+// look reports whether acquire would refuse a request now without a wait. It takes no slot and no place in
+// the line: a request that joins the line later must not stand in it twice, or the line looks twice as long
+// as it is and refuses requests that it had time for.
+func (g *dbAdmissionGate) look(class dbAdmissionClass) (refusal dbAdmissionVerdict, refused bool) {
+	stats := g.stats()
+	limit, bounded := g.capacity(class, stats)
+	if !bounded {
+		return dbAdmissionVerdict{}, false
+	}
+	lane := &g.lanes[class]
+	lane.mu.Lock()
+	defer lane.mu.Unlock()
+	if len(lane.queue) == 0 && lane.admissibleLocked(limit, stats) {
+		return dbAdmissionVerdict{}, false
+	}
+	return g.refusalLocked(lane, limit)
 }
 
 // await waits for a queued request's slot, and leaves the queue when the wait or

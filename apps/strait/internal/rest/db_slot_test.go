@@ -56,15 +56,30 @@ func TestDBSlot(t *testing.T) {
 			}
 			assert.Equal(t, 1, gate.writesInFlight())
 
-			beside := serve(t, srv, trigger, func(http.ResponseWriter, *http.Request) {
-				assert.Fail(t, "a request that finds the pool in use ran")
-			})
+			beside := serve(t, srv, trigger, readsTheDatabase(srv))
 			assert.Equal(t, http.StatusTooManyRequests, beside.Code)
 			giveBack()
 			giveBack()
 			assert.Zero(t, gate.writesInFlight())
 		})
 		assert.Zero(t, gate.writesInFlight())
+	})
+
+	t.Run("DB-174 a trigger stands in line for a slot once, with its first statement", func(t *testing.T) {
+		t.Parallel()
+		srv := slotServer(t, 1)
+		gate := srv.dbGates.trigger
+		gate.admission.maxWait = 2 * time.Second
+		_, verdict := gate.admission.acquire(t.Context(), dbAdmissionWrite)
+		require.True(t, verdict.Admitted)
+		ran := false
+		started := time.Now()
+		serve(t, srv, trigger, func(http.ResponseWriter, *http.Request) {
+			ran = true
+			assert.Zero(t, queued(gate.admission, dbAdmissionWrite))
+		})
+		assert.True(t, ran, "a trigger that the line has room for goes on to authenticate")
+		assert.Less(t, time.Since(started), time.Second, "it waits for no slot before it needs one")
 	})
 
 	t.Run("DB-174 another write keeps its slot until it lends it", func(t *testing.T) {

@@ -9,10 +9,10 @@ import (
 	"strait/internal/store"
 )
 
-// dbSlot is the place of one request at the admission gate of its pool. The gate admits a request
-// before anything is known about it. One that opens a transaction then lends its slot back and takes
-// one again with its first statement, so what it waits for in between (its body, authentication, the
-// caches) keeps no other request out.
+// dbSlot is the place of one request at the admission gate of its pool. A trigger takes its slot with
+// its first statement. The gate admits any other request before anything is known about it; a write that
+// sends a body then lends its slot back until its first statement. So what a request waits for (its body,
+// authentication, the caches) keeps no other request out.
 type dbSlot struct {
 	gate   *poolGate
 	class  dbAdmissionClass

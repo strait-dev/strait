@@ -91,13 +91,23 @@ func TestWorkflowTriggerTakesTheTriggerGate_DB171(t *testing.T) {
 			}
 			srv := &Server{metrics: metrics, dbGates: newPoolGates(t.Context(), deps)}
 			t.Cleanup(srv.dbGates.stop)
-			handler := markTriggers(srv.dbBackpressure(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusNoContent)
-			})))
+			handler := markTriggers(srv.dbBackpressure(readsTheDatabase(srv)))
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, workflowTrigger, nil))
 			assert.Equal(t, tc.want, w.Code)
 		})
+	}
+}
+
+// readsTheDatabase is a handler that needs a connection, as every route but the health checks does: a trigger takes
+// its slot here, with its first statement, and any other request has one by now.
+func readsTheDatabase(srv *Server) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, err := dbSlotFrom(r.Context()).take(r.Context()); err != nil {
+			refuseWithoutConnection(srv, w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
@@ -130,9 +140,7 @@ func TestDBBackpressureRefusesOnlyTheFullPool(t *testing.T) {
 				PoolStatter: tc.api, TriggerPoolStatter: tc.trigger, AnalyticsPoolStatter: tc.analytics,
 			})}
 			t.Cleanup(srv.dbGates.stop)
-			handler := markTriggers(srv.dbBackpressure(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusNoContent)
-			})))
+			handler := markTriggers(srv.dbBackpressure(readsTheDatabase(srv)))
 
 			for path, method := range methods {
 				w := httptest.NewRecorder()
