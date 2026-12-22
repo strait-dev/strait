@@ -76,5 +76,14 @@ export const apiErrorText = (error: unknown): string | undefined =>
     ? failureDetail(error, "message")
     : undefined;
 
+/** What to tell the person next to "it failed": what is wrong, or when to try again. */
+export const apiFailureHint = (error: unknown): string | undefined => {
+  const seconds = apiRetryAfterSeconds(error);
+  return (
+    apiErrorText(error) ??
+    (seconds ? `Try again in ${seconds} seconds.` : undefined)
+  );
+};
+
 /** Starts the message of a value that cannot be a segment of an API path. */
 export const REFUSED_PATH_SEGMENT = "API path segment ";

@@ -10,6 +10,7 @@
 
 type IdPrefix =
   | "apr"
+  | "env"
   | "job"
   | "pipe"
   | "prj"

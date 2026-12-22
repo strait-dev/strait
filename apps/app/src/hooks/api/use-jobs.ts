@@ -18,6 +18,7 @@ import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { getPostHog } from "@/lib/analytics";
 import type { ApiRequestBody } from "@/lib/api/operations";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
+import { slugify } from "@/lib/slug";
 import { authMiddleware } from "@/middlewares/auth";
 import { requireActiveProjectAccess } from "@/middlewares/require-access";
 
@@ -52,12 +53,7 @@ export type UpdateJobInput = JobMutationInput & {
 };
 
 function slugFromName(name: string) {
-  const base = name
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
+  const base = slugify(name).slice(0, 48);
   const suffix = Math.random().toString(36).slice(2, 8);
   return `${base || "job"}-${suffix}`;
 }

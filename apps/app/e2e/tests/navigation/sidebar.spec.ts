@@ -16,6 +16,10 @@ const SIDEBAR_LINKS = [
   { label: "Event triggers", path: "/app/event-triggers" },
   { label: "Webhooks", path: "/app/webhooks" },
   { label: "Log drains", path: "/app/log-drains" },
+  { label: "Workers", path: "/app/workers" },
+  { label: "Environments", path: "/app/environments" },
+  { label: "Notifications", path: "/app/notifications" },
+  { label: "Audit log", path: "/app/audit-log" },
 ];
 
 const sidebarLink = (page: Page, label: string, path: string) =>

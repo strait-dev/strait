@@ -26,6 +26,10 @@ const ROUTE_LABELS: Record<string, string> = {
   "event-triggers": "Event triggers",
   "log-drains": "Log drains",
   webhooks: "Webhooks",
+  workers: "Workers",
+  environments: "Environments",
+  notifications: "Notifications",
+  "audit-log": "Audit log",
   settings: "Settings",
   org: "Organization",
   analytics: "Analytics",
@@ -83,6 +87,12 @@ const HeaderBreadcrumb = () => {
       if (isPage) {
         crumbs.push({ label: "Project settings", href, isPage });
       }
+      continue;
+    }
+
+    // A worker has the name that its process gave it
+    if (segments[i - 1] === "workers") {
+      crumbs.push({ label: decodeURIComponent(segment), href, isPage });
       continue;
     }
 

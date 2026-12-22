@@ -29,6 +29,15 @@ const FLAG_PERMISSIONS = {
   canWriteDeployments: "deployments:write",
   canManageProject: "projects:manage",
   canReadUsage: "usage:read",
+  canReadWorkers: "workers:read",
+  canWriteWorkers: "workers:write",
+  canReadEnvironments: "environments:read",
+  canWriteEnvironments: "environments:write",
+  canReadSecrets: "secrets:read",
+  canWriteSecrets: "secrets:write",
+  canReadNotifications: "notifications:read",
+  canWriteNotifications: "notifications:write",
+  canReadAudit: "audit:read",
 } as const;
 
 type PermissionFlag = keyof typeof FLAG_PERMISSIONS;

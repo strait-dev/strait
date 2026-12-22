@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { getPostHog } from "@/lib/analytics";
+import { apiFailureHint } from "@/lib/api-error-status";
 
 type ResourceMutation<Input, Answer> = {
   /** What the analytics call it, such as `workflow_archived`. */
@@ -40,9 +41,7 @@ export function useResourceMutation<Input, Answer>({
       getPostHog()?.capture(event);
     },
     onError: (error) => {
-      toast.error(failed, {
-        description: error instanceof Error ? error.message : undefined,
-      });
+      toast.error(failed, { description: apiFailureHint(error) });
       getPostHog()?.capture("mutation_error", {
         action: event,
         error_message: error instanceof Error ? error.message : "Unknown error",
