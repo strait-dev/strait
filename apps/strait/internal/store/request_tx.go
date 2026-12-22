@@ -127,7 +127,10 @@ func RequestTxRefusal(tx pgx.Tx) error {
 // statement and keeps none back.
 func CanCommitWith(tx pgx.Tx) bool {
 	request, ok := requestTxOf(tx)
-	return ok && request.opts.CommitTimeout > 0 && request.usable() == nil && !request.begun &&
+	if !ok {
+		return false
+	}
+	return request.opts.CommitTimeout > 0 && request.usable() == nil && !request.begun &&
 		len(request.open) == 0 && len(request.pending) == len(request.opening())
 }
 
