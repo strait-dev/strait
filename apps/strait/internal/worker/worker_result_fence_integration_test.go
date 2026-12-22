@@ -174,7 +174,7 @@ func TestIntegration_WorkerAnswerOfAnEarlierClaim(t *testing.T) {
 			assert.Equal(t, answer.closed, f.taskStatus())
 
 			// An engine that died between the move and the close of the task leaves the answer open.
-			_, err := f.env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET status = 'result_received' WHERE id = $1`, f.taskID)
+			_, err := f.env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET status = 'result_received', finished_at = NULL WHERE id = $1`, f.taskID)
 			require.NoError(t, err)
 			f.sweep()
 			assert.Equal(t, want, f.current().Status)
@@ -188,7 +188,7 @@ func TestIntegration_WorkerAnswerOfAnEarlierClaim(t *testing.T) {
 		f.move(domain.RunStateRunning, domain.RunStateQueued, map[string]any{"attempt": f.run.Attempt + 1, "error": "worker lost"})
 
 		f.sweep()
-		_, err := f.env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET status = 'result_received' WHERE id = $1`, f.taskID)
+		_, err := f.env.DB.Pool.Exec(ctx, `UPDATE worker_tasks SET status = 'result_received', finished_at = NULL WHERE id = $1`, f.taskID)
 		require.NoError(t, err)
 		f.sweep()
 
