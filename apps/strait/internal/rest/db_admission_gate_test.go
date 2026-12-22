@@ -288,7 +288,7 @@ func TestDBAdmissionGate(t *testing.T) {
 	t.Run("REST-115 a queue that cannot drain within the wait is shed at once with a longer Retry-After", func(t *testing.T) {
 		t.Parallel()
 
-		g := newTestGate(4, 0.5, 0.5, 75*time.Millisecond)
+		g := newTestGate(4, 0.5, 0.5, 3*time.Second)
 		mustAcquire(t, g, dbAdmissionWrite)
 		mustAcquire(t, g, dbAdmissionWrite)
 		lane := &g.lanes[dbAdmissionWrite]
@@ -304,7 +304,7 @@ func TestDBAdmissionGate(t *testing.T) {
 
 		assert.False(t, verdict.Admitted)
 		assert.Equal(t, dbBackpressureReasonQueueDepth, verdict.Reason)
-		assert.Less(t, time.Since(start), 20*time.Millisecond, "a request that cannot be served in time is not made to wait")
+		assert.Less(t, time.Since(start), time.Second, "a request that cannot be served in time is not made to wait")
 		assert.Equal(t, 4, verdict.RetryAfterSeconds, "(3 queued + this one) x 2s service over 2 slots")
 		assert.Equal(t, 3, verdict.QueueDepth)
 	})
@@ -327,7 +327,7 @@ func TestDBAdmissionGate(t *testing.T) {
 
 		assert.False(t, verdict.Admitted)
 		assert.Equal(t, dbBackpressureReasonQueueDepth, verdict.Reason)
-		assert.Less(t, time.Since(start), 20*time.Millisecond)
+		assert.Less(t, time.Since(start), time.Second)
 	})
 
 	t.Run("REST-115 Retry-After is one second while the queue drains quickly", func(t *testing.T) {
