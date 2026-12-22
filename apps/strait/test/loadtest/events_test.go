@@ -37,9 +37,9 @@ func TestEvents_ListEventTriggers(t *testing.T) {
 
 func TestEvents_GetEventTrigger(t *testing.T) {
 	projectID := newProject(t)
-	_, eventKey := seedEventTrigger(t, projectID)
+	waitID, _ := seedEventTrigger(t, projectID)
 
-	tgt := newTargeter("GET", "/v2/waits/"+eventKey, nil)
+	tgt := newTargeter("GET", "/v2/waits/"+waitID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-event-trigger", tgt)

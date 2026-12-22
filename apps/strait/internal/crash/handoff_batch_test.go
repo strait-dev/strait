@@ -27,13 +27,14 @@ const handoffBatchBound = 2 * time.Minute
 // TestPipelineKilledBeforeHandoffBatch kills the engine after a handoff worker took a batch
 // of finished first steps from its queue and before it handed any on. Each job run's end
 // committed with a step_advance timer for its step, so the timers start every second step,
-// once, and no call of a second step repeats.
+// once, and no call that begins after the kill repeats.
 //
 // The kill ends the whole process, not only the handoff worker. The first steps are still
 // ending when it fires, so a first step whose call was answered and whose end had not
 // committed is called again by its lease retry, with the same key and one effect: the
-// at-least-once contract of DUR-029 and DUR-030. Only that repeat is allowed, and only for a
-// first step.
+// at-least-once contract of DUR-029 and DUR-030. A worker that took one finished step alone
+// hands it on without reaching the kill point, so a second step can be in its call then too.
+// Only a call that the kill cut off may repeat.
 func TestPipelineKilledBeforeHandoffBatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
 	defer cancel()
@@ -68,6 +69,9 @@ func TestPipelineKilledBeforeHandoffBatch(t *testing.T) {
 	require.True(t, owner.SelfKilled(), "engine-1 exited without its kill point")
 	require.Positive(t, owner.CrashpointHits()[crashpoint.WorkerBeforeHandoffBatch], "kill point did not fire")
 
+	// No engine runs here, so each attempt began before this time or after the kill.
+	var killedAt time.Time
+	require.NoError(t, s.DB.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&killedAt))
 	require.NoError(t, owner.Start(ctx))
 	require.NoError(t, survivor.Resume())
 
@@ -82,8 +86,8 @@ func TestPipelineKilledBeforeHandoffBatch(t *testing.T) {
 		t.Logf("calls repeated by a lease retry after the kill: %v", rep.Jobs.RepeatedCallKeys)
 		for key := range rep.Jobs.RepeatedCallKeys {
 			got := repeatedCall(ctx, t, s, key)
-			assert.Equal(t, ChainStepRef(0), got.step,
-				"job run %s: a call of a step the handoff or its timer started repeated", key)
+			assert.True(t, got.firstStartedAt.Before(killedAt),
+				"job run %s of step %s: a call that began after the kill repeated", key, got.step)
 			assert.False(t, got.firstSucceeded,
 				"job run %s: called again after its first attempt was saved as succeeded", key)
 			assert.Equal(t, 1, got.succeeded, "job run %s: attempts saved as succeeded", key)
@@ -96,19 +100,21 @@ func TestPipelineKilledBeforeHandoffBatch(t *testing.T) {
 type repeatedRun struct {
 	step           string
 	succeeded      int
+	firstStartedAt time.Time
 	firstSucceeded bool
 }
 
 // repeatedCall reads the step of a job run, how many of its attempts were saved as succeeded,
-// and whether its first attempt was.
+// when its first attempt began, and whether that one was.
 func repeatedCall(ctx context.Context, t *testing.T, s *Stack, runID string) repeatedRun {
 	t.Helper()
 	var got repeatedRun
 	require.NoError(t, s.DB.QueryRow(ctx, `
 		SELECT coalesce((SELECT step_ref FROM pipeline_step_runs WHERE job_run_id = $1 LIMIT 1), ''),
 		       (SELECT count(*) FROM run_attempts WHERE run_id = $1 AND outcome = 'succeeded'),
+		       (SELECT started_at FROM run_attempts WHERE run_id = $1 AND attempt_number = 1),
 		       EXISTS (SELECT 1 FROM run_attempts
 		               WHERE run_id = $1 AND attempt_number = 1 AND outcome = 'succeeded')`,
-		runID).Scan(&got.step, &got.succeeded, &got.firstSucceeded))
+		runID).Scan(&got.step, &got.succeeded, &got.firstStartedAt, &got.firstSucceeded))
 	return got
 }

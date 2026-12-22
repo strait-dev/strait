@@ -77,7 +77,7 @@ func TestTestServer_BindsLoopbackAndRequiresSignature(t *testing.T) {
 	)
 
 	body := []byte(`{"signed":true}`)
-	ts, sig := SignStraitDispatch(secret, body)
+	ts, sig := SignStraitDispatch(secret, "run_1", body)
 	signedReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL("/fast-echo"), strings.NewReader(string(body)))
 	require.NoError(t,
 
@@ -86,6 +86,7 @@ func TestTestServer_BindsLoopbackAndRequiresSignature(t *testing.T) {
 	signedReq.Header.Set("Content-Type", "application/json")
 	signedReq.Header.Set("X-Strait-Timestamp", ts)
 	signedReq.Header.Set("X-Strait-Signature", sig)
+	signedReq.Header.Set("X-Run-Id", "run_1")
 	signedResp, err := client.Do(signedReq)
 	require.NoError(t,
 
