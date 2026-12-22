@@ -49,18 +49,23 @@ import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
+import { createActionsColumn } from "@/components/tables/shared-columns";
 import { WebhookRunsCard } from "@/components/webhooks/webhook-runs";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { WebhookDelivery } from "@/hooks/api/types";
 import {
   useDeleteWebhook,
+  useReplayDelivery,
   useTestWebhook,
   useUpdateWebhook,
   webhookDeliveriesQueryOptions,
   webhookQueryOptions,
 } from "@/hooks/api/use-webhooks";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
-import { useAppReactTable } from "@/hooks/use-app-react-table";
+import {
+  type AppColumnDef,
+  useAppReactTable,
+} from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import {
@@ -68,6 +73,7 @@ import {
   ClockIcon,
   GlobeIcon,
   PlayActionIcon,
+  RefreshIcon,
   TrashIcon,
   WebhookIcon,
 } from "@/lib/icons";
@@ -96,7 +102,7 @@ export const Route = createFileRoute("/app/webhooks/$id")({
   component: WebhookDetailPage,
 });
 
-const deliveryColumns = [
+const deliveryColumns: AppColumnDef<WebhookDelivery>[] = [
   {
     accessorKey: "status",
     header: "Status",
@@ -174,6 +180,7 @@ function WebhookDetailPage() {
   const deleteWebhook = useDeleteWebhook();
   const testWebhook = useTestWebhook();
   const updateWebhook = useUpdateWebhook();
+  const replayDelivery = useReplayDelivery();
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
 
   const deliveries = deliveriesData?.data ?? [];
@@ -181,7 +188,20 @@ function WebhookDetailPage() {
 
   const table = useAppReactTable({
     data: tableData.data,
-    columns: deliveryColumns,
+    columns: permissions.canWriteWebhooks
+      ? [
+          ...deliveryColumns,
+          createActionsColumn<WebhookDelivery>([
+            {
+              label: "Send again",
+              icon: RefreshIcon,
+              isAvailable: ({ status }) =>
+                status === "failed" || status === "dead",
+              onClick: (row) => replayDelivery.mutate(row.original.id),
+            },
+          ]),
+        ]
+      : deliveryColumns,
     getRowId: (row) => row.id,
   });
 

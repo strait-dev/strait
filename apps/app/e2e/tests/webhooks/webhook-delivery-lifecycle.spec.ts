@@ -100,6 +100,12 @@ test.describe("Webhook delivery lifecycle", () => {
     await expect(
       deliveriesTable.getByRole("row", { name: /Failed\s+500\s+3\/3/ })
     ).toBeVisible();
+
+    await deliveriesTable
+      .getByRole("button", { name: "Send again" })
+      .first()
+      .click();
+    await expect(page.getByText("Sending it again.")).toBeVisible();
   });
 
   test("removes deleted subscriptions from the dashboard list", async ({

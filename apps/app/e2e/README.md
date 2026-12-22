@@ -139,6 +139,8 @@ job dispatch and webhook delivery can call the loopback test server.
   than the default 10 triggers and 100 requests per minute and would see 429
   responses: `RATE_LIMIT_REQUESTS=100000`, `TRIGGER_RATE_LIMIT_REQUESTS=100000`
   and `DEFAULT_API_KEY_RATE_LIMIT=100000`. `bun run dogfood` sets them.
+- Set `USAGE_LIMITS='{"default":{"runs_per_day":100000}}'` on the server, so
+  that the usage page has a limit to show.
 - The fixtures write the v2 schema directly: `runs` (with `state`,
   `failure_reason` and `definition_id`) and `project_roles` with uuid ids.
   Run statuses are the 11 of v2, and `GET /v2/stats` returns

@@ -112,7 +112,7 @@ describe("the role of a person in the organization", () => {
     }) => Promise<unknown>;
     await expect(
       loader({ context: { queryClient, session: { user } } })
-    ).resolves.toEqual({ canReadUsage: calls });
+    ).resolves.toMatchObject({ canReadUsage: calls });
     const usageCalls = load.mock.calls.filter(
       ([{ queryKey }]) => queryKey[0] === "usage"
     );

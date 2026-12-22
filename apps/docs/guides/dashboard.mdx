@@ -26,6 +26,8 @@ The API examples in these docs map to the same resources. Use the dashboard for 
 
 Expected result: the project appears in the project list and has a project ID beginning with `prj_`.
 
+To rename it later, open the project menu and select **Project settings**. The ID and the slug stay. It needs `projects:manage`.
+
 ## 2. Create an API Key
 
 1. Open the project.
@@ -38,6 +40,8 @@ Expected result: the project appears in the project list and has a project ID be
 Expected result: the key is shown once. Store it in your secret manager.
 
 Use separate keys for local development, CI, and production services.
+
+To replace a key, select **Rotate** next to it and choose how long the old key still works. The new key has the same permissions and is shown once.
 
 ## 3. Create an HTTP Job
 
@@ -84,9 +88,27 @@ For worker setup, read [Run Private Workers](/guides/private-workers).
 
 Expected result: a replay creates a new run that is linked to the old one. The old run does not change.
 
+The page of a pipeline or workflow run shows a bar for when each step ran. Open a step to see its result or its error.
+
 For the API operator flow, read [Inspect Runs and Logs](/guides/inspect-runs).
 
-## 6. Answer an Approval
+## 6. Manage Workflows and Deployments
+
+A workflow appears under **Workflows** when you [sync your code](/guides/sync-endpoint). Its page has these actions:
+
+| Action | What it does | Permission |
+|---|---|---|
+| **Trigger** | Starts a run with the JSON input you write | `workflows:trigger` |
+| **Turn off** | No trigger and no schedule starts it. Runs that started before go on | `workflows:write` |
+| **Archive** | Takes it out of the list, and nothing starts it, until you take it back or sync its code again | `workflows:write` |
+
+**Deployments** lists what you deployed, newest first. One is active in each environment. **Promote** makes a newer one active, and **Roll back** goes to one that is older than the active one. A deployment with a [bundle](/concepts/bundles) also writes the resources of the bundle to the project. Both need `deployments:write`.
+
+## 7. Check Your Limits
+
+Open **Usage**. **Limits of this project** shows how much of each limit is used, what remains, and when it resets. Whoever runs your Strait sets the limits. The costs under it are for owners and admins of the organization.
+
+## 8. Answer an Approval
 
 1. Open **Approvals**. It lists what waits for you; **Show** picks the others.
 2. Open an approval and read who asked and when it expires.
@@ -97,7 +119,7 @@ Expected result: the approval shows your answer. When somebody else answered fir
 
 For who may answer, read [Approvals](/concepts/approvals).
 
-## 7. Configure Webhooks
+## 9. Configure Webhooks
 
 1. Open the project.
 2. Open **Webhooks**.
@@ -109,9 +131,11 @@ For who may answer, read [Approvals](/concepts/approvals).
 
 Expected result: your receiver gets a signed `webhook.test` payload.
 
+When a delivery failed for good, open **Deliveries** and select **Send again**.
+
 For event type details, read [Create Webhooks and Event Sources](/guides/webhooks-and-events).
 
-## 8. Invite Members and Assign Roles
+## 10. Invite Members and Assign Roles
 
 1. Open the organization or project access settings.
 2. Invite the member by email.

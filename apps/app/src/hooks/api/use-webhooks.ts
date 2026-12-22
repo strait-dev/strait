@@ -14,6 +14,7 @@ import type {
   WebhookDetail,
   WebhookSubscription,
 } from "@/hooks/api/types";
+import { useResourceMutation } from "@/hooks/api/use-resource-mutation";
 import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { getPostHog } from "@/lib/analytics";
@@ -153,6 +154,27 @@ const testWebhookFn = createServerFn({ method: "POST" })
         { path: { webhook_subscription_id: data.id } }
       )
     );
+  });
+
+const replayDeliveryFn = createServerFn({ method: "POST" })
+  .validator((data: { id: string }) => data)
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }): Promise<void> => {
+    await requireActiveProjectAccess(context);
+    await runWithSentryReport(
+      apiEffect("POST", "/v2/webhook-deliveries/{webhook_delivery_id}/replay", {
+        path: { webhook_delivery_id: data.id },
+      })
+    );
+  });
+
+export const useReplayDelivery = () =>
+  useResourceMutation({
+    event: "webhook_delivery_replayed",
+    mutate: (id: string) => replayDeliveryFn({ data: { id } }),
+    keys: [queryKeys.webhooks.deliveries._def],
+    done: "Sending it again.",
+    failed: "The delivery was not sent again.",
   });
 
 /** When the webhook secret of the project was made. Null before the first. */

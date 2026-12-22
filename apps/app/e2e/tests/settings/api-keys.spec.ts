@@ -6,7 +6,7 @@ test.describe("Organization API keys", () => {
   test.describe.configure({ timeout: 90_000 });
   test.setTimeout(90_000);
 
-  test("creates and revokes an API key from organization settings", async ({
+  test("creates, rotates and revokes an API key from organization settings", async ({
     page,
   }) => {
     const api = new ApiHelper();
@@ -39,6 +39,14 @@ test.describe("Organization API keys", () => {
 
     const row = page.getByRole("row", { name: new RegExp(keyName) });
     await expect(row).toBeVisible({ timeout: 15_000 });
+    await row.getByRole("button", { name: "Rotate" }).click();
+    await dialog.getByRole("button", { name: "Rotate key" }).click();
+    await expect(dialog.getByLabel("New API key")).toHaveValue(/^strait_/);
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await expect(row).toHaveCount(2);
+    await row.first().getByRole("button", { name: "Revoke" }).click();
+    await page.getByRole("button", { name: "Revoke key" }).click();
+    await expect(row).toHaveCount(1);
     await row.getByRole("button", { name: "Revoke" }).click();
     await page.getByRole("button", { name: "Revoke key" }).click();
     await expect(row).not.toBeVisible({ timeout: 15_000 });

@@ -5,6 +5,8 @@ const SIDEBAR_LINKS = [
   { label: "Dashboard", path: "/app/dashboard" },
   { label: "Jobs", path: "/app/jobs" },
   { label: "Pipelines", path: "/app/pipelines" },
+  { label: "Workflows", path: "/app/workflows" },
+  { label: "Deployments", path: "/app/deployments" },
   { label: "Runs", path: "/app/runs" },
   { label: "Approvals", path: "/app/approvals" },
   { label: "Schedules", path: "/app/schedules" },

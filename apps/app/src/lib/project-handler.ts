@@ -3,7 +3,7 @@ import z from "zod/v4";
 import type { Project } from "@/hooks/api/types";
 import { getAuthPool } from "@/lib/auth.server";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
-import { publicId } from "@/lib/public-id";
+import { publicId, storedProjectIds } from "@/lib/public-id";
 import { authMiddleware } from "@/middlewares/auth";
 import { requireProjectMembership } from "@/middlewares/project-role";
 import {
@@ -91,6 +91,37 @@ export const createProjectServerFn = createServerFn({ method: "POST" })
     );
 
     return result.rows[0];
+  });
+
+/** Rename a project. Its slug and its id stay. */
+export const renameProjectServerFn = createServerFn({ method: "POST" })
+  .validator((data: { projectId: string; name: string }) =>
+    z
+      .object({ projectId: z.string().min(1), name: z.string().trim().min(2) })
+      .parse(data)
+  )
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }): Promise<void> => {
+    const activeOrgId = (context as Record<string, unknown>)
+      .activeOrganizationId as string | undefined;
+    await requireProjectMembership(
+      context.user.id,
+      data.projectId,
+      activeOrgId
+    );
+    const projectId = publicId("prj", data.projectId);
+    // The API checks the permission, so the copy here changes only after it.
+    await runWithSentryReport(
+      apiEffect("PATCH", "/v2/projects/{project_id}", {
+        path: { project_id: projectId },
+        projectId,
+        body: { name: data.name },
+      })
+    );
+    await getAuthPool().query(
+      "UPDATE project SET name = $1, updated_at = NOW() WHERE id = ANY($2)",
+      [data.name, storedProjectIds(projectId)]
+    );
   });
 
 /** List projects for an organization. */

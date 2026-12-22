@@ -13,7 +13,9 @@ import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
 import InlineError from "@/components/common/inline-error";
 import NotFound from "@/components/common/not-found";
 import { QueryErrorBoundary } from "@/components/common/query-error-boundary";
+import { ProjectLimits } from "@/components/usage/project-limits";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
+import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { anomalyAlertsQueryOptions } from "@/hooks/usage/use-anomaly-alerts";
 import { anomalyConfigQueryOptions } from "@/hooks/usage/use-anomaly-config";
 import { projectCostsQueryOptions } from "@/hooks/usage/use-project-costs";
@@ -34,16 +36,18 @@ const tabFallback = <Skeleton className="h-64" />;
 export const Route = createFileRoute("/app/usage/")({
   loader: async ({ context }) => {
     const ctx = context as AppRouteContext;
+    const { session } = ctx;
+    const hasProject = !!session.user.activeProjectId;
     const canReadUsage = await readsOrganizationUsage(ctx);
     if (!canReadUsage) {
-      return { canReadUsage };
+      return { canReadUsage, hasProject, session };
     }
     await Promise.allSettled([
       ctx.queryClient.ensureQueryData(projectCostsQueryOptions()),
       ctx.queryClient.ensureQueryData(anomalyAlertsQueryOptions()),
       ctx.queryClient.ensureQueryData(anomalyConfigQueryOptions()),
     ]);
-    return { canReadUsage };
+    return { canReadUsage, hasProject, session };
   },
   head: () => ({ meta: seo({ title: "Usage" }) }),
   errorComponent: DefaultCatchBoundary,
@@ -53,7 +57,8 @@ export const Route = createFileRoute("/app/usage/")({
 
 function RouteComponent() {
   usePageEvent("usage_viewed");
-  const { canReadUsage } = Route.useLoaderData();
+  const { canReadUsage, hasProject, session } = Route.useLoaderData();
+  const { permissions } = useProjectPermissions(session.user.activeProjectId);
 
   return (
     <Shell>
@@ -61,16 +66,18 @@ function RouteComponent() {
         <div>
           <h1 className="text-balance text-h4">Usage</h1>
           <p className="text-muted-foreground text-sm">
-            Track run cost per project, set monthly budgets, and review cost
+            See the limits of your project, what each project costs, and cost
             anomalies.
           </p>
         </div>
+
+        {hasProject && permissions.canReadUsage ? <ProjectLimits /> : null}
 
         {canReadUsage ? (
           <UsageTabs />
         ) : (
           <p className="text-muted-foreground text-sm">
-            Only an owner or admin of your organization sees its usage.
+            Only an owner or admin of your organization sees its costs.
           </p>
         )}
       </div>
