@@ -805,7 +805,7 @@ groups:
             worker stream connectivity, and retry pressure.
 
       - alert: StraitWorkerPoolSaturated
-        expr: sum(strait_worker_pool_active) / clamp_min(sum(strait_worker_pool_active) + sum(strait_worker_pool_idle), 1) > 0.9
+        expr: sum(strait_worker_pool_active{mode="http"}) / clamp_min(sum(strait_worker_pool_active{mode="http"}) + sum(strait_worker_pool_idle{mode="http"}), 1) > 0.9
         for: 10m
         labels:
           app: strait

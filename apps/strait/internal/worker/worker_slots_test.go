@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"maps"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -151,4 +153,105 @@ func TestExecutor_ShortWorkerClaimIsAskedForAgain(t *testing.T) {
 	assert.True(t, short)
 	assert.True(t, second(), "the claim it made smaller is owed another one")
 	assert.Empty(t, s.pending)
+}
+
+// laneRun runs an executor on endless backlogs of HTTP runs, whose calls take long, and of one queue whose workers have open
+// slots, for two seconds of calls that take 250 ms. It returns the plane and the most calls of each kind at once.
+func laneRun(t *testing.T, pool *Pool, limit *AdaptiveConcurrency, open int) (plane *slowPlane, http, workers int64) {
+	t.Helper()
+	ref := domain.WorkerQueueRef{ProjectID: "proj-1", QueueName: "default"}
+	plane = &slowPlane{free: map[domain.WorkerQueueRef]int{ref: open}}
+	q := &slotQueue{order: []domain.WorkerQueueRef{ref}}
+	q.dequeueNFn = func(_ context.Context, n int) ([]domain.JobRun, error) {
+		return lo.Times(n, func(int) domain.JobRun {
+			q.next++
+			run := *testRun(1)
+			run.ID = fmt.Sprintf("http-%d", q.next)
+			return run
+		}), nil
+	}
+	cfg := ExecutorConfig{
+		JWTSigningKey: testRunTokenKey, Pool: pool, Queue: q, PollInterval: time.Second, HeartbeatInterval: time.Hour,
+		Store:            &mockExecutorStore{getJobFn: func(context.Context, string) (*domain.Job, error) { return workerModeJob(3), nil }},
+		QueueSnapshotter: plane, WorkerDispatcher: plane, MaxDequeueBatchSize: 10,
+	}
+	if limit != nil {
+		cfg.ConcurrencyLimit = limit
+	}
+	exec := NewExecutor(cfg)
+	var going, most [2]atomic.Int64
+	exec.Use(func(next ExecutionHandler) ExecutionHandler {
+		return func(ctx context.Context, ec *ExecutionContext) {
+			lane := 0
+			if ec.Run.ExecutionMode == domain.ExecutionModeWorker {
+				lane = 1
+			}
+			most[lane].Store(max(most[lane].Load(), going[lane].Add(1)))
+			defer going[lane].Add(-1)
+			if lane == 0 {
+				time.Sleep(time.Hour)
+				return
+			}
+			next(ctx, ec)
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	group := tasks.New(t)
+	group.Go(func() { exec.Run(ctx) })
+	time.Sleep(5 * time.Second)
+	cancel()
+	require.NoError(t, exec.pool.Shutdown(context.Background()))
+	require.NoError(t, exec.Shutdown(context.Background()))
+	group.Wait()
+	return plane, most[0].Load(), most[1].Load()
+}
+
+func TestExecutor_WorkerCallsHaveSlotsOfTheirOwn(t *testing.T) {
+	t.Parallel()
+	t.Run("WRK-063 endpoints that hang do not hold back the workers", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			plane, http, workers := laneRun(t, NewPool(5, WithWorkerCalls(1000)), nil, 40)
+			assert.EqualValues(t, 5, http)
+			assert.EqualValues(t, 40, workers, "as many as the workers have slots")
+			assert.Greater(t, plane.ran, 40*10, "their slots stay in use")
+			assert.Zero(t, plane.refused)
+		})
+	})
+	t.Run("WRK-063 a pool without them shares its slots", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			_, http, workers := laneRun(t, NewPool(5), nil, 40)
+			assert.EqualValues(t, 5, http+workers)
+		})
+	})
+	t.Run("WRK-063 database pressure lowers them by the same share", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			limit := NewAdaptiveConcurrency(1, 4, 4)
+			limit.ObserveWithPressure(0, 0, true)
+			limit.ObserveWithPressure(0, 0, true)
+			require.Equal(t, 1, limit.CurrentLimit())
+			_, http, workers := laneRun(t, NewPool(4, WithWorkerCalls(1000)), limit, 40)
+			assert.EqualValues(t, 1, http)
+			assert.EqualValues(t, 10, workers)
+		})
+	})
+}
+
+// Workers can be all there is, and then no HTTP run shows that the limit is in use.
+func TestAdaptiveConcurrency_WorkersAloneBringTheLimitBack(t *testing.T) {
+	t.Parallel()
+	limit := NewAdaptiveConcurrency(5, 300, 300)
+	for range 20 {
+		limit.ObserveWithPressure(0, 0, true)
+	}
+	require.Equal(t, 5, limit.CurrentLimit())
+	require.Equal(t, 4, limit.WorkerShare(200))
+	for range 10 {
+		limit.ObserveWorkers(limit.WorkerShare(200), 200)
+		limit.Observe(5000, limit.PeakUtilization(0))
+	}
+	assert.Equal(t, 300, limit.CurrentLimit())
+	assert.Equal(t, 200, limit.WorkerShare(200))
 }

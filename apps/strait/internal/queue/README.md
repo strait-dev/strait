@@ -324,7 +324,7 @@ Models: `specs/returnbatch`, `specs/parked-keys`, `specs/gatepark`, and the rule
 | `BACKPRESSURE_DEFAULT_MAX_TOKENS` | 1000 | Burst capacity of a project with no row of its own. |
 | `BACKPRESSURE_DEFAULT_REFILL_PER_SEC` | 500 | Refill rate of such a project. |
 | `BACKPRESSURE_LOCAL_LEASE_SIZE` | 32 | Tokens leased to a process; `1` is strict per-trigger accounting. |
-| `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one worker polls at once. |
+| `MAX_DEQUEUE_BATCH_SIZE` | 100 | Runs one worker polls at once. |
 
 `ForcedTickGap`, `NackDelay` and `ReceiveWindow` are `PgQueConfig` fields with defaults of 10 ms, 1 s and
 100, not environment variables. Measured effects of these settings are in

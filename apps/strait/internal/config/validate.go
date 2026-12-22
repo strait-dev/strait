@@ -43,6 +43,10 @@ const (
 // accumulate and surface in one batch, which is much less frustrating
 // than fix-one-then-try-again loops on a cold start.
 
+// MaxExecutorSlots is the most HTTP calls one executor may have going, and the most runs it may claim at once. With more,
+// the one loop that claims is what limits a process, and another process does more.
+const MaxExecutorSlots = 500
+
 const maxWorkerCompletionWindow = 5 * time.Millisecond
 
 // Validate returns nil if the config is internally consistent and
@@ -285,6 +289,17 @@ func capacityErrors(c *Config) []error {
 
 	if c.CronFireWorkers < 0 || c.CronFireWorkers > MaxCronFireWorkers {
 		errs = append(errs, fmt.Errorf("CRON_FIRE_WORKERS must be between 0 and %d, got %d", MaxCronFireWorkers, c.CronFireWorkers))
+	}
+	for _, size := range []struct {
+		name  string
+		value int
+	}{
+		{"ADAPTIVE_CONCURRENCY_MAX", c.AdaptiveConcurrencyMax},
+		{"MAX_DEQUEUE_BATCH_SIZE", c.MaxDequeueBatchSize},
+	} {
+		if size.value > MaxExecutorSlots {
+			errs = append(errs, fmt.Errorf("%s must be <= %d, got %d", size.name, MaxExecutorSlots, size.value))
+		}
 	}
 	errs = append(errs, validatePoolSizes(c)...)
 	errs = append(errs, validateLockSessions(c)...)

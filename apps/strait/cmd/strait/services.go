@@ -1090,7 +1090,7 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	metrics := deps.metrics
 	workerPlane := deps.workerPlane
 
-	var poolOpts []worker.PoolOption
+	poolOpts := []worker.PoolOption{worker.WithWorkerCalls(worker.MaxWorkerCalls)}
 	if cfg.WorkerQueueSize > 0 {
 		poolOpts = append(poolOpts, worker.WithQueueSize(cfg.WorkerQueueSize))
 	}

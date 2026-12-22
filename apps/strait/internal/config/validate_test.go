@@ -279,6 +279,19 @@ func TestValidate_ZeroWorkerConcurrency_CFG013(t *testing.T) {
 	)
 }
 
+func TestValidate_ExecutorSlotsHaveAMaximum(t *testing.T) {
+	t.Parallel()
+
+	c := validConfig()
+	c.AdaptiveConcurrencyMax, c.MaxDequeueBatchSize = MaxExecutorSlots, MaxExecutorSlots
+	require.NoError(t, c.Validate())
+
+	c.AdaptiveConcurrencyMax, c.MaxDequeueBatchSize = MaxExecutorSlots+1, MaxExecutorSlots+1
+	err := c.Validate()
+	require.ErrorContains(t, err, "ADAPTIVE_CONCURRENCY_MAX must be <= 500")
+	require.ErrorContains(t, err, "MAX_DEQUEUE_BATCH_SIZE must be <= 500")
+}
+
 func TestValidate_InvalidExecutionTraceMode_CFG016(t *testing.T) {
 	t.Parallel()
 

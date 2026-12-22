@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/samber/lo"
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
@@ -58,8 +59,8 @@ func (e *Executor) poll(ctx context.Context) {
 		e.drain.clear()
 		return
 	}
-	available := e.computeAvailable()
-	if available <= 0 {
+	available := max(e.computeAvailable(), 0)
+	if available == 0 && !e.pool.hasWorkerCalls() {
 		return
 	}
 
@@ -75,10 +76,7 @@ func (e *Executor) poll(ctx context.Context) {
 	runs, more, ok := e.claimRuns(ctx, available, start)
 	e.claimEnded = time.Now()
 	e.drain.observe(more)
-	if !ok {
-		return
-	}
-	if len(runs) == 0 {
+	if !ok || len(runs) == 0 {
 		return
 	}
 	crashpoint.Hit(crashpoint.WorkerAfterClaim)
@@ -91,15 +89,25 @@ func (e *Executor) poll(ctx context.Context) {
 	claimedAt := time.Now()
 
 	e.logger.Debug("dequeued runs", "count", len(runs), "requested", available)
-	if e.concurrencyLimit != nil {
-		e.concurrencyLimit.ObserveActive(e.pool.ActiveCount() + len(runs))
-	}
+	e.observeClaimed(runs)
 	e.submitClaimed(ctx, runs, claimedAt)
-	if more.refill && e.computeAvailable() > 0 {
+	if more.workers > 0 || (more.refill && e.computeAvailable() > 0) {
 		// The claim stopped at its batch size, not at the slots. No run has to
 		// finish first, so nothing else would ask for the rest of the backlog.
 		e.drain.request(ctx)
 	}
+}
+
+// observeClaimed tells the limit how many calls that it counts are going with the claimed runs.
+func (e *Executor) observeClaimed(runs []domain.JobRun) {
+	if e.concurrencyLimit == nil {
+		return
+	}
+	calls := len(runs)
+	if e.pool.hasWorkerCalls() {
+		calls = lo.CountBy(runs, func(run domain.JobRun) bool { return !forWorker(&run) })
+	}
+	e.concurrencyLimit.ObserveActive(e.pool.ActiveCount() + calls)
 }
 
 // claimRuns claims up to available runs through the database circuit. It reports false
@@ -149,15 +157,21 @@ func (e *Executor) submitClaimed(ctx context.Context, runs []domain.JobRun, clai
 		addWorkerRunBreadcrumb(execCtx, "queue.claim", "run claimed", &run, nil, map[string]any{
 			"priority": run.Priority,
 		})
-		slotTaken := func() {}
-		if run.ExecutionMode == domain.ExecutionModeWorker {
-			execCtx, slotTaken = e.awaitSlot(execCtx, &run)
+		if !forWorker(&run) {
+			e.pool.submit(execCtx, func() { e.executeClaimed(execCtx, &run, claimedAt) }, e.slotFreed)
+			continue
 		}
-		e.pool.submit(execCtx, func() {
+		execCtx, slotTaken := e.awaitSlot(execCtx, &run)
+		e.pool.submitWorkerCall(execCtx, func() {
 			defer slotTaken()
 			e.executeClaimed(execCtx, &run, claimedAt)
 		}, e.slotFreed)
 	}
+}
+
+// forWorker reports whether a claimed run came from the queue of connected workers.
+func forWorker(run *domain.JobRun) bool {
+	return run.ExecutionMode == domain.ExecutionModeWorker || run.WorkerRoute != domain.WorkerQueueRef{}
 }
 
 // executeClaimed is the pool task of one claimed run.

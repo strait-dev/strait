@@ -76,19 +76,19 @@ export STRAIT_ENV="production"
 
 | Variable | Default | Description |
 |---|---|---|
-| `WORKER_CONCURRENCY` | `100` | How many runs an executor may have going when it starts. [Adaptive concurrency](/concepts/adaptive-concurrency) moves the limit from there. |
+| `WORKER_CONCURRENCY` | `300` | How many HTTP runs an executor may have going when it starts, up to `ADAPTIVE_CONCURRENCY_MAX`. [Adaptive concurrency](/concepts/adaptive-concurrency) moves the limit from there. |
 | `WORKER_QUEUE_SIZE` | `1024` | Local queue size per worker. `0` means unbounded. |
 | `WORKER_DRAIN_TIMEOUT` | `30s` | How long runs in flight (`engine`) and worker calls in flight (`gateway`) may go on after a process is told to stop. Set the platform's [kill timeout](/operations/health-readiness#wiring-probes) to at least 35 seconds more than this. |
 | `WORKER_COMPLETION_WINDOW` | `5ms` | How long a finished run waits for others so their results are written in one batch, from `0` to `5ms`. A lone result is written at once. `0` writes each result alone. |
 | `WORKER_EVENT_CHANNEL_SIZE` | `1024` | Buffered capacity for internal run-lifecycle events. Raise only after measuring subscriber lag. |
 | `WORKER_PARTITIONS` | - | Optional comma-separated partitions this worker should claim. |
 | `WORKER_PARTITION_WEIGHTS` | - | Optional partition weight map for multi-node dequeue distribution. |
-| `ADAPTIVE_CONCURRENCY_MIN` | `5` | Lower bound for adaptive per-job concurrency. |
-| `ADAPTIVE_CONCURRENCY_MAX` | `100` | Upper bound for adaptive per-job concurrency. |
+| `ADAPTIVE_CONCURRENCY_MIN` | `5` | Fewest HTTP runs an executor may have going at once, when the database is slow. |
+| `ADAPTIVE_CONCURRENCY_MAX` | `300` | Most HTTP runs an executor may have going at once, and so the most calls one process makes to your endpoints. At most `500`. Runs of connected workers are not counted: the slots of the workers bound those. |
 | `EXECUTOR_HTTP_TIMEOUT` | `5m` | How long an attempt may take when its job has no timeout. A job with its own `timeout_secs` uses that, also when it is longer. |
 | `EXECUTOR_IDLE_CONN_TIMEOUT` | `1m30s` | Idle connection timeout for executor HTTP transports. |
 | `EXECUTION_TRACE_MODE` | `off` | Persist per-run execution trace JSON. Use `off`, `errors`, or `full`. |
-| `MAX_DEQUEUE_BATCH_SIZE` | `50` | Max runs one worker polls from PgQue at once. `0` sets no limit but the free slots of the worker. |
+| `MAX_DEQUEUE_BATCH_SIZE` | `100` | Max runs one worker polls from PgQue at once. At most `500`. `0` sets no limit but the free slots of the worker. |
 | `DEFAULT_JOB_TIMEOUT_SECS` | `300` | Default timeout for jobs without an explicit timeout. |
 | `DEFAULT_JOB_MAX_ATTEMPTS` | `3` | Default retry attempts for jobs without an explicit value. |
 | `DEFAULT_JOB_MAX_CONCURRENCY` | `0` | Default per-job concurrency cap. `0` means no default cap. |

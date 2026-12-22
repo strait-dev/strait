@@ -11,7 +11,8 @@ import (
 	"github.com/leonardomso/tick/pool"
 )
 
-// Pool runs the calls of the executor, at most concurrency at once. The rest wait in a queue.
+// Pool runs the calls of the executor, at most concurrency at once. The rest wait in a queue. With
+// WithWorkerCalls, that many calls of connected workers go on beside them and take none of those slots.
 // It never cancels a call: one that is under way at a customer, or still in the queue, goes on
 // after a Shutdown that ran out of time.
 type Pool struct {
@@ -20,6 +21,9 @@ type Pool struct {
 	// taken is the tasks submitted and not yet returned. The counters of inner still include a
 	// task while its last deferred call runs, so they cannot say when a slot is free.
 	taken atomic.Int64
+	// workerCalls is how many calls of workers have slots of their own, and workerTaken those in use.
+	workerCalls int
+	workerTaken atomic.Int64
 	// stopped is set before inner closes. A task that comes later is in no counter.
 	stopped atomic.Bool
 }
@@ -28,7 +32,18 @@ type Pool struct {
 type PoolOption func(*poolConfig)
 
 type poolConfig struct {
-	queueSize int
+	queueSize   int
+	workerCalls int
+}
+
+// MaxWorkerCalls is how many calls of connected workers one process has going at most. The open slots of the
+// workers are the bound that is met; this one keeps the memory of a process finite when a fleet has more.
+const MaxWorkerCalls = 2000
+
+// WithWorkerCalls gives the runs of connected workers n slots of their own. Such a run waits for a worker, which has
+// slots itself, and costs this process little more than memory.
+func WithWorkerCalls(n int) PoolOption {
+	return func(c *poolConfig) { c.workerCalls = max(n, 0) }
 }
 
 // WithQueueSize sets a bounded task queue for backpressure. When the queue
@@ -58,8 +73,9 @@ func NewPool(concurrency int, opts ...PoolOption) *Pool {
 	}
 
 	return &Pool{
-		inner:       pool.New("run dispatch", pool.Policy{Workers: concurrency, Queue: queue}),
+		inner:       pool.New("run dispatch", pool.Policy{Workers: concurrency + cfg.workerCalls, Queue: queue}),
 		concurrency: concurrency,
+		workerCalls: cfg.workerCalls,
 	}
 }
 
@@ -71,7 +87,7 @@ func (p *Pool) Submit(ctx context.Context, fn func()) {
 	p.submit(ctx, fn, nil)
 }
 
-// Concurrency is the most calls the pool runs at once.
+// Concurrency is the most calls the pool runs at once, the workers' own slots left out.
 func (p *Pool) Concurrency() int {
 	if p == nil {
 		return 0
@@ -79,13 +95,13 @@ func (p *Pool) Concurrency() int {
 	return p.concurrency
 }
 
-// ActiveCount returns the number of currently running workers.
+// ActiveCount returns how many of the Concurrency slots are taken.
 func (p *Pool) ActiveCount() int {
 	running, _ := p.observedSnapshot()
 	return running
 }
 
-// Available returns the number of idle worker slots.
+// Available returns how many of the Concurrency slots are open.
 func (p *Pool) Available() int {
 	_, idle := p.observedSnapshot()
 	return idle
@@ -158,7 +174,9 @@ func (p *Pool) Shutdown(ctx context.Context) error {
 }
 
 // submit is Submit with a call made once fn's slot is free, so work claimed from there sees it.
-func (p *Pool) submit(ctx context.Context, fn, freed func()) {
+func (p *Pool) submit(ctx context.Context, fn, freed func()) { p.submitTo(ctx, &p.taken, fn, freed) }
+
+func (p *Pool) submitTo(ctx context.Context, taken *atomic.Int64, fn, freed func()) {
 	select {
 	case <-ctx.Done():
 		slog.Warn("pool: work dropped, context canceled before submit")
@@ -166,7 +184,7 @@ func (p *Pool) submit(ctx context.Context, fn, freed func()) {
 	default:
 	}
 	// A stopped pool drops the task and leaves its slot taken, which no claim reads by then.
-	p.taken.Add(1)
+	taken.Add(1)
 	if p.stopped.Load() {
 		slog.Warn("pool: work dropped, pool stopped before submit")
 		return
@@ -178,14 +196,36 @@ func (p *Pool) submit(ctx context.Context, fn, freed func()) {
 		taskCtx = context.WithoutCancel(ctx)
 	}
 	p.inner.Go(taskCtx, func(context.Context) (tick.None, error) {
-		defer p.releaseSlot(freed)
+		defer releaseSlot(taken, freed)
 		fn()
 		return tick.None{}, nil
 	})
 }
 
-func (p *Pool) releaseSlot(freed func()) {
-	p.taken.Add(-1)
+// submitWorkerCall is submit for a run of a worker's queue. It takes a slot of the workers when they have their own.
+func (p *Pool) submitWorkerCall(ctx context.Context, fn, freed func()) {
+	if !p.hasWorkerCalls() {
+		p.submit(ctx, fn, freed)
+		return
+	}
+	p.submitTo(ctx, &p.workerTaken, fn, freed)
+}
+
+// hasWorkerCalls reports whether the runs of workers have slots of their own.
+func (p *Pool) hasWorkerCalls() bool { return p != nil && p.workerCalls > 0 }
+
+// workerSlots returns the counts of the workers' own slots and records them as pool gauges.
+//
+//nolint:contextcheck,nolintlint // a pool gauge belongs to no request
+func (p *Pool) workerSlots() (running, idle int) {
+	running = min(int(p.workerTaken.Load()), p.workerCalls)
+	idle = p.workerCalls - running
+	recordWorkerPool(context.Background(), dispatchMode(workerDispatchModeGRPC), int64(running), int64(idle))
+	return running, idle
+}
+
+func releaseSlot(taken *atomic.Int64, freed func()) {
+	taken.Add(-1)
 	if freed != nil {
 		freed()
 	}

@@ -79,6 +79,25 @@ func (a *AdaptiveConcurrency) PeakUtilization(active int) float64 {
 	return float64(peak) / float64(a.current)
 }
 
+// WorkerShare is how many of total calls of workers may go on: all of them, or while the database holds the limit under
+// where it started, the same share of them.
+func (a *AdaptiveConcurrency) WorkerShare(total int) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.workerShare(total)
+}
+
+// ObserveWorkers tells the limit that active calls of workers are going, of the total their slots have room for. Under
+// pressure they count as the same share of the limit, so it grows back also when workers do all the work.
+func (a *AdaptiveConcurrency) ObserveWorkers(active, total int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.current < a.start {
+		allowed := a.workerShare(total)
+		a.peak = max(a.peak, min(active, allowed)*a.current/allowed)
+	}
+}
+
 func (a *AdaptiveConcurrency) CurrentLimit() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -166,4 +185,12 @@ func (a *AdaptiveConcurrency) Run(ctx context.Context, interval time.Duration, p
 			}
 		}
 	}
+}
+
+// workerShare is WorkerShare for a caller that holds mu.
+func (a *AdaptiveConcurrency) workerShare(total int) int {
+	if a.current >= a.start {
+		return total
+	}
+	return max(int(math.Ceil(float64(total)*float64(a.current)/float64(a.start))), 1)
 }

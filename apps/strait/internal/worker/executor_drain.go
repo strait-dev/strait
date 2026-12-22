@@ -37,6 +37,12 @@ type claimMore struct {
 	backlog bool
 	// refill says the open slots of this process can take them now.
 	refill bool
+	// workers is how many more runs of workers their open slots can take now, when those have slots of their own.
+	workers int
+}
+
+func (m claimMore) or(other claimMore) claimMore {
+	return claimMore{backlog: m.backlog || other.backlog, refill: m.refill || other.refill, workers: max(m.workers, other.workers)}
 }
 
 // drainController asks for claims while a backlog lasts, without another wake.
@@ -45,6 +51,8 @@ type drainController struct {
 	// backlogHint and refillHint are the claimMore of the last claim.
 	backlogHint atomic.Bool
 	refillHint  atomic.Bool
+	// workersHint is that of claimMore too.
+	workersHint atomic.Int64
 	// finished counts the runs that gave their slot back since the last claim began.
 	finished atomic.Int64
 	metrics  *queue.QueueMetrics
@@ -70,6 +78,7 @@ func (d *drainController) observe(more claimMore) {
 	}
 	d.backlogHint.Store(more.backlog)
 	d.refillHint.Store(more.refill)
+	d.workersHint.Store(int64(more.workers))
 }
 
 func (d *drainController) clear() { d.observe(claimMore{}) }
@@ -91,12 +100,17 @@ func (d *drainController) slotFreed(ctx context.Context) {
 }
 
 // room is how many of the open slots the backlog can use: all of them, or only those of the runs that
-// finished since the last claim when that one took what the workers had room for.
+// finished since the last claim when that one took what the workers had room for. To
+// those come the slots of workers it left open for the size of one claim.
 func (d *drainController) room(open int) int {
-	if d == nil || d.refillHint.Load() {
+	if d == nil {
 		return open
 	}
-	return min(open, int(d.finished.Load()))
+	workers := int(d.workersHint.Load())
+	if d.refillHint.Load() {
+		return open + workers
+	}
+	return min(open, int(d.finished.Load())) + workers
 }
 
 // drainRoom is how many open slots are worth a claim within drainGap of the last one.
