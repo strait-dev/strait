@@ -261,6 +261,13 @@ Models: `specs/returnbatch`, `specs/parked-keys`, `specs/gatepark`, and the rule
   both in one round trip and one transaction, so a claim that finds nothing costs one commit and not
   two. The forced tick stays a transaction of its own and commits before the receive starts, because
   the receive must see it (`TestSendTickAndReadAreSeparateTransactions`).
+- **The tick, the ack and an empty receive do not wait for the disk.** They commit with `synchronous_commit` off
+  (`pgQueAsyncCommit`), so a claim waits for two flushes and not four, and one that finds nothing for none. A crash of
+  the database can take back the last of them, and nothing is lost: the events are handed out again and the claim statement drops
+  those whose run moved. The claim, the parking, the nack and the receive that hands out a batch stay durable. The last one
+  because batch ids come from a sequence: after a crash the same id could name another batch, and a late ack would
+  close it unread. Tests: `TestClaimSurvivesALostAck`, `TestClaimCommitsThatWaitForTheDisk`; model:
+  [specs/claim](../../specs/claim/README.md).
 - **The ticker sends no notification** (the vendored PgQue baseline, 000001). Nothing listens on `pgque_<queue>`, and a
   notification wakes every listening backend of the database. Do not restore it.
 - **The ready-event payload is read and written by hand** (`marshalPgQueReadyEventText`,

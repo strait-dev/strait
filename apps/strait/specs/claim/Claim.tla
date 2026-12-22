@@ -30,7 +30,8 @@ CONSTANTS
   LeaseFromHeartbeat, \* TRUE: the lease is derived from heartbeat_at, not from the claim time
   CountEverySlot,     \* TRUE: the limit counts every slot row, whatever its holder's lease
   MaxCancels,         \* moves that name no claim, such as a cancel
-  LateReleaseBySeen   \* FALSE: such a move frees every slot its run has once it holds the run
+  LateReleaseBySeen,  \* FALSE: such a move frees every slot its run has once it holds the run
+  MaxLostAcks         \* acks that a crash of the database takes back
 
 VARIABLES
   state,        \* runs.state
@@ -49,17 +50,22 @@ VARIABLES
   beaten,       \* beaten[r]: heartbeat_at changed since that scan read it
   pauses, crashes, stalls, cancels,
   canceling,    \* the cancel waiting for a run's row lock: the run, and the slot its snapshot shows
+  acked,        \* the finished events, kept only while an ack can be lost
+  lostAcks,
   spends,       \* ghost: how many times an attempt of each run was spent
   spentGens,    \* ghost: the claims that spent one
   spentLive,    \* ghost: an attempt was taken from a claim whose lease was live
   staleWrite    \* ghost: a superseded claim's write was accepted
 
 vars == <<state, attempt, gen, retryPending, slot, age, claimAge, log, inbox, toAck, tok,
-          held, seen, beaten, pauses, crashes, stalls, cancels, canceling, spends, spentGens,
-          spentLive, staleWrite>>
+          held, seen, beaten, pauses, crashes, stalls, cancels, canceling, acked, lostAcks,
+          spends, spentGens, spentLive, staleWrite>>
 
 \* What only a cancel writes.
 cancelVars == <<cancels, canceling>>
+
+\* What only an ack and its loss write.
+lostVars == <<acked, lostAcks>>
 
 Final == {"completed", "dead_letter", "canceled"}
 
@@ -79,6 +85,7 @@ Init ==
   /\ tok = [w \in Workers |-> None] /\ held = [w \in Workers |-> 0]
   /\ seen = [r \in Reapers |-> None] /\ beaten = [r \in Reapers |-> FALSE]
   /\ pauses = 0 /\ crashes = 0 /\ stalls = 0 /\ cancels = 0 /\ canceling = None
+  /\ acked = {} /\ lostAcks = 0
   /\ spends = [x \in Runs |-> 0] /\ spentGens = {} /\ spentLive = FALSE /\ staleWrite = FALSE
 
 \* The predicate every holder write carries.
@@ -122,7 +129,7 @@ Receive(w, x) ==
        /\ Claimable(e) => Room
        /\ inbox' = [inbox EXCEPT ![w] = e]
        /\ log' = IF AckAfterClaim THEN log ELSE log \ {e}
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<state, attempt, gen, retryPending, slot, age, claimAge, toAck, tok, held,
                  seen, beaten, pauses, crashes, stalls, spends, spentGens, spentLive,
                  staleWrite>>
@@ -150,7 +157,7 @@ ClaimRun(w) ==
                ELSE /\ toAck' = [toAck EXCEPT ![w] = e]
                     /\ UNCHANGED <<state, slot, age, claimAge, tok, held, beaten, log>>
         /\ inbox' = [inbox EXCEPT ![w] = None]
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<attempt, gen, retryPending, seen, pauses, crashes, stalls, spends,
                  spentGens, spentLive, staleWrite>>
 
@@ -159,8 +166,22 @@ Ack(w) ==
   /\ toAck[w] # None
   /\ log' = log \ {toAck[w]}
   /\ toAck' = [toAck EXCEPT ![w] = None]
-  /\ UNCHANGED cancelVars
+  /\ acked' = IF lostAcks < MaxLostAcks THEN acked \cup {toAck[w]} ELSE acked
+  /\ UNCHANGED <<cancelVars, lostAcks>>
   /\ UNCHANGED <<state, attempt, gen, retryPending, slot, age, claimAge, inbox, tok, held,
+                 seen, beaten, pauses, crashes, stalls, spends, spentGens, spentLive,
+                 staleWrite>>
+
+\* The ack commits without waiting for the disk, and a crash of the database takes it back: the batch is
+\* active again. In the database only an ack that no durable commit followed can be lost, together with those
+\* after it. Here any ack can, at any time, which allows more.
+LoseAck(e) ==
+  /\ lostAcks < MaxLostAcks
+  /\ lostAcks' = lostAcks + 1
+  /\ log' = log \cup {e}
+  /\ acked' = IF lostAcks' < MaxLostAcks THEN acked \ {e} ELSE {}
+  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<state, attempt, gen, retryPending, slot, age, claimAge, inbox, toAck, tok, held,
                  seen, beaten, pauses, crashes, stalls, spends, spentGens, spentLive,
                  staleWrite>>
 
@@ -171,7 +192,7 @@ Heartbeat(w) ==
        /\ age[x] > 0
        /\ age' = [age EXCEPT ![x] = 0]
        /\ Touch(x)
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<state, attempt, gen, retryPending, slot, claimAge, log, inbox, toAck, tok,
                  held, seen, pauses, crashes, stalls, spends, spentGens, spentLive,
                  staleWrite>>
@@ -186,7 +207,7 @@ Complete(w) ==
               /\ staleWrite' = (staleWrite \/ tok[w][2] # gen[x])
          ELSE UNCHANGED <<state, slot, staleWrite>>
   /\ Forget(w)
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<attempt, gen, retryPending, age, claimAge, log, inbox, toAck, seen, beaten,
                  pauses, crashes, stalls, spends, spentGens, spentLive>>
 
@@ -213,7 +234,7 @@ Fail(w) ==
          ELSE UNCHANGED <<state, attempt, gen, retryPending, slot, spends, spentGens,
                           staleWrite>>
   /\ Forget(w)
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<age, claimAge, log, inbox, toAck, seen, beaten, pauses, crashes, stalls,
                  spentLive>>
 
@@ -226,7 +247,7 @@ PauseResume(x) ==
   /\ gen' = [gen EXCEPT ![x] = @ + 2]
   /\ slot' = [slot EXCEPT ![x] = 0]
   /\ log' = log \cup {Event(x, gen[x] + 2)}
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<attempt, retryPending, age, claimAge, inbox, toAck, tok, held, seen, beaten,
                  crashes, stalls, spends, spentGens, spentLive, staleWrite>>
 
@@ -238,7 +259,7 @@ Crash(w) ==
   /\ inbox' = [inbox EXCEPT ![w] = None]
   /\ toAck' = [toAck EXCEPT ![w] = None]
   /\ Forget(w)
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<state, attempt, gen, retryPending, slot, age, claimAge, log, seen, beaten,
                  pauses, stalls, spends, spentGens, spentLive, staleWrite>>
 
@@ -251,7 +272,7 @@ Tick(x) ==
      IN /\ beatMoves \/ claimMoves
         /\ age' = IF beatMoves THEN [age EXCEPT ![x] = @ + 1] ELSE age
         /\ claimAge' = IF claimMoves THEN [claimAge EXCEPT ![x] = @ + 1] ELSE claimAge
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<state, attempt, gen, retryPending, slot, log, inbox, toAck, tok, held, seen,
                  beaten, pauses, crashes, stalls, spends, spentGens, spentLive, staleWrite>>
 
@@ -260,7 +281,7 @@ Stall(x) ==
   /\ state[x] = "running" /\ Healthy(x) /\ age[x] < Lease /\ stalls < MaxStalls
   /\ stalls' = stalls + 1
   /\ age' = [age EXCEPT ![x] = Lease]
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<state, attempt, gen, retryPending, slot, claimAge, log, inbox, toAck, tok,
                  held, seen, beaten, pauses, crashes, spends, spentGens, spentLive, staleWrite>>
 
@@ -270,7 +291,7 @@ ReapScan(r, x) ==
   /\ seen[r] # <<x, gen[x]>> \/ beaten[r]
   /\ seen' = [seen EXCEPT ![r] = <<x, gen[x]>>]
   /\ beaten' = [beaten EXCEPT ![r] = FALSE]
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<state, attempt, gen, retryPending, slot, age, claimAge, log, inbox, toAck,
                  tok, held, pauses, crashes, stalls, spends, spentGens, spentLive, staleWrite>>
 
@@ -286,7 +307,7 @@ ReapWrite(r) ==
               /\ spentLive' = (spentLive \/ age[x] < Lease)
          ELSE UNCHANGED <<state, attempt, gen, retryPending, slot, spends, spentGens,
                           spentLive>>
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<age, claimAge, log, inbox, toAck, tok, held, pauses, crashes, stalls,
                  staleWrite>>
 
@@ -295,7 +316,7 @@ ReleaseRetry(x) ==
   /\ state[x] = "queued" /\ retryPending[x]
   /\ retryPending' = [retryPending EXCEPT ![x] = FALSE]
   /\ log' = log \cup {Event(x, gen[x])}
-  /\ UNCHANGED cancelVars
+  /\ UNCHANGED <<cancelVars, lostVars>>
   /\ UNCHANGED <<state, attempt, gen, slot, age, claimAge, inbox, toAck, tok, held, seen,
                  beaten, pauses, crashes, stalls, spends, spentGens, spentLive, staleWrite>>
 
@@ -305,6 +326,7 @@ CancelBegin(x) ==
   /\ canceling = None /\ cancels < MaxCancels /\ state[x] \notin Final
   /\ cancels' = cancels + 1
   /\ canceling' = <<x, slot[x]>>
+  /\ UNCHANGED lostVars
   /\ UNCHANGED <<state, attempt, gen, retryPending, slot, age, claimAge, log, inbox, toAck, tok,
                  held, seen, beaten, pauses, crashes, stalls, spends, spentGens, spentLive,
                  staleWrite>>
@@ -323,6 +345,7 @@ CancelMove ==
                /\ slot' = [slot EXCEPT ![x] = IF LateReleaseBySeen /\ shown # 0 THEN left ELSE 0]
                /\ retryPending' = [retryPending EXCEPT ![x] = FALSE]
           ELSE UNCHANGED <<state, slot, retryPending>>
+  /\ UNCHANGED lostVars
   /\ UNCHANGED <<attempt, gen, age, claimAge, log, inbox, toAck, tok, held, seen, beaten, pauses,
                  crashes, stalls, cancels, spends, spentGens, spentLive, staleWrite>>
 
@@ -334,6 +357,7 @@ Next ==
   \/ \E x \in Runs : PauseResume(x) \/ Tick(x) \/ Stall(x) \/ ReleaseRetry(x)
                       \/ CancelBegin(x)
   \/ CancelMove
+  \/ \E e \in acked : LoseAck(e)
 
 Fairness ==
   /\ \A w \in Workers :
