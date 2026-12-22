@@ -4,8 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/getsentry/sentry-go"
-
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/telemetry"
@@ -16,32 +14,17 @@ func (e *Executor) Subscribe(sub RunEventSubscriber) {
 	e.subscribers = append(e.subscribers, sub)
 }
 
-// emit sends a lifecycle event to all subscribers via the buffered channel.
-// Non-blocking: drops the event with a warning if the channel is full or closed.
+// emit sends a lifecycle event to all subscribers via the buffered channel. It never waits: an
+// event that finds the channel full, or closed at the end of a shutdown, is dropped with a warning.
 func (e *Executor) emit(ctx context.Context, event RunLifecycleEvent) {
 	if len(e.subscribers) == 0 {
 		return
 	}
-
-	// Recover from send-on-closed-channel if the executor is shutting down
-	// and a pool goroutine emits after eventCh is closed.
-	defer func() {
-		if r := recover(); r != nil {
-			sentry.CurrentHub().Recover(r)
-			sentry.Flush(2 * time.Second)
-			e.logger.Warn("event channel closed, dropping event",
-				"type", event.Type,
-				"run_id", event.Run.ID,
-			)
-			e.recordEventChannelDrop(ctx, eventChannelKindClosed)
-		}
-	}()
-
-	select {
-	case e.eventCh <- runEventEnvelope{ctx: ctx, event: event}:
-		e.sampleEventChannelSaturation(ctx, eventChannelKind(event.Type))
-	default:
-		kind := eventChannelKind(event.Type)
+	kind := eventChannelKind(event.Type)
+	switch e.offerEvent(runEventEnvelope{ctx: ctx, event: event}) {
+	case eventTaken:
+		e.sampleEventChannelSaturation(ctx, kind)
+	case eventChannelFull:
 		if e.shouldLogSaturation(kind) {
 			e.logger.Warn("event channel full, dropping event",
 				"type", event.Type,
@@ -49,6 +32,48 @@ func (e *Executor) emit(ctx context.Context, event RunLifecycleEvent) {
 			)
 		}
 		e.recordEventChannelDrop(ctx, kind)
+	case eventChannelClosed:
+		e.logger.Warn("event channel closed, dropping event",
+			"type", event.Type,
+			"run_id", event.Run.ID,
+		)
+		e.recordEventChannelDrop(ctx, eventChannelKindClosed)
+	}
+}
+
+// eventOffer is what became of an event given to the channel.
+type eventOffer int
+
+const (
+	eventTaken eventOffer = iota
+	eventChannelFull
+	eventChannelClosed
+)
+
+// offerEvent puts the event in the channel if it has room. A result that comes in after the pool is
+// idle, such as a late one of a worker stream, can end a run after the channel is closed: the lock
+// keeps the close out of a send, and no send waits while it is held.
+func (e *Executor) offerEvent(envelope runEventEnvelope) eventOffer {
+	e.eventMu.RLock()
+	defer e.eventMu.RUnlock()
+	if e.eventsClosed {
+		return eventChannelClosed
+	}
+	select {
+	case e.eventCh <- envelope:
+		return eventTaken
+	default:
+		return eventChannelFull
+	}
+}
+
+// closeEvents ends the event loop once it has handed on what the channel holds. Later events are dropped.
+func (e *Executor) closeEvents() {
+	e.eventMu.Lock()
+	defer e.eventMu.Unlock()
+	if !e.eventsClosed {
+		e.eventsClosed = true
+		close(e.eventCh)
 	}
 }
 
