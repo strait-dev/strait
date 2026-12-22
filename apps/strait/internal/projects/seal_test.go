@@ -611,6 +611,11 @@ func TestSealerOpenAll(t *testing.T) {
 					}
 				}
 				if bytes.Equal(w.Blob, broken) {
+					// It fails only once every call that may run beside it does.
+					for most.Load() < 8 && ctx.Err() == nil {
+						time.Sleep(time.Millisecond)
+					}
+					// Time for a call too many to show itself.
 					time.Sleep(20 * time.Millisecond)
 					return crypto.Secret{}, crypto.ErrKeyDisabled
 				}
