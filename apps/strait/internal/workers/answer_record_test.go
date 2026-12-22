@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,11 +29,14 @@ type fakeAnswerStore struct {
 	err     error
 	// hold, when set, keeps every batch until it is closed.
 	hold chan struct{}
+	// reached counts the batches that got here, held or not.
+	reached atomic.Int32
 	// holdSolo does the same for the answers stored alone.
 	holdSolo chan struct{}
 }
 
 func (f *fakeAnswerStore) RecordWorkerAnswers(_ context.Context, scope store.ProjectScope, answers []store.WorkerAnswer) ([]store.WorkerTaskReceipt, error) {
+	f.reached.Add(1)
 	if f.hold != nil {
 		<-f.hold
 	}
@@ -82,8 +86,12 @@ func recordTogether(t *testing.T, r *answerRecorder, db *fakeAnswerStore, answer
 	receipts, errs = make([]store.WorkerTaskReceipt, len(answers)), make([]error, len(answers))
 	db.hold = make(chan struct{})
 	wg := tasks.New(t)
-	for i := range answers {
-		wg.Go(func() { receipts[i], errs[i] = r.record(t.Context(), answers[i]) })
+	record := func(i int) { wg.Go(func() { receipts[i], errs[i] = r.record(t.Context(), answers[i]) }) }
+	// The rest start once the first is in its statement, or it could take some of them along.
+	record(0)
+	require.Eventually(t, func() bool { return db.reached.Load() == 1 }, 5*time.Second, time.Millisecond)
+	for i := 1; i < len(answers); i++ {
+		record(i)
 	}
 	require.Eventually(t, func() bool { return r.group.Waiting() == len(answers)-1 }, 5*time.Second, time.Millisecond)
 	close(db.hold)
