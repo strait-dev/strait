@@ -33,7 +33,7 @@ type WorkerAck struct {
 func (q *Queries) AcknowledgeWorkerTasks(ctx context.Context, scope ProjectScope, acks []WorkerAck) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AcknowledgeWorkerTasks")
 	defer span.End()
-	span.SetAttributes(attribute.Int("tasks", len(acks)))
+	span.SetAttributes(attribute.Int("batch.size", len(acks)))
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {

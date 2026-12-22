@@ -61,7 +61,7 @@ func workerAnswerRows(projectID string, answers []WorkerAnswer) []workerAnswerRo
 func (q *Queries) RecordWorkerAnswers(ctx context.Context, scope ProjectScope, answers []WorkerAnswer) ([]WorkerTaskReceipt, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecordWorkerAnswers")
 	defer span.End()
-	span.SetAttributes(attribute.Int("answers", len(answers)))
+	span.SetAttributes(attribute.Int("batch.size", len(answers)))
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
