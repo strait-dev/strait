@@ -1,6 +1,9 @@
 package docscheck
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -30,33 +33,29 @@ var (
 // specNamesNotInCode lists README references that are not Go declarations, with the
 // reason. The list is short on purpose: a name that moved is a drift to fix, not to list.
 var specNamesNotInCode = map[string]string{
+	"step.waitForEvent":               "a call of the TypeScript SDK",
 	"UpdateRunStatus.runAlreadyMoved": "a nested name; both parts are checked on their own",
 }
 
 // goDeclarations collects every name declared under internal/ and cmd/: functions,
-// methods, types, constants, variables, fields and interface methods that start a line.
+// methods, types, constants, variables, struct fields and interface methods.
 func goDeclarations(t *testing.T) map[string]bool {
 	t.Helper()
 	names := map[string]bool{}
-	decl := regexp.MustCompile(`(?m)^\s*(?:func\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)|type\s+([A-Za-z_][A-Za-z0-9_]*)|(?:const|var)\s+([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|:=|\([^)]*\)\s*[A-Za-z*\[\]( ,.]*$|\s+[A-Za-z*\[\]][^\n]*$))`)
-	// Without this, a block that holds no other closing parenthesis reads as one call.
-	blockHead := regexp.MustCompile(`(?m)^(?:const|var|type) \($`)
+	files := token.NewFileSet()
 	for _, root := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(strait, root), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
 				return walkErr
 			}
-			body, err := os.ReadFile(path)
+			file, err := parser.ParseFile(files, path, nil, parser.SkipObjectResolution)
 			if err != nil {
 				return err
 			}
-			for _, m := range decl.FindAllStringSubmatch(blockHead.ReplaceAllString(string(body), ""), -1) {
-				for _, name := range m[1:] {
-					if name != "" {
-						names[name] = true
-					}
-				}
-			}
+			ast.Inspect(file, func(node ast.Node) bool {
+				addDeclared(names, node)
+				return true
+			})
 			return nil
 		})
 		require.NoError(t, err)
@@ -64,18 +63,45 @@ func goDeclarations(t *testing.T) map[string]bool {
 	return names
 }
 
+// addDeclared adds the names that node itself declares.
+func addDeclared(names map[string]bool, node ast.Node) {
+	var members *ast.FieldList
+	switch decl := node.(type) {
+	case *ast.FuncDecl:
+		names[decl.Name.Name] = true
+	case *ast.TypeSpec:
+		names[decl.Name.Name] = true
+	case *ast.ValueSpec:
+		for _, name := range decl.Names {
+			names[name.Name] = true
+		}
+	case *ast.StructType:
+		members = decl.Fields
+	case *ast.InterfaceType:
+		members = decl.Methods
+	}
+	if members == nil {
+		return
+	}
+	for _, member := range members.List {
+		for _, name := range member.Names {
+			names[name.Name] = true
+		}
+	}
+}
+
 // looksLikeGoName reports whether a README token names Go code rather than a model word, a
 // column, an environment variable or a file. A name has an inner capital (reapStale,
 // ReceiveSpawnWait, Queries.moveRun), or is a dotted name with a capital in one part.
-func looksLikeGoName(token string) bool {
-	if strings.HasPrefix(token, "internal.") || strings.HasSuffix(token, ".cfg") || strings.HasSuffix(token, ".tla") {
+func looksLikeGoName(name string) bool {
+	if strings.HasPrefix(name, "internal.") || strings.HasSuffix(name, ".cfg") || strings.HasSuffix(name, ".tla") {
 		return false
 	}
-	if token == strings.ToUpper(token) { // an environment variable
+	if name == strings.ToUpper(name) { // an environment variable
 		return false
 	}
-	inner := regexp.MustCompile(`[a-z0-9][A-Z]`).MatchString(token)
-	return inner || (strings.Contains(token, ".") && regexp.MustCompile(`[A-Z]`).MatchString(token))
+	inner := regexp.MustCompile(`[a-z0-9][A-Z]`).MatchString(name)
+	return inner || (strings.Contains(name, ".") && regexp.MustCompile(`[A-Z]`).MatchString(name))
 }
 
 // modelDeclarations returns the constants, variables and operators the spec of dir declares, so
@@ -145,16 +171,16 @@ func TestSpecREADMEsNameExistingCode(t *testing.T) {
 					}
 				}
 				for _, m := range specCodeName.FindAllStringSubmatch(cell, -1) {
-					token := m[1]
-					if !looksLikeGoName(token) || modelNames[token] {
+					name := m[1]
+					if !looksLikeGoName(name) || modelNames[name] {
 						continue
 					}
-					if _, listed := specNamesNotInCode[token]; listed {
+					if _, listed := specNamesNotInCode[name]; listed {
 						continue
 					}
-					for part := range strings.SplitSeq(token, ".") {
+					for part := range strings.SplitSeq(name, ".") {
 						if regexp.MustCompile(`[A-Z]`).MatchString(part) && !declared[part] {
-							missing = append(missing, token)
+							missing = append(missing, name)
 							break
 						}
 					}

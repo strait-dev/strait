@@ -60,8 +60,8 @@ func TestCompareNumbers(t *testing.T) {
 //
 //nolint:paralleltest // AllocsPerRun refuses to run beside other tests.
 func TestCompareNumbersCostsWhatTheTextCosts(t *testing.T) {
-	// Long enough that a cost that grows with the number, or with the square of the text, takes far over the
-	// bound, and short enough that a busy machine under the race detector stays far below it.
+	// A cost that grows with the square of the text is over a minute for one pair on a fast machine. A cost that
+	// grows with the text took 7 s for all of them on a busy one under the race detector.
 	const size = 1 << 18
 	digits, zeros := strings.Repeat("7", size), strings.Repeat("0", size)
 	start := time.Now()
@@ -74,7 +74,7 @@ func TestCompareNumbersCostsWhatTheTextCosts(t *testing.T) {
 	} {
 		assert.Zero(t, testing.AllocsPerRun(1, func() { compareNumbers(pair[0], pair[1]) }), "it allocates nothing")
 	}
-	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Less(t, time.Since(start), 30*time.Second)
 }
 
 func FuzzCompareNumbers(f *testing.F) {
