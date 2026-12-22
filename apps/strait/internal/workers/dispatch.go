@@ -436,18 +436,9 @@ func (d *WorkerDispatcher) dispatch(
 		},
 	}
 
-	select {
-	case sendCh <- msg:
-		trace.Result = "assignment_queued"
-	case <-ctx.Done():
-		d.closeUnansweredTask(ctx, run, task.ID)
-		d.withdrawCall(ctx, run)
-		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
-		trace.Result = "send_cancelled"
-		return nil, ctx.Err()
-	}
-
-	// Wait for the TaskResult, a replaced stream, or context cancellation.
+	// Queue the assignment, then wait for the TaskResult, a replaced stream, or context cancellation. All of
+	// them end the wait for room in the queue as well: a stream that stalls or ends never makes any.
+	queue := sendCh
 	defer handoff.forget(task.ID)
 	replaced, draining, ended := handoff.replacedCh(), handoff.drainingCh(), ctx.Done()
 	grace := d.lostStreamGrace
@@ -459,8 +450,19 @@ func (d *WorkerDispatcher) dispatch(
 	defer giveBack.Stop()
 	for {
 		select {
+		case queue <- msg:
+			queue = nil
+			trace.Result = "assignment_queued"
+
 		case <-replaced:
 			replaced = nil
+			// The stream that ends closes its worker's tasks too. When it closed this one, it moved the run.
+			if queue != nil && d.withdrawUnsentTask(ctx, run, task.ID) {
+				d.withdrawCall(ctx, run)
+				trace.Result = "stream_superseded"
+				return nil, fmt.Errorf("%w: its worker's stream ended first", ErrCallNotSent)
+			}
+			queue = nil
 			// An assignment the replaced stream sent may still be answered on
 			// the new one. One it never sent cannot be.
 			if !handoff.sent(task.ID) && d.requeueSupersededTask(ctx, run, workerID, task.ID, supersededTaskReason) {
@@ -474,7 +476,7 @@ func (d *WorkerDispatcher) dispatch(
 			giveBack.Reset(grace)
 
 		case <-draining:
-			draining = nil
+			draining, queue = nil, nil
 			// The stream goes on for what it has sent. An assignment it has not sent never will be, so the
 			// run looks for another worker and spends no attempt. With the task still open the dispatch
 			// waits on: the end of the stream closes it and moves the run.
@@ -527,6 +529,13 @@ func (d *WorkerDispatcher) dispatch(
 			return &result, nil
 
 		case <-ended:
+			if queue != nil {
+				d.closeUnansweredTask(ctx, run, task.ID)
+				d.withdrawCall(ctx, run)
+				d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
+				trace.Result = "send_cancelled"
+				return nil, ctx.Err()
+			}
 			// No answer can be handed over after this, and one that is being stored is waited for. The work
 			// of an answer that is there is done, and dropping it would have it done again.
 			d.resultChannels.DeregisterAssignment(run.ID, task.ID)

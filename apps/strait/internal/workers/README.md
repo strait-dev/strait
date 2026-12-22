@@ -344,6 +344,9 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   connection of the dispatch pool for each stream and 4 more. Everything else a worker sends for a run
   waits for that run's result, and the stream's cleanup waits for all of them. A result waits for the
   queued log lines of its own run only.
+- A dispatch that waits for room in a full send queue ends with the stream, as one that waits for an answer
+  does. Its run was sent to no worker, so it ends with `ErrCallNotSent` and spends no attempt, unless the cleanup
+  of the stream requeued the run first (`ErrWorkerTaskRequeued`).
 - A log line of a run this node did not dispatch is looked up on the receive loop, for at most a second
   (`logLookupTimeout`). A lookup that fails drops the line and the ones like it for 10 seconds
   (`logLookupPause`), so a database that is away does not keep the worker's heartbeats from being read.
