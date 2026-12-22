@@ -51,9 +51,8 @@ The groups live in `lefthook.yml`:
 
 - `pre-commit`, in parallel: gitleaks on staged files, and Biome format and check on
   `*.{ts,tsx,js,jsx,mjs,cjs,json,jsonc,css}`.
-- `pre-push`, in parallel on every branch: gitleaks on `origin/master..HEAD`,
-  `manypkg:check`, `biome check .`, `typecheck`, `buf lint` when `apps/strait/proto/**`
-  changes, and zizmor when GitHub workflows or actions change.
+- `pre-push`: gitleaks on the commits `origin` does not have yet. CI runs Biome, `typecheck`, `manypkg:check`,
+  `buf lint` and zizmor in its [static checks](ci.md#fast-checks), and React Doctor in a workflow of its own.
 - `commit-msg`: Conventional Commits.
 
 No hook builds, tests, or lints Go. Run the validation commands in `AGENTS.md` yourself. CI runs

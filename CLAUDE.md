@@ -95,7 +95,12 @@ go build ./...
 go test ./...
 go test -race ./...
 golangci-lint run --timeout=10m ./...
+make guards
 ```
+
+`make guards` runs the checks that no test of the changed package reaches: route, lock and CI guards, import rules,
+formatting, and dead code. Test every changed package whole before a push: a `-run` filter skips the test that
+then fails in CI.
 
 - Touching the database, queue, pipeline, workflow, scheduler, or pub/sub: also `go test -tags integration ./...`.
 - Touching the run path, a kill point, or process lifecycle: also `go test -tags crash ./internal/crash/...`.
@@ -105,7 +110,7 @@ golangci-lint run --timeout=10m ./...
 - Touching a `README.md`, `ARCHITECTURE.md`, or `GLOSSARY.md`: also
   `go test -count=1 ./internal/docscheck/...`, which fails on a Go name or link they give that does
   not exist (uncached, because root files are outside the module).
-- Touching TypeScript, JSON, or CSS: `bunx biome check .` from the repo root.
+- Touching TypeScript, JSON, or CSS: `bunx biome check .` and `bun run typecheck` from the repo root.
 - Touching `.github/`: also `.github/scripts/actionlint.sh` and `zizmor .github` from the repo root,
   and `go test ./cmd/ciplan ./cmd/testtimings`.
 

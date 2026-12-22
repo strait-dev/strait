@@ -1,4 +1,4 @@
-.PHONY: build test lint vet mutation-test preflight deploy deploy-staging
+.PHONY: build test lint vet guards mutation-test preflight deploy deploy-staging
 .PHONY: test-integration-fast test-integration-clean
 .PHONY: dev dev-up dev-down dev-status dev-logs dev-clean
 .PHONY: loadtest-server loadtest-quick loadtest-throughput
@@ -41,6 +41,9 @@ lint:
 
 vet:
 	go vet ./...
+
+guards: ## Run the source checks that no test of the changed package reaches
+	./scripts/guards.sh
 
 specs: ## Model-check the TLA+ specs (requires everystate)
 	./scripts/check-specs.sh
