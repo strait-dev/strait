@@ -1,0 +1,538 @@
+{
+  "sdk": "@strait/ts",
+  "version": "0.7.1",
+  "strait_commit": "0608b3c3c",
+  "at": "2026-12-22T09:17:17Z",
+  "protocols": {
+    "worker": ["1.0"],
+    "workflow": ["1.0"]
+  },
+  "passed": true,
+  "cases": [
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "serve",
+      "name": "flow on v1 promise: run, sleep, event, invokes, step.all, cleanup",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "serve",
+      "name": "flow on v1 effect: run, sleep, event, invokes, step.all, cleanup",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "serve",
+      "name": "job conformance-echo completes with its message",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "serve",
+      "name": "job conformance-decline fails with its declared error and is not retried",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "serve",
+      "name": "job conformance-context sends a heartbeat, saves a checkpoint and run data",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "serve",
+      "name": "job conformance-slow ends at its deadline",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "serve",
+      "name": "versions promise: a run of v1 ends on v1 after v2 is registered, a new run takes v2",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "serve",
+      "name": "versions effect: a run of v1 ends on v1 after v2 is registered, a new run takes v2",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "serve",
+      "name": "crash after charge promise: the app exits, a new process ends the run, each step ran once",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "serve",
+      "name": "crash after charge effect: the app exits, a new process ends the run, each step ran once",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "connect: the gateway takes the registration",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "flow on v1 promise: run, sleep, event, invokes, step.all, cleanup",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "flow on v1 effect: run, sleep, event, invokes, step.all, cleanup",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "job conformance-echo completes with its message",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "job conformance-decline fails with its declared error and is not retried",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "job conformance-context sends a heartbeat, saves a checkpoint and run data",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "job conformance-slow ends at its deadline",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "versions promise: a run of v1 ends on v1 after v2 connects, a new run takes v2",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "versions effect: a run of v1 ends on v1 after v2 connects, a new run takes v2",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "crash after charge promise: the worker exits, a new process ends the run, each step ran once",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "crash after charge effect: the worker exits, a new process ends the run, each step ran once",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "state table: every message of every stream is one the protocol allows there",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 completed with conformance-echo",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 non_retryable with conformance-decline",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 drained with conformance-slow",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 retried with conformance-flaky",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 reconnected with conformance-slow",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 canceled with conformance-slow",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "serve",
+      "name": "flow on v1 promise: run, sleep, event, invokes, step.all, cleanup",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "serve",
+      "name": "flow on v1 effect: run, sleep, event, invokes, step.all, cleanup",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "serve",
+      "name": "job conformance-echo completes with its message",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "serve",
+      "name": "job conformance-decline fails with its declared error and is not retried",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "serve",
+      "name": "job conformance-context sends a heartbeat, saves a checkpoint and run data",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "serve",
+      "name": "job conformance-slow ends at its deadline",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "serve",
+      "name": "versions promise: a run of v1 ends on v1 after v2 is registered, a new run takes v2",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "serve",
+      "name": "versions effect: a run of v1 ends on v1 after v2 is registered, a new run takes v2",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "serve",
+      "name": "crash after charge promise: the app exits, a new process ends the run, each step ran once",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "serve",
+      "name": "crash after charge effect: the app exits, a new process ends the run, each step ran once",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "connect: the gateway takes the registration",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "flow on v1 promise: run, sleep, event, invokes, step.all, cleanup",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "flow on v1 effect: run, sleep, event, invokes, step.all, cleanup",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "job conformance-echo completes with its message",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "job conformance-decline fails with its declared error and is not retried",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "job conformance-context sends a heartbeat, saves a checkpoint and run data",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "job conformance-slow ends at its deadline",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "versions promise: a run of v1 ends on v1 after v2 connects, a new run takes v2",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "versions effect: a run of v1 ends on v1 after v2 connects, a new run takes v2",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "crash after charge promise: the worker exits, a new process ends the run, each step ran once",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "crash after charge effect: the worker exits, a new process ends the run, each step ran once",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "state table: every message of every stream is one the protocol allows there",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 completed with conformance-echo",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 non_retryable with conformance-decline",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 drained with conformance-slow",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 retried with conformance-flaky",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 reconnected with conformance-slow",
+      "passed": true
+    },
+    {
+      "release": "1.0",
+      "deployment": "an api, an engine and a gateway",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 canceled with conformance-slow",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "connect: the gateway takes the registration and sends the upgrade notice",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "flow on v1 promise: run, sleep, event, invokes, step.all, cleanup",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "flow on v1 effect: run, sleep, event, invokes, step.all, cleanup",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "job conformance-echo completes with its message",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "job conformance-decline fails with its declared error and is not retried",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "job conformance-context sends a heartbeat, saves a checkpoint and run data",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "job conformance-slow ends at its deadline",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "versions promise: a run of v1 ends on v1 after v2 connects, a new run takes v2",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "versions effect: a run of v1 ends on v1 after v2 connects, a new run takes v2",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "crash after charge promise: the worker exits, a new process ends the run, each step ran once",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "crash after charge effect: the worker exits, a new process ends the run, each step ran once",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "state table: every message of every stream is one the protocol allows there",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 completed with conformance-echo",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 non_retryable with conformance-decline",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 drained with conformance-slow",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 retried with conformance-flaky",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 reconnected with conformance-slow",
+      "passed": true
+    },
+    {
+      "release": "1.0 and 1.1",
+      "deployment": "one process",
+      "mode": "worker",
+      "name": "WRK-146 transcript 1.0 canceled with conformance-slow",
+      "passed": true
+    },
+    {
+      "release": "none",
+      "deployment": "refusing gateway",
+      "mode": "worker",
+      "name": "reconnect backoff",
+      "passed": true
+    }
+  ]
+}

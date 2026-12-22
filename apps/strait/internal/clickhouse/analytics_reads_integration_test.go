@@ -299,6 +299,7 @@ func TestAnalyticsReadsOnClickHouse(t *testing.T) {
 			"run timeline": []store.RunTimelineBucket{{Period: day, Completed: 6, Failed: 6, Total: 12}},
 			"run summary": &store.RunSummary{
 				Total: 12, Completed: 6, Failed: 6, SuccessRate: 0.5, AvgDurationMs: 1000, P95DurationMs: 1000,
+				P99DurationMs: 1000,
 			},
 			"job history":      []store.JobHistoryBucket{{Period: day, Completed: 6, Failed: 6, AvgDurationMs: 1000, P95DurationMs: 1000}},
 			"completion rates": []store.PipelineCompletionBucket{{Period: day, Completed: 6, Failed: 6}},

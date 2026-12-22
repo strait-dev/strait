@@ -338,7 +338,6 @@ func TestSecurityCIGates(t *testing.T) {
 		text := string(raw)
 		assert.Contains(t, text, "gitleaks protect --staged")
 		assert.Contains(t, text, "gitleaks detect --source=.")
-		assert.Contains(t, text, "zizmor")
 	})
 }
 

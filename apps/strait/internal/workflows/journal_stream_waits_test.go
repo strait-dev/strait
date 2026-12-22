@@ -99,3 +99,15 @@ func TestSaveRequestOf_WRK144_StreamWaitThatIsNotJSONIsRefused(t *testing.T) {
 	require.NotNil(t, refusal)
 	assert.Equal(t, "steps[0].branches.x", refusal.Field)
 }
+
+// Regression WRK-144: a select branch a worker sends as nil reads as an empty wait, as {} does over HTTP, so the save
+// judges it and the stream never panics on it.
+func TestSaveRequestOf_WRK144_StreamSelectBranchLeftNilReadsAsAnEmptyWait(t *testing.T) {
+	t.Parallel()
+	_, refusal := saveRequestOf(&workerv1.StepSave{Steps: []*workerv1.StepWrite{{
+		Name: "first", Type: string(domain.StepTypeSelect), State: StepWaiting,
+		Branches: map[string]*workerv1.StepWait{"empty": nil, "paid": {Event: "order.paid"}},
+	}}})
+	require.Nil(t, refusal)
+	assert.Equal(t, WaitWire{}, waitWireOf(nil))
+}
