@@ -99,7 +99,9 @@ one is under way, the callers that follow wait up to `WORKER_COMPLETION_WINDOW` 
 for each other. The first caller of a batch leads: it waits, writes, and hands every caller its own result,
 so it owns no goroutine and a completion is only held in memory by a caller still waiting for it. A batch
 closes early at 128 moves or 4 MiB, the write has a 30 s bound, and each row is fenced on its own, so one
-refused move is answered alone. A window of 0 writes every move on its own. `Drain` calls `hurry` so the pool's
+refused move is answered alone. The write is a transaction of its own, never the leader's. A batch takes only
+callers of one scope and is written under it, so a move of a caller held to one project, as a worker session is, is
+never written with the reach of the executor. A window of 0 writes every move on its own. `Drain` calls `hurry` so the pool's
 tasks stop waiting for a window, and `Shutdown` drains what is held before the database pool closes.
 Model: `specs/moves`.
 
@@ -161,7 +163,8 @@ the late writes of the old holder are refused by the claim fence. Heartbeats out
 end only when the pool is idle, and a panic in one beat does not stop the next ones, so a run draining
 through shutdown keeps its claim. `Drain` stops claiming first (a poll in flight still hands its runs to a
 running pool), then finishes the pool, then waits for pipeline callbacks and run cost records (10 s each),
-and closes the event channel only once the pool is idle so no event is dropped. `Drain` returns when
+and closes the event channel only once the pool is idle so no event of the pool is dropped (a late worker result that
+ends a run after that drops its event and waits for nothing). `Drain` returns when
 `WORKER_DRAIN_TIMEOUT` ends, also if a customer does not answer, and cancels no call before the process
 ends. Runs still in flight then are recovered through lease expiry. Model: `specs/drain`.
 
