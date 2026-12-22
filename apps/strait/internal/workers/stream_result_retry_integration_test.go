@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -86,7 +87,7 @@ func TestIntegration_AResultTheDatabaseDoesNotTakeAtOnce(t *testing.T) {
 		q := store.New(env.DB.Pool)
 		projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 		svc := fallbackService(q)
-		waiting, ok := svc.resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+		waiting, ok := svc.resultChannels.tryRegister(runID, projectID, workerID, taskID, 1)
 		require.True(t, ok)
 		refuseResultWrites(t, ctx, env, 2)
 
@@ -245,7 +246,7 @@ func TestIntegration_AResultPostgresCannotStoreFailsTheAttempt(t *testing.T) {
 			q := store.New(env.DB.Pool)
 			projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 			svc := fallbackService(q)
-			waiting, ok := svc.resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+			waiting, ok := svc.resultChannels.tryRegister(runID, projectID, workerID, taskID, 1)
 			require.True(t, ok)
 			result := assignedTaskResult(runID, taskID, sent.status)
 			result.ErrorMessage, result.OutputJson = sent.message, []byte(sent.output)
@@ -253,8 +254,9 @@ func TestIntegration_AResultPostgresCannotStoreFailsTheAttempt(t *testing.T) {
 			require.NoError(t, svc.handleTaskResult(ctx, workerID, projectID, result))
 
 			require.Len(t, waiting, 1, "the run waits for its timeout")
-			got := taskResult(taskID, <-waiting)
-			assert.Equal(t, "failed", got.Status)
+			got := (<-waiting).result()
+			assert.Equal(t, taskID, got.AssignmentID)
+			assert.Equal(t, workertask.StatusFailed, got.Status)
 			assert.Equal(t, unstorableWorkerResultError, got.Error)
 			assert.Empty(t, got.Output)
 		})

@@ -20,9 +20,9 @@ func TestEndedStatus(t *testing.T) {
 		for _, reason := range []workerv1.FailureReason{
 			workerv1.FailureReason_FAILURE_REASON_UNSPECIFIED, workerv1.FailureReason_FAILURE_REASON_JOB_ERROR, 3, -1,
 		} {
-			assert.Equal(t, wordFailed, endedStatus(wordFailed, reason), reason)
+			assert.Equal(t, workertask.StatusFailed, endedStatus(wordFailed, reason), reason)
 		}
-		for _, status := range []string{workertask.StatusSuccess, "completed", workertask.StatusAbandoned, ""} {
+		for _, status := range []workertask.Status{workertask.StatusSuccess, workertask.StatusAbandoned, workertask.StatusNone} {
 			assert.Equal(t, status, endedStatus(status, nonRetryable), status)
 		}
 	})
@@ -30,11 +30,11 @@ func TestEndedStatus(t *testing.T) {
 	t.Run("PROTO-018 a call the worker reports when it connects keeps its reason, also with a text that cannot be stored", func(t *testing.T) {
 		t.Parallel()
 		report := &workerv1.InFlightTask{RunId: "r", AssignmentId: "a", Attempt: 1, Status: wordFailed, ErrorMessage: "bad\x00text", FailureReason: nonRetryable}
-		got, known := inFlightTaskResult(report)
+		read, known := reportOfInFlight(report)
 		require.True(t, known)
-		judgeResult("w", "registration.in_flight_tasks", got)
-		failUnstorable(got)
-		assert.Equal(t, workertask.StatusRefused, got.GetStatus())
-		assert.Equal(t, unstorableWorkerResultError, got.GetErrorMessage())
+		got, _ := judgeReport("w", read)
+		got.unstorable()
+		assert.Equal(t, workertask.StatusRefused, got.status)
+		assert.Equal(t, unstorableWorkerResultError, got.failure)
 	})
 }

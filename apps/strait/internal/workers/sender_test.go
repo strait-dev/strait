@@ -111,7 +111,7 @@ func (f *taskTable) WithdrawWorkerTask(_ context.Context, _ store.ProjectScope, 
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.rows[taskID] = store.AwaitedTask{ID: taskID, Delivered: true, Result: &domain.WorkerTaskResult{Status: workertask.StatusSuccess}}
+	f.rows[taskID] = store.AwaitedTask{ID: taskID, Delivered: true, Result: &domain.WorkerTaskResult{Status: string(workertask.StatusSuccess)}}
 	return false, nil
 }
 
@@ -195,7 +195,7 @@ func TestSender(t *testing.T) {
 		five = append(five, Choice{WorkerID: id, GatewayID: "g-" + id})
 	}
 	open, failed := domain.WorkerTaskStatusAssigned, domain.WorkerTaskStatusFailed
-	success := store.AwaitedTask{Status: domain.WorkerTaskStatusResultReceived, Delivered: true, Result: &domain.WorkerTaskResult{Status: workertask.StatusSuccess, Output: []byte(`1`)}}
+	success := store.AwaitedTask{Status: domain.WorkerTaskStatusResultReceived, Delivered: true, Result: &domain.WorkerTaskResult{Status: string(workertask.StatusSuccess), Output: []byte(`1`)}}
 	thenSuccess := func(first store.AwaitedTask) func(int, *domain.WorkerTask) store.AwaitedTask {
 		return func(n int, _ *domain.WorkerTask) store.AwaitedTask {
 			if n == 1 {
@@ -453,7 +453,7 @@ func TestSenderTakesAnAnswerThatIsThereWhenItsCallerStops(t *testing.T) {
 	job := &domain.Job{Slug: "job", Queue: "q", TimeoutSecs: 60}
 	answered := store.AwaitedTask{
 		Status: domain.WorkerTaskStatusResultReceived, Delivered: true,
-		Result: &domain.WorkerTaskResult{Status: workertask.StatusSuccess, Output: []byte(`1`)},
+		Result: &domain.WorkerTaskResult{Status: string(workertask.StatusSuccess), Output: []byte(`1`)},
 	}
 	for name, tc := range map[string]struct {
 		row      store.AwaitedTask

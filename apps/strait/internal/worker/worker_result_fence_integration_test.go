@@ -236,7 +236,7 @@ func TestIntegration_WorkerAnswerOfAnEarlierClaim(t *testing.T) {
 
 	t.Run("WRK-082 an output the server refused ends the run on its first attempt", func(t *testing.T) {
 		const refusal = "the output has 1048577 bytes and the largest a result carries is 1048576"
-		f := newAnsweredClaim(t, workertask.StatusRefused, refusal, nil)
+		f := newAnsweredClaim(t, string(workertask.StatusRefused), refusal, nil)
 
 		f.sweep()
 

@@ -236,7 +236,7 @@ func (w *fakeWorker) answer(a *workerv1.TaskAssignment) {
 	defer w.mu.Unlock()
 	w.open--
 	_ = w.stream.Send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{
-		RunId: a.GetRunId(), AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(), Status: workertask.StatusSuccess,
+		RunId: a.GetRunId(), AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(), Status: string(workertask.StatusSuccess),
 		OutputJson: []byte(`{"by":"` + w.id + `"}`),
 	}}})
 }
@@ -245,7 +245,7 @@ func (w *fakeWorker) answer(a *workerv1.TaskAssignment) {
 func result(a *workerv1.TaskAssignment, output []byte) *workerv1.TaskResult {
 	return &workerv1.TaskResult{
 		RunId: a.GetRunId(), AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(), ClaimGeneration: a.GetClaimGeneration(),
-		Status: workertask.StatusSuccess, OutputJson: output,
+		Status: string(workertask.StatusSuccess), OutputJson: output,
 	}
 }
 
@@ -722,7 +722,7 @@ func TestGatewayReconnect(t *testing.T) {
 		assert.Empty(t, r.tasks(run.ID), "no worker is asked for a slot it does not have")
 
 		// The call of the earlier stream ends, and the next flush tells the engines.
-		busy[0].sendResult(&workerv1.TaskResult{RunId: uuid.NewString(), AssignmentId: uuid.NewString(), Attempt: 1, Status: workertask.StatusSuccess})
+		busy[0].sendResult(&workerv1.TaskResult{RunId: uuid.NewString(), AssignmentId: uuid.NewString(), Attempt: 1, Status: string(workertask.StatusSuccess)})
 		require.Eventually(t, func() bool { return r.carriedSlots("busy-0") == 0 }, 10*time.Second, 5*time.Millisecond)
 		require.Eventually(t, func() bool { return live.SnapshotWorkerQueueAvailability().SlotsAvailable == 1 }, 5*time.Second, 5*time.Millisecond)
 	})
@@ -870,7 +870,7 @@ func TestLocalFirstSendsToGateways(t *testing.T) {
 		r.background(func(context.Context) {
 			a := near.next(t).GetTaskAssignment()
 			near.send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{
-				RunId: a.GetRunId(), AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(), Status: workertask.StatusSuccess, OutputJson: []byte(`1`),
+				RunId: a.GetRunId(), AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(), Status: string(workertask.StatusSuccess), OutputJson: []byte(`1`),
 			}}})
 		})
 		result, err := all.WorkerDispatch(within(t), run, r.job)

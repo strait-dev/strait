@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/metadata"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -114,7 +115,7 @@ func TestIntegration_StreamTasks_ResultReadAfterStreamEnd(t *testing.T) {
 	}))
 
 	svc := fallbackService(q)
-	resultCh, ok := svc.resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	resultCh, ok := svc.resultChannels.tryRegister(runID, projectID, workerID, taskID, 1)
 	require.True(t, ok)
 
 	streamCtx, cancel := context.WithCancel(metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "Bearer "+rawKey)))
@@ -162,7 +163,7 @@ func TestIntegration_StreamTasks_ResultReadAfterStreamEnd(t *testing.T) {
 		select {
 		case got := <-resultCh:
 			require.NotNil(t, got, "the dispatcher was released without the result")
-			assert.Equal(t, "success", got.Status)
+			assert.Equal(t, workertask.StatusSuccess, got.status)
 		default:
 			require.Fail(t, "the result was dropped by stream cleanup")
 		}

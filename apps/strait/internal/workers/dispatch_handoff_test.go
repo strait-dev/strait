@@ -61,10 +61,10 @@ func TestWorkerDispatch_ReturnsTheHandedOffResult(t *testing.T) {
 func TestWorkerDispatch_AHandoffThatStoredNothingDeliversNothing(t *testing.T) {
 	t.Parallel()
 	registry := NewResultChannelRegistry()
-	ch, ok := registry.TryRegister("run-1", "proj-a", "w1", "assignment-1", 1)
+	ch, ok := registry.tryRegister("run-1", "proj-a", "w1", "assignment-1", 1)
 	require.True(t, ok)
-	result := &workerv1.TaskResult{RunId: "run-1", AssignmentId: "assignment-1", Attempt: 1}
-	sent, err := registry.SendAfterHandoff("run-1", "proj-a", "w1", result, func() (bool, error) { return false, nil })
+	answer := &taskAnswer{runID: "run-1", taskID: "assignment-1", attempt: 1}
+	sent, err := registry.SendAfterHandoff("run-1", "proj-a", "w1", answer, func() (bool, error) { return false, nil })
 	require.NoError(t, err)
 	assert.False(t, sent)
 	assert.Empty(t, ch)

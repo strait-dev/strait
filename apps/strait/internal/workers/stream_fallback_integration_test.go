@@ -171,7 +171,7 @@ func (f *recordingRunFinalizer) FinalizeWorkerRunResult(_ context.Context, task 
 	f.calls = append(f.calls, finalizerCall{
 		task:         task,
 		runID:        task.RunID,
-		status:       result.Status,
+		status:       string(result.Status),
 		errorMessage: result.Error,
 		output:       copied,
 	})

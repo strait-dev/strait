@@ -2,7 +2,6 @@ package workers
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -233,16 +232,14 @@ const (
 	workflowOutcomeUnwritten = "the worker answered a workflow call with an outcome that cannot be encoded"
 )
 
-// judgeWorkflowResult is judgeResult for the answer to a workflow call. The outcome and the output of the run
-// become the outcome document, stored as the output of the task, and the status says only whether the
-// function failed. An output that cannot be used fails the answer instead of dropping the output: a run would
-// otherwise complete without it.
-func judgeWorkflowResult(message string, tr *workerv1.TaskResult) *workerv1.ErrorDetail {
-	outcome := tr.GetWorkflowOutcome()
-	refusal := refuseOutput(message, tr)
-	tr.WorkflowOutcome, tr.DeclaredError = nil, nil
-	if refusal != nil {
-		tr.Status, tr.ErrorMessage, tr.OutputJson, tr.OutputRef = wordFailed, workflowOutcomeRefused+": "+refusal.GetMessage(), nil, nil
+// judgeWorkflow is judgeReport for the answer to a workflow call. The outcome and the output of the run become the
+// outcome document, stored as the output of the task, and the status says only whether the function failed.
+// An output that cannot be used fails the answer instead of dropping the output: a run would otherwise
+// complete without it.
+func (a *taskAnswer) judgeWorkflow(r workerReport) *workerv1.ErrorDetail {
+	outcome := r.outcome
+	if refusal := refuseOutput(r); refusal != nil {
+		a.fail(workflowOutcomeRefused + ": " + refusal.GetMessage())
 		return refusal
 	}
 	doc := workflowOutcomeDoc{
@@ -250,11 +247,12 @@ func judgeWorkflowResult(message string, tr *workerv1.TaskResult) *workerv1.Erro
 		Blocked: outcome.GetBlocked(), Step: outcome.GetStep(), Message: outcome.GetMessage(),
 		CodeVersion: outcome.GetCodeVersion(),
 	}
-	if len(tr.GetOutputJson()) > 0 {
-		doc.Output = tr.GetOutputJson()
+	if len(r.output) > 0 {
+		doc.Output = r.output
 	}
-	if ref := tr.GetOutputRef(); ref != nil {
-		doc.OutputRef = &domain.ValueRef{Key: ref.GetUri(), Size: ref.GetSizeBytes(), SHA256: hex.EncodeToString(ref.GetSha256())}
+	if r.outputRef != nil {
+		ref := valueRefOf(r.outputRef)
+		doc.OutputRef = &ref
 	}
 	if e := outcome.GetError(); e != nil {
 		doc.Error = &stepErrorDoc{
@@ -263,16 +261,14 @@ func judgeWorkflowResult(message string, tr *workerv1.TaskResult) *workerv1.Erro
 		}
 	}
 	body, err := json.Marshal(doc)
-	tr.OutputRef = nil
 	if err != nil {
 		// Data that is not JSON, which the engine refuses too.
-		tr.Status, tr.ErrorMessage, tr.OutputJson = wordFailed, workflowOutcomeUnwritten, nil
+		a.fail(workflowOutcomeUnwritten)
 		return nil
 	}
-	tr.OutputJson, tr.ErrorMessage = body, ""
-	tr.Status = workertask.StatusSuccess
+	a.status, a.output = workertask.StatusSuccess, body
 	if doc.Outcome == wordFailed {
-		tr.Status, tr.ErrorMessage = wordFailed, outcome.GetError().GetMessage()
+		a.status, a.failure = workertask.StatusFailed, outcome.GetError().GetMessage()
 	}
 	return nil
 }

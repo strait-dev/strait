@@ -20,6 +20,15 @@ func pickWorker(r *ConnectionRegistry, projectID, queue string) (string, bool) {
 // deliverResult hands a result to the waiting dispatch the way the stream
 // handler does once the result is stored.
 func deliverResult(r *ResultChannelRegistry, runID, projectID, workerID string, result *workerv1.TaskResult) bool {
-	sent, err := r.SendAfterHandoff(runID, projectID, workerID, result, func() (bool, error) { return true, nil })
+	sent, err := r.SendAfterHandoff(runID, projectID, workerID, answerFrom(result), func() (bool, error) { return true, nil })
 	return sent && err == nil
+}
+
+// answerFrom judges a result as the stream handler does. It is nil for no result.
+func answerFrom(result *workerv1.TaskResult) *taskAnswer {
+	if result == nil {
+		return nil
+	}
+	answer, _ := judgeReport("w", reportOfResult(result))
+	return &answer
 }

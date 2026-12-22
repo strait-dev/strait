@@ -2,14 +2,12 @@ package workers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
-	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -225,11 +223,11 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	drainCtx, cancelDrain := context.WithTimeout(ctx, taskResultWriteTimeout)
 	s.logs.drain(drainCtx, grpcWorkerLogChannel(tr.GetRunId()))
 	cancelDrain()
-	refusal := judgeResult(workerID, "task_result", tr)
+	answer, refusal := judgeReport(workerID, reportOfResult(tr))
 
 	err = storeResultOrFail(ctx, s.resultRetryUntil(), workerID, tr.GetRunId(), func(ctx context.Context) error {
-		return s.storeTaskResult(ctx, workerID, projectID, tr)
-	}, func() { failUnstorable(tr) })
+		return s.storeTaskResult(ctx, workerID, projectID, &answer)
+	}, answer.unstorable)
 	if err == nil {
 		s.tellRefusal(projectID, workerID, refusal)
 		return nil
@@ -246,65 +244,35 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	return errTaskResultNotStored
 }
 
-// judgeResult gives a result the status it is stored with, and returns what the worker has to be told of
-// its output, or nil.
-func judgeResult(workerID, message string, tr *workerv1.TaskResult) *workerv1.ErrorDetail {
-	if tr.GetWorkflowOutcome() != nil {
-		tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
-		return judgeWorkflowResult(message, tr)
-	}
-	// Cap error message so a worker can't bloat DB rows or page logs.
-	tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
-	if tr.GetStatus() == workertask.StatusDeclared || tr.GetStatus() == workertask.StatusReference {
-		// Only declareError and referOutput give these, next to what they stand for.
-		tr.Status = wordFailed
-	}
-	failed := tr.GetStatus() == wordFailed
-	tr.Status = endedStatus(tr.GetStatus(), tr.GetFailureReason())
-	refusal := refuseResultOutput(message, tr)
-	referOutput(tr)
-	if failed {
-		declareError(tr)
-	}
-	if taskResultOutputInvalid(tr.GetStatus(), tr.GetOutputJson()) {
-		slog.Warn("grpc task result: invalid output_json for success result - treating as failure",
-			fieldWorkerID, workerID,
-			"run_id", tr.GetRunId(),
-		)
-		tr.Status, tr.ErrorMessage, tr.OutputJson = wordFailed, invalidWorkerOutputError, nil
-	}
-	return refusal
-}
-
 // storeTaskResult makes one try at storing a result. An error means the result
 // is not stored and another try may store it; a result the worker may not give
 // is dropped without one. Every try checks the project, the assignment and the
 // attempt again, and the run's handoff lock is held only for the try.
-func (s *workerService) storeTaskResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
+func (s *workerService) storeTaskResult(ctx context.Context, workerID, projectID string, answer *taskAnswer) error {
 	if s.delivery != nil {
-		return s.takeGatewayAnswer(ctx, workerID, projectID, tr)
+		return s.takeGatewayAnswer(ctx, workerID, projectID, answer)
 	}
 	// Route result to a waiting WorkerDispatch call if one exists.
 	// The dispatch goroutine is responsible for slot accounting in that path.
 	// The result channel is project-scoped so a worker authenticated to a
 	// different project cannot deliver a forged TaskResult into another
 	// project's dispatch goroutine: Send drops the message on project mismatch.
-	if sent, err := s.handOffResult(ctx, workerID, projectID, tr); err != nil || sent {
+	if sent, err := s.handOffResult(ctx, workerID, projectID, answer); err != nil || sent {
 		// Successfully delivered to the waiting dispatcher - it owns the rest.
 		return err
 	}
 
-	if err := s.storeUnawaitedResult(ctx, workerID, projectID, tr); err != nil {
+	if err := s.storeUnawaitedResult(ctx, workerID, projectID, answer); err != nil {
 		return err
 	}
 	// The call may have come over an earlier stream, here or from another process, and hold a slot that no
 	// dispatch gives back. One whose dispatch did holds none any more.
-	s.registry.answered(projectID, workerID, tr.GetAssignmentId())
+	s.registry.answered(projectID, workerID, answer.taskID)
 	return nil
 }
 
 // storeUnawaitedResult is storeTaskResult for a result no dispatch of this process waits for.
-func (s *workerService) storeUnawaitedResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
+func (s *workerService) storeUnawaitedResult(ctx context.Context, workerID, projectID string, answer *taskAnswer) error {
 	// No dispatcher is waiting (e.g. timed out or disconnected mid-flight)
 	// OR the message was dropped above due to a project mismatch.
 	// Adversarial guard: the run is read and written inside the worker's own
@@ -314,17 +282,17 @@ func (s *workerService) storeUnawaitedResult(ctx context.Context, workerID, proj
 	scope, scopeErr := store.NewProjectScope(projectID)
 	if scopeErr != nil {
 		slog.Warn("grpc task result: worker has no project scope",
-			fieldWorkerID, workerID, "run_id", tr.GetRunId(), fieldError, scopeErr)
+			fieldWorkerID, workerID, "run_id", answer.runID, fieldError, scopeErr)
 		return nil
 	}
-	run, err := s.queries.GetRunScoped(ctx, scope, tr.GetRunId())
+	run, err := s.queries.GetRunScoped(ctx, scope, answer.runID)
 	if err != nil && !errors.Is(err, store.ErrRunNotFound) {
 		return fmt.Errorf("load run: %w", err)
 	}
 	if err != nil || run == nil {
 		slog.Warn("grpc task result: run not found in the worker's project",
-			fieldWorkerID, workerID, "run_id", tr.GetRunId(), "worker_project", projectID, fieldError, err)
-		s.tellStale(projectID, workerID, tr)
+			fieldWorkerID, workerID, "run_id", answer.runID, "worker_project", projectID, fieldError, err)
+		s.tellStale(projectID, workerID, answer)
 		return nil
 	}
 
@@ -332,40 +300,31 @@ func (s *workerService) storeUnawaitedResult(ctx context.Context, workerID, proj
 	// worker. This mirrors handleLogLine so a worker cannot mark runs it was
 	// never assigned. The row also gives us the task ID needed to drive the
 	// worker_tasks transition below.
-	taskRow, taskErr := s.queries.GetOpenWorkerTaskByAssignment(ctx, tr.GetAssignmentId(), workerID, projectID, tr.GetRunId(), int(tr.GetAttempt()))
+	taskRow, taskErr := s.queries.GetOpenWorkerTaskByAssignment(ctx, answer.taskID, workerID, projectID, answer.runID, answer.attempt)
 	if taskErr != nil {
 		return fmt.Errorf("ownership lookup: %w", taskErr)
 	}
 	if taskRow == nil {
-		return s.keepLateAnswer(ctx, workerID, projectID, tr)
+		return s.keepLateAnswer(ctx, workerID, projectID, answer)
 	}
-	return s.settleUnawaitedResult(ctx, taskRow, tr)
-}
-
-// answerOf is the row a result is stored as. gatewayID is empty for a stream of this process only.
-func answerOf(tr *workerv1.TaskResult, workerID, projectID, gatewayID string) store.WorkerAnswer {
-	return store.WorkerAnswer{
-		TaskID: tr.GetAssignmentId(), WorkerID: workerID, ProjectID: projectID, RunID: tr.GetRunId(),
-		Attempt: int(tr.GetAttempt()), Claim: tr.GetClaimGeneration(), GatewayID: gatewayID,
-		Status: tr.GetStatus(), Error: tr.GetErrorMessage(), Output: copyJSONBytes(tr.GetOutputJson()), DurationMS: tr.GetDurationMs(),
-	}
+	return s.settleUnawaitedResult(ctx, taskRow, answer)
 }
 
 // handOffResult stores a result with its assignment and gives it to the dispatch
 // waiting for it. It reports false when none is.
-func (s *workerService) handOffResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) (bool, error) {
+func (s *workerService) handOffResult(ctx context.Context, workerID, projectID string, answer *taskAnswer) (bool, error) {
 	if s.resultChannels == nil {
 		return false, nil
 	}
-	sent, err := s.resultChannels.SendAfterHandoff(tr.GetRunId(), projectID, workerID, tr, func() (bool, error) {
-		receipt, err := s.queries.RecordWorkerAnswer(ctx, answerOf(tr, workerID, projectID, ""))
+	sent, err := s.resultChannels.SendAfterHandoff(answer.runID, projectID, workerID, answer, func() (bool, error) {
+		receipt, err := s.queries.RecordWorkerAnswer(ctx, answer.row(workerID, projectID, ""))
 		return receipt.Stored, err
 	})
 	if err != nil {
 		return false, fmt.Errorf("result handoff: %w", err)
 	}
 	if sent {
-		s.registry.runsOf(projectID, workerID).closed(tr.GetRunId())
+		s.registry.runsOf(projectID, workerID).closed(answer.runID)
 	}
 	return sent, nil
 }
@@ -375,22 +334,22 @@ func (s *workerService) handOffResult(ctx context.Context, workerID, projectID s
 // move, finalize it. The sweep finalizes a stored result when the executor fails
 // or is not wired yet, which is a moment at startup. So an error means only that
 // the result is not stored, and a finalizer is never called twice for one.
-func (s *workerService) settleUnawaitedResult(ctx context.Context, task *domain.WorkerTask, tr *workerv1.TaskResult) error {
-	receipt, err := s.queries.RecordWorkerAnswer(ctx, answerOf(tr, task.WorkerID, task.ProjectID, ""))
+func (s *workerService) settleUnawaitedResult(ctx context.Context, task *domain.WorkerTask, answer *taskAnswer) error {
+	receipt, err := s.queries.RecordWorkerAnswer(ctx, answer.row(task.WorkerID, task.ProjectID, ""))
 	if err != nil {
 		return err
 	}
 	s.registry.runsOf(task.ProjectID, task.WorkerID).closed(task.RunID)
 	if !receipt.Stored {
 		// The assignment was closed since it was read, or had another claim.
-		return s.keepLateAnswer(ctx, task.WorkerID, task.ProjectID, tr)
+		return s.keepLateAnswer(ctx, task.WorkerID, task.ProjectID, answer)
 	}
 	if receipt.EngineID != "" {
 		// The engine that sent the task from another process waits for the answer and moves the run.
 		wakeEngines(s.notifyEngine, []string{receipt.EngineID})
 		return nil
 	}
-	s.finalizeStored(ctx, *task, tr)
+	s.finalizeStored(ctx, *task, answer)
 	return nil
 }
 
@@ -433,18 +392,18 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 			)
 			continue
 		}
-		result, ended := inFlightTaskResult(t)
+		report, ended := reportOfInFlight(t)
 		if !ended {
-			if t.GetStatus() != statusRunning {
+			if t.GetStatus() != inFlightRunning {
 				slog.Warn("grpc reconcile: unknown in-flight task status",
 					fieldWorkerID, workerID, "run_id", t.GetRunId(), "status", t.GetStatus())
 			}
 			continue
 		}
-		refusal := judgeResult(workerID, "registration.in_flight_tasks", result)
+		answer, refusal := judgeReport(workerID, report)
 		err := storeResultOrFail(ctx, retryUntil, workerID, t.GetRunId(), func(ctx context.Context) error {
-			return s.reconcileInFlightTask(ctx, scope, workerID, projectID, result)
-		}, func() { failUnstorable(result) })
+			return s.reconcileInFlightTask(ctx, scope, workerID, projectID, &answer)
+		}, answer.unstorable)
 		if err == nil {
 			s.tellRefusal(projectID, workerID, refusal)
 			continue
@@ -462,76 +421,38 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 	return nil
 }
 
-// failUnstorable makes tr a failure whose text the database takes.
-func failUnstorable(tr *workerv1.TaskResult) {
-	declared := tr.GetDeclaredError()
-	if tr.GetStatus() == workertask.StatusDeclared && declared != nil && declared.Retry != nil && !declared.GetRetry() {
-		// Without the error the status that still stops the retries is this one.
-		tr.Status = workertask.StatusRefused
-	}
-	tr.Status, tr.ErrorMessage, tr.OutputJson = unstorableStatus(tr.GetStatus()), unstorableWorkerResultError, nil
-}
-
 // reconcileInFlightTask makes one try at settling a task the worker reports. An
 // error means its result is not stored and another try may store it.
-func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.ProjectScope, workerID, projectID string, result *workerv1.TaskResult) error {
+func (s *workerService) reconcileInFlightTask(ctx context.Context, scope store.ProjectScope, workerID, projectID string, answer *taskAnswer) error {
 	if s.delivery != nil {
-		return s.storeGatewayResult(ctx, workerID, projectID, result)
+		return s.storeGatewayResult(ctx, workerID, projectID, answer)
 	}
 	// Adversarial guard: verify ownership via worker_tasks.
-	taskRow, err := s.queries.GetOpenWorkerTaskByAssignment(ctx, result.GetAssignmentId(), workerID, projectID, result.GetRunId(), int(result.GetAttempt()))
+	taskRow, err := s.queries.GetOpenWorkerTaskByAssignment(ctx, answer.taskID, workerID, projectID, answer.runID, answer.attempt)
 	if err != nil {
 		return fmt.Errorf("ownership lookup: %w", err)
 	}
 	if taskRow == nil {
-		return s.keepLateAnswer(ctx, workerID, projectID, result)
+		return s.keepLateAnswer(ctx, workerID, projectID, answer)
 	}
 	// The run must be in the worker's own project: the executor loads it by
 	// id alone.
-	run, err := s.queries.GetRunScoped(ctx, scope, result.GetRunId())
+	run, err := s.queries.GetRunScoped(ctx, scope, answer.runID)
 	if err != nil && !errors.Is(err, store.ErrRunNotFound) {
 		return fmt.Errorf("load run: %w", err)
 	}
 	if err != nil || run == nil {
 		slog.Warn("grpc reconcile: run not found in the worker's project",
-			fieldWorkerID, workerID, "run_id", result.GetRunId(), "worker_project", projectID, fieldError, err)
-		s.tellStale(projectID, workerID, result)
+			fieldWorkerID, workerID, "run_id", answer.runID, "worker_project", projectID, fieldError, err)
+		s.tellStale(projectID, workerID, answer)
 		return nil
 	}
 
 	// A dispatch that outlived the previous stream still waits for the answer.
-	if sent, err := s.handOffResult(ctx, workerID, projectID, result); err != nil || sent {
+	if sent, err := s.handOffResult(ctx, workerID, projectID, answer); err != nil || sent {
 		return err
 	}
-	return s.settleUnawaitedResult(ctx, taskRow, result)
-}
-
-// statusRunning is the status of an in-flight task whose worker still works on it. Every status that
-// names no outcome is treated the same.
-const statusRunning = "running"
-
-// inFlightTaskResult returns the result an in-flight task reports. It is false
-// for a task that has none yet.
-func inFlightTaskResult(t *workerv1.InFlightTask) (*workerv1.TaskResult, bool) {
-	result := &workerv1.TaskResult{
-		RunId: t.GetRunId(), AssignmentId: t.GetAssignmentId(), Attempt: t.GetAttempt(), ClaimGeneration: t.GetClaimGeneration(),
-		FailureReason: t.GetFailureReason(), DeclaredError: t.GetDeclaredError(),
-	}
-	if outcome := t.GetWorkflowOutcome(); outcome != nil && t.GetStatus() != statusRunning {
-		// A workflow call that ended: judgeResult turns the outcome and the output into the outcome document.
-		result.Status, result.WorkflowOutcome = workertask.StatusSuccess, outcome
-		result.OutputJson, result.OutputRef, result.ErrorMessage = t.GetOutputJson(), t.GetOutputRef(), t.GetErrorMessage()
-		return result, true
-	}
-	switch t.GetStatus() {
-	case "completed":
-		result.Status, result.OutputJson, result.OutputRef = workertask.StatusSuccess, t.GetOutputJson(), t.GetOutputRef()
-	case wordFailed, workertask.StatusAbandoned, workertask.StatusRefused:
-		result.Status, result.ErrorMessage = t.GetStatus(), t.GetErrorMessage()
-	default:
-		return nil, false
-	}
-	return result, true
+	return s.settleUnawaitedResult(ctx, taskRow, answer)
 }
 
 func (s *workerService) finalizer() WorkerRunResultFinalizer {
@@ -544,13 +465,4 @@ func (s *workerService) finalizer() WorkerRunResultFinalizer {
 	}
 	finalizer, _ := v.(WorkerRunResultFinalizer)
 	return finalizer
-}
-
-func copyJSONBytes(in []byte) json.RawMessage {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]byte, len(in))
-	copy(out, in)
-	return json.RawMessage(out)
 }

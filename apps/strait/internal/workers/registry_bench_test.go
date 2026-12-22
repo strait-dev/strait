@@ -35,13 +35,13 @@ func BenchmarkReserveWorker(b *testing.B) {
 func BenchmarkAbortWorker(b *testing.B) {
 	channels := NewResultChannelRegistry()
 	for i := range 10_000 {
-		_, _ = channels.TryRegister(fmt.Sprintf("run-%d", i), "project", fmt.Sprintf("worker-%d", i%1000), "assignment", 1)
+		_, _ = channels.tryRegister(fmt.Sprintf("run-%d", i), "project", fmt.Sprintf("worker-%d", i%1000), "assignment", 1)
 	}
 
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()
-		_, _ = channels.TryRegister("victim-run", "project", "victim", "assignment", 1)
+		_, _ = channels.tryRegister("victim-run", "project", "victim", "assignment", 1)
 		b.StartTimer()
 		if aborted := channels.AbortWorker("project", "victim"); len(aborted) != 1 {
 			b.Fatalf("aborted %d runs, want 1", len(aborted))

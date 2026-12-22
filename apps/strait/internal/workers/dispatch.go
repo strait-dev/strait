@@ -3,7 +3,6 @@ package workers
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -88,7 +87,7 @@ type resultRunLock struct {
 }
 
 type resultChannelEntry struct {
-	ch           chan *workerv1.TaskResult
+	ch           chan *taskAnswer
 	projectID    string
 	workerID     string
 	assignmentID string
@@ -134,34 +133,6 @@ func (d *WorkerDispatcher) WithSecretDecryptor(dec SecretDecryptor) *WorkerDispa
 	return d
 }
 
-// TryRegister creates a result channel unless the run already has an active
-// waiter. Duplicate registration is rejected so concurrent dispatch attempts
-// for the same run cannot overwrite the original channel and orphan its
-// dispatcher.
-func (r *ResultChannelRegistry) TryRegister(runID, projectID, workerID, assignmentID string, attempt int) (chan *workerv1.TaskResult, bool) {
-	ch := make(chan *workerv1.TaskResult, 1)
-	defer r.lockRun(runID)()
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.channels[runID]; exists {
-		return nil, false
-	}
-	r.channels[runID] = resultChannelEntry{
-		ch:           ch,
-		projectID:    projectID,
-		workerID:     workerID,
-		assignmentID: assignmentID,
-		attempt:      attempt,
-	}
-	key := workerRegistryKey(projectID, workerID)
-	if r.byWorker[key] == nil {
-		r.byWorker[key] = make(map[string]struct{})
-	}
-	r.byWorker[key][runID] = struct{}{}
-	return ch, true
-}
-
 // DeregisterAssignment removes the channel for runID only when it still belongs
 // to the given assignment. A dispatcher whose wait was aborted by a disconnect
 // must not remove the channel of the dispatch that replaced it.
@@ -201,15 +172,15 @@ func (r *ResultChannelRegistry) AbortWorker(projectID, workerID string) []string
 	return runIDs
 }
 
-// SendAfterHandoff delivers a TaskResult to the dispatch waiting for the run, ONLY
+// SendAfterHandoff delivers an answer to the dispatch waiting for the run, ONLY
 // if the sender's project, worker, assignment and attempt are the ones the channel
 // was registered with. It reserves delivery, runs the caller's durable handoff,
-// then publishes the result before disconnect cleanup can observe the task as
+// then publishes the answer before disconnect cleanup can observe the task as
 // requeueable. It reports false on a missing channel, a mismatch, an already
 // buffered result, or a handoff that stored nothing.
 func (r *ResultChannelRegistry) SendAfterHandoff(
 	runID, projectID, workerID string,
-	result *workerv1.TaskResult,
+	answer *taskAnswer,
 	handoff func() (bool, error),
 ) (bool, error) {
 	defer r.lockRun(runID)()
@@ -217,7 +188,7 @@ func (r *ResultChannelRegistry) SendAfterHandoff(
 	r.mu.Lock()
 	entry, ok := r.channels[runID]
 	r.mu.Unlock()
-	if !ok || !entry.matches(projectID, workerID, result) {
+	if !ok || !entry.matches(projectID, workerID, answer) {
 		return false, nil
 	}
 	if len(entry.ch) == cap(entry.ch) {
@@ -230,11 +201,39 @@ func (r *ResultChannelRegistry) SendAfterHandoff(
 	}
 
 	select {
-	case entry.ch <- result:
+	case entry.ch <- answer:
 		return true, nil
 	default:
 		return false, nil
 	}
+}
+
+// tryRegister creates a result channel unless the run already has an active
+// waiter. Duplicate registration is rejected so concurrent dispatch attempts
+// for the same run cannot overwrite the original channel and orphan its
+// dispatcher.
+func (r *ResultChannelRegistry) tryRegister(runID, projectID, workerID, assignmentID string, attempt int) (chan *taskAnswer, bool) {
+	ch := make(chan *taskAnswer, 1)
+	defer r.lockRun(runID)()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.channels[runID]; exists {
+		return nil, false
+	}
+	r.channels[runID] = resultChannelEntry{
+		ch:           ch,
+		projectID:    projectID,
+		workerID:     workerID,
+		assignmentID: assignmentID,
+		attempt:      attempt,
+	}
+	key := workerRegistryKey(projectID, workerID)
+	if r.byWorker[key] == nil {
+		r.byWorker[key] = make(map[string]struct{})
+	}
+	r.byWorker[key][runID] = struct{}{}
+	return ch, true
 }
 
 // removeLocked drops the run's channel and its index entry. Caller holds r.mu.
@@ -274,16 +273,16 @@ func (r *ResultChannelRegistry) lockRun(runID string) (unlock func()) {
 	}
 }
 
-func (e resultChannelEntry) matches(projectID, workerID string, result *workerv1.TaskResult) bool {
-	if result == nil {
+func (e resultChannelEntry) matches(projectID, workerID string, answer *taskAnswer) bool {
+	if answer == nil {
 		return false
 	}
 	return e.projectID == projectID &&
 		e.workerID == workerID &&
 		e.assignmentID != "" &&
-		result.GetAssignmentId() == e.assignmentID &&
+		answer.taskID == e.assignmentID &&
 		e.attempt > 0 &&
-		int(result.GetAttempt()) == e.attempt
+		answer.attempt == e.attempt
 }
 
 const (
@@ -404,7 +403,7 @@ func (d *WorkerDispatcher) dispatch(
 	// never miss a TaskResult that arrives before we start waiting. The
 	// channel is bound to run.ProjectID so any TaskResult arriving from a
 	// worker authenticated to a different project is dropped on the floor.
-	resultCh, registered := d.resultChannels.TryRegister(run.ID, run.ProjectID, workerID, task.ID, task.Attempt)
+	resultCh, registered := d.resultChannels.tryRegister(run.ID, run.ProjectID, workerID, task.ID, task.Attempt)
 	if !registered {
 		d.closeUnansweredTask(ctx, run, task.ID)
 		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
@@ -506,7 +505,7 @@ func (d *WorkerDispatcher) dispatch(
 			trace.Result = "stream_lost"
 			return nil, ErrWorkerTaskRequeued
 
-		case result, open := <-resultCh:
+		case answer, open := <-resultCh:
 			if !open {
 				// The worker's stream ended and the disconnect cleanup requeued the
 				// run. The slot belonged to that stream, so it is not credited.
@@ -517,14 +516,15 @@ func (d *WorkerDispatcher) dispatch(
 				return nil, ErrWorkerTaskRequeued
 			}
 			d.registry.giveBack(run.ProjectID, reserved, task.ID, true)
-			if result == nil {
+			if answer == nil {
 				trace.Result = "result_channel_closed"
 				return nil, fmt.Errorf("worker dispatch: result channel closed for run %s", run.ID)
 			}
 			// The assignment ID stays attached so the executor marks worker_tasks
 			// terminal only after run result persistence succeeds.
 			trace.Result = "result_received"
-			return taskResult(task.ID, result), nil
+			result := answer.result()
+			return &result, nil
 
 		case <-ended:
 			// No answer can be handed over after this, and one that is being stored is waited for. The work
@@ -644,33 +644,6 @@ const (
 func assignmentTimeoutSecs(run *domain.JobRun, job *domain.Job, now time.Time) int32 {
 	timeout := time.Duration(cmp.Or(run.TimeoutSecsOverride, job.TimeoutSecs)) * time.Second
 	return wholeSeconds(run.AttemptDeadline(now, timeout).Sub(now))
-}
-
-// taskResult is what the worker answered for one assignment. A success whose
-// output is not JSON is a failure.
-func taskResult(assignmentID string, r *workerv1.TaskResult) *workertask.Result {
-	if taskResultOutputInvalid(r.GetStatus(), r.GetOutputJson()) {
-		return &workertask.Result{AssignmentID: assignmentID, Status: wordFailed, Error: invalidWorkerOutputError}
-	}
-	return &workertask.Result{
-		AssignmentID: assignmentID,
-		Status:       r.GetStatus(),
-		Error:        r.GetErrorMessage(),
-		Output:       copyJSONBytes(r.GetOutputJson()),
-	}
-}
-
-func taskResultOutputInvalid(status string, output []byte) bool {
-	return taskResultStatusRequiresJSONOutput(status) && len(output) > 0 && !json.Valid(output)
-}
-
-func taskResultStatusRequiresJSONOutput(status string) bool {
-	switch status {
-	case "success", "completed":
-		return true
-	default:
-		return false
-	}
 }
 
 type taskStatusStore interface {

@@ -70,12 +70,13 @@ func TestWorkflowAssignment_CallTokenOfTheRun_DISP007(t *testing.T) {
 func TestJudgeWorkflowResult_OutcomeDocument_DISP112(t *testing.T) {
 	t.Parallel()
 	completed := &workerv1.TaskResult{
-		RunId: "run_1", Status: workertask.StatusSuccess, OutputJson: []byte(`{"ok":true}`),
+		RunId: "run_1", Status: string(workertask.StatusSuccess), OutputJson: []byte(`{"ok":true}`),
 		WorkflowOutcome: &workerv1.WorkflowOutcome{Outcome: workflows.OutcomeCompleted, Met: 3},
 	}
-	require.Nil(t, workers.JudgeResultForTest(completed))
-	assert.Equal(t, workertask.StatusSuccess, completed.GetStatus())
-	outcome, err := workflows.ParseOutcome(completed.GetOutputJson())
+	stored, refusal := workers.JudgeResultForTest(completed)
+	require.Nil(t, refusal)
+	assert.Equal(t, workertask.StatusSuccess, stored.Status)
+	outcome, err := workflows.ParseOutcome(stored.Output)
 	require.NoError(t, err)
 	assert.Equal(t, workflows.OutcomeCompleted, outcome.Outcome)
 	require.NotNil(t, outcome.Met)
@@ -83,24 +84,26 @@ func TestJudgeWorkflowResult_OutcomeDocument_DISP112(t *testing.T) {
 	assert.JSONEq(t, `{"ok":true}`, string(outcome.Output))
 
 	failed := &workerv1.TaskResult{
-		RunId: "run_1", Status: workertask.StatusSuccess,
+		RunId: "run_1", Status: string(workertask.StatusSuccess),
 		WorkflowOutcome: &workerv1.WorkflowOutcome{
 			Outcome: workflows.OutcomeFailed, Met: 1, Error: &workerv1.StepError{Message: "card declined"},
 		},
 	}
-	require.Nil(t, workers.JudgeResultForTest(failed))
-	assert.Equal(t, "failed", failed.GetStatus())
-	outcome, err = workflows.ParseOutcome(failed.GetOutputJson())
+	stored, refusal = workers.JudgeResultForTest(failed)
+	require.Nil(t, refusal)
+	assert.Equal(t, workertask.StatusFailed, stored.Status)
+	outcome, err = workflows.ParseOutcome(stored.Output)
 	require.NoError(t, err)
 	assert.Equal(t, "card declined", outcome.Error.Message)
 
 	both := &workerv1.TaskResult{
-		RunId: "run_1", Status: workertask.StatusSuccess, OutputJson: []byte(`1`),
+		RunId: "run_1", Status: string(workertask.StatusSuccess), OutputJson: []byte(`1`),
 		OutputRef:       &workerv1.ValueRef{Uri: "s3://b/k", SizeBytes: 1},
 		WorkflowOutcome: &workerv1.WorkflowOutcome{Outcome: workflows.OutcomeCompleted, Met: 1},
 	}
-	assert.NotNil(t, workers.JudgeResultForTest(both))
-	assert.Equal(t, "failed", both.GetStatus())
-	assert.Empty(t, both.GetOutputJson())
-	assert.Nil(t, both.GetWorkflowOutcome())
+	stored, refusal = workers.JudgeResultForTest(both)
+	assert.NotNil(t, refusal)
+	assert.Equal(t, workertask.StatusFailed, stored.Status)
+	assert.Empty(t, stored.Output)
+	assert.NotNil(t, both.GetWorkflowOutcome(), "the message of the worker is left as it came")
 }

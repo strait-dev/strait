@@ -243,7 +243,7 @@ func (g *gateway) pass(ctx context.Context) {
 func (g *gateway) answer(ctx context.Context, task store.GatewayTask) bool {
 	stored, err := g.r.q.RecordWorkerAnswer(ctx, store.WorkerAnswer{
 		TaskID: task.ID, WorkerID: task.WorkerID, ProjectID: task.ProjectID, RunID: task.RunID, Attempt: task.Attempt,
-		Status: workertask.StatusSuccess, Output: []byte(`{"by":"` + task.WorkerID + `"}`), DurationMS: 3,
+		Status: string(workertask.StatusSuccess), Output: []byte(`{"by":"` + task.WorkerID + `"}`), DurationMS: 3,
 	})
 	assert.NoError(g.r.t, err)
 	g.r.notify(EngineChannel(task.EngineID))

@@ -537,7 +537,7 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 	select {
 	case got := <-dispatched:
 		require.NoError(t, got.err)
-		assert.Equal(t, "success", got.out.Status)
+		assert.Equal(t, workertask.StatusSuccess, got.out.Status)
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "the result did not reach the waiting call")
 	}

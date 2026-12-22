@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -225,7 +226,7 @@ func TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue(t *testing.T) {
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	resultChannels := NewResultChannelRegistry()
-	resultCh, registered := resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	resultCh, registered := resultChannels.tryRegister(runID, projectID, workerID, taskID, 1)
 	require.True(t, registered)
 	t.Cleanup(func() { resultChannels.DeregisterAssignment(runID, taskID) })
 
@@ -286,7 +287,7 @@ func TestIntegration_TaskResultHandoffPrecedesDisconnectRequeue(t *testing.T) {
 
 	select {
 	case got := <-resultCh:
-		if got == nil || got.RunId != runID || got.Status != "success" {
+		if got == nil || got.runID != runID || got.status != workertask.StatusSuccess {
 			require.Failf(t, "test failure",
 
 				"delivered result = %#v, want success for run %s", got, runID)
@@ -303,7 +304,7 @@ func TestIntegration_TaskResultHandoffRejectsStaleAssignmentIdentity(t *testing.
 	q := store.New(env.DB.Pool)
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 	resultChannels := NewResultChannelRegistry()
-	resultCh, registered := resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	resultCh, registered := resultChannels.tryRegister(runID, projectID, workerID, taskID, 1)
 	require.True(t, registered)
 	t.Cleanup(func() { resultChannels.DeregisterAssignment(runID, taskID) })
 
@@ -356,7 +357,7 @@ func TestIntegration_TaskResultHandoffRejectsStaleAssignmentIdentity(t *testing.
 
 	select {
 	case got := <-resultCh:
-		if got == nil || got.AssignmentId != taskID || got.Attempt != 1 {
+		if got == nil || got.taskID != taskID || got.attempt != 1 {
 			require.Failf(t, "test failure",
 
 				"delivered result = %#v, want exact assignment", got)

@@ -3,7 +3,6 @@ package workers
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -132,7 +131,7 @@ func registerDispatchTestWorker(t *testing.T, registry *ConnectionRegistry, send
 func TestResultChannelRegistry_SendAndReceive(t *testing.T) {
 	t.Parallel()
 	r := NewResultChannelRegistry()
-	ch, _ := r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
+	ch, _ := r.tryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
 
 	result := &workerv1.TaskResult{RunId: "run-1", Status: "success", AssignmentId: "task-1", Attempt: 1}
 	require.True(t,
@@ -143,10 +142,10 @@ func TestResultChannelRegistry_SendAndReceive(t *testing.T) {
 
 	select {
 	case got := <-ch:
-		if got.GetStatus() != "success" {
+		if got.status != workertask.StatusSuccess {
 			assert.Failf(t, "test failure",
 
-				"expected status=success, got %s", got.GetStatus())
+				"expected status=success, got %s", got.status)
 		}
 	default:
 		assert.Fail(t, "expected result to be in channel")
@@ -173,7 +172,7 @@ func TestResultChannelRegistry_SendToUnknownRun(t *testing.T) {
 func TestResultChannelRegistry_RejectCrossProject(t *testing.T) {
 	t.Parallel()
 	r := NewResultChannelRegistry()
-	ch, _ := r.TryRegister("victim-run", "proj-victim", "worker-victim", "victim-task", 1)
+	ch, _ := r.tryRegister("victim-run", "proj-victim", "worker-victim", "victim-task", 1)
 
 	forged := &workerv1.TaskResult{RunId: "victim-run", Status: "success", AssignmentId: "victim-task", Attempt: 1}
 	require.False(
@@ -194,7 +193,7 @@ func TestResultChannelRegistry_RejectCrossProject(t *testing.T) {
 
 	select {
 	case got := <-ch:
-		if got != forged {
+		if got.taskID != forged.GetAssignmentId() {
 			assert.Fail(t,
 
 				"expected legitimate result delivered to channel")
@@ -207,7 +206,7 @@ func TestResultChannelRegistry_RejectCrossProject(t *testing.T) {
 func TestResultChannelRegistry_RejectSameProjectDifferentWorker(t *testing.T) {
 	t.Parallel()
 	r := NewResultChannelRegistry()
-	ch, _ := r.TryRegister("victim-run", "proj-1", "worker-owner", "victim-task", 1)
+	ch, _ := r.tryRegister("victim-run", "proj-1", "worker-owner", "victim-task", 1)
 
 	forged := &workerv1.TaskResult{RunId: "victim-run", Status: "success", AssignmentId: "victim-task", Attempt: 1}
 	require.False(
@@ -225,7 +224,7 @@ func TestResultChannelRegistry_RejectSameProjectDifferentWorker(t *testing.T) {
 
 	select {
 	case got := <-ch:
-		if got != forged {
+		if got.taskID != forged.GetAssignmentId() {
 			require.Fail(t,
 
 				"expected assigned worker result")
@@ -239,7 +238,7 @@ func TestResultChannelRegistry_RejectStaleAssignmentIdentity_PROTO019(t *testing
 	t.Parallel()
 
 	r := NewResultChannelRegistry()
-	ch, _ := r.TryRegister("run-1", "proj-1", "worker-1", "current-task", 2)
+	ch, _ := r.tryRegister("run-1", "proj-1", "worker-1", "current-task", 2)
 
 	cases := []struct {
 		name   string
@@ -280,7 +279,7 @@ func TestResultChannelRegistry_RejectStaleAssignmentIdentity_PROTO019(t *testing
 
 	select {
 	case got := <-ch:
-		if got != current {
+		if got.taskID != current.GetAssignmentId() || got.attempt != 2 {
 			require.Fail(t,
 
 				"expected exact assignment result")
@@ -294,7 +293,7 @@ func TestResultChannelRegistry_RejectStaleAssignmentIdentity_PROTO019(t *testing
 func TestResultChannelRegistry_DeduplicateSend_WRK086(t *testing.T) {
 	t.Parallel()
 	r := NewResultChannelRegistry()
-	_, _ = r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1) // buffered cap 1
+	_, _ = r.tryRegister("run-1", "proj-1", "worker-1", "task-1", 1) // buffered cap 1
 
 	r1 := &workerv1.TaskResult{RunId: "run-1", Status: "success", AssignmentId: "task-1", Attempt: 1}
 	r2 := &workerv1.TaskResult{RunId: "run-1", Status: "failed", AssignmentId: "task-1", Attempt: 1}
@@ -313,12 +312,12 @@ func TestDeepSecResultChannelRegistry_RejectsDuplicateRegister_WRK090(t *testing
 	t.Parallel()
 
 	r := NewResultChannelRegistry()
-	first, ok := r.TryRegister("run-dup", "proj-1", "worker-1", "task-1", 1)
+	first, ok := r.tryRegister("run-dup", "proj-1", "worker-1", "task-1", 1)
 	require.False(
 		t, !ok || first ==
 			nil)
 
-	second, ok := r.TryRegister("run-dup", "proj-1", "worker-2", "task-2", 1)
+	second, ok := r.tryRegister("run-dup", "proj-1", "worker-2", "task-2", 1)
 	require.False(
 		t, ok || second !=
 			nil)
@@ -343,7 +342,7 @@ func TestDeepSecResultChannelRegistry_RejectsDuplicateRegister_WRK090(t *testing
 func TestResultChannelRegistry_Deregister(t *testing.T) {
 	t.Parallel()
 	r := NewResultChannelRegistry()
-	_, _ = r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
+	_, _ = r.tryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
 	r.DeregisterAssignment("run-1", "task-1")
 
 	// After deregister, nothing is delivered.
@@ -362,30 +361,31 @@ func TestResultChannelRegistry_SendAfterHandoff_WRK088(t *testing.T) {
 		t.Parallel()
 
 		r := NewResultChannelRegistry()
-		ch, _ := r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
-		result := &workerv1.TaskResult{RunId: "run-1", Status: "success", AssignmentId: "task-1", Attempt: 1}
+		ch, _ := r.tryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
+		answer := &taskAnswer{runID: "run-1", status: workertask.StatusSuccess, taskID: "task-1", attempt: 1}
 		called := false
 
-		ok, err := r.SendAfterHandoff("run-1", "proj-1", "worker-1", result, func() (bool, error) {
+		ok, err := r.SendAfterHandoff("run-1", "proj-1", "worker-1", answer, func() (bool, error) {
 			called = true
 			return true, nil
 		})
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.True(t, called)
-		require.Same(t, result, <-ch)
+		require.Same(t, answer, <-ch)
 	})
 
 	t.Run("full channel skips handoff", func(t *testing.T) {
 		t.Parallel()
 
 		r := NewResultChannelRegistry()
-		_, _ = r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
-		result := &workerv1.TaskResult{RunId: "run-1", Status: "success", AssignmentId: "task-1", Attempt: 1}
-		require.True(t, deliverResult(r, "run-1", "proj-1", "worker-1", result))
+		_, _ = r.tryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
+		answer := &taskAnswer{runID: "run-1", status: workertask.StatusSuccess, taskID: "task-1", attempt: 1}
+		_, err := r.SendAfterHandoff("run-1", "proj-1", "worker-1", answer, func() (bool, error) { return true, nil })
+		require.NoError(t, err)
 
 		called := false
-		ok, err := r.SendAfterHandoff("run-1", "proj-1", "worker-1", result, func() (bool, error) {
+		ok, err := r.SendAfterHandoff("run-1", "proj-1", "worker-1", answer, func() (bool, error) {
 			called = true
 			return true, nil
 		})
@@ -398,10 +398,10 @@ func TestResultChannelRegistry_SendAfterHandoff_WRK088(t *testing.T) {
 		t.Parallel()
 
 		r := NewResultChannelRegistry()
-		_, _ = r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
-		result := &workerv1.TaskResult{RunId: "run-1", Status: "success", AssignmentId: "task-1", Attempt: 1}
+		_, _ = r.tryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
+		answer := &taskAnswer{runID: "run-1", status: workertask.StatusSuccess, taskID: "task-1", attempt: 1}
 
-		ok, err := r.SendAfterHandoff("run-1", "proj-1", "worker-1", result, func() (bool, error) {
+		ok, err := r.SendAfterHandoff("run-1", "proj-1", "worker-1", answer, func() (bool, error) {
 			return false, nil
 		})
 		require.NoError(t, err)
@@ -412,11 +412,11 @@ func TestResultChannelRegistry_SendAfterHandoff_WRK088(t *testing.T) {
 		t.Parallel()
 
 		r := NewResultChannelRegistry()
-		_, _ = r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
-		result := &workerv1.TaskResult{RunId: "run-1", Status: "success", AssignmentId: "task-1", Attempt: 1}
+		_, _ = r.tryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
+		answer := &taskAnswer{runID: "run-1", status: workertask.StatusSuccess, taskID: "task-1", attempt: 1}
 		handoffErr := errors.New("handoff failed")
 
-		ok, err := r.SendAfterHandoff("run-1", "proj-1", "worker-1", result, func() (bool, error) {
+		ok, err := r.SendAfterHandoff("run-1", "proj-1", "worker-1", answer, func() (bool, error) {
 			return true, handoffErr
 		})
 		require.ErrorIs(t, err, handoffErr)
@@ -427,11 +427,11 @@ func TestResultChannelRegistry_SendAfterHandoff_WRK088(t *testing.T) {
 		t.Parallel()
 
 		r := NewResultChannelRegistry()
-		_, _ = r.TryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
-		result := &workerv1.TaskResult{RunId: "run-1", Status: "success", AssignmentId: "task-1", Attempt: 1}
+		_, _ = r.tryRegister("run-1", "proj-1", "worker-1", "task-1", 1)
+		answer := &taskAnswer{runID: "run-1", status: workertask.StatusSuccess, taskID: "task-1", attempt: 1}
 		called := false
 
-		ok, err := r.SendAfterHandoff("run-1", "proj-2", "worker-1", result, func() (bool, error) {
+		ok, err := r.SendAfterHandoff("run-1", "proj-2", "worker-1", answer, func() (bool, error) {
 			called = true
 			return true, nil
 		})
@@ -545,92 +545,6 @@ func TestBuildAssignment_CarriesTheAttemptTimeout(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantSecs, assignment.GetTimeoutSecs())
-		})
-	}
-}
-
-func TestTaskResult(t *testing.T) {
-	t.Parallel()
-
-	t.Run("WRK-185 PROTO-016 a result is typed and names the assignment it closes", func(t *testing.T) {
-		t.Parallel()
-		got := taskResult("task-1", &workerv1.TaskResult{
-			RunId: "r1", Status: "success", ErrorMessage: "ignored", OutputJson: []byte(`{"ok":true}`),
-		})
-
-		require.Equal(t, &workertask.Result{
-			AssignmentID: "task-1", Status: workertask.StatusSuccess, Error: "ignored", Output: json.RawMessage(`{"ok":true}`),
-		}, got)
-	})
-
-	t.Run("a failure keeps the worker's message", func(t *testing.T) {
-		t.Parallel()
-		got := taskResult("task-1", &workerv1.TaskResult{Status: "failed", ErrorMessage: "something went wrong"})
-
-		require.Equal(t, &workertask.Result{AssignmentID: "task-1", Status: "failed", Error: "something went wrong"}, got)
-	})
-}
-
-func TestTaskResultOutput_HappyPathCopiesPayload_PROTO037(t *testing.T) {
-	t.Parallel()
-	result := &workerv1.TaskResult{RunId: "r1", Status: "success", OutputJson: []byte(`{"ok":true}`)}
-	got := taskResult("task-1", result)
-
-	result.OutputJson[6] = 'f'
-	require.Equal(t, `{"ok":true}`, string(got.Output))
-}
-
-func TestTaskResult_InvalidSuccessOutputBecomesFailure(t *testing.T) {
-	t.Parallel()
-	got := taskResult("task-1", &workerv1.TaskResult{RunId: "r1", Status: "success", OutputJson: []byte(`{"ok":`)})
-
-	require.Equal(t, &workertask.Result{AssignmentID: "task-1", Status: "failed", Error: invalidWorkerOutputError}, got)
-}
-
-func TestTaskResultOutputInvalid(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		status string
-		output []byte
-		want   bool
-	}{
-		{name: "success invalid json", status: "success", output: []byte(`{"ok":`), want: true},
-		{name: "completed invalid json", status: "completed", output: []byte(`{"ok":`), want: true},
-		{name: "failed invalid json", status: "failed", output: []byte(`{"ok":`), want: false},
-		{name: "success empty output", status: "success", output: nil, want: false},
-		{name: "success valid json", status: "success", output: []byte(`{"ok":true}`), want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tt.want, taskResultOutputInvalid(tt.status, tt.output))
-		})
-	}
-}
-
-func TestTaskResultStatusRequiresJSONOutput(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		status string
-		want   bool
-	}{
-		{name: "success", status: "success", want: true},
-		{name: "completed", status: "completed", want: true},
-		{name: "failed", status: "failed", want: false},
-		{name: "empty", status: "", want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tt.want, taskResultStatusRequiresJSONOutput(tt.status))
 		})
 	}
 }
@@ -874,7 +788,7 @@ func TestWorkerDispatch_DuplicateResultChannelMarksTaskFailed(t *testing.T) {
 	sendCh := make(chan *workerv1.ServerMessage, 1)
 	registerDispatchTestWorker(t, registry, sendCh)
 	resultChannels := NewResultChannelRegistry()
-	_, _ = resultChannels.TryRegister("run-1", "proj-a", "w1", "existing-task", 1)
+	_, _ = resultChannels.tryRegister("run-1", "proj-a", "w1", "existing-task", 1)
 	queries := newFakeWorkerDispatchQueries()
 	d := &WorkerDispatcher{
 		jwtSigningKey:  "test-jwt-key",
@@ -942,8 +856,8 @@ func TestWorkerDispatch_TakesTheAnswerThatIsStoredWhenItEnds(t *testing.T) {
 	defer answered.Wait()
 	answered.Go(func() {
 		task := (<-sendCh).GetTaskAssignment()
-		_, err := d.resultChannels.SendAfterHandoff("run-1", "proj-a", "w1", &workerv1.TaskResult{
-			RunId: "run-1", AssignmentId: task.GetAssignmentId(), Attempt: task.GetAttempt(), Status: "success", OutputJson: []byte(`{"ok":true}`),
+		_, err := d.resultChannels.SendAfterHandoff("run-1", "proj-a", "w1", &taskAnswer{
+			runID: "run-1", taskID: task.GetAssignmentId(), attempt: int(task.GetAttempt()), status: workertask.StatusSuccess, output: []byte(`{"ok":true}`),
 		}, func() (bool, error) {
 			// The engine stops while the answer is on its way into the database.
 			stop()
@@ -985,7 +899,7 @@ func TestWorkerDispatch_ContextCancelWhileWaiting(t *testing.T) {
 	resultChannels := NewResultChannelRegistry()
 
 	// Pre-register a result channel so WorkerDispatch waits on it.
-	_, _ = resultChannels.TryRegister("run-3", "test-project", "w1", "task-3", 1)
+	_, _ = resultChannels.tryRegister("run-3", "test-project", "w1", "task-3", 1)
 
 	d := &WorkerDispatcher{
 		registry:       registry,

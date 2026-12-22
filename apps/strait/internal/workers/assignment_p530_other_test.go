@@ -94,7 +94,7 @@ func TestResultHandledAfterTheLastSaveEnds_WRK278(t *testing.T) {
 	const run = "run_0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a59"
 	stream.recvCh <- &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_StepSave{StepSave: &workerv1.StepSave{RunId: run, SaveId: 1}}}
 	assert.Equal(t, int64(1), <-saver.started)
-	stream.recvCh <- &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{RunId: run, AssignmentId: "a1", Attempt: 1, Status: workertask.StatusSuccess}}}
+	stream.recvCh <- &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{RunId: run, AssignmentId: "a1", Attempt: 1, Status: string(workertask.StatusSuccess)}}}
 
 	require.Eventually(t, func() bool { return len(svc.resultWrites) == 1 }, 5*time.Second, time.Millisecond, "the result is taken and parked")
 	assert.Never(t, func() bool { return len(svc.resultWrites) == 0 }, 100*time.Millisecond, time.Millisecond,

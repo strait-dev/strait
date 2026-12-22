@@ -161,6 +161,7 @@ func (e *Executor) applyWorkerRunResult(
 			failure = &refusedTaskError{message: result.FailureMessage()}
 		case workertask.StatusDeclared:
 			failure = dispatch.TaskFailure(result)
+		case workertask.StatusNone, workertask.StatusFailed, workertask.StatusSuccess, workertask.StatusReference:
 		}
 		return domain.WorkerTaskStatusFailed, e.handleFailure(ctx, run, job, policy, failure, nil)
 	}

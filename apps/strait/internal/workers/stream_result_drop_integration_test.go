@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -25,7 +26,7 @@ func TestIntegration_ResultThenDrop(t *testing.T) {
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 
 	svc := fallbackService(q)
-	resultCh, ok := svc.resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	resultCh, ok := svc.resultChannels.tryRegister(runID, projectID, workerID, taskID, 1)
 	require.True(t, ok)
 
 	cancelled, cancel := context.WithCancel(ctx)
@@ -36,7 +37,7 @@ func TestIntegration_ResultThenDrop(t *testing.T) {
 		select {
 		case got := <-resultCh:
 			require.NotNil(t, got)
-			assert.Equal(t, "success", got.Status)
+			assert.Equal(t, workertask.StatusSuccess, got.status)
 		case <-time.After(5 * time.Second):
 			require.Fail(t, "the result was lost: the dispatcher never received it")
 		}
@@ -67,7 +68,7 @@ func TestIntegration_DisconnectReleasesWaitingDispatcher(t *testing.T) {
 	projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
 
 	svc := fallbackService(q)
-	resultCh, ok := svc.resultChannels.TryRegister(runID, projectID, workerID, taskID, 1)
+	resultCh, ok := svc.resultChannels.tryRegister(runID, projectID, workerID, taskID, 1)
 	require.True(t, ok)
 
 	svc.finalizeDisconnect(&ConnectedWorker{ProjectID: projectID, WorkerID: workerID})
@@ -79,7 +80,7 @@ func TestIntegration_DisconnectReleasesWaitingDispatcher(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			require.Fail(t, "the waiting dispatcher was not released")
 		}
-		_, ok := svc.resultChannels.TryRegister(runID, projectID, "worker-next", testutil.ID("assignment-next"), 2)
+		_, ok := svc.resultChannels.tryRegister(runID, projectID, "worker-next", testutil.ID("assignment-next"), 2)
 		assert.True(t, ok, "the requeued run was rejected as already registered")
 	})
 }

@@ -29,7 +29,7 @@ A `gateway` has no executor: engines own the runs and send through it.
   `Route.CodeVersion`; the rows carry `workers.code_version` and `workers.workflow_slugs`). It takes the
   reservation, task row, wait and cancel of a job's call. The gateway signs a call token in place of a run
   token and sends no HMAC. A `workflow_outcome` of a result is stored as the outcome document of an HTTP call
-  (`judgeWorkflowResult`), which the workflow engine reads with `workflows.ParseOutcome`.
+  (`taskAnswer.judgeWorkflow`), which the workflow engine reads with `workflows.ParseOutcome`.
 - `LiveWorkers`: the workers of every gateway, read from the database. It is the `Selector` of a
   `Sender` and tells the executor which queues to claim from. See
   [the choice of a worker](#the-choice-of-a-worker).
@@ -344,6 +344,10 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   connection of the dispatch pool for each stream and 4 more. Everything else a worker sends for a run
   waits for that run's result, and the stream's cleanup waits for all of them. A result waits for the
   queued log lines of its own run only.
+- The wire has two vocabularies for how a call ended: the status of a `TaskResult` says `success` where that of
+  an `InFlightTask` says `completed`. `resultStatus` and `inFlightStatus` read each into a
+  `workertask.Status`, and `judgeReport` makes a `taskAnswer` of it. Nothing behind them reads a status as text or
+  changes the message of the worker.
 - A result moves the run only while the claim of its task holds it. The attempt does not say that: a run that
   was paused and resumed is on the same attempt under a new claim. A worker that sends `claim_generation` back
   is checked when the result is stored, and every move checks the claim of the row
@@ -353,7 +357,7 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   The receive limit is twice the output limit, so that such a result arrives instead of closing the stream.
   Every message without an output keeps its own limit of 1 MiB.
 - A well formed `output_ref` gets the status `workertask.StatusReference`, and the row keeps the reference as its output
-  (`referOutput`). Only the server gives that status. The plane does not know whether the value exists: the engine takes
+  (`taskAnswer.refer`). Only the server gives that status. The plane does not know whether the value exists: the engine takes
   it before it ends the run. A run with a large payload is sent with `payload_ref` in place of `payload_json`, and the
   signature covers the JSON of the reference.
 - A worker that gives `FAILURE_REASON_NON_RETRYABLE` with a failed call gets the same status
@@ -361,7 +365,7 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   sweep end the run as `non_retryable` without reading the protocol. An unknown reason is none, and a reason on a
   success has no effect.
 - A failed call with a `declared_error` gets the status `workertask.StatusDeclared`, and the row keeps the error as
-  its output (`declareError`). Only the server gives that status: a worker that sends it has failed. An error that
+  its output (`taskAnswer.declare`). Only the server gives that status: a worker that sends it has failed. An error that
   cannot be read is dropped and the failure reason decides.
 - An assignment carries the deadline of its call and the trace context of its run. No other run metadata is sent.
 - Each message a worker sends has a span (`workerMessageSpans`) except heartbeats and log lines, which come too
