@@ -23,6 +23,7 @@ import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   ArrowUpRight01Icon,
+  Audit01Icon,
   Briefcase01Icon,
   BubbleChatIcon,
   Building01Icon,
@@ -45,12 +46,14 @@ import {
   Logout05Icon,
   Mail01Icon,
   Moon02Icon,
+  Notification01Icon,
   PauseIcon,
   PencilEdit02Icon,
   PlayIcon,
   Refresh01Icon,
   Rocket01Icon,
   Search01Icon,
+  ServerStack01Icon,
   Settings01Icon,
   Store01Icon,
   Sun01Icon,
@@ -134,3 +137,6 @@ export const SparklesIcon = _SparklesIcon;
 export const UnfoldMoreIcon = _UnfoldMoreIcon;
 export const UsersAltIcon = UserMultipleIcon;
 export const DownloadIcon = Download01Icon;
+export const WorkerIcon = ServerStack01Icon;
+export const NotificationIcon = Notification01Icon;
+export const AuditIcon = Audit01Icon;

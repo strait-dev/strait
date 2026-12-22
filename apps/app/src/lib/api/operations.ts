@@ -104,6 +104,10 @@ export type ApiCallOptions<
     projectId?: string;
   };
 
+/** What a download may send: it has no body. */
+export type ApiDownloadOptions<Path extends ApiPath<"GET">> =
+  SegmentOptions<Path> & Pick<ApiCallOptions<"GET", Path>, "query">;
+
 /** The options may be left out when the path and the body need nothing. */
 export type ApiCallArguments<
   Method extends ApiMethod,

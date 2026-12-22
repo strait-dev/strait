@@ -25,6 +25,7 @@ import {
   apiEffect,
   runWithSentryReport,
 } from "@/lib/effect-api.server";
+import { passDownload, saveFile } from "@/lib/save-file";
 import { authMiddleware } from "@/middlewares/auth";
 import { requireActiveProjectAccess } from "@/middlewares/require-access";
 
@@ -127,15 +128,6 @@ const RUN_VALUE_PATHS = {
   result: "/v2/runs/{run_id}/result",
 } as const satisfies Record<RunValueName, ApiPath<"GET">>;
 
-const RUN_VALUE_HEADERS = [
-  "Content-Type",
-  "Content-Length",
-  "Content-Disposition",
-  "X-Content-Type-Options",
-  "Cache-Control",
-];
-
-// Passes the bytes through, without holding them in memory here.
 const fetchRunValue = createServerFn({ method: "GET" })
   .validator((data: { runId: string; name: RunValueName }) => ({
     runId: data.runId,
@@ -149,14 +141,7 @@ const fetchRunValue = createServerFn({ method: "GET" })
         path: { run_id: data.runId },
       })
     );
-    const headers = new Headers();
-    for (const name of RUN_VALUE_HEADERS) {
-      const sent = value.headers.get(name);
-      if (sent) {
-        headers.set(name, sent);
-      }
-    }
-    return new Response(value.body, { headers });
+    return passDownload(value);
   });
 
 const replayRunFn = createServerFn({ method: "POST" })
@@ -232,15 +217,7 @@ export const useDownloadRunValue = () =>
     mutationKey: ["runs", "download"],
     mutationFn: async (data: { runId: string; name: RunValueName }) => {
       const response = await fetchRunValue({ data });
-      const url = URL.createObjectURL(await response.blob());
-      try {
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = `run-${data.runId}-${data.name}.json`;
-        link.click();
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      await saveFile(response, `run-${data.runId}-${data.name}.json`);
     },
     onError: (_error, data) => {
       toast.error(`Failed to download the ${data.name}. Try again.`);

@@ -3,9 +3,9 @@ import { Data, Effect } from "effect";
 import type {
   ApiAnswer,
   ApiCallArguments,
+  ApiDownloadOptions,
   ApiMethod,
   ApiPath,
-  SegmentOptions,
 } from "@/lib/api/operations";
 import {
   apiFailureMessage,
@@ -401,7 +401,7 @@ export function apiRequestEffect<
  */
 export function apiResponseEffect<Path extends ApiPath<"GET">>(
   path: Path,
-  options: SegmentOptions<Path>,
+  options: ApiDownloadOptions<Path>,
   init?: SentInit
 ): Effect.Effect<Response, ApiClientError> {
   return sendEffect("GET", path, options as SentOptions, init).pipe(

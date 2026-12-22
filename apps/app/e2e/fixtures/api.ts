@@ -793,6 +793,26 @@ export class ApiHelper {
     });
   }
 
+  /**
+   * Insert a worker that was sent one run. No process of it answers here, so a
+   * test that needs one starts a real worker instead.
+   */
+  insertWorker(worker: { id: string; hostname: string; runId: string }) {
+    return this.withDatabase(async (client) => {
+      const project = this.getProjectId();
+      await client.query(
+        `INSERT INTO workers (id, project_id, queue_name, hostname, version, status)
+         VALUES ($1, $2, 'default', $3, '1.4.0', 'active')`,
+        [worker.id, project, worker.hostname]
+      );
+      await client.query(
+        `INSERT INTO worker_tasks (worker_id, run_id, project_id, status, assigned_at, finished_at)
+         VALUES ($1, $2, $3, 'completed', NOW() - INTERVAL '1240 milliseconds', NOW())`,
+        [worker.id, databaseId(worker.runId), project]
+      );
+    });
+  }
+
   /** Create a deployment of the environment label `production` that can be promoted. */
   async createDeployment(name: string) {
     const created = await this.request<{ id: string }>(

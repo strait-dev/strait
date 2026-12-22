@@ -135,7 +135,20 @@ When a delivery failed for good, open **Deliveries** and select **Send again**.
 
 For event type details, read [Create Webhooks and Event Sources](/guides/webhooks-and-events).
 
-## 10. Invite Members and Assign Roles
+## 10. Operate the Project
+
+The pages under **Operate** show what the role of the person allows them to read.
+
+| Page | What you do there | Permission |
+|---|---|---|
+| **Workers** | See which [workers](/guides/private-workers) are connected and the runs each was sent. **Disconnect** closes the connection of one. A process that still runs can connect again | `workers:read`, `workers:write` |
+| **Environments** | Create an [environment](/concepts/environments), archive it, and add, replace or delete its secrets. A value is never shown again | `environments:read`, `environments:write`, `secrets:read`, `secrets:write` |
+| **Notifications** | Create a [channel](/concepts/notifications) for Slack, Discord, email, PagerDuty or a webhook, turn it off, and see what was sent and what failed | `notifications:read`, `notifications:write` |
+| **Audit log** | Find [who changed what](/guides/audit-events) in the last 90 days, by person and by kind. **Export CSV** saves the entries that match. **Check the log** tells whether an entry was changed or taken out, once a minute | `audit:read` |
+
+A secret **for the environment** is one of its variables. Strait reads only `ENDPOINT_URL` of them. To send a value with each HTTP call, choose a job.
+
+## 11. Invite Members and Assign Roles
 
 1. Open the organization or project access settings.
 2. Invite the member by email.

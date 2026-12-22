@@ -1,6 +1,7 @@
 import type { ProjectPermissionFlags } from "@/hooks/auth/use-project-permissions";
 import {
   AlertIcon,
+  AuditIcon,
   BriefcaseIcon,
   CheckCircleIcon,
   ClockIcon,
@@ -8,7 +9,9 @@ import {
   DashboardIcon,
   DeploymentIcon,
   FileTextIcon,
+  GlobeIcon,
   LayersIcon,
+  NotificationIcon,
   PauseActionIcon,
   PipelineIcon,
   PlayActionIcon,
@@ -17,6 +20,7 @@ import {
   TrendingUpIcon,
   UserIcon,
   WebhookIcon,
+  WorkerIcon,
   WorkflowIcon,
   ZapIcon,
 } from "@/lib/icons";
@@ -94,6 +98,35 @@ export const navGroups: NavGroup[] = [
         requires: "canWriteLogDrains",
       },
       { title: "Usage", url: "/app/usage", icon: CoinsIcon },
+    ],
+  },
+  {
+    label: "Operate",
+    items: [
+      {
+        title: "Workers",
+        url: "/app/workers",
+        icon: WorkerIcon,
+        requires: "canReadWorkers",
+      },
+      {
+        title: "Environments",
+        url: "/app/environments",
+        icon: GlobeIcon,
+        requires: "canReadEnvironments",
+      },
+      {
+        title: "Notifications",
+        url: "/app/notifications",
+        icon: NotificationIcon,
+        requires: "canReadNotifications",
+      },
+      {
+        title: "Audit log",
+        url: "/app/audit-log",
+        icon: AuditIcon,
+        requires: "canReadAudit",
+      },
     ],
   },
 ];

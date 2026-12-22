@@ -10,6 +10,8 @@ import {
 } from "@setluca/ui/components/alert-dialog";
 
 type ConfirmDeleteProps = {
+  /** What the button says, for a change that is not a deletion. */
+  action?: string;
   description: string;
   onClose: () => void;
   onConfirm: () => void;
@@ -17,8 +19,9 @@ type ConfirmDeleteProps = {
   title: string;
 };
 
-/** Asks before something is deleted for good. */
+/** Asks before something is deleted for good, or stops at once. */
 export function ConfirmDelete({
+  action = "Delete",
   description,
   onClose,
   onConfirm,
@@ -48,7 +51,7 @@ export function ConfirmDelete({
             }}
             variant="destructive"
           >
-            Delete
+            {action}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

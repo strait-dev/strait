@@ -2,9 +2,9 @@ import { Data, Effect } from "effect";
 import type {
   ApiAnswer,
   ApiCallArguments,
+  ApiDownloadOptions,
   ApiMethod,
   ApiPath,
-  SegmentOptions,
 } from "@/lib/api/operations";
 import {
   type ApiClientError,
@@ -88,9 +88,9 @@ export function apiEffect<
 /** Like `apiEffect` for a download: the answer comes with its body unread. */
 export function apiDownloadEffect<Path extends ApiPath<"GET">>(
   path: Path,
-  options: SegmentOptions<Path>
+  options: ApiDownloadOptions<Path>
 ): Effect.Effect<Response, ApiError> {
-  return apiResponseEffect(path, options).pipe(inCall("GET", path));
+  return apiResponseEffect(path, options as never).pipe(inCall("GET", path));
 }
 
 /**

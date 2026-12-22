@@ -5,8 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { z } from "zod/v4";
-import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
+import { ListFooter } from "@/components/common/list-footer";
 import NoProjectState from "@/components/common/no-project-state";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
@@ -169,23 +169,7 @@ function WorkflowsPage() {
                   "Write one with @strait/ts and deploy it to see it here.",
               }
         }
-        footer={
-          <CursorPagination
-            cursor={{
-              pageSize: pagination.perPage,
-              hasMore: data?.has_more ?? false,
-              canGoBack: pagination.canGoBack,
-              onNext: () => {
-                if (data?.next_cursor) {
-                  pagination.goNext(data.next_cursor);
-                }
-              },
-              onPrev: pagination.goPrev,
-              onPageSizeChange: pagination.setPerPage,
-            }}
-            rowCount={rows.length}
-          />
-        }
+        footer={<ListFooter page={data} pagination={pagination} />}
         label="Workflows"
         onRowClick={({ id }) =>
           navigate({ to: "/app/workflows/$id", params: { id } })

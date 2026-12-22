@@ -12,6 +12,11 @@ type ListWorkflowsSearch = ListParams & { archived?: boolean };
 type ListWebhooksSearch = ListParams;
 type ListWaitsSearch = ListParams & { status?: string; run_id?: string };
 type ListApprovalsSearch = ListParams & { status?: string; waiting?: boolean };
+type AuditSearch = ListParams & {
+  days: number;
+  person?: string;
+  resource?: string;
+};
 type ListDlqSearch = ListParams & { search?: string };
 
 /**
@@ -139,6 +144,30 @@ export const queryKeys = createQueryKeyStore({
 
   logDrains: {
     list: null,
+  },
+
+  workers: {
+    list: (search?: ListParams) => [{ search }],
+    detail: (id: string) => [id],
+    tasks: (workerId: string, search?: ListParams) => [workerId, { search }],
+  },
+
+  environments: {
+    list: null,
+    detail: (id: string) => [id],
+  },
+
+  secrets: {
+    list: (environmentId: string) => [environmentId],
+  },
+
+  notificationChannels: {
+    list: null,
+    deliveries: (search?: ListParams) => [{ search }],
+  },
+
+  auditLog: {
+    list: (search: AuditSearch) => [{ search }],
   },
 
   approvals: {
