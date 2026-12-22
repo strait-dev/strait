@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,15 +27,21 @@ type openTaskDB struct {
 	mu      sync.Mutex
 	open    map[string]string // run ID -> project and worker of the open task
 	lookups int
+	// away makes a lookup wait for the end of its context, as an exhausted pool does.
+	away bool
 }
 
-func (d *openTaskDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+func (d *openTaskDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	if strings.Contains(sql, "result_received_at = NOW()") {
 		return scanResult{}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.lookups++
+	if d.away {
+		<-ctx.Done()
+		return scanResult{err: ctx.Err()}
+	}
 	workerID, _ := args[0].(string)
 	projectID, _ := args[1].(string)
 	runID, _ := args[2].(string)
@@ -182,6 +189,31 @@ func (f *logLineFixture) log(t *testing.T, workerID, projectID, runID, message s
 
 func TestHandleLogLineOwnership(t *testing.T) {
 	t.Parallel()
+
+	t.Run("WRK-061 a database that does not answer holds the receive loop for a second, not for the outage", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newLogLineFixture(t)
+			f.dispatch(t, "run-1")
+			f.db.setOpen("run-2", "proj-a", "w1")
+			f.db.away = true
+			started := time.Now()
+
+			for range 50 {
+				f.log(t, "w1", "proj-a", "run-2", "lost")
+			}
+			f.log(t, "w1", "proj-a", "run-1", "known")
+
+			assert.Equal(t, logLookupTimeout, time.Since(started))
+			assert.Equal(t, 1, f.db.lookupCount())
+			assert.Equal(t, []string{"known"}, f.pub.lines(t), "a run of this stream needs no lookup")
+
+			f.db.away = false
+			time.Sleep(logLookupPause)
+			f.log(t, "w1", "proj-a", "run-2", "back")
+			assert.Equal(t, []string{"known", "back"}, f.pub.lines(t))
+		})
+	})
 
 	t.Run("WRK-061 a line of a run dispatched to this stream is published without a query", func(t *testing.T) {
 		t.Parallel()

@@ -624,14 +624,18 @@ func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID s
 // ownsLogRun reports whether the worker may publish log lines for the run. A
 // run dispatched to this stream needs no query. Any other run, such as one a
 // reconnect brought from another node, is checked against worker_tasks, and the
-// answer is reused for logOwnershipTTL.
+// answer is reused for logOwnershipTTL. A lookup that fails drops the line and pauses the lookups of the
+// stream, so a database that is away holds up its heartbeats for logLookupTimeout at a time.
 func (s *workerService) ownsLogRun(ctx context.Context, workerID, projectID, runID string) bool {
 	runs := s.registry.runsOf(projectID, workerID)
 	if owned, known := runs.check(runID, time.Now()); known {
 		return owned
 	}
-	taskRow, err := s.queries.GetOpenWorkerTaskByRunID(ctx, workerID, projectID, runID)
+	lookup, cancel := context.WithTimeout(ctx, logLookupTimeout)
+	defer cancel()
+	taskRow, err := s.queries.GetOpenWorkerTaskByRunID(lookup, workerID, projectID, runID)
 	if err != nil {
+		runs.pause(time.Now())
 		slog.WarnContext(ctx, "grpc log line: ownership lookup failed",
 			fieldWorkerID, workerID, "run_id", runID, fieldError, err)
 		return false
