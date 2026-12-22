@@ -293,7 +293,7 @@ func TestEndToEndWorkerMode(t *testing.T) {
 				AssignmentId: assignment.GetAssignmentId(),
 				Attempt:      assignment.GetAttempt(),
 			}
-			if _, err := resultChannels.SendAfterHandoff(runID, projectID, workerID, result, deliverWithoutHandoff); err != nil {
+			if _, err := resultChannels.SendResult(projectID, workerID, result, deliverWithoutHandoff); err != nil {
 				t.Logf("deliver result for run %s: %v", runID, err)
 			}
 

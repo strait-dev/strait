@@ -208,6 +208,16 @@ func (r *ResultChannelRegistry) SendAfterHandoff(
 	}
 }
 
+// SendResult is SendAfterHandoff for the result a worker sent, judged as its stream does.
+func (r *ResultChannelRegistry) SendResult(
+	projectID, workerID string,
+	result *workerv1.TaskResult,
+	handoff func() (bool, error),
+) (bool, error) {
+	answer, _ := judgeReport(workerID, reportOfResult(result)) // An answer that is refused carries the refusal.
+	return r.SendAfterHandoff(result.GetRunId(), projectID, workerID, &answer, handoff)
+}
+
 // tryRegister creates a result channel unless the run already has an active
 // waiter. Duplicate registration is rejected so concurrent dispatch attempts
 // for the same run cannot overwrite the original channel and orphan its

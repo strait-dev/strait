@@ -332,7 +332,7 @@ func TestSTR526WorkerAssignmentSignsPayload(t *testing.T) {
 
 				"hmac_signature = %q, want %q", got, want)
 		}
-		delivered, err := resultChannels.SendAfterHandoff(runID, projectID, workerID, &workerv1.TaskResult{
+		delivered, err := resultChannels.SendResult(projectID, workerID, &workerv1.TaskResult{
 			RunId:        runID,
 			Status:       "success",
 			AssignmentId: assignment.GetAssignmentId(),
