@@ -93,13 +93,13 @@ func TestProof(t *testing.T) {
 		requireNoRule(t, res, RuleProofID)
 	})
 
-	t.Run("TOOL-043 a layer outside this repository is not read", func(t *testing.T) {
+	t.Run("TOOL-043 a test of another repository without a line fails", func(t *testing.T) {
 		t.Parallel()
 
 		f := newFixture(t)
 		f.spec("beta").Rows[0].Test = "`strait-dev/strait-ts: test/a.test.ts` (sdk)"
 		f.write()
-		requireProblem(t, f.check(), RuleProof, "BETA-001", "names none")
+		requireProblem(t, f.check(), RuleProof, "BETA-001", "without a line number")
 	})
 
 	t.Run("TOOL-043 only a covered row is held to the proof check", func(t *testing.T) {

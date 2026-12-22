@@ -31,7 +31,7 @@ var (
 	countRowRe  = regexp.MustCompile(`^(\d+) / (\d+) \((\d+)%\)$`)
 	totalRe     = regexp.MustCompile(`(?:Total scenarios|Rows): (\d+)`)
 	retiredNRe  = regexp.MustCompile(`(?i:retired): (\d+)|\((\d+) retired\)|(\d+) retired`)
-	pathRe      = regexp.MustCompile(`[A-Za-z0-9_.<>/-]+\.(?:go|ts|tsx|sql|sh|md)`)
+	pathRe      = regexp.MustCompile(`[A-Za-z0-9_.<>/-]+\.(?:go|tsx|ts|mjs|sql|sh|md)`)
 	lineRe      = regexp.MustCompile(`:(\d+)`)
 	groupRe     = regexp.MustCompile(`\(([a-z][a-z0-9, ]*)\)`)
 	hasLetterRe = regexp.MustCompile(`[A-Za-z0-9]`)
