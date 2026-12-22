@@ -224,8 +224,8 @@ func TestTRIG033_CatchUpIsAnOrdinaryFire(t *testing.T) {
 		t.Parallel()
 		st := missedJobStore(t, nil)
 		queued := 1
-		st.getProjectQuotaFn = func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{ProjectID: projectID, MaxQueuedRuns: 1}, nil
+		st.getProjectQuotaFn = func(_ context.Context, projectID string) (*store.RunLimits, error) {
+			return &store.RunLimits{ProjectID: projectID, MaxQueuedRuns: 1}, nil
 		}
 		st.countProjectQueuedRunsFn = func(context.Context, string) (int, error) { return queued, nil }
 		sink := &trigRunSink{}

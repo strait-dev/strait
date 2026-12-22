@@ -109,8 +109,14 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    (API, trigger or analytics, `db_pool_gates.go`) and answers 429 with `Retry-After` past its line (a step save of a workflow
    gives its slot back once admitted, because it waits in the group commit of the Saver, which holds one connection for a
    whole group and bounds its own queue: `isWorkflowStepSave`); then `rlsTxMiddleware` begins a transaction with the
-   project set as the row level security scope (`store.BeginRequestTx`, which sends both with the first
-   statement of the handler).
+   project set as the row level security scope (`store.BeginRequestTxWith`, which sends both with the first
+   statement of the handler). It reads the body first (`peekRequestBody`), and the transaction takes its connection
+   with that first statement, so a caller that sends its body slowly, or a cache that answers late, holds none.
+   The admission slot goes the same way (`dbSlot`, `db_slot.go`): a trigger that the line has no room for is refused
+   before it authenticates (`look`, which takes no place in the line), any other write with a body lends its slot back
+   while it waits for the body, and the first statement takes one until the connection is given back. A request must not
+   stand in the line twice: the gate refuses by the length of the line, which would then look twice as long as it is. A request that then gets no slot or no
+   connection is a 429 whatever its handler made of the error (`store.RequestTxRefusal`), and it stored nothing.
 
    What decides a trigger is read from Redis on every request: the authentication throttle, the key, the
    quota and the job's dependencies in one pipeline (`prefetchAuth`), or, for a signed-in person, the
@@ -134,8 +140,14 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 5. **Handler**: builds a scope from the request, calls the store and the owning module, and returns
    typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
    run and its ready event commit together.
+   A single trigger with no key and no counted limit marks its enqueue as the last write of the request
+   (`queue.WithFinalEnqueue`), and the insert then commits by itself (`store.CommitWith`). Nothing after it in the
+   handler may fail: the run is stored, and an error would tell the caller that it is not.
+   A key that a run holds is answered with that run, whatever else is wrong with the trigger. The claim of the key
+   finds that run, so a single trigger looks the key up first only when it may end without a claim (`claimReadsTriggerKey`),
+   and otherwise before it refuses (`replayOr`). A new refusal on this path must go through `replayOr`.
 6. **Commit and reply**: the middleware commits a response below 400; a failure to commit is a 500,
-   never a 2xx. The commit is waited for up to 10 s, past the end of the request. One that was sent and
+   never a 2xx. A request that its last statement committed already is only answered (`store.RequestTxCommitted`). The commit is waited for up to 10 s, past the end of the request. One that was sent and
    got no answer is a 503 saying that the work may be stored, not the 429 of a request turned away. A response of 400 or more rolls the transaction back, so a refused request keeps none
    of its writes (a 5xx from a handler that called `commitRequestTxOnServerError` is the one
    exception). An audit entry about a refused request is written outside that transaction by

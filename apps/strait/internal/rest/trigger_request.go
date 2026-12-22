@@ -16,7 +16,10 @@ type triggerRequestState struct {
 	payload        json.RawMessage
 	payloadHash    string
 	idempotencyKey string
-	projectQuota   *store.ProjectQuota
+	projectQuota   *store.RunLimits
+	// keyReadByClaim says that the key was not looked up: the enqueue learns who holds it, and
+	// replayOr looks it up before any refusal.
+	keyReadByClaim bool
 	// large is set when payload is stored apart from the run.
 	large *largePayload
 }
@@ -37,36 +40,38 @@ func (s *Server) prepareTriggerRequest(
 	if err != nil {
 		return nil, nil, err
 	}
-	idempotencyHit, err := s.triggerIdempotencyHit(ctx, job, idempotencyKey)
-	if err != nil {
-		return nil, nil, err
-	}
-	if idempotencyHit != nil {
-		return nil, idempotencyHit, nil
-	}
-
-	if err := s.checkTriggerDispatchPriority(ctx, job.ProjectID, req.Priority); err != nil {
-		return nil, nil, err
-	}
-
-	projectQuota, err := s.quotaCache.Get(ctx, job.ProjectID)
-	if err != nil {
-		return nil, nil, internalError("failed to load project quota", err)
-	}
-
-	if err := s.checkTriggerDailyCostBudget(ctx, job.ProjectID, projectQuota); err != nil {
-		return nil, nil, err
-	}
-
-	return &triggerRequestState{
+	state := &triggerRequestState{
 		job:            job,
 		req:            req,
 		payload:        payload,
 		payloadHash:    payloadHash,
 		idempotencyKey: idempotencyKey,
-		projectQuota:   projectQuota,
 		large:          large,
-	}, idempotencyHit, nil
+	}
+	state.keyReadByClaim = claimReadsTriggerKey(ctx, state)
+	if !state.keyReadByClaim {
+		idempotencyHit, err := s.triggerIdempotencyHit(ctx, job, idempotencyKey)
+		if err != nil {
+			return nil, nil, err
+		}
+		if idempotencyHit != nil {
+			return nil, idempotencyHit, nil
+		}
+	}
+
+	if err := s.checkTriggerDispatchPriority(ctx, job.ProjectID, req.Priority); err != nil {
+		return nil, nil, replayOr(ctx, s, state, err)
+	}
+
+	state.projectQuota, err = s.quotaCache.Get(ctx, job.ProjectID)
+	if err != nil {
+		return nil, nil, replayOr(ctx, s, state, internalError("failed to load project quota", err))
+	}
+
+	if err := s.checkTriggerDailyCostBudget(ctx, job.ProjectID, state.projectQuota); err != nil {
+		return nil, nil, replayOr(ctx, s, state, err)
+	}
+	return state, nil, nil
 }
 
 // readTriggerPayload holds a payload to the job's schema and returns it in canonical form with its hash.

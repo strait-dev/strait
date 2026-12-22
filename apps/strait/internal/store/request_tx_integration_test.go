@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -263,6 +264,220 @@ func TestRequestTx_KeptStatements(t *testing.T) {
 		require.Error(t, tx.Commit(gone))
 		assert.Empty(t, stored(t))
 		usable(t)
+	})
+}
+
+// A request waits for its body and its caches with its transaction begun, so the transaction takes a connection
+// only when there is a statement to send, and a pool with none to give refuses the whole request.
+func TestRequestTx_ConnectionIsTakenByTheFirstStatement(t *testing.T) {
+	ctx := t.Context()
+	cfg := testDB.Pool.Config()
+	cfg.MaxConns, cfg.MinConns = 1, 0
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	projectID := testutil.ID("request-tx-lazy")
+	begin := func(t *testing.T, opts store.RequestTxOptions) pgx.Tx {
+		t.Helper()
+		tx, err := store.BeginRequestTxWith(ctx, pool, projectID, opts)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		return tx
+	}
+
+	t.Run("DB-173 more requests than connections are open at once and each sends in turn", func(t *testing.T) {
+		var open []pgx.Tx
+		for range 3 {
+			open = append(open, begin(t, store.RequestTxOptions{}))
+		}
+		assert.Zero(t, pool.Stat().AcquiredConns())
+		for _, tx := range open {
+			var named string
+			require.NoError(t, tx.QueryRow(ctx, "SELECT current_setting('app.current_project_id')").Scan(&named))
+			assert.Equal(t, projectID, named)
+			assert.Equal(t, int32(1), pool.Stat().AcquiredConns())
+			require.NoError(t, tx.Commit(ctx))
+			assert.Zero(t, pool.Stat().AcquiredConns())
+		}
+	})
+
+	t.Run("DB-173 the place of a request is left after its connection went back", func(t *testing.T) {
+		asked, held := 0, []int32(nil)
+		tx := begin(t, store.RequestTxOptions{Admit: func(context.Context) (func(), error) {
+			asked++
+			return func() { held = append(held, pool.Stat().AcquiredConns()) }, nil
+		}})
+		assert.Zero(t, asked)
+		for range 2 {
+			_, err := tx.Exec(ctx, "SELECT 1")
+			require.NoError(t, err)
+		}
+		assert.Equal(t, 1, asked)
+		assert.Empty(t, held)
+		require.NoError(t, tx.Commit(ctx))
+		assert.Equal(t, []int32{0}, held)
+	})
+
+	t.Run("DB-173 a full pool refuses the transaction for good", func(t *testing.T) {
+		left := 0
+		tx := begin(t, store.RequestTxOptions{
+			AcquireTimeout: 20 * time.Millisecond,
+			Admit:          func(context.Context) (func(), error) { return func() { left++ }, nil },
+		})
+		require.NoError(t, store.RequestTxRefusal(tx))
+		busy, err := pool.Acquire(ctx)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, "SELECT 1")
+		busy.Release()
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, store.RequestTxRefusal(tx), context.DeadlineExceeded)
+		assert.Equal(t, 1, left)
+		_, err = tx.Exec(ctx, "SELECT 1")
+		require.ErrorIs(t, err, context.DeadlineExceeded, "the pool has a connection again, and the request is still refused")
+		require.Error(t, tx.Commit(ctx))
+		assert.Equal(t, 1, left)
+		assert.Zero(t, pool.Stat().AcquiredConns())
+	})
+
+	t.Run("DB-173 a request that is not admitted takes no connection", func(t *testing.T) {
+		full := errors.New("full")
+		tx := begin(t, store.RequestTxOptions{Admit: func(context.Context) (func(), error) { return nil, full }})
+		acquired := pool.Stat().AcquireCount()
+		require.ErrorIs(t, tx.QueryRow(ctx, "SELECT 1").Scan(new(int)), full)
+		require.ErrorIs(t, store.RequestTxRefusal(tx), full)
+		require.NoError(t, tx.Rollback(ctx))
+		assert.Equal(t, acquired, pool.Stat().AcquireCount())
+	})
+
+	t.Run("DB-173 a statement whose caller is gone refuses nothing", func(t *testing.T) {
+		tx := begin(t, store.RequestTxOptions{})
+		gone, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := tx.Exec(gone, "SELECT 1")
+		require.ErrorIs(t, err, context.Canceled)
+		require.NoError(t, store.RequestTxRefusal(tx))
+		_, err = tx.Exec(ctx, "SELECT 1")
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
+	})
+}
+
+// The one statement of a request can be its whole transaction. Whoever began it learns that it is stored, that it is
+// not, or that nobody knows.
+func TestCommitWith(t *testing.T) {
+	ctx := t.Context()
+	trips := &testutil.RoundTrips{}
+	cfg := testDB.Pool.Config()
+	cfg.MaxConns, cfg.MinConns = 1, 0
+	cfg.ConnConfig.Tracer = trips
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	_, err = testDB.Pool.Exec(ctx, "CREATE UNLOGGED TABLE IF NOT EXISTS commit_with_probe (n int PRIMARY KEY, project text)")
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = testDB.Pool.Exec(context.Background(), "DROP TABLE IF EXISTS commit_with_probe") })
+	projectID := testutil.ID("commit-with")
+
+	begin := func(t *testing.T, timeout time.Duration) pgx.Tx {
+		t.Helper()
+		_, err := testDB.Pool.Exec(ctx, "TRUNCATE commit_with_probe")
+		require.NoError(t, err)
+		tx, err := store.BeginRequestTxWith(ctx, pool, projectID, store.RequestTxOptions{CommitTimeout: timeout})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		return tx
+	}
+	const insert = "INSERT INTO commit_with_probe SELECT $1::int, current_setting('app.current_project_id') RETURNING n"
+	insertOne := func(ctx context.Context, db store.DBTX) error {
+		var n int
+		return db.QueryRow(ctx, insert, 1).Scan(&n)
+	}
+	stored := func(t *testing.T) (projects []string) {
+		t.Helper()
+		rows, err := testDB.Pool.Query(ctx, "SELECT project FROM commit_with_probe ORDER BY n")
+		require.NoError(t, err)
+		projects, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		return projects
+	}
+
+	t.Run("DB-175 the statement commits in its own round trip and ends the transaction", func(t *testing.T) {
+		tx := begin(t, time.Second)
+		require.True(t, store.CanCommitWith(tx))
+		trips.Reset()
+		require.NoError(t, store.CommitWith(ctx, tx, insertOne))
+
+		assert.Equal(t, int64(1), trips.Count())
+		assert.Equal(t, []string{projectID}, stored(t), "it is stored under the project before anybody ends the transaction")
+		ended, unknown := store.RequestTxCommitted(tx)
+		assert.True(t, ended)
+		require.NoError(t, unknown)
+		assert.Zero(t, pool.Stat().AcquiredConns())
+		_, err := tx.Exec(ctx, "SELECT 1")
+		require.ErrorIs(t, err, pgx.ErrTxClosed, "a later statement cannot commit on its own")
+	})
+
+	t.Run("DB-175 a statement that stored nothing leaves the transaction to go on", func(t *testing.T) {
+		tx := begin(t, time.Second)
+		for name, sql := range map[string]string{
+			"refused by the server": "INSERT INTO commit_with_probe SELECT 1 / $1::int, '' RETURNING n",
+			"no row":                "INSERT INTO commit_with_probe SELECT $1::int, '' WHERE false RETURNING n",
+		} {
+			require.Error(t, store.CommitWith(ctx, tx, func(ctx context.Context, db store.DBTX) error {
+				return db.QueryRow(ctx, sql, 0).Scan(new(int))
+			}), name)
+			ended, unknown := store.RequestTxCommitted(tx)
+			assert.False(t, ended, name)
+			require.NoError(t, unknown, name)
+		}
+		_, err := tx.Exec(ctx, insert, 2)
+		require.NoError(t, err)
+		assert.Empty(t, stored(t), "the transaction is a transaction again")
+		assert.False(t, store.CanCommitWith(tx))
+		require.NoError(t, tx.Commit(ctx))
+		assert.Equal(t, []string{projectID}, stored(t))
+	})
+
+	t.Run("DB-175 a statement with no answer has an unknown outcome", func(t *testing.T) {
+		for name, lose := range map[string]string{
+			"timed out":                   "SELECT 1 FROM pg_sleep(5) WHERE $1::int = 1",
+			"the server ends the session": "SELECT 1 FROM pg_terminate_backend(pg_backend_pid()) WHERE $1::int = 1",
+		} {
+			tx := begin(t, 200*time.Millisecond)
+			require.Error(t, store.CommitWith(ctx, tx, func(ctx context.Context, db store.DBTX) error {
+				return db.QueryRow(ctx, lose, 1).Scan(new(int))
+			}), name)
+			ended, unknown := store.RequestTxCommitted(tx)
+			assert.True(t, ended, name)
+			require.Error(t, unknown, name)
+			assert.Eventually(t, func() bool { return pool.Stat().AcquiredConns() == 0 }, time.Second, time.Millisecond, name)
+		}
+	})
+
+	t.Run("DB-175 a statement goes on when its caller leaves", func(t *testing.T) {
+		tx := begin(t, 5*time.Second)
+		caller, leave := context.WithCancel(ctx)
+		require.NoError(t, store.CommitWith(caller, tx, func(ctx context.Context, db store.DBTX) error {
+			leave()
+			return insertOne(ctx, db)
+		}))
+		assert.Len(t, stored(t), 1)
+	})
+
+	t.Run("DB-175 only a transaction with nothing in it can be one statement", func(t *testing.T) {
+		for name, use := range map[string]func(pgx.Tx) error{
+			"a statement was sent": func(tx pgx.Tx) error { _, err := tx.Exec(ctx, "SELECT 1"); return err },
+			"a statement is kept":  func(tx pgx.Tx) error { return store.Defer(ctx, tx, store.Deferred{SQL: "SELECT 1"}) },
+			"a savepoint is open":  func(tx pgx.Tx) error { _, err := tx.Begin(ctx); return err },
+		} {
+			tx := begin(t, time.Second)
+			require.NoError(t, use(tx), name)
+			assert.False(t, store.CanCommitWith(tx), name)
+			require.Error(t, store.CommitWith(ctx, tx, insertOne), name)
+			require.NoError(t, tx.Rollback(ctx))
+		}
+		assert.False(t, store.CanCommitWith(begin(t, 0)), "the caller has to ask for it")
 	})
 }
 

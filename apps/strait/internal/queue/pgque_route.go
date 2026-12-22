@@ -36,6 +36,21 @@ func pgQueRouteKeyForRun(run *domain.JobRun) string {
 	return pgQueHTTPRouteKey
 }
 
+// expectedRouteKey is the route a new run goes to when its job is as the maker of the run read it and no
+// canary sends the run elsewhere. The insert may decide otherwise.
+func expectedRouteKey(run *domain.JobRun) string {
+	if run.ExecutionMode != domain.ExecutionModeWorker {
+		return pgQueHTTPRouteKey
+	}
+	return pgQueWorkerRouteKey(run.ProjectID, run.QueueName, run.JobEnvironmentID)
+}
+
+// expectsReadyRoute reports whether the route run is expected on is set up, so that the statement that creates
+// the run can send its ready event. A worker route that is not is never set up from here: it would be a guess.
+func (q *PgQueQueue) expectsReadyRoute(run *domain.JobRun) bool {
+	return q.routeConfigured(expectedRouteKey(run))
+}
+
 func pgQueWorkerRouteKey(projectID, queueName, environmentID string) string {
 	queueName = runQueueName(queueName)
 	var b strings.Builder

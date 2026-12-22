@@ -553,7 +553,7 @@ func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 		dead := f.deadLetter()
 		_, err := testDB.Pool.Exec(ctx, `INSERT INTO project_settings (project_id) VALUES ($1) ON CONFLICT DO NOTHING`, f.project)
 		require.NoError(t, err)
-		quota := &store.ProjectQuota{MaxQueuedRuns: 1}
+		quota := &store.RunLimits{MaxQueuedRuns: 1}
 		admit := func(ctx context.Context, tx store.DBTX, projectID string) error {
 			return runs.Admission{}.GuardProject(ctx, tx, projectID, quota)
 		}
@@ -565,7 +565,7 @@ func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 
 		created = 0
 		_, err = q.ReplayWorkflowDeadLetter(ctx, f.scope, dead.id, admit, create)
-		require.ErrorIs(t, err, runs.ErrQueuedQuota, "the project holds its one queued run")
+		require.ErrorIs(t, err, runs.ErrQueuedRunLimit, "the project holds its one queued run")
 		assert.Zero(t, created)
 		require.NoError(t, dead.rec.See(dead.observe()...), "a refused replay changes nothing")
 

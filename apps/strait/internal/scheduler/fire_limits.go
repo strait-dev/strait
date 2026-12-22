@@ -52,7 +52,7 @@ func checkFireLimits(ctx context.Context, limits CronAdmissionStore, job *domain
 	return checkJobFireRateLimit(ctx, limits, job)
 }
 
-func checkProjectFireQuota(ctx context.Context, limits CronAdmissionStore, job *domain.Job, quota *store.ProjectQuota) error {
+func checkProjectFireQuota(ctx context.Context, limits CronAdmissionStore, job *domain.Job, quota *store.RunLimits) error {
 	if quota == nil {
 		return nil
 	}
@@ -93,7 +93,7 @@ func checkProjectExecutingQuota(ctx context.Context, limits CronAdmissionStore, 
 	return nil
 }
 
-func checkProjectDailyCostQuota(ctx context.Context, limits CronAdmissionStore, projectID string, quota *store.ProjectQuota) error {
+func checkProjectDailyCostQuota(ctx context.Context, limits CronAdmissionStore, projectID string, quota *store.RunLimits) error {
 	if quota.MaxDailyCostMicrousd <= 0 {
 		return nil
 	}

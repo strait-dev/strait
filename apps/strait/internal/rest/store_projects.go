@@ -23,7 +23,7 @@ type ProjectStore interface {
 	ListProjectsByOrg(ctx context.Context, org store.OrgScope) ([]domain.Project, error)
 	ResolveOrgScope(ctx context.Context, orgID string) (store.OrgScope, error)
 	DeleteProject(ctx context.Context, scope store.ProjectScope) error
-	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.RunLimits, error)
 	UpdateProjectDefaultRegion(ctx context.Context, scope store.ProjectScope, defaultRegion string) error
 }
 

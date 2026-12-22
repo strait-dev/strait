@@ -28,9 +28,9 @@ func TestBulkTrigger_RateLimitCountsPendingBatchItems_RUNS203(t *testing.T) {
 
 			return job, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID}, nil
+			return &store.RunLimits{ProjectID: projectID}, nil
 		},
 		CountRunsForJobSinceFunc: func(_ context.Context, jobID string, _ time.Duration) (int, error) {
 			require.Equal(t, job.ID, jobID)
@@ -62,9 +62,9 @@ func TestBulkTrigger_DailyCostBudgetExceeded(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
+			return &store.RunLimits{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		SumProjectDailyCostMicrousdFunc: func(_ context.Context, projectID string, timezone string) (int64, error) {
 			budgetChecks.Add(1)
@@ -99,9 +99,9 @@ func TestBulkTrigger_DailyCostBudgetAllIdempotencyHitsBypass(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
+			return &store.RunLimits{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _ string, _ string) (*domain.JobRun, error) {
 			return existingRun, nil
@@ -154,9 +154,9 @@ func TestBulkTrigger_DailyCostBudgetCheckedOnceForNewBatch_RUNS243(t *testing.T)
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return testEnabledJob(id), nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
+			return &store.RunLimits{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		SumProjectDailyCostMicrousdFunc: func(_ context.Context, _ string, _ string) (int64, error) {
 			budgetChecks.Add(1)

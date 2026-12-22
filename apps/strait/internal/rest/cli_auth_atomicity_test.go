@@ -40,9 +40,9 @@ func TestApproveDeviceCodeRollsBackOnApproveFailure_ACC071(t *testing.T) {
 				ExpiresAt:  time.Now().Add(10 * time.Minute),
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID}, nil
+			return &store.RunLimits{ProjectID: projectID}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
 			createAPIKeyHits++
@@ -125,9 +125,9 @@ func TestApproveDeviceCodeCommitsOnSuccess(t *testing.T) {
 				ExpiresAt:  time.Now().Add(10 * time.Minute),
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID}, nil
+			return &store.RunLimits{ProjectID: projectID}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
 			createAPIKeyHits++
@@ -210,9 +210,9 @@ func TestApproveDeviceCodePropagatesNotFound(t *testing.T) {
 				ExpiresAt:  time.Now().Add(10 * time.Minute),
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID}, nil
+			return &store.RunLimits{ProjectID: projectID}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
 			key.ID = "key-race"

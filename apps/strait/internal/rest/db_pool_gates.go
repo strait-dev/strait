@@ -2,6 +2,7 @@ package rest
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -153,25 +154,42 @@ func (s *Server) dbBackpressure(next http.Handler) http.Handler {
 			})
 			return
 		}
-		ticket, verdict := gate.admission.acquire(r.Context(), class)
-		s.recordDBAdmission(r.Context(), gate.pool, class, verdict)
-		if !verdict.Admitted {
-			if verdict.Reason == dbBackpressureReasonCanceled {
-				return
+		slot := &dbSlot{gate: gate, class: class, record: func(ctx context.Context, verdict dbAdmissionVerdict) {
+			s.recordDBAdmission(ctx, gate.pool, class, verdict)
+		}}
+		defer slot.leave()
+		if err := slot.admit(r); err != nil {
+			if shed, ok := errors.AsType[*dbShedError](err); ok {
+				s.shedForDatabase(w, r, shed.pool, shed.class, shed.verdict)
 			}
-			s.shedForDatabase(w, r, gate.pool, class, verdict)
+			// Any other error is a caller that is gone.
 			return
 		}
-		defer ticket.Release()
 		if isWorkflowStepSave(r) {
 			// A step save waits in the group commit of the Saver, whose one statement at a time holds one
 			// connection for a whole group and whose queue is bounded per project. A slot held through that wait
 			// would cap the saves at the slots of the pool, not at the database. The save was admitted above, so
 			// a full pool still refuses it; its slot goes back at once.
-			ticket.Release()
+			slot.leave()
 		}
-		next.ServeHTTP(&dbAdmissionWriter{ResponseWriter: w, ticket: ticket}, r)
+		next.ServeHTTP(&dbAdmissionWriter{ResponseWriter: w, slot: slot},
+			r.WithContext(context.WithValue(r.Context(), dbSlotContextKey{}, slot)))
 	})
+}
+
+// admit lets a request in before its handler runs, or returns why not.
+func (s *dbSlot) admit(r *http.Request) error {
+	if !store.InTriggerContext(r.Context()) {
+		_, err := s.take(r.Context())
+		return err
+	}
+	// A trigger that the line has no room for is refused here, before it costs anything. The others
+	// authenticate and are counted by the rate limits without a slot, because the caches answer both, and
+	// stand in line once, with their first statement.
+	if refusal, refused := s.gate.admission.look(s.class); refused {
+		return &dbShedError{pool: s.gate.pool, class: s.class, verdict: refusal}
+	}
+	return nil
 }
 
 func (s *Server) shedForDatabase(w http.ResponseWriter, r *http.Request, pool store.PoolClass, class dbAdmissionClass, verdict dbAdmissionVerdict) {

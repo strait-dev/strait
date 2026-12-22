@@ -602,6 +602,15 @@ of a resource a project may hold. A project with no limit, and no instance defau
 _Avoid_: Quota, plan limit, entitlement
 _In code today_: `usage.Limits`, set with `USAGE_LIMITS`; refused calls return `usage.ErrOverLimit`.
 
+**Run limit**:
+A project's cap on how many runs it may hold queued, or executing, at one time. It is a setting of
+the project, and a project without the setting has none. A trigger that would pass it is refused; a
+child run a workflow starts waits for room instead.
+_Avoid_: Quota, usage limit (that is a cap from config, on a metered amount or a resource)
+_In code today_: `store.RunLimits`, which holds the project's other limits too;
+`runs.ErrQueuedRunLimit` and `runs.ErrExecutingRunLimit`; the columns `max_queued_runs` and
+`max_running_runs` of `project_settings`. The API says quota in its error messages.
+
 **Cost budget**:
 A cap in microusd that a caller of the API sets on what an organization, a project, or a job
 spends per run, per day, or per month, with what happens once it is used up: `block`, `hold`,

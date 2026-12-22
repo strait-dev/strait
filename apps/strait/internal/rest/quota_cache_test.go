@@ -17,8 +17,8 @@ import (
 	"strait/internal/testutil/tasks"
 )
 
-func newQuotaCacheWithLoader(ttl time.Duration, calls *atomic.Int64, q *store.ProjectQuota, err error) *quotaCache {
-	return newQuotaCache(ttl, func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+func newQuotaCacheWithLoader(ttl time.Duration, calls *atomic.Int64, q *store.RunLimits, err error) *quotaCache {
+	return newQuotaCache(ttl, func(_ context.Context, _ string) (*store.RunLimits, error) {
 		calls.Add(1)
 		if err != nil {
 			return nil, err
@@ -31,7 +31,7 @@ func TestQuotaCache_HitAndMiss(t *testing.T) {
 	t.Parallel()
 
 	var calls atomic.Int64
-	q := &store.ProjectQuota{ProjectID: "p1", MaxQueuedRuns: 100}
+	q := &store.RunLimits{ProjectID: "p1", MaxQueuedRuns: 100}
 	c := newQuotaCacheWithLoader(5*time.Second, &calls, q, nil)
 	ctx := t.Context()
 
@@ -54,8 +54,8 @@ func TestQuotaCache_CacheEnabled(t *testing.T) {
 	t.Parallel()
 
 	var calls atomic.Int64
-	enabled := newQuotaCacheWithLoader(5*time.Second, &calls, &store.ProjectQuota{ProjectID: "p1"}, nil)
-	disabled := newQuotaCacheWithLoader(0, &calls, &store.ProjectQuota{ProjectID: "p1"}, nil)
+	enabled := newQuotaCacheWithLoader(5*time.Second, &calls, &store.RunLimits{ProjectID: "p1"}, nil)
+	disabled := newQuotaCacheWithLoader(0, &calls, &store.RunLimits{ProjectID: "p1"}, nil)
 
 	tests := []struct {
 		name  string
@@ -99,7 +99,7 @@ func TestQuotaCache_Invalidate(t *testing.T) {
 	t.Parallel()
 
 	var calls atomic.Int64
-	c := newQuotaCacheWithLoader(5*time.Second, &calls, &store.ProjectQuota{ProjectID: "p1"}, nil)
+	c := newQuotaCacheWithLoader(5*time.Second, &calls, &store.RunLimits{ProjectID: "p1"}, nil)
 	ctx := t.Context()
 
 	_, _ = c.Get(ctx, "p1")
@@ -119,15 +119,15 @@ func TestQuotaCache_SingleflightDedupes(t *testing.T) {
 
 		var calls atomic.Int64
 		gate := make(chan struct{})
-		c := newQuotaCache(5*time.Second, func(context.Context, string) (*store.ProjectQuota, error) {
+		c := newQuotaCache(5*time.Second, func(context.Context, string) (*store.RunLimits, error) {
 			calls.Add(1)
 			<-gate
-			return &store.ProjectQuota{ProjectID: "p1", MaxQueuedRuns: 42}, nil
+			return &store.RunLimits{ProjectID: "p1", MaxQueuedRuns: 42}, nil
 		})
 		defer c.Stop()
 
 		wg := tasks.New(t)
-		results := make([]*store.ProjectQuota, callers)
+		results := make([]*store.RunLimits, callers)
 		errs := make([]error, callers)
 		for i := range callers {
 			wg.Go(func() { results[i], errs[i] = c.Get(t.Context(), "p1") })
@@ -152,7 +152,7 @@ func TestQuotaCache_TTLExpiry(t *testing.T) {
 
 	// Otter's timer wheel granularity is ~1s, so TTL must be >= 1s.
 	var calls atomic.Int64
-	c := newQuotaCacheWithLoader(1*time.Second, &calls, &store.ProjectQuota{ProjectID: "p1"}, nil)
+	c := newQuotaCacheWithLoader(1*time.Second, &calls, &store.RunLimits{ProjectID: "p1"}, nil)
 	ctx := t.Context()
 
 	_, _ = c.Get(ctx, "p1")
@@ -179,7 +179,7 @@ func TestQuotaCache_PropagatesError(t *testing.T) {
 
 	// Failed loads must not poison the cache. A subsequent successful load
 	// should still issue a DB call rather than returning the previous error.
-	c = newQuotaCacheWithLoader(5*time.Second, &calls, &store.ProjectQuota{ProjectID: "p1"}, nil)
+	c = newQuotaCacheWithLoader(5*time.Second, &calls, &store.RunLimits{ProjectID: "p1"}, nil)
 	got, err := c.Get(ctx, "p1")
 	require.NoError(t, err)
 	require.NotNil(t, got)
@@ -210,9 +210,9 @@ func TestQuotaCache_PreservesStoreCacheVersionInRedis(t *testing.T) {
 	defer cleanup()
 
 	var calls atomic.Int64
-	c := newQuotaCache(5*time.Second, func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+	c := newQuotaCache(5*time.Second, func(_ context.Context, projectID string) (*store.RunLimits, error) {
 		calls.Add(1)
-		return &store.ProjectQuota{ProjectID: projectID, MaxQueuedRuns: 11, CacheVersion: 9}, nil
+		return &store.RunLimits{ProjectID: projectID, MaxQueuedRuns: 11, CacheVersion: 9}, nil
 	}, deps)
 
 	got, err := c.Get(t.Context(), "project-versioned")
@@ -238,7 +238,7 @@ func TestQuotaCache_StrongBarrierAllowsDBConfirmedNil(t *testing.T) {
 	defer cleanup()
 
 	var calls atomic.Int64
-	c := newQuotaCache(5*time.Second, func(_ context.Context, _ string) (*store.ProjectQuota, error) {
+	c := newQuotaCache(5*time.Second, func(_ context.Context, _ string) (*store.RunLimits, error) {
 		calls.Add(1)
 		return nil, nil
 	}, deps)
@@ -272,8 +272,8 @@ func TestQuotaCache_StrongBarrierRejectsStaleQuotaFill(t *testing.T) {
 	deps, cleanup := newTestRedisCacheDeps(t, nil)
 	defer cleanup()
 
-	c := newQuotaCache(5*time.Second, func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
-		return &store.ProjectQuota{ProjectID: projectID, MaxQueuedRuns: 5, CacheVersion: 9}, nil
+	c := newQuotaCache(5*time.Second, func(_ context.Context, projectID string) (*store.RunLimits, error) {
+		return &store.RunLimits{ProjectID: projectID, MaxQueuedRuns: 5, CacheVersion: 9}, nil
 	}, deps)
 
 	c.InvalidateWithVersion("project-stale", 10)
@@ -285,7 +285,7 @@ func TestQuotaCache_Disabled(t *testing.T) {
 	t.Parallel()
 
 	var calls atomic.Int64
-	c := newQuotaCacheWithLoader(0, &calls, &store.ProjectQuota{ProjectID: "p1"}, nil)
+	c := newQuotaCacheWithLoader(0, &calls, &store.RunLimits{ProjectID: "p1"}, nil)
 	ctx := t.Context()
 
 	_, _ = c.Get(ctx, "p1")

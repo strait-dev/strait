@@ -83,8 +83,14 @@ vendored SQL installed by migration `000001_extensions_pgque`; Strait's own func
 ## How it works
 
 1. **Enqueue.** The insert creates the run and sends one `run.ready` event naming the run and its ready
-   generation to the queue of its route (HTTP, or one per worker queue). For an HTTP run one statement
-   inserts, sends the event, marks it and counts the run (`store.RunWrite`).
+   generation to the queue of its route (HTTP, or one per worker queue). One statement
+   inserts, sends the event, marks it and counts the run (`store.RunWrite`). The insert decides the route, so the
+   queue expects one from the job as the maker of the run read it (`expectedRouteKey`), and the statement sends the
+   event only when the stored run is on that route. That statement can be the whole
+   transaction: of an enqueue that holds none, and of an API request that says the run is the last thing it writes
+   (`WithFinalEnqueue`, `store.CommitWith`), so a trigger with no key and no counted limit is one round trip. A
+   statement that could not do everything (a canary sent the run to another queue) stores nothing, and a
+   transaction does it in steps: it sends the event after the insert, on the route the run got.
 2. **Tick.** A tick turns the events committed since the last tick into one batch. `RunTicker` runs on
    one engine at a time, the holder of the `queue_ticker` lock (`cmd/strait/ticker.go`), and ticks
    every `QUEUE_PGQUE_TICK_INTERVAL` (50 ms) while its runs make ticks and backs off to
@@ -272,9 +278,10 @@ Models: `specs/returnbatch`, `specs/parked-keys`, `specs/gatepark`, and the rule
   its event: it divides by the number of rows each write returned, and the error rolls it back
   (`store.ErrRunWriteMissed`); the enqueue then takes a transaction. It needs a backpressure token the
   process already holds, so about one enqueue in `LocalLeaseSize` takes a transaction to refill. A run
-  with a key, an exact usage check, a worker run, or one not due by the process clock takes a transaction
-  too, because the database clock decides its state.
-- **Cost of a claim.** `Enqueue` of an HTTP run with no key is one round trip (four with a key: begin, key,
+  with a key, an exact usage check, a worker route this process has not set up, or a time ahead of the process
+  clock takes a transaction too. The last is because the database clock decides its state. Every run of a job
+  whose canary sends it to another queue pays for one statement that stores nothing before its transaction.
+- **Cost of a claim.** `Enqueue` of a run with no key is one round trip (four with a key: begin, key,
   run, commit); a claim is one round trip plus reading and acknowledging the batch; returning a batch that
   yields no claim is one however many events it holds; releasing parked runs costs none, because it runs
   inside the statement that makes the room. The benchmarks report `rt/op`.

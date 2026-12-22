@@ -17,20 +17,20 @@ import (
 // REST-544: each step of the request rate limit brings its own limit, its own window and its own counter.
 func TestREST544_EachRateLimitStepHasItsOwnWindow(t *testing.T) {
 	t.Parallel()
-	quota := func(q *store.ProjectQuota) *quotaCache {
-		return newQuotaCache(time.Minute, func(context.Context, string) (*store.ProjectQuota, error) { return q, nil })
+	quota := func(q *store.RunLimits) *quotaCache {
+		return newQuotaCache(time.Minute, func(context.Context, string) (*store.RunLimits, error) { return q, nil })
 	}
 	defaults := &config.Config{
 		DefaultAPIKeyRateLimit: 300, DefaultAPIKeyRateWindowSecs: 33, RateLimitRequests: 400, RateLimitWindow: 44 * time.Second,
 	}
 	limited := &domain.APIKey{ID: "key-1", RateLimitRequests: 100, RateLimitWindowSecs: 11}
-	project := &store.ProjectQuota{RateLimitRequests: 200, RateLimitWindowSecs: 22}
+	project := &store.RunLimits{RateLimitRequests: 200, RateLimitWindowSecs: 22}
 
 	for _, tc := range []struct {
 		name      string
 		cfg       *config.Config
 		key       *domain.APIKey
-		quota     *store.ProjectQuota
+		quota     *store.RunLimits
 		projectID string
 		want      resolvedRateLimit
 	}{

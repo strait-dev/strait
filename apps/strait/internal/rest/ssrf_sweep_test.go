@@ -291,8 +291,8 @@ func TestSecurityOutboundURLFields(t *testing.T) {
 		assert.NotContains(t, spec, "allow_private", "no request or response schema may expose the option")
 
 		on, onStore := newSSRFSweepServer(t, func(c *config.Config) { c.AllowPrivateEndpoints = true })
-		onStore.GetProjectQuotaFunc = func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{}, nil
+		onStore.GetProjectQuotaFunc = func(context.Context, store.ProjectScope) (*store.RunLimits, error) {
+			return &store.RunLimits{}, nil
 		}
 		w = httptest.NewRecorder()
 		on.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/jobs/", `{"project_id":"`+secSweepCaller+`","name":"job","slug":"job","endpoint_url":"http://127.0.0.1:9000/hook"}`, secSweepCaller))

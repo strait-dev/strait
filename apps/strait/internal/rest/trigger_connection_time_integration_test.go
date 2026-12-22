@@ -239,15 +239,20 @@ func TestTriggerRoundTrips(t *testing.T) {
 		require.Equal(t, 1, strings.Count(steps, count), steps)
 		// The slots of a project are found through its jobs and its workflows, both in that statement; no other
 		// statement of the trigger reads them.
-		_, rest, _ := strings.Cut(steps, count)
-		statement, _, _ := strings.Cut(count+rest, " | ")
-		statement, _, _ = strings.Cut(statement, "\n")
+		var statement string
+		for step := range strings.Lines(steps) {
+			for sent := range strings.SplitSeq(step, " | ") {
+				if strings.Contains(sent, count) {
+					statement = sent
+				}
+			}
+		}
 		assert.Positive(t, strings.Count(statement, "JOIN run_slots"), statement)
 		assert.Equal(t, strings.Count(statement, "run_slots"), strings.Count(steps, "run_slots"), steps)
 	})
 	t.Run("RUNS-293 a trigger sets its statement and lock timeouts in one statement", func(t *testing.T) {
 		assert.Zero(t, strings.Count(steps, "SET LOCAL"), steps)
-		assert.Equal(t, 1, strings.Count(steps, "set_config('statement_timeout', '250ms', true), set_config('lock_timeout', '2500ms', true)"), steps)
+		assert.Equal(t, 1, strings.Count(steps, "set_config('statement_timeout', '250ms', true), set_config('lock_timeout', '200ms', true)"), steps)
 	})
 	t.Run("RUNS-294 a trigger transaction without caches is 7 round trips", func(t *testing.T) {
 		assert.Equal(t, 7, h.tracer.trips, steps)

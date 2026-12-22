@@ -198,7 +198,7 @@ func newHintFixture(t *testing.T, projects ...*hintProject) *hintFixture {
 		},
 		TouchAPIKeyLastUsedFunc: func(context.Context, string) error { return nil },
 		QueueStatsFunc:          func(context.Context) (*store.QueueStats, error) { return &store.QueueStats{}, nil },
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			id := scope.ProjectID()
 			f.mu.Lock()
 			f.quotaFor[id]++
@@ -207,7 +207,7 @@ func newHintFixture(t *testing.T, projects ...*hintProject) *hintFixture {
 			if !ok {
 				return nil, nil
 			}
-			return &store.ProjectQuota{ProjectID: id, RateLimitRequests: p.limit, RateLimitWindowSecs: 60, CacheVersion: 1}, nil
+			return &store.RunLimits{ProjectID: id, RateLimitRequests: p.limit, RateLimitWindowSecs: 60, CacheVersion: 1}, nil
 		},
 	}
 	f.server = NewServer(ServerDeps{
@@ -417,11 +417,11 @@ func TestAuthHint_QuotaCacheUsesOnlyItsOwnProject(t *testing.T) {
 		t.Cleanup(func() { _ = client.Close() })
 		loads := map[string]int{}
 		var mu sync.Mutex
-		cache := newQuotaCache(time.Minute, func(_ context.Context, id string) (*store.ProjectQuota, error) {
+		cache := newQuotaCache(time.Minute, func(_ context.Context, id string) (*store.RunLimits, error) {
 			mu.Lock()
 			loads[id]++
 			mu.Unlock()
-			return &store.ProjectQuota{ProjectID: id, RateLimitRequests: map[string]int{"proj-a": 7, "proj-b": 3}[id], RateLimitWindowSecs: 60}, nil
+			return &store.RunLimits{ProjectID: id, RateLimitRequests: map[string]int{"proj-a": 7, "proj-b": 3}[id], RateLimitWindowSecs: 60}, nil
 		}, apiCacheDeps{Redis: client})
 		t.Cleanup(cache.Stop)
 		_, err = cache.Get(t.Context(), "proj-a")

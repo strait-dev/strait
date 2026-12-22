@@ -87,7 +87,7 @@ func (s *Server) SetRunControls(deps RunControlsDeps) error {
 }
 
 // projectQuota is the quotas of a project, nil on a server that reads none.
-func (s *Server) projectQuota(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
+func (s *Server) projectQuota(ctx context.Context, projectID string) (*store.RunLimits, error) {
 	if s.quotaCache == nil {
 		return nil, nil //nolint:nilnil // No quotas limit nothing.
 	}

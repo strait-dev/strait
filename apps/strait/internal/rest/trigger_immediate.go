@@ -14,6 +14,7 @@ import (
 	otelmetric "go.opentelemetry.io/otel/metric"
 
 	"strait/internal/domain"
+	"strait/internal/queue"
 	"strait/internal/runs"
 	"strait/internal/store"
 )
@@ -28,7 +29,12 @@ func (s *Server) handleImmediateTrigger(ctx context.Context, input *TriggerJobIn
 		return nil, err
 	}
 
-	result, err := s.enqueueImmediateTriggerRun(ctx, state, run)
+	enqueueCtx := ctx
+	if state.idempotencyKey == "" {
+		// Nothing of the request is written after the run: a key would still have its answer to store.
+		enqueueCtx = queue.WithFinalEnqueue(ctx)
+	}
+	result, err := s.enqueueImmediateTriggerRun(enqueueCtx, state, run)
 	if err != nil {
 		return nil, err
 	}

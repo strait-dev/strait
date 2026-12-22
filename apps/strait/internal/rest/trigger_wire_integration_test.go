@@ -201,6 +201,8 @@ type wireRig struct {
 type wireOptions struct {
 	maxConns int32
 	bucket   queue.BackpressureConfig
+	// gated puts the admission gate of the trigger pool in front of the server.
+	gated bool
 }
 
 func newWireRig(tb testing.TB, opts wireOptions) *wireRig {
@@ -245,12 +247,17 @@ func newWireRig(tb testing.TB, opts wireOptions) *wireRig {
 	queries := store.NewWithContextRouting(db)
 	queries.SetSecretEncryptionKey("trigger-wire-encryption-key-32ch")
 	bucket := queue.NewBackpressure(db, opts.bucket, true)
+	var stats, triggerStats PoolStatter
+	if opts.gated {
+		stats, triggerStats = newMockPoolStatter(0, 100), loadPoolStatter{pool}
+	}
 	server := NewServer(ServerDeps{
 		Config: &config.Config{
 			InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey,
 			RateLimitRequests: 1_000_000, TriggerRateLimitRequests: 1_000_000, TriggerRateLimitWindow: time.Minute,
 			APIKeyCacheTTL: time.Minute, PermissionCacheTTL: 5 * time.Minute, ProjectQuotaCacheTTL: time.Minute,
 			JobCacheTTL: 5 * time.Minute, JobDepsCacheTTL: 5 * time.Minute, MaxBulkTriggerItems: 500,
+			DBBackpressureMaxWait: 75 * time.Millisecond,
 		},
 		Store: queries,
 		Queue: queue.NewPgQueQueue(db, queue.NewPostgresRunWriter(db, queue.WithBackpressureController(bucket)), queue.PgQueConfig{
@@ -260,8 +267,10 @@ func newWireRig(tb testing.TB, opts wireOptions) *wireRig {
 			RunAdmission:  queue.UsageRunAdmission(meters),
 			RunCounter:    queue.UsageRunCounter(meters),
 		}),
-		TxPool:      db,
-		RedisClient: client,
+		TxPool:             db,
+		RedisClient:        client,
+		PoolStatter:        stats,
+		TriggerPoolStatter: triggerStats,
 	})
 	tb.Cleanup(server.Close)
 	return &wireRig{server: server, db: env.DB, pool: pool, redis: client, bucket: bucket, log: wire}
@@ -286,6 +295,18 @@ func (r *wireRig) project(tb testing.TB, name string, quota bool) wireProject {
 		KeyPrefix: raw[:12], Scopes: []string{domain.PermissionAll},
 	}))
 	return wireProject{id: projectID, jobID: job.ID, key: raw}
+}
+
+// toWorkers makes the project's job one that workers of a queue run. Call it before the first trigger.
+func (r *wireRig) toWorkers(tb testing.TB, project wireProject, queueName string) {
+	tb.Helper()
+	for _, sql := range []string{
+		`UPDATE jobs SET dispatch_mode = 'worker', queue_name = $2 WHERE id = $1::uuid`,
+		`UPDATE job_versions SET dispatch_mode = 'worker', queue_name = $2 WHERE job_id = $1::uuid`,
+	} {
+		_, err := r.db.Pool.Exec(tb.Context(), sql, project.jobID, queueName)
+		require.NoError(tb, err)
+	}
 }
 
 // post sends a request with the project's API key and leaves its round trips in the log.
@@ -318,12 +339,15 @@ var standardBucket = queue.BackpressureConfig{DefaultMaxTokens: 1000, DefaultRef
 var wireCases = []struct {
 	name            string
 	quota, keyed    bool
+	worker          bool
 	postgres, redis int
 }{
-	{name: "no key", postgres: 2, redis: 1},
-	{name: "idempotency key", keyed: true, postgres: 5, redis: 1},
+	{name: "no key", postgres: 1, redis: 1},
+	{name: "idempotency key", keyed: true, postgres: 4, redis: 1},
 	{name: "run quotas", quota: true, postgres: 3, redis: 1},
-	{name: "run quotas and idempotency key", quota: true, keyed: true, postgres: 6, redis: 1},
+	{name: "run quotas and idempotency key", quota: true, keyed: true, postgres: 5, redis: 1},
+	{name: "worker job", worker: true, postgres: 1, redis: 1},
+	{name: "worker job and idempotency key", worker: true, keyed: true, postgres: 4, redis: 1},
 }
 
 // TestTriggerWireTrips fixes the round trips of a trigger whose caches are warm. Each is time the
@@ -332,15 +356,18 @@ func TestTriggerWireTrips(t *testing.T) {
 	bucket := standardBucket
 	bucket.DefaultMaxTokens = 100_000
 	rig := newWireRig(t, wireOptions{bucket: bucket})
-	projects := map[bool]wireProject{false: rig.project(t, "plain", false), true: rig.project(t, "limited", true)}
 	for _, c := range wireCases {
 		t.Run("RUNS-430 "+c.name, func(t *testing.T) {
+			project := rig.project(t, strings.ReplaceAll(c.name, " ", "-"), c.quota)
+			if c.worker {
+				rig.toWorkers(t, project, "gpu")
+			}
 			send := func(i int) {
 				key := ""
 				if c.keyed {
 					key = fmt.Sprintf("%s-%d", c.name, i)
 				}
-				rec := rig.trigger(projects[c.quota], key)
+				rec := rig.trigger(project, key)
 				require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 			}
 			// Every connection of the pool prepares the statements once, and the first runs take
@@ -439,6 +466,9 @@ func BenchmarkTriggerWire(b *testing.B) {
 			b.Run(fmt.Sprintf("%s/callers=%d", strings.ReplaceAll(c.name, " ", "_"), callers), func(b *testing.B) {
 				rig := newWireRig(b, wireOptions{bucket: bucket, maxConns: 16})
 				project := rig.project(b, "bench", c.quota)
+				if c.worker {
+					rig.toWorkers(b, project, "gpu")
+				}
 				var next atomic.Int64
 				send := func() {
 					key := ""

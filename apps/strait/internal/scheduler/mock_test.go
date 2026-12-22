@@ -71,7 +71,7 @@ type mockCronStore struct {
 	replacedPipelineRunsFn   func(ctx context.Context, pipelineID, key string) ([]string, error)
 	countActiveRunsForJobFn  func(ctx context.Context, jobID string) (int, error)
 	cancelReplacedFn         func(ctx context.Context, jobID string, keepRunIDs []string, reason string) ([]store.CanceledRun, error)
-	getProjectQuotaFn        func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
+	getProjectQuotaFn        func(ctx context.Context, projectID string) (*store.RunLimits, error)
 	countProjectQueuedRunsFn func(ctx context.Context, projectID string) (int, error)
 	countProjectActiveRunsFn func(ctx context.Context, projectID string) (int, error)
 	countRunsForJobSinceFn   func(ctx context.Context, jobID string, window time.Duration) (int, error)
@@ -151,8 +151,8 @@ func (m *mockCronStore) ClaimCronFires(ctx context.Context, claims []store.CronF
 
 func (m *mockCronStore) ScheduleProjectLimits(
 	ctx context.Context, _ store.SystemScope, projectIDs []string,
-) (map[string]*store.ProjectQuota, error) {
-	quotas := make(map[string]*store.ProjectQuota, len(projectIDs))
+) (map[string]*store.RunLimits, error) {
+	quotas := make(map[string]*store.RunLimits, len(projectIDs))
 	for _, id := range projectIDs {
 		if m.getProjectQuotaFn == nil {
 			continue
@@ -229,7 +229,7 @@ func (m *mockCronStore) CronFireKept(context.Context, string, string, time.Durat
 	return true, nil
 }
 
-func (m *mockCronStore) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+func (m *mockCronStore) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 	projectID := scope.ProjectID()
 	if m.getProjectQuotaFn != nil {
 		return m.getProjectQuotaFn(ctx, projectID)
@@ -678,7 +678,7 @@ func (*mockReaperStore) ClaimAPIKeysDueRotation(context.Context, store.SystemSco
 	return nil, nil
 }
 
-func (*mockReaperStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+func (*mockReaperStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.RunLimits, error) {
 	return nil, nil
 }
 

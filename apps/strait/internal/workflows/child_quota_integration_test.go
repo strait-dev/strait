@@ -45,8 +45,8 @@ func newChildQuota(t *testing.T, name string) *childQuota {
 }
 
 func (c *childQuota) admit() store.WorkflowChildAdmit {
-	quotas := func(context.Context, store.DBTX, string) (*store.ProjectQuota, error) {
-		return &store.ProjectQuota{MaxQueuedRuns: 1}, nil
+	quotas := func(context.Context, store.DBTX, string) (*store.RunLimits, error) {
+		return &store.RunLimits{MaxQueuedRuns: 1}, nil
 	}
 	return runs.Admission{Store: c.q}.AdmitChild(quotas)
 }

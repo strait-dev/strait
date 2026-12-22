@@ -50,6 +50,7 @@ func NewRun(job *domain.Job, spec Spec) *domain.JobRun {
 	run.Attempt = 1
 	run.JobVersion, run.JobVersionID = job.Version, job.VersionID
 	run.ExecutionMode, run.QueueName = job.ExecutionMode, job.Queue
+	run.JobEnvironmentID = job.EnvironmentID
 
 	now := spec.Now
 	if now.IsZero() {

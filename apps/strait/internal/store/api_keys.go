@@ -194,6 +194,10 @@ func (q *Queries) RevokeAPIKey(ctx context.Context, scope ProjectScope, id strin
 	return nil
 }
 
+// APIKeyTouchDue reports whether TouchAPIKeyLastUsed may write now. A caller that would start a
+// task for the write asks it first, because a key in use is touched once a minute and not on each request.
+func APIKeyTouchDue(id string) bool { return !apiKeyTouches.Held(id, "") }
+
 func (q *Queries) TouchAPIKeyLastUsed(ctx context.Context, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TouchAPIKeyLastUsed")
 	defer span.End()

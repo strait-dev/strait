@@ -70,8 +70,8 @@ func TestCreateAPIKey_QuotaMaxKeyLifetimeClampedDoesNotWrap(t *testing.T) {
 	// so the resulting ExpiresAt is in the future, not in the past.
 	var captured *domain.APIKey
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
+			return &store.RunLimits{
 				ProjectID:          "proj-1",
 				MaxKeyLifetimeDays: 1_000_000_000,
 			}, nil

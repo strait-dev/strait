@@ -28,7 +28,7 @@ type mockDebounceStore struct {
 	restored          []string
 	jobs              map[string]*domain.Job
 	runs              map[string]*domain.JobRun
-	quota             *store.ProjectQuota
+	quota             *store.RunLimits
 	queuedRuns        int
 	activeRuns        int
 	runsSince         int
@@ -137,7 +137,7 @@ func (m *mockDebounceStore) GetRunScoped(_ context.Context, _ store.TenantScope,
 	return nil, store.ErrRunNotFound
 }
 
-func (m *mockDebounceStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+func (m *mockDebounceStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.RunLimits, error) {
 	return m.quota, nil
 }
 
@@ -379,7 +379,7 @@ func TestDebouncePoller_ReschedulesPendingWhenFireTimeProjectQuotaExceeded_RUNS0
 		jobs: map[string]*domain.Job{
 			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
-		quota:      &store.ProjectQuota{MaxQueuedRuns: 1},
+		quota:      &store.RunLimits{MaxQueuedRuns: 1},
 		queuedRuns: 1,
 	}
 
@@ -412,7 +412,7 @@ func TestDebouncePoller_ReschedulesPendingWhenFireTimeActiveQuotaExceeded(t *tes
 		jobs: map[string]*domain.Job{
 			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
-		quota:      &store.ProjectQuota{MaxExecutingRuns: 1},
+		quota:      &store.RunLimits{MaxExecutingRuns: 1},
 		activeRuns: 1,
 	}
 
@@ -443,7 +443,7 @@ func TestDebouncePoller_ReschedulesPendingWhenFireTimeDailyCostQuotaExceeded(t *
 		jobs: map[string]*domain.Job{
 			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
-		quota:     &store.ProjectQuota{MaxDailyCostMicrousd: 100},
+		quota:     &store.RunLimits{MaxDailyCostMicrousd: 100},
 		dailyCost: 100,
 	}
 

@@ -22,8 +22,8 @@ func newAPIKeyTestServer(t *testing.T, maxLifetimeDays int) *Server {
 	t.Helper()
 
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
+			return &store.RunLimits{
 				ProjectID:          "proj-1",
 				MaxKeyLifetimeDays: maxLifetimeDays,
 			}, nil
@@ -133,7 +133,7 @@ func TestCreateAPIKey_QuotaLookupFailureFailsClosed_ACC032(t *testing.T) {
 
 	createCalled := false
 	ms := &APIStoreMock{
-		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.RunLimits, error) {
 			return nil, errors.New("quota store unavailable")
 		},
 		CreateAPIKeyFunc: func(context.Context, *domain.APIKey) error {
@@ -164,9 +164,9 @@ func TestRotateAPIKey_MaxLifetime_AutoCapsLegacyNoExpiry_ACC048(t *testing.T) {
 				Scopes:    []string{domain.PermissionJobsRead},
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 30}, nil
+			return &store.RunLimits{ProjectID: projectID, MaxKeyLifetimeDays: 30}, nil
 		},
 		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
 			created = key
@@ -199,9 +199,9 @@ func TestRotateAPIKey_NoMaxLifetime_RejectsLegacyNoExpiry(t *testing.T) {
 				Scopes:    []string{domain.PermissionJobsRead},
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 0}, nil
+			return &store.RunLimits{ProjectID: projectID, MaxKeyLifetimeDays: 0}, nil
 		},
 		CreateAPIKeyFunc: func(context.Context, *domain.APIKey) error {
 			createCalled = true
@@ -235,9 +235,9 @@ func TestRotateAPIKey_MaxLifetime_RejectsOverlongLegacyExpiry(t *testing.T) {
 				ExpiresAt: &overlong,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 30}, nil
+			return &store.RunLimits{ProjectID: projectID, MaxKeyLifetimeDays: 30}, nil
 		},
 		CreateAPIKeyFunc: func(context.Context, *domain.APIKey) error {
 			createCalled = true

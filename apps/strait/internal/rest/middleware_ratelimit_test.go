@@ -77,7 +77,7 @@ func TestREST113_AFailedReadOfTheLimitsIsRefused(t *testing.T) {
 	limiter := ratelimit.NewRedisRateLimiter(nil, true)
 	serve := func(read error, limiter *ratelimit.RedisRateLimiter, key *domain.APIKey) *httptest.ResponseRecorder {
 		ts := newRLTestServer(nil, limiter)
-		ts.server.quotaCache = newQuotaCache(time.Minute, func(context.Context, string) (*store.ProjectQuota, error) { return nil, read })
+		ts.server.quotaCache = newQuotaCache(time.Minute, func(context.Context, string) (*store.RunLimits, error) { return nil, read })
 		request := reqWithAPIKey("key-1", key)
 		w := httptest.NewRecorder()
 		ts.handler.ServeHTTP(w, request.WithContext(context.WithValue(request.Context(), ctxProjectIDKey, "proj-1")))
