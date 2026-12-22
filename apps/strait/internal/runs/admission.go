@@ -147,12 +147,14 @@ func lockAdmissionRows(ctx context.Context, tx store.DBTX, job *domain.Job, quot
 }
 
 // CountQueued returns the project's queued and scheduled runs, counted in tx
-// when there is one.
-func (a Admission) CountQueued(ctx context.Context, tx store.DBTX, projectID string) (int, error) {
+// when there is one. In tx, which holds the admission locks, the count stops at
+// limit: a lower answer is exact.
+func (a Admission) CountQueued(ctx context.Context, tx store.DBTX, projectID string, limit int) (int, error) {
 	if tx == nil {
 		return a.Store.CountProjectQueuedRuns(ctx, projectID)
 	}
-	return store.New(tx).CountProjectQueuedRuns(ctx, projectID)
+	queued, _, err := store.New(tx).CountProjectAdmissionRunsUpTo(ctx, projectID, limit)
+	return queued, err
 }
 
 // CountExecuting returns the project's running runs, counted in tx when there
@@ -165,12 +167,12 @@ func (a Admission) CountExecuting(ctx context.Context, tx store.DBTX, projectID 
 }
 
 // CountRunsSince returns the runs the job got in the last window, counted in tx when
-// there is one.
-func (a Admission) CountRunsSince(ctx context.Context, tx store.DBTX, jobID string, window time.Duration) (int, error) {
+// there is one. In tx the count stops at limit, as in CountQueued.
+func (a Admission) CountRunsSince(ctx context.Context, tx store.DBTX, jobID string, window time.Duration, limit int) (int, error) {
 	if tx == nil {
 		return a.Store.CountRunsForJobSince(ctx, jobID, window)
 	}
-	return store.New(tx).CountRunsForJobSince(ctx, jobID, window)
+	return store.New(tx).CountRunsForJobSinceUpTo(ctx, jobID, window, limit)
 }
 
 // ProjectQuotaReader reads the quotas of a project, in tx.
@@ -253,7 +255,7 @@ func (a Admission) checkCounts(ctx context.Context, tx store.DBTX, job *domain.J
 	if !hasRateLimit(job) {
 		return nil
 	}
-	recent, err := a.CountRunsSince(ctx, tx, job.ID, time.Duration(job.RateLimitWindowSecs)*time.Second)
+	recent, err := a.CountRunsSince(ctx, tx, job.ID, time.Duration(job.RateLimitWindowSecs)*time.Second, job.RateLimitMax)
 	if err != nil {
 		return fmt.Errorf("evaluate job rate limit: %w", err)
 	}
@@ -271,7 +273,7 @@ func (a Admission) checkRunQuotas(ctx context.Context, tx store.DBTX, job *domai
 		return checkBothRunQuotas(ctx, tx, job.ProjectID, quota)
 	}
 	if checkQueued {
-		queued, err := a.CountQueued(ctx, tx, job.ProjectID)
+		queued, err := a.CountQueued(ctx, tx, job.ProjectID, quota.MaxQueuedRuns)
 		if err != nil {
 			return fmt.Errorf("evaluate project queued quota: %w", err)
 		}
@@ -294,7 +296,7 @@ func (a Admission) checkRunQuotas(ctx context.Context, tx store.DBTX, job *domai
 // checkBothRunQuotas counts both in one statement: it is a round trip made under
 // the lock.
 func checkBothRunQuotas(ctx context.Context, tx store.DBTX, projectID string, quota *store.ProjectQuota) error {
-	queued, executing, err := store.New(tx).CountProjectAdmissionRuns(ctx, projectID)
+	queued, executing, err := store.New(tx).CountProjectAdmissionRunsUpTo(ctx, projectID, quota.MaxQueuedRuns)
 	if err != nil {
 		return fmt.Errorf("evaluate project run quotas: %w", err)
 	}

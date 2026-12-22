@@ -807,6 +807,18 @@ func (q *Queries) CountProjectAdmissionRuns(ctx context.Context, projectID strin
 	return queued, executing, nil
 }
 
+// CountProjectAdmissionRunsUpTo is CountProjectAdmissionRuns that counts at most maxQueued runs that have
+// not started. queued is below maxQueued only when it is exact.
+func (q *Queries) CountProjectAdmissionRunsUpTo(ctx context.Context, projectID string, maxQueued int) (queued, executing int, err error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountProjectAdmissionRunsUpTo")
+	defer span.End()
+
+	if err := q.db.QueryRow(ctx, countAdmissionRunsUpToSQL, projectID, maxQueued).Scan(&queued, &executing); err != nil {
+		return 0, 0, fmt.Errorf("count project admission runs up to %d: %w", maxQueued, err)
+	}
+	return queued, executing, nil
+}
+
 // CountExecutingRunsByOrg counts runs in executing status across all projects in an org.
 func (q *Queries) CountExecutingRunsByOrg(ctx context.Context, orgID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountExecutingRunsByOrg")

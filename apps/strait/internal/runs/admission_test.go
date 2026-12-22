@@ -53,7 +53,7 @@ func TestAdmissionSetsBothTimeoutsInOneStatement(t *testing.T) {
 
 	require.Len(t, tx.execSQL, 1)
 	assert.Contains(t, tx.execSQL[0], "set_config('statement_timeout', '250ms', true)")
-	assert.Contains(t, tx.execSQL[0], "set_config('lock_timeout', '2500ms', true)")
+	assert.Contains(t, tx.execSQL[0], "set_config('lock_timeout', '200ms', true)")
 }
 
 func TestAdmissionWithoutLimitsDoesNoDatabaseWork(t *testing.T) {

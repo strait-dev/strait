@@ -88,6 +88,10 @@ A caller must know:
   and the insert follow, and the commit carries the rest. Under read committed each statement of a
   pipeline takes its own snapshot, so a count sent behind the lock still sees what the last holder
   committed. An admission at a stricter isolation level would not.
+- The counts of `Guard` stop at the limit they are compared with, so a trigger costs the same with any
+  backlog. A count below the limit is exact, and one at the limit refuses, so the limit stays exact.
+- Each wait for a lock of `Guard` ends after 200 ms, before the 250 ms bound of a statement, so contention
+  is `ErrAdmissionBusy` and not a canceled statement.
 - `Trigger` checks no counted limit. A caller that creates a run when asked wraps it in
   `Admission.Guard` and passes the guard's transaction on as `TriggerRequest.Tx`.
 - An event's run (`domain.TriggerEvent`) pairs with its job's upstream runs by

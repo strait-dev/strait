@@ -59,3 +59,18 @@ var countAdmissionRunsSQL = `
 	FROM (SELECT count(*) AS runs FROM runs a
 	      WHERE a.project_id = $1 AND a.index_state IN ('active', 'scheduled')) unfinished
 	CROSS JOIN (SELECT count(*) AS runs FROM ` + runningRunsOf("= $1") + `) running`
+
+// countAdmissionRunsUpToSQL is countAdmissionRunsSQL that stops at $2 runs that have not started, so an
+// admission does not read the backlog of the project. The running runs are counted in full, and as many
+// more unfinished ones are read, because they are taken off: the answer is the exact count, or $2 when
+// there are as many or more. A comparison with a limit of $2 therefore decides as the exact count does.
+//
+// run-kinds: job, workflow, agent, external. It finds runs by index_state.
+var countAdmissionRunsUpToSQL = `
+	WITH running AS MATERIALIZED (SELECT count(*) AS runs FROM ` + runningRunsOf("= $1") + `)
+	SELECT unfinished.runs - running.runs, running.runs
+	FROM running
+	CROSS JOIN (SELECT count(*) AS runs FROM (
+	      SELECT 1 FROM runs a
+	      WHERE a.project_id = $1 AND a.index_state IN ('active', 'scheduled')
+	      LIMIT $2::bigint + (SELECT runs FROM running)) a) unfinished`

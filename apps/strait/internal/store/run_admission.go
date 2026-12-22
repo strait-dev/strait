@@ -15,7 +15,9 @@ import (
 var ErrAdmissionLockBusy = errors.New("trigger admission contended")
 
 const (
-	admissionLockTimeout      = "2500ms"
+	// The lock timeout is the shorter one: a statement that waits for a lock would otherwise be
+	// ended by the statement timeout first, as a slow statement and not as a contended lock.
+	admissionLockTimeout      = "200ms"
 	admissionStatementTimeout = "250ms"
 
 	// One statement sets both, because each statement is a round trip made while

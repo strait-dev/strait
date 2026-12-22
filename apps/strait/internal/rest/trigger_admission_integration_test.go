@@ -70,7 +70,7 @@ func TestTriggerLimitGuardKeepsTimeoutsInsideTheGuard(t *testing.T) {
 				err := srv.withTriggerLimitGuard(r.Context(), job, quota, func(guardCtx context.Context, _ store.DBTX) error {
 					statement, lock := timeouts(t, guardCtx)
 					assert.Equal(t, "250ms", statement, "guard statement budget")
-					assert.Equal(t, "2500ms", lock, "guard lock budget")
+					assert.Equal(t, "200ms", lock, "guard lock budget")
 					return tt.guarded
 				})
 				assert.ErrorIs(t, err, tt.guarded)
