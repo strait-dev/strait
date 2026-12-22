@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +27,10 @@ type transcriptCase struct {
 	declined bool
 	// fast is a call that answers before the first heartbeat of the worker.
 	fast bool
+	// failure is the message of the first attempt, which fails with a plain error.
+	failure string
+	// cancel ends the run over the REST API before the server's first cancel_task.
+	cancel bool
 }
 
 var transcripts = []transcriptCase{
@@ -33,11 +38,15 @@ var transcripts = []transcriptCase{
 	{script: "non_retryable", job: "conformance-decline", input: map[string]any{"reason": "transcript"}, declined: true, fast: true},
 	// The call outlives the first heartbeat, 10 s after connected, and the drain comes after it.
 	{script: "drained", job: "conformance-slow", input: map[string]any{"ms": 14_000}, output: map[string]any{"slept": 14_000}},
+	{script: "retried", job: "conformance-flaky", input: map[string]any{}, output: map[string]any{"attempt": 2}, failure: "conformance-flaky fails on attempt 1", fast: true},
+	// The call outlives the wait of the worker before it connects again and the first heartbeat after that.
+	{script: "reconnected", job: "conformance-slow", input: map[string]any{"ms": 25_000}, output: map[string]any{"slept": 25_000}},
+	{script: "canceled", job: "conformance-slow", input: map[string]any{"ms": 50_000}, cancel: true},
 }
 
 // transcriptCases run a worker of the app for each transcript, alone in a project, and compare its stream with
-// the session script, adapted to the app (see sdkSteps). The scripts canceled, reconnected and retried need
-// the runner to make the worker reconnect or a handler to fail once, which the app cannot be told to do.
+// the session script, adapted to the app (see sdkSteps). The app cannot be told to connect again, so for the
+// reconnect of a script the tap drops the worker's stream.
 func transcriptCases(t *testing.T, rep *report, at caseAt, app sdkApp, server Server) {
 	t.Helper()
 	project := newSDKProject(t, server)
@@ -73,7 +82,20 @@ func runTranscript(t *testing.T, rep *report, app sdkApp, server Server, p *sdkP
 	runID, err := p.triggerJob(ctx, mustJobID(t, p, c.job), c.input)
 	require.NoError(t, err)
 
-	drain := slices.IndexFunc(steps, func(s Step) bool { return s.From == SideWorker && s.Kind == kindDrain })
+	stepOf := func(from Side, kind string) int {
+		return slices.IndexFunc(steps, func(s Step) bool { return s.From == from && s.Kind == kind })
+	}
+	if c.cancel {
+		require.NoError(t, check.wait(ctx, stepOf(SideServer, "cancel_task"), defaultStepTimeout), "the stream before the cancel")
+		var canceled map[string]any
+		require.NoError(t, p.api.do(ctx, http.MethodPost, "/v2/runs/"+runID+"/cancel", map[string]any{}, &canceled))
+	}
+	if reconnect := stepOf(SideWorker, kindReconnect); reconnect >= 0 {
+		require.NoError(t, check.wait(ctx, reconnect, defaultStepTimeout), "the stream before the drop")
+		gateway.drop()
+	}
+
+	drain := stepOf(SideWorker, kindDrain)
 	require.NoError(t, check.wait(ctx, drain, defaultStepTimeout), "the stream before the worker is stopped")
 	assert.Equal(t, 0, worker.stop(), "the worker exits 0 after SIGTERM")
 	require.NoError(t, check.wait(ctx, len(steps), defaultStepTimeout))
@@ -101,10 +123,14 @@ func mustJobID(t *testing.T, p *sdkProject, slug string) string {
 //   - a worker stopped by SIGTERM drains first: the close of a script without a drain becomes drain,
 //     drain_confirmed and close;
 //   - for a call that ends before the first heartbeat, the heartbeat that has to come during the call comes
-//     after its result instead.
+//     after the last result instead;
+//   - a canceled run is canceled over the REST API, because the SDK ends a call at its timeout by itself, at the
+//     moment the server would. The SDK gives a canceled call up at once: its next registration does not report
+//     it, so the server does not cancel it again, and it sends no result.
 func sdkSteps(script *Script, c transcriptCase) (steps []Step, run map[string]any) {
 	// The fields of a message are compared as JSON reads them: numbers are float64.
 	c.input, c.output = asJSON(c.input), asJSON(c.output)
+	script = withoutCanceledAnswer(script, c)
 	for _, s := range script.Steps {
 		s.Fields = cloneFields(s.Fields)
 		switch {
@@ -112,6 +138,9 @@ func sdkSteps(script *Script, c transcriptCase) (steps []Step, run map[string]an
 			s.Fields["job_slugs"] = toAny(appJobs)
 			s.Fields["workflows"] = "{{_}}"
 			s.Fields["code_version"] = "v1"
+			if c.cancel {
+				delete(s.Fields, "in_flight_tasks")
+			}
 		case s.From == SideServer && s.Kind == "task_assignment":
 			s.Fields["payload_json"] = c.input
 		case s.From == SideWorker && s.Kind == "task_result" && c.declined:
@@ -120,6 +149,8 @@ func sdkSteps(script *Script, c transcriptCase) (steps []Step, run map[string]an
 				"type": "conformance_declined", "message": "{{error_message}}", "retry": false,
 				"retry_after_ms": "{{_?}}", "data_json": map[string]any{"reason": "transcript"},
 			}
+		case s.From == SideWorker && s.Kind == "task_result" && s.Fields["status"] == "failed":
+			s.Fields["error_message"] = c.failure
 		case s.From == SideWorker && s.Kind == "task_result":
 			s.Fields["output_json"] = c.output
 		}
@@ -135,7 +166,12 @@ func sdkSteps(script *Script, c transcriptCase) (steps []Step, run map[string]an
 	}
 	if c.fast {
 		beat := slices.IndexFunc(steps, func(s Step) bool { return s.Repeats && s.Kind == "heartbeat" })
-		result := slices.IndexFunc(steps, func(s Step) bool { return s.From == SideWorker && s.Kind == "task_result" })
+		result := -1
+		for i, s := range steps {
+			if s.From == SideWorker && s.Kind == "task_result" {
+				result = i
+			}
+		}
 		if beat >= 0 && beat < result {
 			moved := steps[beat]
 			steps = slices.Insert(slices.Delete(steps, beat, beat+1), result, moved)
@@ -149,7 +185,29 @@ func sdkSteps(script *Script, c transcriptCase) (steps []Step, run map[string]an
 	} else if _, ok := run["result"]; ok {
 		run["result"] = c.output
 	}
+	if c.cancel {
+		run["status"], run["attempt"] = "canceled", float64(1)
+	}
 	return steps, run
+}
+
+// withoutCanceledAnswer returns the script of a canceled call without what follows from a handler that answers
+// all the same: the second cancel_task, the result and its refusal.
+func withoutCanceledAnswer(script *Script, c transcriptCase) *Script {
+	if !c.cancel {
+		return script
+	}
+	out := *script
+	first := script.next(0, SideServer, "cancel_task")
+	out.Steps = nil
+	for i, s := range script.Steps {
+		again := i > first && s.Kind == "cancel_task"
+		if again || s.Kind == "task_result" || s.Kind == "error" {
+			continue
+		}
+		out.Steps = append(out.Steps, s)
+	}
+	return &out
 }
 
 func asJSON(v any) any {
@@ -203,4 +261,21 @@ func reconnectCase(t *testing.T, app sdkApp) {
 	opened := refuser.Opened()
 	t.Logf("gaps between streams: %v", gaps(opened))
 	assert.NoError(t, CheckReconnects(opened))
+}
+
+// drop ends the worker's newest stream as a break in the network does: the worker sees it end, and the gateway
+// does not until the worker's next stream is connected.
+func (t *tap) drop() {
+	t.mu.Lock()
+	s := t.live
+	t.mu.Unlock()
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.isDown {
+		s.isDown = true
+		close(s.down)
+	}
 }

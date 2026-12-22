@@ -150,13 +150,14 @@ func setStreamWaits(write *StepWrite, step *workerv1.StepWrite, field string) *P
 }
 
 // waitWireOf is the wait of a stream save as the HTTP route reads it. A zero timeout is no timeout, as an absent
-// field is over HTTP.
+// field is over HTTP. A nil wait reads as an empty one, as an empty object does over HTTP, so a select branch left
+// nil is the save's to judge and never a panic.
 func waitWireOf(w *workerv1.StepWait) WaitWire {
 	wire := WaitWire{
 		Event: w.GetEvent(), Filter: rawJSON(w.GetFilterJson()), Input: rawJSON(w.GetInputJson()),
 		InputRef: streamValueRef(w.GetInputRef()),
 	}
-	if w.Ms != nil {
+	if w != nil && w.Ms != nil {
 		ms := w.GetMs()
 		wire.Ms = &ms
 	}

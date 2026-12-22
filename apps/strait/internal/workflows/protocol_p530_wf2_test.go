@@ -69,26 +69,26 @@ func TestProtocolMessages_WFL231_WhatTheServerSendsFitsTheSchemas(t *testing.T) 
 		validateAgainst(t, schemas["call"], raw)
 	})
 
-	router := stepRouter(&fakeStepStore{})
+	// Each subtest builds its own router: the fake store records saves without a lock.
 	token := callTokenFor(t, httpRun)
 
 	t.Run("WFL-231 the answer to a save fits save-reply.json", func(t *testing.T) {
 		t.Parallel()
-		rec := postSave(t, router, httpRun, token, "")
+		rec := postSave(t, stepRouter(&fakeStepStore{}), httpRun, token, "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		validateAgainst(t, schemas["save-reply"], rec.Body.Bytes())
 	})
 
 	t.Run("WFL-231 a page of steps fits steps-page.json", func(t *testing.T) {
 		t.Parallel()
-		rec := getSteps(t, router, token, "")
+		rec := getSteps(t, stepRouter(&fakeStepStore{}), token, "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		validateAgainst(t, schemas["steps-page"], rec.Body.Bytes())
 	})
 
 	t.Run("WFL-231 a refusal fits error.json", func(t *testing.T) {
 		t.Parallel()
-		rec := postSave(t, router, httpRun, token, "0.9")
+		rec := postSave(t, stepRouter(&fakeStepStore{}), httpRun, token, "0.9")
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 		validateAgainst(t, schemas["error"], rec.Body.Bytes())
 	})
@@ -100,7 +100,7 @@ func TestProtocolMessages_WFL231_WhatTheServerSendsFitsTheSchemas(t *testing.T) 
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(HeaderProtocol, ProtocolVersion)
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		stepRouter(&fakeStepStore{}).ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		assert.Equal(t, ProtocolVersion, rec.Header().Get(HeaderProtocol), "the version does not change")
 		assert.Equal(t, "1.0", ProtocolVersion)
@@ -113,7 +113,6 @@ func TestProtocolMessages_WFL231_WhatTheServerSendsFitsTheSchemas(t *testing.T) 
 // no version is current. The call the server makes names its own version.
 func TestProtocolVersion_WFL232_AnOlderClientIsToldToUpgrade(t *testing.T) {
 	t.Parallel()
-	router := stepRouter(&fakeStepStore{})
 	token := callTokenFor(t, httpRun)
 	for _, tt := range []struct {
 		version string
@@ -128,7 +127,7 @@ func TestProtocolVersion_WFL232_AnOlderClientIsToldToUpgrade(t *testing.T) {
 	} {
 		t.Run("WFL-232 version "+tt.version, func(t *testing.T) {
 			t.Parallel()
-			rec := postSave(t, router, httpRun, token, tt.version)
+			rec := postSave(t, stepRouter(&fakeStepStore{}), httpRun, token, tt.version)
 			assert.Equal(t, tt.status, rec.Code, rec.Body.String())
 			if tt.code != "" {
 				assert.Contains(t, rec.Body.String(), `"`+tt.code+`"`)

@@ -13689,6 +13689,10 @@
             "format": "double",
             "type": "number"
           },
+          "p99_duration_ms": {
+            "format": "double",
+            "type": "number"
+          },
           "success_rate": {
             "format": "double",
             "type": "number"
@@ -13709,7 +13713,8 @@
           "timed_out",
           "success_rate",
           "avg_duration_ms",
-          "p95_duration_ms"
+          "p95_duration_ms",
+          "p99_duration_ms"
         ],
         "type": "object"
       },

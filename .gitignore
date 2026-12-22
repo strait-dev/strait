@@ -315,6 +315,7 @@ backend.hcl
 
 # Local Claude Code runtime files
 .claude/scheduled_tasks.lock
+.claude/settings.local.json
 
 # Local AI-assistant tooling and skills (kept out of the shared repo)
 .agents/

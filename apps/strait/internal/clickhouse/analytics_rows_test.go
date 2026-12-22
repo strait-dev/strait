@@ -97,7 +97,7 @@ func TestINS026_EmptyWindowReturnsEmptyListsNotErrors(t *testing.T) {
 	t.Run("INS-026 the run summary of an empty window is all zeros", func(t *testing.T) {
 		t.Parallel()
 		state := &scriptedSQLState{queries: []scriptedQuery{
-			q(int64(0), int64(0), int64(0), int64(0), 0.0, 0.0, 0.0),
+			q(int64(0), int64(0), int64(0), int64(0), 0.0, 0.0, 0.0, 0.0),
 		}}
 		s := NewAnalyticsStore(newScriptedClient(t, state), nil)
 		from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

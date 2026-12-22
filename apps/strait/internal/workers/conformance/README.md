@@ -112,16 +112,18 @@ The cases, each asserting the state the REST API shows:
   `conformance-flow-effect` on v1 (output, every journal row, the child runs of both invokes, and the cleanup run
   with its `cleanup release` row); the event wait ends when the suite sends `conformance.shipped:<orderId>`; a run of
   v1 held at its event ends on v1 after v2 is registered, and a new run takes `patched v2-shipping` and `ship-v2`;
-  the crash at `charge` (exit 86, a new process ends the run, each step saved once); and the four jobs (echo
+  the crash at `charge` (exit 86, a new process ends the run, each step saved once); and four jobs (echo
   completes, decline fails `non_retryable` after one of three attempts, context saves its heartbeat, checkpoint and
   run data, slow ends at its 2 s timeout).
 - Worker mode, in the same deployments: the same cases on workers with the rows `dispatch_mode: worker` the suite
-  creates, every stream held against the state table of the protocol, and three transcripts (WRK-146): each runs a
+  creates, every stream held against the state table of the protocol, and six transcripts (WRK-146): each runs a
   worker alone and compares its stream with a session script of `sessions/1.0` adapted to the app by `sdkSteps`
   (its jobs and workflows in the registration, its `credits`, the input and output of the job, the drain of a
   SIGTERM, and the heartbeat after a call that ends before the first one): `completed` with `conformance-echo`,
-  `non_retryable` with `conformance-decline`, `drained` with `conformance-slow`. `canceled`, `reconnected` and
-  `retried` need the runner to make a worker reconnect or a handler fail once, which the app cannot be told.
+  `non_retryable` with `conformance-decline`, `retried` with `conformance-flaky`, and `drained`, `reconnected` and
+  `canceled` with `conformance-slow`. For a reconnect the tap drops the worker's stream and keeps its own to the
+  gateway until the next one is connected. `canceled` cancels the run over the REST API, and expects what the SDK
+  does: it gives the call up, does not report it when it connects again, and sends no result.
 - Worker mode against a server of 1.0 and 1.1 (SDK-154, WRK-025): the same cases, and the SDK gets and reports the
   upgrade notice. The workflow protocol has only 1.0 (Q4 of P8).
 - The reconnect session (WRK-142) against `Refuser`, with no server.
