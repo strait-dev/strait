@@ -41,7 +41,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 	}{
 		{"Mode", cfg.Mode, "all"},
 		{"Port", cfg.Port, 8080},
-		{"WorkerConcurrency", cfg.WorkerConcurrency, 100},
+		{"WorkerConcurrency", cfg.WorkerConcurrency, 300},
 		{"LogLevel", cfg.LogLevel, "info"},
 		{"HeartbeatInterval", cfg.HeartbeatInterval, 5 * time.Second},
 		{"ReaperInterval", cfg.ReaperInterval, 30 * time.Second},
@@ -74,7 +74,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 		{"MaxRequestBodySize", cfg.MaxRequestBodySize, int64(1 << 20)},
 		{"MaxBulkTriggerItems", cfg.MaxBulkTriggerItems, 500},
 		{"AdaptiveConcurrencyMin", cfg.AdaptiveConcurrencyMin, 5},
-		{"AdaptiveConcurrencyMax", cfg.AdaptiveConcurrencyMax, 100},
+		{"AdaptiveConcurrencyMax", cfg.AdaptiveConcurrencyMax, 300},
 		{"IndexMaintenanceInterval", cfg.IndexMaintenanceInterval, 24 * time.Hour},
 		{"WebhookMaxPayloadBytes", cfg.WebhookMaxPayloadBytes, int64(1 << 20)},
 		{"WebhookConcurrency", cfg.WebhookConcurrency, 50},

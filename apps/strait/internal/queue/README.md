@@ -39,7 +39,8 @@ The API, the worker, the scheduler, the pipeline engine and `cmd/strait` call it
   announcer the store gets for the runs a resume or a release of held runs queues: it sends under
   `DeferRouteSetup`, and the store rolls back, calls its `PrepareRoutes` and runs the transaction again.
 - **Claim:** `Dequeue`, `DequeueN`, `DequeueNByProject`, `DequeueNForWorkerQueues`. A returned run is
-  `running`, with an open attempt and a slot.
+  `running`, with an open attempt and a slot. `DequeueForWorkerSlots` takes no more runs of a worker queue than
+  its workers have open slots, and sets `WorkerRoute` on each to say whose slot it goes to.
 - **Admission before the transaction:** `AdmitEnqueue` (with `WithAdmittedEnqueue` on the context) takes
   a project's token in a statement of its own; `PrepareLeases` tops a lease up; `WithTxEnd` lets a
   caller report how its transaction ends so the lease is settled at that commit. `ReserveEnqueues` takes the
@@ -107,7 +108,8 @@ vendored SQL installed by migration `000001_extensions_pgque`; Strait's own func
    `QUEUE_WAKE_POLL_GAP_MAX` while polls claim many runs and halves back as they claim few; the ceiling
    defaults to the base, so by default it does not grow. A poll claims at most the pool's free slots, so a
    wide ceiling lets a backlog feed itself when the gap exceeds slots over the arrival rate. The loop is
-   in `internal/worker` (`nextWakePollGap`).
+   in `internal/worker` (`nextWakePollGap`). A claim that ends with runs in hand before it read a tick begun after it
+   did says so once through `TakeUnseen`, because the wake of an event committed by then is spent.
 4. **Claim.** PgQue gives a consumer one batch at a time, so the claims of a process share it
    (`pgque_batch.go`): each takes a slice of as many events as it has room for, several run at once, and
    no event is in two slices. When the batch has more events than a claim asked for, one query puts them
@@ -265,6 +267,13 @@ Models: `specs/returnbatch`, `specs/parked-keys`, `specs/gatepark`, and the rule
   both in one round trip and one transaction, so a claim that finds nothing costs one commit and not
   two. The forced tick stays a transaction of its own and commits before the receive starts, because
   the receive must see it (`TestSendTickAndReadAreSeparateTransactions`).
+- **The tick, the ack and an empty receive do not wait for the disk.** They commit with `synchronous_commit` off
+  (`pgQueAsyncCommit`), so a claim waits for two flushes and not four, and one that finds nothing for none. A crash of
+  the database can take back the last of them, and nothing is lost: the events are handed out again and the claim statement drops
+  those whose run moved. The claim, the parking, the nack and the receive that hands out a batch stay durable. The last one
+  because batch ids come from a sequence: after a crash the same id could name another batch, and a late ack would
+  close it unread. Tests: `TestClaimSurvivesALostAck`, `TestClaimCommitsThatWaitForTheDisk`; model:
+  [specs/claim](../../specs/claim/README.md).
 - **The ticker sends no notification** (the vendored PgQue baseline, 000001). Nothing listens on `pgque_<queue>`, and a
   notification wakes every listening backend of the database. Do not restore it.
 - **The ready-event payload is read and written by hand** (`marshalPgQueReadyEventText`,
@@ -322,7 +331,7 @@ Models: `specs/returnbatch`, `specs/parked-keys`, `specs/gatepark`, and the rule
 | `BACKPRESSURE_DEFAULT_MAX_TOKENS` | 1000 | Burst capacity of a project with no row of its own. |
 | `BACKPRESSURE_DEFAULT_REFILL_PER_SEC` | 500 | Refill rate of such a project. |
 | `BACKPRESSURE_LOCAL_LEASE_SIZE` | 32 | Tokens leased to a process; `1` is strict per-trigger accounting. |
-| `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one worker polls at once. |
+| `MAX_DEQUEUE_BATCH_SIZE` | 100 | Runs one worker polls at once. |
 
 `ForcedTickGap`, `NackDelay` and `ReceiveWindow` are `PgQueConfig` fields with defaults of 10 ms, 1 s and
 100, not environment variables. Measured effects of these settings are in

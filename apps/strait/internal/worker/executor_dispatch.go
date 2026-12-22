@@ -104,7 +104,7 @@ func (e *Executor) dispatchRunning(ctx context.Context, ec *ExecutionContext, po
 	}
 
 	e.heartbeat.RegisterClaim(run.ID, run.ClaimGeneration)
-	defer e.heartbeat.Deregister(run.ID)
+	defer e.heartbeat.Deregister(run.ID, run.ClaimGeneration)
 
 	attemptTimeout := e.dispatchTimeout(job, policy, readiness.prefetch.adaptiveStats)
 	// The run token is minted from the run, so it has to know of a stretched attempt.

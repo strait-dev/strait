@@ -48,9 +48,9 @@ Set these values on your Strait instance:
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `WORKER_CONCURRENCY` | `100` | Execution capacity Strait starts with and returns to when idle. |
+| `WORKER_CONCURRENCY` | `300` | Execution capacity Strait starts with and returns to when idle. |
 | `ADAPTIVE_CONCURRENCY_MIN` | `5` | Lowest execution capacity Strait goes down to when the database is slow. |
-| `ADAPTIVE_CONCURRENCY_MAX` | `100` | Highest execution capacity Strait can use. |
+| `ADAPTIVE_CONCURRENCY_MAX` | `300` | Highest execution capacity Strait can use, up to `500`. |
 
 Example:
 
@@ -60,6 +60,8 @@ ADAPTIVE_CONCURRENCY_MAX=50
 ```
 
 With the defaults, Strait starts at the maximum and only a slow database lowers the limit. Set `WORKER_CONCURRENCY` below the maximum when your services need a gentler start: the limit then grows by one step every 3 seconds, so the first burst waits for it. Choose the minimum based on what your database should still carry when it is struggling. Choose the maximum based on what your downstream services can safely handle.
+
+The limit counts HTTP runs. A run that one of your connected workers executes takes a slot of that worker and none of these. When a slow database lowers the limit, Strait sends work to only the same share of the workers' slots.
 
 ## Per-Job Limits Still Apply
 

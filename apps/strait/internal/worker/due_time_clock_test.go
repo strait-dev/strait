@@ -37,6 +37,7 @@ var acceptedProcessTimes = []string{
 	"worker/executor_deadline.go: return context.WithDeadline(ctx, now.Add(left))",
 	"worker/executor_limits.go: retryAt := time.Now().Add(admissionBackoff(failures))",
 	"worker/executor_snooze.go: retryAt := time.Now().Add(wait)",
+	"worker/executor_worker_requeue.go: retryAt := time.Now().Add(wait)",
 	"worker/executor_snooze.go: if latest := now.Add(maxSnoozeDelay); wake.After(latest) {",
 
 	"queue/enqueue_retry.go: deadline := time.Now().Add(cfg.MaxElapsed)",

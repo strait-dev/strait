@@ -68,7 +68,7 @@ func httpDispatchConcurrencyLimit(job *domain.Job, prefetch dispatchPrefetch) in
 }
 
 func (e *Executor) dispatchTimeout(job *domain.Job, policy executionPolicy, stats *store.JobHealthStats) time.Duration {
-	timeout := policy.attemptTimeout()
+	timeout := e.attemptTimeout(policy)
 	if stats == nil || stats.P95DurationSecs <= 0 {
 		return timeout
 	}

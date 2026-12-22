@@ -47,7 +47,7 @@ func TestSecurityOutboundWorker(t *testing.T) {
 		t.Parallel()
 		// Private endpoints are allowed only so the loopback fixture is
 		// reachable on the first hop; the redirect policy is what is under test.
-		probe(t, resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true, ExecutorHTTPTimeout: 5 * time.Second}))
+		probe(t, resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true}))
 	})
 }
 
@@ -75,7 +75,7 @@ func TestSecurityOutboundDispatchLimits(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true, ExecutorHTTPTimeout: 10 * time.Second})}
+		e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true})}
 		out, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
 
 		require.ErrorIs(t, err, dispatch.ErrResponseTooLarge)
@@ -95,7 +95,7 @@ func TestSecurityOutboundDispatchLimits(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true, ExecutorHTTPTimeout: 10 * time.Second})}
+		e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true})}
 		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
 
 		var epErr *domain.EndpointError
@@ -103,7 +103,7 @@ func TestSecurityOutboundDispatchLimits(t *testing.T) {
 		assert.LessOrEqual(t, len(epErr.Body), 1<<20)
 	})
 
-	t.Run("SEC-030 a slow endpoint is cut off at the client timeout", func(t *testing.T) {
+	t.Run("SEC-030 a slow endpoint is cut off at the attempt timeout, also of a job without one", func(t *testing.T) {
 		release := make(chan struct{})
 		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			select {
@@ -114,9 +114,13 @@ func TestSecurityOutboundDispatchLimits(t *testing.T) {
 		defer srv.Close()
 		defer close(release)
 
-		e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true, ExecutorHTTPTimeout: 300 * time.Millisecond})}
+		const timeout = 300 * time.Millisecond
+		e := &Executor{httpClient: resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true}), defaultAttemptTimeout: timeout}
+		unset := testJob(srv.URL, 1, 0)
 		start := time.Now()
-		_, err := e.dispatchToEndpoint(context.Background(), srv.URL, run, nil)
+		ctx, cancel := attemptContext(context.Background(), run, e.dispatchTimeout(unset, defaultExecutionPolicy(unset), nil))
+		defer cancel()
+		_, err := e.dispatchToEndpoint(ctx, srv.URL, run, nil)
 
 		require.Error(t, err)
 		assert.Less(t, time.Since(start), 5*time.Second)

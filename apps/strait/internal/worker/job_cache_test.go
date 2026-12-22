@@ -953,3 +953,87 @@ func TestResolveJob_CacheDisabledWhenTTLZero(t *testing.T) {
 	_, _ = exec.resolveJobForRun(context.Background(), run)
 	assert.EqualValues(t, 2, getJobCalls.Load())
 }
+
+// commandCounter counts the commands a client sends.
+type commandCounter struct{ sent atomic.Int64 }
+
+func (*commandCounter) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (c *commandCounter) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		c.sent.Add(1)
+		return next(ctx, cmd)
+	}
+}
+
+func (c *commandCounter) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		c.sent.Add(int64(len(cmds)))
+		return next(ctx, cmds)
+	}
+}
+
+// The runs of a job that come within a second of each other ask Redis for the job once. A change reaches the
+// process over the bus at once, and one whose message was lost does within jobCacheLocalTTL.
+func TestWorkerJobCache_AsksRedisOnceASecond(t *testing.T) {
+	t.Parallel()
+
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), DisableIdentity: true})
+	t.Cleanup(func() { _ = rdb.Close() })
+	counter := &commandCounter{}
+	rdb.AddHook(counter)
+	registry := straitcache.NewRegistry(straitcache.RegistryConfig{Origin: "node-b"})
+	cache := newTierJobCache(time.Minute, workerCacheDeps{Redis: rdb, Registry: registry})
+	other := newTierJobCache(time.Minute, workerCacheDeps{Redis: rdb})
+	change := func(name string, version int64) {
+		require.NoError(t, other.Set(t.Context(), "job-hot", &domain.Job{ID: "job-hot", Name: name, CacheVersion: version}))
+	}
+	name := func() string {
+		job, err := cache.Get(t.Context(), "job-hot")
+		if err != nil {
+			return err.Error()
+		}
+		return job.Name
+	}
+
+	change("first", 1)
+	require.Equal(t, "first", name())
+	before := counter.sent.Load()
+	for range 100 {
+		require.Equal(t, "first", name())
+	}
+	assert.LessOrEqual(t, counter.sent.Load()-before, int64(1), "at most the read of an entry that expired in between")
+
+	change("second", 2)
+	publishTestWorkerInvalidate(t, registry, workerJobCacheNamespace, "job-hot")
+	assert.NotEqual(t, "first", name(), "a change that was told to the process is used at once")
+
+	require.NoError(t, rdb.FlushAll(t.Context()).Err())
+	change("third", 3)
+	require.Equal(t, "third", name())
+	change("fourth", 4)
+	assert.Eventually(t, func() bool { return name() == "fourth" }, jobCacheLocalTTL+4*time.Second, 20*time.Millisecond,
+		"a change whose message was lost is used once the entry is a second old")
+}
+
+// BenchmarkWorkerJobCacheGet is what a run pays for its job on a hot job.
+func BenchmarkWorkerJobCacheGet(b *testing.B) {
+	mr := miniredis.RunT(b)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), DisableIdentity: true})
+	b.Cleanup(func() { _ = rdb.Close() })
+	counter := &commandCounter{}
+	rdb.AddHook(counter)
+	cache := newTierJobCache(time.Minute, workerCacheDeps{Redis: rdb})
+	job := testJob("https://example.com/hook", 1, 3)
+	job.CacheVersion, job.EndpointSigningSecret = 1, signingTestSealedSecret()
+	require.NoError(b, cache.Set(b.Context(), job.ID, job))
+	counter.sent.Store(0)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := cache.Get(b.Context(), job.ID); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(counter.sent.Load())/float64(b.N), "redis/op")
+}

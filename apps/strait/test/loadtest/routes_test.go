@@ -23,7 +23,7 @@ const (
 	queueBatchSize          = 500
 	queueEnqueueConcurrency = 8
 	queueDequeueConsumers   = 4
-	queueDequeueBatch       = 50 // MAX_DEQUEUE_BATCH_SIZE default
+	queueDequeueBatch       = 100 // MAX_DEQUEUE_BATCH_SIZE default
 	queueDequeueTimeout     = 5 * time.Minute
 	queueEmptyPollBackoff   = 10 * time.Millisecond
 	// queueQuietPolls is how many empty polls in a row, across all consumers,

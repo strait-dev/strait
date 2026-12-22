@@ -21,10 +21,10 @@ func defaultExecutionPolicy(job *domain.Job) executionPolicy {
 }
 
 // attemptTimeout is how long one call may take, in either execution mode.
-func (p executionPolicy) attemptTimeout() time.Duration {
+func (e *Executor) attemptTimeout(p executionPolicy) time.Duration {
 	if p.timeoutSecs <= 0 {
 		// A job saved without a timeout must not start with an expired context.
-		return defaultExecutorHTTPTimeout
+		return resolveDefaultAttemptTimeout(e.defaultAttemptTimeout)
 	}
 	return time.Duration(p.timeoutSecs) * time.Second
 }

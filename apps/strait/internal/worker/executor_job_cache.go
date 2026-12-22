@@ -22,6 +22,11 @@ type tierJobCache struct {
 
 const workerJobCacheNamespace = "worker_job"
 
+// jobCacheLocalTTL is how long a process uses a job without asking Redis. A change of the job reaches it over the bus
+// before that; this is the longest it can miss one whose message was lost. An old job for that long is harmless: a run names
+// the version it runs, and the claim statement reads from the row whether the job is paused or disabled.
+const jobCacheLocalTTL = time.Second
+
 func newTierJobCache(ttl time.Duration, depsOpt ...workerCacheDeps) *tierJobCache {
 	if ttl <= 0 {
 		return nil
@@ -37,6 +42,11 @@ func newTierJobCache(ttl time.Duration, depsOpt ...workerCacheDeps) *tierJobCach
 			Namespace: workerJobCacheNamespace,
 		})
 	}
+	localTTL := ttl
+	var sanitize func(*cachedJob) *cachedJob
+	if l2 != nil {
+		localTTL, sanitize = min(ttl, jobCacheLocalTTL), withoutPlaintextSecret
+	}
 	c := &tierJobCache{bus: deps.Bus}
 	c.tier = straitcache.NewTier[string, *cachedJob](straitcache.TierConfig[string, *cachedJob]{
 		Name:        workerJobCacheNamespace,
@@ -44,10 +54,11 @@ func newTierJobCache(ttl time.Duration, depsOpt ...workerCacheDeps) *tierJobCach
 		Consistency: straitcache.Strong,
 		MaximumSize: 10_000,
 		TTL:         ttl,
+		L1TTL:       localTTL,
 		TTLJitter:   0.1,
-		DisableL1:   l2 != nil,
 		DisableL2:   l2 == nil,
 		Clone:       cloneCachedJob,
+		Sanitize:    sanitize,
 	})
 	if deps.Registry != nil {
 		deps.Registry.Register(workerJobCacheNamespace, straitcache.UpdatingStringTierHandler[*cachedJob]{Tier: c.tier})
@@ -78,11 +89,13 @@ func (c *tierJobCache) Load(
 	if c == nil || c.tier == nil {
 		return loader(ctx, key)
 	}
+	var loaded *domain.Job
 	versionedLoader := func(loadCtx context.Context, loadKey string) (straitcache.Versioned[*cachedJob], error) {
 		job, err := loader(loadCtx, loadKey)
 		if err != nil {
 			return straitcache.Versioned[*cachedJob]{}, err
 		}
+		loaded = job
 		return straitcache.Versioned[*cachedJob]{Value: newCachedJob(job), Version: jobCacheVersion(job)}, nil
 	}
 	got, err := c.tier.GetConsistentVersioned(ctx, key, 0, versionedLoader)
@@ -92,7 +105,11 @@ func (c *tierJobCache) Load(
 	if job := got.Value.job(); job != nil {
 		return job, nil
 	}
-	// The cached entry has no usable signing secret (a legacy plaintext row).
+	// The cached entry has no usable signing secret (a legacy plaintext row). It is the one this call loaded, or one that
+	// was kept without it.
+	if loaded != nil {
+		return cloneJob(loaded), nil
+	}
 	return loader(ctx, key)
 }
 

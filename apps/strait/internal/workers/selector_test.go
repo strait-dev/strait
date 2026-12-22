@@ -466,11 +466,14 @@ func TestLiveWorkersQueues(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			db := &fakeLiveWorkers{workers: []store.RoutableWorker{liveWorker("a", 3, 1), liveWorker("full", 2, 2), liveWorker("over", 1, 4)}}
 			l := NewLiveWorkers(db, "engine")
-			want := domain.WorkerQueueAvailability{Queues: []domain.WorkerQueueRef{{ProjectID: "p", QueueName: "default"}}, SlotsAvailable: 2}
+			ref := domain.WorkerQueueRef{ProjectID: "p", QueueName: "default"}
+			want := domain.WorkerQueueAvailability{
+				Queues: []domain.WorkerQueueRef{ref}, SlotsAvailable: 2, Free: map[domain.WorkerQueueRef]int{ref: 2},
+			}
 			require.Equal(t, want, l.SnapshotWorkerQueueAvailability())
 			choice, err := l.Select(t.Context(), testRoute, nil)
 			require.NoError(t, err)
-			want.SlotsAvailable = 1
+			want.SlotsAvailable, want.Free[ref] = 1, 1
 			assert.Equal(t, want, l.SnapshotWorkerQueueAvailability())
 			second, err := l.Select(t.Context(), testRoute, nil)
 			require.NoError(t, err)

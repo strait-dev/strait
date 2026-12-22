@@ -70,7 +70,9 @@ const pgQueConsumerLagSQL = `
 		SELECT GREATEST(
 			COALESCE(max(t.tick_id), 0) - COALESCE(max(s.sub_last_tick), 0),
 			0
-		)
+		)` + pgQueConsumerLagFrom
+
+const pgQueConsumerLagFrom = `
 		FROM pgque.queue q
 		LEFT JOIN pgque.consumer co
 		  ON co.co_name = $2
@@ -80,6 +82,28 @@ const pgQueConsumerLagSQL = `
 		LEFT JOIN pgque.tick t
 		  ON t.tick_queue = q.queue_id
 		WHERE q.queue_name = $1`
+
+// pgQueLagAfterReceiveSQL is pgQueConsumerLagSQL for the transaction of a receive. A receive that handed out no
+// batch then commits without waiting for the disk (pgQueAsyncCommit). One that did stays durable: the id of a
+// batch comes from a sequence, which a crash would set back, and the ack of a batch whose receive was lost could
+// then close, unread, a later batch that got the same id.
+const pgQueLagAfterReceiveSQL = `
+		SELECT GREATEST(
+			COALESCE(max(t.tick_id), 0) - COALESCE(max(s.sub_last_tick), 0),
+			0
+		), CASE WHEN count(s.sub_batch) = 0 THEN ` + pgQueAsyncCommit + ` END` + pgQueConsumerLagFrom
+
+// pgQueAsyncCommit makes the transaction of the statement commit without waiting for its WAL to reach the disk. A crash
+// of the database can lose the last such commits, never one that a later durable commit followed. So it is only
+// for what a claim can do again:
+//   - A lost ack leaves the batch active. It is handed out again, and the claim statement drops the events whose
+//     run it moved: claims, parkings and nacks are durable and were committed before the ack. A process
+//     that is killed before its ack leaves the same state.
+//   - A lost tick leaves its events for the next tick. No receive of it is left either, as those came later.
+//   - A lost receive of an empty batch leaves a batch nobody holds, to be read as empty again.
+//
+// It must not run in a transaction of the caller, whose other writes would be at risk too.
+const pgQueAsyncCommit = `set_config('synchronous_commit', 'off', true)`
 
 func (c pgQueClient) consumerLag(ctx context.Context, queueName string) (int64, error) {
 	var lag int64
@@ -102,7 +126,7 @@ func (c pgQueClient) receiveWithLag(ctx context.Context, queueName string, maxRe
 	}
 	batch := &pgx.Batch{}
 	batch.Queue(`SELECT msg_id, batch_id, payload FROM queue_receive($1, $2, $3)`, queueName, c.consumerName, maxReturn)
-	batch.Queue(pgQueConsumerLagSQL, queueName, c.consumerName)
+	batch.Queue(pgQueLagAfterReceiveSQL, queueName, c.consumerName)
 	results := sender.SendBatch(ctx, batch)
 	defer func() {
 		if closeErr := results.Close(); err == nil && closeErr != nil {
@@ -124,14 +148,15 @@ func (c pgQueClient) receiveWithLag(ctx context.Context, queueName string, maxRe
 	if err := rows.Err(); err != nil {
 		return nil, 0, true, fmt.Errorf("pgque receive rows: %w", err)
 	}
-	if err := results.QueryRow().Scan(&lag); err != nil {
+	if err := results.QueryRow().Scan(&lag, nil); err != nil {
 		return nil, 0, true, fmt.Errorf("pgque consumer lag: %w", err)
 	}
 	return messages, lag, true, nil
 }
 
+// ack finishes the batch, after every claim of it committed. It commits by itself (pgQueAsyncCommit).
 func (c pgQueClient) ack(ctx context.Context, batchID int64) error {
-	if _, err := c.db.Exec(ctx, `SELECT pgque.ack($1)`, batchID); err != nil {
+	if _, err := c.db.Exec(ctx, `SELECT `+pgQueAsyncCommit+`, pgque.ack($1)`, batchID); err != nil {
 		return fmt.Errorf("pgque ack: %w", err)
 	}
 	return nil
@@ -216,9 +241,10 @@ func (c pgQueClient) tickerAll(ctx context.Context) (int64, error) {
 	return ticked, nil
 }
 
-// forceTick forces the queue's next tick and runs its ticker in one statement.
+// forceTick forces the queue's next tick and runs its ticker in one statement, which commits by itself
+// (pgQueAsyncCommit).
 func (c pgQueClient) forceTick(ctx context.Context, queueName string) error {
-	if _, err := c.db.Exec(ctx, `SELECT queue_force_tick($1)`, queueName); err != nil {
+	if _, err := c.db.Exec(ctx, `SELECT `+pgQueAsyncCommit+`, queue_force_tick($1)`, queueName); err != nil {
 		return fmt.Errorf("pgque force tick %s: %w", queueName, err)
 	}
 	return nil

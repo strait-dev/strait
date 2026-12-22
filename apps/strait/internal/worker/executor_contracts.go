@@ -108,6 +108,9 @@ type SecretDecryptor interface {
 type ConcurrencyLimitProvider interface {
 	CurrentLimit() int
 	ObserveActive(active int)
+	// WorkerShare and ObserveWorkers are for the calls of workers with slots of their own; see AdaptiveConcurrency.
+	WorkerShare(total int) int
+	ObserveWorkers(active, total int)
 }
 
 var _ ConcurrencyLimitProvider = (*AdaptiveConcurrency)(nil)

@@ -532,6 +532,9 @@ type JobRun struct {
 	// Clock is one moment on both clocks, taken when the run was read. It is zero for a run whose
 	// reader took none.
 	Clock ClockSample `json:"-"`
+	// WorkerRoute is the queue and environment the claim of a worker-mode run found it in. Only the queue's
+	// claim sets it.
+	WorkerRoute WorkerQueueRef `json:"-"`
 }
 
 // ClockSample is one moment on the clock of the database and on the clock of this process, which
@@ -1402,6 +1405,40 @@ type WorkerQueueRef struct {
 type WorkerQueueAvailability struct {
 	Queues         []WorkerQueueRef
 	SlotsAvailable int
+	// Free is the open slots of the workers registered for each of Queues. A worker that serves several
+	// counts in full for each, so the sum can be more than SlotsAvailable. Nil when only the total is known.
+	Free map[WorkerQueueRef]int
+}
+
+// Room is how many runs of the queue in ref's environment the workers can take now.
+func (a *WorkerQueueAvailability) Room(ref WorkerQueueRef) int {
+	if a.Free == nil {
+		return max(a.SlotsAvailable, 0)
+	}
+	free := a.Free[ref]
+	if ref.EnvironmentID != "" {
+		ref.EnvironmentID = ""
+		free += a.Free[ref]
+	}
+	return max(min(free, a.SlotsAvailable), 0)
+}
+
+// Take counts n slots as used by runs of the queue in ref's environment, those of the workers of that
+// environment first. It changes Free.
+func (a *WorkerQueueAvailability) Take(ref WorkerQueueRef, n int) {
+	a.SlotsAvailable -= n
+	if a.Free == nil {
+		return
+	}
+	own := min(n, a.Free[ref])
+	if own > 0 {
+		a.Free[ref] -= own
+		n -= own
+	}
+	if n > 0 && ref.EnvironmentID != "" {
+		ref.EnvironmentID = ""
+		a.Free[ref] = max(a.Free[ref]-n, 0)
+	}
 }
 
 // IsValid returns true if the execution mode is a known value.

@@ -13,6 +13,10 @@ import (
 // do not run its job. It would be claimed again at once otherwise, and refused again.
 const noWorkerForJobWait = 2 * time.Second
 
+// noFreeWorkerWait is how long a run stays out of the queue when it was claimed for a slot that was gone. Sent
+// back at once it would be claimed and refused in a loop while the count of open slots is behind.
+const noFreeWorkerWait = time.Second
+
 // callNotSentWait is how long a run stays out of the queue when its call reached no worker. Those that
 // refused it are full or leaving, which the engine may read wrong again a moment later.
 const callNotSentWait = time.Second
@@ -43,7 +47,7 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 		)
 		dispatchOutcome = workerDispatchOutcomeError
 		recordWorkerRetry(ctx, workerRetryReasonDispatcherUnconfigured)
-		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonDispatcherUnconfigured)
+		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonDispatcherUnconfigured, 0)
 		return
 	}
 
@@ -52,13 +56,13 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 		return
 	}
 	e.heartbeat.RegisterClaim(run.ID, run.ClaimGeneration)
-	defer e.heartbeat.Deregister(run.ID)
+	defer e.heartbeat.Deregister(run.ID, run.ClaimGeneration)
 
-	execCtx, cancel := attemptContext(ctx, run, policy.attemptTimeout())
+	execCtx, cancel := attemptContext(ctx, run, e.attemptTimeout(policy))
 	defer cancel()
 	callCtx, stopCall := context.WithCancelCause(execCtx)
 	defer stopCall(nil)
-	e.heartbeat.StopWhenCanceled(run.ID, func() { stopCall(domain.ErrRunCanceled) })
+	e.heartbeat.StopWhenCanceled(run.ID, run.ClaimGeneration, func() { stopCall(domain.ErrRunCanceled) })
 
 	result, err := e.callWorker(callCtx, run, job)
 	if err != nil && result.WorkerTask == nil {
@@ -118,11 +122,11 @@ func (e *Executor) handleWorkerDispatchError(
 	}
 	if errors.Is(err, context.Canceled) {
 		recordWorkerRetry(ctx, workerRetryReasonCancelled)
-		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonDispatchCancelled)
+		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonDispatchCancelled, 0)
 		return workerDispatchOutcomeError
 	}
 
-	// ErrNoWorkerAvailable leaves the run queued for the next poll tick; any
+	// ErrNoWorkerAvailable leaves the run queued, to be claimed again after a moment; any
 	// other error is a dispatch failure that follows normal retry policy.
 	e.logger.Warn("worker dispatch failed",
 		"run_id", run.ID,
@@ -136,7 +140,7 @@ func (e *Executor) handleWorkerDispatchError(
 	}
 	if errors.Is(err, dispatch.ErrNoWorkerAvailable) {
 		recordWorkerRetry(ctx, workerRetryReasonNoWorker)
-		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonNoWorker)
+		e.requeueWorkerModeRun(ctx, run, workerRequeueReasonNoWorker, noFreeWorkerWait)
 		return workerDispatchOutcomeError
 	}
 

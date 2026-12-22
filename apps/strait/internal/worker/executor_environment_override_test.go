@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -297,4 +299,44 @@ func TestExecutor_EnvironmentOverride_EmptyValueKeepsOriginal(t *testing.T) {
 		domain.RunStateCompleted,
 
 		calls[0].to)
+}
+
+// Every run of a job with an environment asks for the override, so the read is shared for a second. Most
+// environments have none, and that answer is kept too. A failed read is not: the next run asks again.
+func TestExecutor_EnvironmentOverride_IsReadOncePerSecond(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		variables := map[string]string{}
+		var fail error
+		reads := map[string]int{}
+		store := &mockExecutorStore{getResolvedEnvVarsFn: func(_ context.Context, id string) (map[string]string, error) {
+			reads[id]++
+			return maps.Clone(variables), fail
+		}}
+		exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
+		endpoint := func(project, environment string) string {
+			job := testJob("https://93.184.216.34/own", 1, 5)
+			job.ProjectID, job.EnvironmentID = project, environment
+			require.NoError(t, exec.applyEnvironmentEndpointOverride(t.Context(), testRun(1), job))
+			return job.EndpointURL
+		}
+
+		fail = errors.New("database away")
+		require.Equal(t, "https://93.184.216.34/own", endpoint("p", "env"))
+		fail = nil
+		for range 100 {
+			require.Equal(t, "https://93.184.216.34/own", endpoint("p", "env"))
+		}
+		assert.Equal(t, 2, reads["env"], "the failed read and one for the hundred runs")
+
+		variables["ENDPOINT_URL"] = "https://93.184.216.34/override"
+		time.Sleep(dispatchMetadataCacheTTL + time.Millisecond)
+		for range 100 {
+			require.Equal(t, "https://93.184.216.34/override", endpoint("p", "env"))
+		}
+		assert.Equal(t, 3, reads["env"])
+
+		endpoint("other", "env")
+		assert.Equal(t, 4, reads["env"], "another project never gets the answer of this one")
+	})
 }

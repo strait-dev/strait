@@ -333,7 +333,7 @@ Load balancer (gRPC), when workers connect to Strait
 
 All instances share the same PostgreSQL and Redis. Engines also run the event relay; one of them leads at a time.
 
-Engines own every run, also those of jobs with `dispatch_mode: "worker"`. Your workers hold their gRPC stream to a gateway, and an engine sends a run to the gateway of the worker it picked. So `WORKER_CONCURRENCY` of the engines limits how many of these runs go on at once, and a gateway only needs capacity for its connections. A worker can connect to any gateway, and an engine reaches all of them.
+Engines own every run, also those of jobs with `dispatch_mode: "worker"`. Your workers hold their gRPC stream to a gateway, and an engine sends a run to the gateway of the worker it picked. The slots of your workers limit how many of these runs go on at once, not `WORKER_CONCURRENCY`, up to 2,000 for each engine. A gateway only needs capacity for its connections. A worker can connect to any gateway, and an engine reaches all of them.
 
 In a [load test](https://github.com/strait-dev/strait/blob/master/apps/strait/docs/perf/gateway.md), one gateway held 10,000 workers at 200 runs a second and used 1.9 GB of memory, about 125 KB for each connection. A project may have 1,000 worker connections until you raise its [limit](/configuration/environment-variables#usage-limits).
 
@@ -345,7 +345,7 @@ You can also run several `--mode all` instances behind one load balancer. Each r
 |---|---|---|
 | Development | 2 CPU, 2-4 GB RAM | Use `make dev`; the Compose stack exposes Postgres on `15432`, Redis on `16379`, and Strait on `8080`. |
 | Small self-host | 2 CPU, 4 GB RAM | Start with `WORKER_CONCURRENCY=25`, as the Compose stack does, and `DB_MAX_CONNS=50` until load data says otherwise. |
-| Production single node | 4 CPU, 8 GB RAM | Start with `WORKER_CONCURRENCY=100`, the server default, and `DB_MAX_CONNS=100`, then tune from queue depth, DB pool, and Redis latency metrics. |
+| Production single node | 4 CPU, 8 GB RAM | Start with `WORKER_CONCURRENCY=300`, the server default, and `DB_MAX_CONNS=100`, then tune from queue depth, DB pool, and Redis latency metrics. |
 
 The Docker Compose defaults are intentionally conservative. Raise worker concurrency and Redis/Postgres connection pools together.
 

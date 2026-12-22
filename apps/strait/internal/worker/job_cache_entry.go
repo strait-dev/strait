@@ -45,6 +45,17 @@ func newCachedJob(job *domain.Job) *cachedJob {
 	return &cachedJob{Job: *cloneJob(job)}
 }
 
+// withoutPlaintextSecret is what a cache over Redis keeps of an entry, in this process as there: a signing secret that is
+// not sealed is left out and the entry marked, so the job is read from the database.
+func withoutPlaintextSecret(c *cachedJob) *cachedJob {
+	if c == nil || c.EndpointSigningSecret == "" || straitcrypto.IsEncryptedField(c.EndpointSigningSecret) {
+		return c
+	}
+	kept := *c
+	kept.EndpointSigningSecret, kept.signingSecretUnavailable = "", true
+	return &kept
+}
+
 func cloneCachedJob(c *cachedJob) *cachedJob {
 	if c == nil {
 		return nil

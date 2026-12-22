@@ -580,7 +580,7 @@ func runMigrationsWhenReady(connStr, migrationsPath string) (*migrate.Migrate, e
 	deadline := time.Now().Add(180 * time.Second)
 	var lastErr error
 	for {
-		m, err := migrate.New("file://"+migrationsPath, connStr)
+		m, err := newMigrate(connStr, migrationsPath)
 		if err == nil {
 			err = m.Up()
 			if err == nil || errors.Is(err, migrate.ErrNoChange) {
@@ -594,6 +594,20 @@ func runMigrationsWhenReady(connStr, migrationsPath string) (*migrate.Migrate, e
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// newMigrate connects by itself first: migrate.New leaves a goroutine behind for each try that fails.
+func newMigrate(connStr, migrationsPath string) (*migrate.Migrate, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, connStr)
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.Close(ctx); err != nil {
+		return nil, err
+	}
+	return migrate.New("file://"+migrationsPath, connStr)
 }
 
 // setupRLSTestRole creates a non-superuser, non-BYPASSRLS role and grants

@@ -36,8 +36,16 @@ func (q *PgQueQueue) DequeueNByProject(ctx context.Context, n int, projectID str
 	})
 }
 
+// DequeueNForWorkerQueues claims up to n runs of the queues, whatever queue they are of.
 func (q *PgQueQueue) DequeueNForWorkerQueues(ctx context.Context, n int, queues []domain.WorkerQueueRef) ([]domain.JobRun, error) {
-	refs := normalizePgQueWorkerQueueRefs(queues)
+	return q.DequeueForWorkerSlots(ctx, n, domain.WorkerQueueAvailability{Queues: queues, SlotsAvailable: n})
+}
+
+// DequeueForWorkerSlots claims up to n runs that the open slots can take: of each queue no more than its
+// workers have room for. It counts what it claims in slots.Free, which the caller hands over.
+func (q *PgQueQueue) DequeueForWorkerSlots(ctx context.Context, n int, slots domain.WorkerQueueAvailability) ([]domain.JobRun, error) {
+	n = min(n, slots.SlotsAvailable)
+	refs := normalizePgQueWorkerQueueRefs(slots.Queues)
 	if n <= 0 || len(refs) == 0 {
 		return nil, nil
 	}
@@ -51,9 +59,25 @@ func (q *PgQueQueue) DequeueNForWorkerQueues(ctx context.Context, n int, queues 
 		workerRefArgs: workerQueueRefArgsFromNormalized(refs),
 	}
 	return q.scanWorkerRoutes(routes, n, func(routeKey string, remaining int) ([]domain.JobRun, error) {
-		return q.dequeueFromRoute(ctx, remaining, routeKey, filter)
+		ref, ok := pgQueWorkerRouteRef(routeKey)
+		if !ok {
+			// A route whose names cannot be told apart is held to the total alone.
+			return q.dequeueFromRoute(ctx, remaining, routeKey, filter)
+		}
+		// None is asked for when the queue has no room, and the scan goes on with the next.
+		claimed, err := q.dequeueFromRoute(ctx, min(remaining, slots.Room(ref)), routeKey, filter)
+		slots.Take(ref, len(claimed))
+		for i := range claimed {
+			claimed[i].WorkerRoute = ref
+		}
+		return claimed, err
 	})
 }
+
+// TakeUnseen reports whether a claim since the last call ended with runs in hand before it read a tick begun
+// after it did, so that events committed by then may wait for another claim. A claim that holds runs does not
+// wait for such a tick, and the wake of those events is spent.
+func (q *PgQueQueue) TakeUnseen() bool { return q.unseen.Swap(false) }
 
 func (q *PgQueQueue) scanWorkerRoutes(
 	routes []string,

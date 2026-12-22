@@ -105,7 +105,7 @@ Each subsystem check is either critical or non-critical. A failing critical chec
 |---|---|---|
 | `database` | Critical | PostgreSQL is unreachable. Readiness fails. |
 | `redis` | Non-critical | Redis does not answer. See [When Redis stops answering](/guides/deployment#when-redis-stops-answering). |
-| `worker_pool` | Non-critical | Every executor slot is busy. |
+| `worker_pool` | Non-critical | Every executor slot for HTTP runs is busy. |
 | `queue_depth` | Non-critical | More runs are queued than the threshold of 100 per unit of `WORKER_CONCURRENCY`, at least 1000. |
 | `audit_emit_health` | Non-critical | Audit events are waiting in the dead-letter table. |
 | `audit_dml_guard` | Non-critical | The database role can change audit records. |

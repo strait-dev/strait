@@ -29,6 +29,9 @@ type Executor struct {
 	calls       *callRecorder
 	completions *completionCoalescer // nil without a database pool
 	httpClient  *http.Client
+	// defaultAttemptTimeout is for a job without a timeout; see resolveDefaultAttemptTimeout.
+	defaultAttemptTimeout time.Duration
+	claimTimeout          time.Duration
 	// endpointGuard is the deployment's outbound guard, for the URLs the executor
 	// chooses itself.
 	endpointGuard      httputil.Guard
@@ -74,6 +77,7 @@ type Executor struct {
 	jobHealthCache               *tierJobHealthCache
 	endpointGuardCache           *dispatch.GuardCache
 	dispatchSecretsCache         *executorMetadataCache[[]domain.JobSecret]
+	endpointOverrideCache        *executorMetadataCache[string]
 	memoryPressureThreshold      float64
 	maxSnoozeCount               int
 	jwtSigningKey                string
@@ -97,17 +101,20 @@ type Executor struct {
 	pollInFlight                 atomic.Int64
 	runStarted                   atomic.Bool
 	drain                        *drainController
-	degradedPollInterval         time.Duration
-	degraded                     queue.DegradedNotifier
-	dbCircuit                    *queue.DBCircuit
-	eventChannelSize             int
-	saturationWarnMu             sync.Mutex
-	saturationLastWarn           map[eventChannelKind]time.Time
+	// claimEnded is when the last claim ended. Only the goroutine of Run uses it.
+	claimEnded           time.Time
+	degradedPollInterval time.Duration
+	degraded             queue.DegradedNotifier
+	dbCircuit            *queue.DBCircuit
+	eventChannelSize     int
+	saturationWarnMu     sync.Mutex
+	saturationLastWarn   map[eventChannelKind]time.Time
 	// queueSnapshotter returns the set of queue names with active workers on
 	// this replica. When non-nil, poll performs a second dequeue pass for
 	// worker-mode runs filtered to those queues. Injected through
 	// the QueueSnapshotter interface (no circular import).
 	queueSnapshotter QueueSnapshotter
+	slots            workerSlots
 	// queueMetrics caches the process-wide queue metrics handle so the
 	// hot-path lifecycle emit/drop paths avoid a sync.Once + error-check
 	// lookup per event. Resolved once in NewExecutor; may be nil if the
