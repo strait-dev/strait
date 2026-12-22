@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -26,9 +25,8 @@ type RunMove struct {
 	RunID string
 	From  domain.RunStateName
 	To    domain.RunStateName
-	// Fields is what the move writes besides the state, under the names UpdateRunStatus takes.
-	// A batch writes the ones in runMoveFields only.
-	Fields map[string]any
+	// Fields is what the move writes besides the state.
+	Fields RunFields
 	// Claim is the claim generation the mover holds on the run, or 0 for a mover that holds none.
 	Claim int64
 	// Silence, when set, makes the move act on the silence of the run's holder.
@@ -62,24 +60,6 @@ type RunSilence struct {
 func RunClaim(ctx context.Context, runID string) int64 {
 	generation, _ := runClaimGeneration(ctx, runID)
 	return generation
-}
-
-// runMoveFields maps a field a batch can write to its bit in the row's mask. A zero bit is a
-// field that needs none: the failure reason is written by every move, a declared error by every
-// move that writes the error it belongs to, and the heartbeat belongs to the attempt.
-var runMoveFields = map[string]int32{
-	fieldAttempt:       1,
-	fieldResult:        2,
-	fieldError:         4,
-	fieldStartedAt:     8,
-	fieldFinishedAt:    16,
-	fieldNextRetryAt:   32,
-	fieldDispatchTrace: 64,
-	fieldRetryingSince: 128,
-	fieldResultRef:     256,
-	fieldDeclaredError: 0,
-	fieldFailureReason: 0,
-	"heartbeat_at":     0,
 }
 
 // MoveRuns applies a batch of moves and returns one result per move, in order: nil for a move
@@ -134,7 +114,7 @@ type runMoveRow struct {
 	move    *RunMove
 	mask    int32
 	attempt *int32
-	// result is the result, or with the bit of fieldResultRef the reference to it.
+	// result is the result, or with the bit writesResultRef the reference to it.
 	result        []byte
 	errorText     *string
 	failureReason *string
@@ -152,7 +132,7 @@ func encodeRunMove(move *RunMove) (runMoveRow, error) {
 	if err := uuid.Validate(move.RunID); err != nil {
 		return row, fmt.Errorf("%w: %q", ErrRunNotFound, move.RunID)
 	}
-	if err := checkRunStatusMove(move.From, move.To, move.Fields); err != nil {
+	if err := checkRunStatusMove(move.From, move.To, move.Fields.FailureReason); err != nil {
 		return row, err
 	}
 	if move.Task != nil {
@@ -160,20 +140,8 @@ func encodeRunMove(move *RunMove) (runMoveRow, error) {
 			return row, err
 		}
 	}
-	reason, _ := move.Fields[fieldFailureReason].(domain.FailureReason)
-	row.failureReason = lo.EmptyableToPtr(string(reason))
-
-	keys := lo.Keys(move.Fields)
-	slices.Sort(keys)
-	for _, key := range keys {
-		bit, ok := runMoveFields[key]
-		if !ok {
-			return row, &domain.FieldError{Field: key}
-		}
-		row.mask |= bit
-		if err := row.set(key, move.Fields[key]); err != nil {
-			return row, err
-		}
+	if err := row.encodeFields(&move.Fields); err != nil {
+		return row, err
 	}
 	return row, nil
 }
@@ -186,141 +154,6 @@ func (t *AnsweredTask) check() error {
 		return fmt.Errorf("move of an answered task: %q does not close it", t.Status)
 	}
 	return nil
-}
-
-func (row *runMoveRow) set(key string, value any) error {
-	var err error
-	switch key {
-	case fieldAttempt:
-		return row.setAttempt(key, value)
-	case fieldResult:
-		return row.setResult(key, value)
-	case fieldResultRef:
-		return row.setResultRef(key, value)
-	case fieldError:
-		return row.setError(key, value)
-	case fieldStartedAt:
-		row.startedAt, err = runMoveTime(key, value)
-	case fieldFinishedAt:
-		row.finishedAt, err = runMoveTime(key, value)
-	case fieldNextRetryAt:
-		var due *time.Time
-		if due, err = runMoveTime(key, value); due != nil {
-			row.nextRetryIn = new(dueIn(*due).Seconds())
-		}
-	case fieldDispatchTrace:
-		return row.setTrace(key, value)
-	case fieldRetryingSince:
-		row.retryingSince, err = runMoveTime(key, value)
-	case fieldDeclaredError:
-		return row.setDeclaredError(key, value)
-	}
-	return err
-}
-
-func (row *runMoveRow) setError(key string, value any) error {
-	text, ok := value.(string)
-	if !ok {
-		return fmt.Errorf("move field %s: want string, got %T", key, value)
-	}
-	row.errorText = lo.EmptyableToPtr(text)
-	return nil
-}
-
-func (row *runMoveRow) setAttempt(key string, value any) error {
-	attempt, ok := value.(int)
-	if !ok {
-		return fmt.Errorf("move field %s: want int, got %T", key, value)
-	}
-	row.attempt = new(int32(attempt)) //nolint:gosec // An attempt number is within the run's attempt budget.
-	return nil
-}
-
-func (row *runMoveRow) setDeclaredError(key string, value any) error {
-	declared, ok := value.(*domain.DeclaredError)
-	if !ok && value != nil {
-		return fmt.Errorf("move field %s: want a declared error, got %T", key, value)
-	}
-	if declared == nil {
-		return nil
-	}
-	encoded, err := json.Marshal(declared)
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", key, err)
-	}
-	row.declaredError = encoded
-	return nil
-}
-
-// setResultRef puts the reference where the result goes: a run has one of the two, and the mask
-// says which, so a batch without a reference carries nothing more.
-func (row *runMoveRow) setResultRef(key string, value any) error {
-	ref, ok := value.(*domain.ValueRef)
-	if !ok || ref == nil || row.mask&runMoveFields[fieldResult] != 0 {
-		return fmt.Errorf("move field %s: want a reference and no result, got %T", key, value)
-	}
-	encoded, err := json.Marshal(ref)
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", key, err)
-	}
-	row.result = encoded
-	return nil
-}
-
-func (row *runMoveRow) setResult(key string, value any) error {
-	switch typed := value.(type) {
-	case nil:
-	case json.RawMessage:
-		row.result = nilIfEmptyBytes(typed)
-	case []byte:
-		row.result = nilIfEmptyBytes(typed)
-	default:
-		return fmt.Errorf("move field %s: want JSON, got %T", key, value)
-	}
-	// The statement embeds the value in its own JSON, so a bad one is refused here, alone.
-	if row.result != nil && !json.Valid(row.result) {
-		return fmt.Errorf("move field %s: not valid JSON", key)
-	}
-	return nil
-}
-
-func (row *runMoveRow) setTrace(key string, value any) error {
-	var err error
-	switch typed := value.(type) {
-	case nil:
-	case *domain.ExecutionTrace:
-		if typed != nil {
-			row.trace, err = json.Marshal(typed)
-		}
-	case domain.ExecutionTrace:
-		row.trace, err = json.Marshal(typed)
-	default:
-		return fmt.Errorf("move field %s: want a trace, got %T", key, value)
-	}
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", key, err)
-	}
-	return nil
-}
-
-func nilIfEmptyBytes(b []byte) []byte {
-	if len(b) == 0 {
-		return nil
-	}
-	return b
-}
-
-func runMoveTime(key string, value any) (*time.Time, error) {
-	switch typed := value.(type) {
-	case nil:
-		return nil, nil //nolint:nilnil // A nil time clears the column.
-	case time.Time:
-		return &typed, nil
-	case *time.Time:
-		return typed, nil
-	default:
-		return nil, fmt.Errorf("move field %s: want a time, got %T", key, value)
-	}
 }
 
 const (
@@ -658,7 +491,7 @@ func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, 
 		switch {
 		case !found:
 			results[row.index] = fmt.Errorf("%w: %s", ErrRunNotFound, move.RunID)
-		case !runAlreadyMoved(move.Claim, at.state, move.To, move.Fields, at.attempt, at.generation):
+		case !runAlreadyMoved(move.Claim, at.state, move.To, move.Fields.Attempt, at.attempt, at.generation):
 			results[row.index] = fmt.Errorf("%w: id %s from %s", ErrRunConflict, move.RunID, move.From)
 		default:
 			repeated.add(move)

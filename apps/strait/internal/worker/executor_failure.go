@@ -9,6 +9,7 @@ import (
 
 	"strait/internal/deadletter"
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 )
 
@@ -56,7 +57,7 @@ func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *d
 			fieldNextRetryAt:   transition.retryAt.Format(time.RFC3339),
 			fieldFailureReason: string(reason),
 		})
-		return e.requeueRunForRetry(ctx, run, job, transition.retryAt, transition.fields, execTrace, retryRequeueLogMessages{
+		return e.requeueRunForRetry(ctx, run, job, transition.retryAt, transition.requeue, execTrace, retryRequeueLogMessages{
 			updateFailure: "failed to re-enqueue run",
 			success:       "run re-enqueued for retry",
 		})
@@ -71,7 +72,7 @@ func (e *Executor) endFailedRun(
 	transition failureRunTransition, now time.Time, execTrace *domain.ExecutionTrace,
 ) bool {
 	errMsg, reason := transition.errMsg, transition.reason
-	fields := transition.fields
+	fields := &transition.fields
 	run.FinishedAt = &now
 	targetStatus, eventType := domain.RunStateFailed, EventFailed
 	if !transition.expected {
@@ -80,7 +81,7 @@ func (e *Executor) endFailedRun(
 	if !transition.expected && targetStatus != domain.RunStateDeadLetter {
 		eventType = EventSystemFailed
 	}
-	e.addExecutionTraceField(fields, targetStatus, execTrace)
+	e.addExecutionTrace(fields, targetStatus, execTrace)
 	run.Status = targetStatus
 	run.FailureReason = reason
 
@@ -139,16 +140,16 @@ func (e *Executor) captureExhaustedFailure(run *domain.JobRun, errMsg string, ma
 
 // deadLetterTarget returns the state of a run that has no attempt left, and states
 // in fields why when the dead-letter cap ends it failed instead.
-func (e *Executor) deadLetterTarget(ctx context.Context, run *domain.JobRun, fields map[string]any) domain.RunStateName {
+func (e *Executor) deadLetterTarget(ctx context.Context, run *domain.JobRun, fields *store.RunFields) domain.RunStateName {
 	// A move that trims the queue makes its own room.
 	if e.deadLetterTrim() != (domain.DLQLimits{}) {
 		return domain.RunStateDeadLetter
 	}
-	runError, _ := fields[fieldError].(string)
+	runError, _ := fields.Error.Get()
 	state, runError := e.deadLetterCap.Target(ctx,
 		deadletter.Run{ProjectID: run.ProjectID, JobID: run.JobID, RunID: run.ID}, runError)
 	if state != domain.RunStateDeadLetter {
-		fields[fieldError] = runError
+		fields.Error = store.WriteValue(runError)
 	}
 	return state
 }

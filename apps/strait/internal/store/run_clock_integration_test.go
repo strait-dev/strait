@@ -57,17 +57,15 @@ func TestRunDueTimesFollowTheDatabaseClock(t *testing.T) {
 		project := testutil.ID("project-clock-batch")
 		first, firstClaim := batchRun(t, ctx, q, project)
 		second, secondClaim := batchRun(t, ctx, q, project)
-		requeue := func(run *domain.JobRun, claim int64, at any) store.RunMove {
+		requeue := func(run *domain.JobRun, claim int64, at time.Time) store.RunMove {
 			return store.RunMove{
 				RunID: run.ID, From: domain.RunStateRunning, To: domain.RunStateQueued, Claim: claim,
-				Fields: map[string]any{"attempt": 2, "started_at": nil, "finished_at": nil, "error": "retry", "next_retry_at": at},
+				Fields: store.RunFields{Attempt: store.WriteValue(2), StartedAt: store.ClearTime(), FinishedAt: store.ClearTime(), Error: store.WriteValue("retry"), NextRetryAt: store.WriteTime(at)},
 			}
 		}
-		pointer := behind().Add(2 * retryDelay)
-
 		results, err := q.MoveRuns(ctx, []store.RunMove{
 			requeue(first, firstClaim, behind().Add(retryDelay)),
-			requeue(second, secondClaim, &pointer),
+			requeue(second, secondClaim, behind().Add(2*retryDelay)),
 		})
 		require.NoError(t, err)
 		require.NoError(t, results[0])
@@ -82,7 +80,7 @@ func TestRunDueTimesFollowTheDatabaseClock(t *testing.T) {
 		run, claim := batchRun(t, ctx, q, testutil.ID("project-clock-clear"))
 		results, err := q.MoveRuns(ctx, []store.RunMove{{
 			RunID: run.ID, From: domain.RunStateRunning, To: domain.RunStateWaiting, Claim: claim,
-			Fields: map[string]any{"next_retry_at": nil},
+			Fields: store.RunFields{NextRetryAt: store.ClearTime()},
 		}})
 		require.NoError(t, err)
 		require.NoError(t, results[0])

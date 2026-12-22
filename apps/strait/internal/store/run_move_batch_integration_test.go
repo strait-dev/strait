@@ -35,7 +35,7 @@ func completion(run *domain.JobRun, claim int64) store.RunMove {
 		From:   domain.RunStateRunning,
 		To:     domain.RunStateCompleted,
 		Claim:  claim,
-		Fields: map[string]any{"finished_at": time.Now(), "result": json.RawMessage(`{"ok":true}`)},
+		Fields: store.RunFields{FinishedAt: store.WriteTime(time.Now()), Result: store.WriteValue(json.RawMessage(`{"ok":true}`))},
 	}
 }
 
@@ -64,7 +64,7 @@ func TestMoveRuns(t *testing.T) {
 		good, goodClaim := batchRun(t, ctx, q, project)
 		bad, badClaim := batchRun(t, ctx, q, project)
 		badMove := completion(bad, badClaim)
-		badMove.Fields["result"] = json.RawMessage(`{"ok":`)
+		badMove.Fields.Result = store.WriteValue(json.RawMessage(`{"ok":`))
 
 		results, err := q.MoveRuns(ctx, []store.RunMove{badMove, completion(good, goodClaim)})
 		require.NoError(t, err)
@@ -105,7 +105,7 @@ func TestMoveRuns(t *testing.T) {
 		assert.Equal(t, domain.RunStateRunning, runState(t, ctx, q, lost.ID))
 	})
 
-	t.Run("RUNS-092 an illegal move or field fails its row only", func(t *testing.T) {
+	t.Run("RUNS-092 an illegal move or value fails its row only", func(t *testing.T) {
 		mustClean(t, ctx)
 		project := testutil.ID("project-batch-illegal")
 		a, aClaim := batchRun(t, ctx, q, project)
@@ -113,16 +113,14 @@ func TestMoveRuns(t *testing.T) {
 		c, cClaim := batchRun(t, ctx, q, project)
 		illegal := completion(a, aClaim)
 		illegal.From, illegal.To = domain.RunStateCompleted, domain.RunStateRunning
-		unknown := completion(b, bClaim)
-		unknown.Fields = map[string]any{"payload": json.RawMessage(`{}`)}
+		twice := completion(b, bClaim)
+		twice.Fields.ResultRef = &domain.ValueRef{}
 
-		results, err := q.MoveRuns(ctx, []store.RunMove{illegal, unknown, completion(c, cClaim)})
+		results, err := q.MoveRuns(ctx, []store.RunMove{illegal, twice, completion(c, cClaim)})
 		require.NoError(t, err)
 
 		require.Error(t, results[0])
-		var field *domain.FieldError
-		require.ErrorAs(t, results[1], &field)
-		assert.Equal(t, "payload", field.Field)
+		require.ErrorContains(t, results[1], "a result and a reference to one")
 		require.NoError(t, results[2])
 		assert.Equal(t, domain.RunStateRunning, runState(t, ctx, q, a.ID))
 		assert.Equal(t, domain.RunStateRunning, runState(t, ctx, q, b.ID))
@@ -193,7 +191,7 @@ func TestMoveRuns(t *testing.T) {
 		run, claim := batchRun(t, ctx, q, testutil.ID("project-batch-twice"))
 		second := completion(run, claim)
 		second.To = domain.RunStateFailed
-		second.Fields = map[string]any{"error": "late", "failure_reason": domain.FailureReasonCrash}
+		second.Fields = store.RunFields{Error: store.WriteValue("late"), FailureReason: domain.FailureReasonCrash}
 
 		results, err := q.MoveRuns(ctx, []store.RunMove{completion(run, claim), second})
 		require.NoError(t, err)
@@ -317,12 +315,12 @@ func TestMoveRuns(t *testing.T) {
 				To:      domain.RunStateQueued,
 				Claim:   claim,
 				Silence: &store.RunSilence{LastBeat: last},
-				Fields: map[string]any{
-					"attempt":       2,
-					"started_at":    nil,
-					"finished_at":   nil,
-					"next_retry_at": time.Now().Add(time.Minute),
-					"error":         "heartbeat lost; retry scheduled",
+				Fields: store.RunFields{
+					Attempt:     store.WriteValue(2),
+					StartedAt:   store.ClearTime(),
+					FinishedAt:  store.ClearTime(),
+					NextRetryAt: store.WriteTime(time.Now().Add(time.Minute)),
+					Error:       store.WriteValue("heartbeat lost; retry scheduled"),
 				},
 			}
 		}
@@ -373,16 +371,16 @@ func TestMoveRunsMatchesUpdateRunStatus(t *testing.T) {
 	tests := []struct {
 		name   string
 		to     domain.RunStateName
-		fields map[string]any
+		fields store.RunFields
 	}{
-		{name: "RUNS-070 completed", to: domain.RunStateCompleted, fields: map[string]any{"finished_at": at, "result": json.RawMessage(`{"a":1}`), "dispatch_trace": trace}},
-		{name: "RUNS-070 completed with an empty result", to: domain.RunStateCompleted, fields: map[string]any{"result": json.RawMessage(nil), "error": ""}},
-		{name: "RUNS-071 failed", to: domain.RunStateFailed, fields: map[string]any{"finished_at": at, "error": "boom", "failure_reason": domain.FailureReasonCrash}},
-		{name: "RUNS-074 dead letter", to: domain.RunStateDeadLetter, fields: map[string]any{"error": "heartbeat lost", "failure_reason": domain.FailureReasonCrash}},
-		{name: "RUNS-072 timed out", to: domain.RunStateTimedOut, fields: map[string]any{"finished_at": at, "next_retry_at": nil, "error": "run timeout exceeded"}},
-		{name: "RUNS-075 requeued", to: domain.RunStateQueued, fields: map[string]any{"attempt": 2, "started_at": nil, "finished_at": nil, "next_retry_at": at, "error": "retry"}},
-		{name: "RUNS-107 requeued with the first start", to: domain.RunStateQueued, fields: map[string]any{"attempt": 2, "started_at": nil, "finished_at": nil, "next_retry_at": at, "error": "retry", "retrying_since": at}},
-		{name: "RUNS-115 failed with a declared error", to: domain.RunStateFailed, fields: map[string]any{"finished_at": at, "error": "card_declined", "failure_reason": domain.FailureReasonNonRetryable, "declared_error": &domain.DeclaredError{Type: "card_declined", Retry: new(false), Data: json.RawMessage(`{"code":51}`)}}},
+		{name: "RUNS-070 completed", to: domain.RunStateCompleted, fields: store.RunFields{FinishedAt: store.WriteTime(at), Result: store.WriteValue(json.RawMessage(`{"a":1}`)), DispatchTrace: trace}},
+		{name: "RUNS-070 completed with an empty result", to: domain.RunStateCompleted, fields: store.RunFields{Result: store.WriteValue(json.RawMessage(nil)), Error: store.WriteValue("")}},
+		{name: "RUNS-071 failed", to: domain.RunStateFailed, fields: store.RunFields{FinishedAt: store.WriteTime(at), Error: store.WriteValue("boom"), FailureReason: domain.FailureReasonCrash}},
+		{name: "RUNS-074 dead letter", to: domain.RunStateDeadLetter, fields: store.RunFields{Error: store.WriteValue("heartbeat lost"), FailureReason: domain.FailureReasonCrash}},
+		{name: "RUNS-072 timed out", to: domain.RunStateTimedOut, fields: store.RunFields{FinishedAt: store.WriteTime(at), NextRetryAt: store.ClearTime(), Error: store.WriteValue("run timeout exceeded")}},
+		{name: "RUNS-075 requeued", to: domain.RunStateQueued, fields: store.RunFields{Attempt: store.WriteValue(2), StartedAt: store.ClearTime(), FinishedAt: store.ClearTime(), NextRetryAt: store.WriteTime(at), Error: store.WriteValue("retry")}},
+		{name: "RUNS-107 requeued with the first start", to: domain.RunStateQueued, fields: store.RunFields{Attempt: store.WriteValue(2), StartedAt: store.ClearTime(), FinishedAt: store.ClearTime(), NextRetryAt: store.WriteTime(at), Error: store.WriteValue("retry"), RetryingSince: store.WriteTime(at)}},
+		{name: "RUNS-115 failed with a declared error", to: domain.RunStateFailed, fields: store.RunFields{FinishedAt: store.WriteTime(at), Error: store.WriteValue("card_declined"), FailureReason: domain.FailureReasonNonRetryable, DeclaredError: &domain.DeclaredError{Type: "card_declined", Retry: new(false), Data: json.RawMessage(`{"code":51}`)}}},
 	}
 	// Everything a move writes, without ids and without the times the database sets itself.
 	const snapshot = `
@@ -406,14 +404,15 @@ func TestMoveRunsMatchesUpdateRunStatus(t *testing.T) {
 			single, _ := batchRun(t, ctx, q, project)
 			batched, claim := batchRun(t, ctx, q, project)
 
-			require.NoError(t, q.UpdateRunStatus(ctx, single.ID, domain.RunStateRunning, tt.to, tt.fields))
+			require.NoError(t, q.UpdateRunStatus(ctx, single.ID, domain.RunStateRunning, tt.to, tt.fields.Map()))
 			results, err := q.MoveRuns(ctx, []store.RunMove{{
 				RunID: batched.ID, From: domain.RunStateRunning, To: tt.to, Fields: tt.fields, Claim: claim,
 			}})
 			require.NoError(t, err)
 			require.NoError(t, results[0])
 
-			_, callerSetFinish := tt.fields["finished_at"].(time.Time)
+			finishedAt, _ := tt.fields.FinishedAt.Get()
+			callerSetFinish := finishedAt != nil
 			var want, got string
 			require.NoError(t, testDB.Pool.QueryRow(ctx, snapshot, single.ID, callerSetFinish).Scan(&want))
 			require.NoError(t, testDB.Pool.QueryRow(ctx, snapshot, batched.ID, callerSetFinish).Scan(&got))

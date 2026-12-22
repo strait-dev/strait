@@ -161,7 +161,7 @@ func TestCompletion_WebhookCallbackFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	err := exec.completeRunWithWebhook(ctx, run, job,
-		domain.RunStateCompleted, map[string]any{"finished_at": time.Now()})
+		domain.RunStateCompleted, &orcstore.RunFields{FinishedAt: orcstore.WriteTime(time.Now())})
 	require.Error(t,
 		err)
 

@@ -39,7 +39,7 @@ func BenchmarkRunChargeEndings(b *testing.B) {
 			for i, id := range ids {
 				moves[i] = store.RunMove{
 					RunID: id, From: domain.RunStateRunning, To: to, Claim: claim,
-					Fields: map[string]any{"finished_at": time.Now()},
+					Fields: store.RunFields{FinishedAt: store.WriteTime(time.Now())},
 					Charge: &store.RunCharge{},
 				}
 			}

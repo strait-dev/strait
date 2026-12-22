@@ -148,12 +148,12 @@ func (e *Executor) failLookup(ctx context.Context, run *domain.JobRun, err error
 func (e *Executor) refuseRun(ctx context.Context, run *domain.JobRun, reason string) {
 	transition := newSystemFailureTransition(run, reason, time.Now())
 	transition.fields = terminalStatusFields(transition.finished, reason, domain.FailureReasonNonRetryable)
-	transition.to = e.deadLetterTarget(ctx, run, transition.fields)
+	transition.to = e.deadLetterTarget(ctx, run, &transition.fields)
 	if err := e.endRun(ctx, run, transition); err != nil {
 		e.logger.Error("failed to end refused run", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		return
 	}
-	applyTerminalRunFields(run, transition.to, transition.fields)
+	applyTerminalRunFields(run, transition.to, &transition.fields)
 	e.emit(ctx, newSystemFailedRunEvent(run, transition))
-	e.notifyStepEnd(ctx, run, transition.fields)
+	e.notifyStepEnd(ctx, run, &transition.fields)
 }

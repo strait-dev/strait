@@ -115,7 +115,7 @@ func silentRequeue(t *testing.T, ctx context.Context, run *domain.JobRun, claim 
 	return store.RunMove{
 		RunID: run.ID, From: domain.RunStateRunning, To: domain.RunStateQueued, Claim: claim,
 		Silence: &store.RunSilence{LastBeat: heartbeatOf(t, ctx, run.ID)},
-		Fields:  map[string]any{"attempt": 2},
+		Fields:  store.RunFields{Attempt: store.WriteValue(2)},
 	}
 }
 

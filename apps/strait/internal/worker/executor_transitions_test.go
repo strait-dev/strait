@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	orcstore "strait/internal/store"
 )
 
 func TestSystemFailureTransition_PreservesSourceStatus(t *testing.T) {
@@ -36,14 +37,9 @@ func TestSystemFailureTransition_PreservesSourceStatus(t *testing.T) {
 		finished.
 		Equal(finishedAt),
 	)
-	require.Equal(t, finishedAt,
-		transition.
-			fields["finished_at"])
-	require.Equal(t, "pool unavailable",
-
-		transition.
-			fields["error"])
-	require.Equal(t, domain.FailureReasonSystemError, transition.fields["failure_reason"])
+	require.Equal(t, orcstore.WriteTime(finishedAt), transition.fields.FinishedAt)
+	require.Equal(t, orcstore.WriteValue("pool unavailable"), transition.fields.Error)
+	require.Equal(t, domain.FailureReasonSystemError, transition.fields.FailureReason)
 }
 
 func TestSuccessfulRunTransition_WithResultTraceAndDuration(t *testing.T) {
@@ -79,15 +75,9 @@ func TestSuccessfulRunTransition_WithResultTraceAndDuration(t *testing.T) {
 	require.True(t, transition.
 		started,
 	)
-	require.Equal(t, finishedAt,
-		transition.
-			fields["finished_at"])
-	require.Equal(t, string(result),
-		string(transition.
-			fields["result"].(json.RawMessage)))
-	require.Equal(t, trace,
-		transition.
-			fields["dispatch_trace"])
+	require.Equal(t, orcstore.WriteTime(finishedAt), transition.fields.FinishedAt)
+	require.Equal(t, orcstore.WriteValue(result), transition.fields.Result)
+	require.Equal(t, trace, transition.fields.DispatchTrace)
 }
 
 func TestSuccessfulRunTransition_EmptyResultSkipsOptionalFields(t *testing.T) {
@@ -111,16 +101,8 @@ func TestSuccessfulRunTransition_EmptyResultSkipsOptionalFields(t *testing.T) {
 		started,
 	)
 
-	if _, ok := transition.fields["result"]; ok {
-		require.Fail(t,
-
-			"empty result should not be persisted")
-	}
-	if _, ok := transition.fields["dispatch_trace"]; ok {
-		require.Fail(t,
-
-			"trace mode off should not persist dispatch_trace")
-	}
+	require.Empty(t, transition.fields.Result)
+	require.Empty(t, transition.fields.DispatchTrace)
 }
 
 func TestTimeoutRunTransition_Retry(t *testing.T) {
@@ -149,20 +131,14 @@ func TestTimeoutRunTransition_Retry(t *testing.T) {
 	require.False(t, transition.
 		retryAt.
 		Before(finishedAt))
-	require.EqualValues(t, 2, transition.
-		fields["attempt"])
+	require.EqualValues(t, 2, transition.requeue["attempt"])
 	require.Equal(t, executionTimedOutError,
 
-		transition.
-			fields["error"])
-	require.NotContains(t, transition.fields, "failure_reason")
-	require.EqualValues(t, 6, transition.
-		fields["priority"])
-	require.Nil(t, transition.
-		fields["started_at"],
-	)
-	require.Nil(t, transition.
-		fields["finished_at"])
+		transition.requeue["error"])
+	require.NotContains(t, transition.requeue, "failure_reason")
+	require.EqualValues(t, 6, transition.requeue["priority"])
+	require.Nil(t, transition.requeue["started_at"])
+	require.Nil(t, transition.requeue["finished_at"])
 }
 
 func TestTimeoutRunTransition_Terminal(t *testing.T) {
@@ -189,25 +165,12 @@ func TestTimeoutRunTransition_Terminal(t *testing.T) {
 	require.True(t, transition.
 		retryAt.
 		IsZero())
-	require.Equal(t, finishedAt,
-		transition.
-			fields["finished_at"])
-	require.Equal(t, executionTimedOutError,
+	require.Equal(t, orcstore.WriteTime(finishedAt), transition.fields.FinishedAt)
+	require.Equal(t, orcstore.WriteValue(executionTimedOutError), transition.fields.Error)
+	require.Equal(t, domain.FailureReasonJobError, transition.fields.FailureReason)
 
-		transition.
-			fields["error"])
-	require.Equal(t, domain.FailureReasonJobError, transition.fields["failure_reason"])
-
-	if _, ok := transition.fields["priority"]; ok {
-		require.Fail(t,
-
-			"terminal timeout transition should not set retry priority")
-	}
-	if _, ok := transition.fields["attempt"]; ok {
-		require.Fail(t,
-
-			"terminal timeout transition should not advance attempt")
-	}
+	require.Nil(t, transition.requeue)
+	require.Empty(t, transition.fields.Attempt)
 }
 
 func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
@@ -255,12 +218,10 @@ func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
 			errMsg,
 	)
 	require.Equal(t, domain.FailureReasonJobError, transition.reason)
-	require.EqualValues(t, 2, transition.
-		fields["attempt"])
-	require.EqualValues(t, 6, transition.
-		fields["priority"])
+	require.EqualValues(t, 2, transition.requeue["attempt"])
+	require.EqualValues(t, 6, transition.requeue["priority"])
 
-	meta, ok := transition.fields["metadata"].(map[string]string)
+	meta, ok := transition.requeue["metadata"].(map[string]string)
 	require.True(t, ok)
 	require.Equal(t, errorHashForError(errInput),
 		meta["_error_hash"])
@@ -310,22 +271,11 @@ func TestFailureRunTransition_PoisonPillTerminal(t *testing.T) {
 	)
 	require.Contains(t, transition.
 		errMsg, "poison pill detected (same error 3 times)")
-	require.Equal(t, finishedAt,
-		transition.
-			fields["finished_at"])
+	require.Equal(t, orcstore.WriteTime(finishedAt), transition.fields.FinishedAt)
 
-	if _, ok := transition.fields["attempt"]; ok {
-		require.Fail(t,
-
-			"poison pill terminal transition should not advance attempt")
-	}
-	if _, ok := transition.fields["priority"]; ok {
-		require.Fail(t,
-
-			"poison pill terminal transition should not set retry priority")
-	}
+	require.Empty(t, transition.fields.Attempt)
+	require.Nil(t, transition.requeue)
 	require.Equal(t, "3", run.Metadata["_error_hash_count"])
-	require.NotContains(t, transition.fields, "metadata", "the store refuses metadata on a final move")
 }
 
 func TestFailureRunTransition_NonRetryableSkipsPoisonMetadata(t *testing.T) {
@@ -354,16 +304,7 @@ func TestFailureRunTransition_NonRetryableSkipsPoisonMetadata(t *testing.T) {
 		poisonPill)
 	require.Nil(t, run.Metadata)
 
-	if _, ok := transition.fields["metadata"]; ok {
-		require.Fail(t,
-
-			"non-retryable error should not write poison metadata")
-	}
-	require.Equal(t, finishedAt,
-		transition.
-			fields["finished_at"])
-	require.Equal(t, errInput.
-		Error(),
-		transition.
-			fields["error"])
+	require.Nil(t, transition.requeue)
+	require.Equal(t, orcstore.WriteTime(finishedAt), transition.fields.FinishedAt)
+	require.Equal(t, orcstore.WriteValue(errInput.Error()), transition.fields.Error)
 }

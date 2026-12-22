@@ -49,9 +49,9 @@ func (e *Executor) HealthStatsForTest(ctx context.Context, jobID string) (*store
 // under the run's claim, so a test can drive completions without an endpoint.
 func (e *Executor) CompleteForTest(ctx context.Context, run *domain.JobRun, job *domain.Job) error {
 	ctx = store.WithRunClaim(ctx, run.ID, run.ClaimGeneration)
-	return e.completeRunWithWebhook(ctx, run, job, domain.RunStateCompleted, map[string]any{
-		"finished_at": time.Now(),
-		"result":      run.Result,
+	return e.completeRunWithWebhook(ctx, run, job, domain.RunStateCompleted, &store.RunFields{
+		FinishedAt: store.WriteTime(time.Now()),
+		Result:     store.WriteValue(run.Result),
 	})
 }
 

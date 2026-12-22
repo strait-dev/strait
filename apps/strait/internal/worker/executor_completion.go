@@ -15,7 +15,7 @@ import (
 // completeRunWithWebhook finishes a running run. The move, the webhook of the job, which the move
 // writes itself, and the endpoint circuit it closes commit together, in a batch with the runs that
 // finish at about the same time. Without a database pool it falls back to a plain status update.
-func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRun, job *domain.Job, to domain.RunStateName, fields map[string]any) error {
+func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRun, job *domain.Job, to domain.RunStateName, fields *store.RunFields) error {
 	completion := newTerminalRunCompletion(job, to, fields)
 	crashpoint.Hit(crashpoint.WorkerBeforeComplete)
 	err := e.retryRunWrite(ctx, run, func(ctx context.Context) error {
@@ -29,14 +29,14 @@ func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRu
 
 func (e *Executor) completeRunWithWebhookOnce(ctx context.Context, run *domain.JobRun, job *domain.Job, completion terminalRunCompletion) error {
 	if e.completions == nil {
-		return e.store.UpdateRunStatus(ctx, run.ID, completion.from, completion.to, completion.fields)
+		return e.store.UpdateRunStatus(ctx, run.ID, completion.from, completion.to, completion.fields.Map())
 	}
 
 	move := store.RunMove{
 		RunID:  run.ID,
 		From:   completion.from,
 		To:     completion.to,
-		Fields: completion.fields,
+		Fields: *completion.fields,
 		Claim:  store.RunClaim(ctx, run.ID),
 		Charge: &store.RunCharge{},
 	}
@@ -141,13 +141,12 @@ func isRetryableTerminalCompletionError(err error) bool {
 type terminalRunCompletion struct {
 	from                  domain.RunStateName
 	to                    domain.RunStateName
-	fields                map[string]any
+	fields                *store.RunFields
 	recordEndpointSuccess bool
 }
 
-func newTerminalRunCompletion(job *domain.Job, to domain.RunStateName, fields map[string]any) terminalRunCompletion {
-	declared, _ := fields[fieldDeclaredError].(*domain.DeclaredError)
-	expectedEnd := to == domain.RunStateFailed && isExpectedEnd(declared)
+func newTerminalRunCompletion(job *domain.Job, to domain.RunStateName, fields *store.RunFields) terminalRunCompletion {
+	expectedEnd := to == domain.RunStateFailed && isExpectedEnd(fields.DeclaredError)
 	return terminalRunCompletion{
 		from:                  domain.RunStateRunning,
 		to:                    to,
@@ -156,7 +155,7 @@ func newTerminalRunCompletion(job *domain.Job, to domain.RunStateName, fields ma
 	}
 }
 
-func runForTerminalWebhook(run *domain.JobRun, status domain.RunStateName, fields map[string]any) *domain.JobRun {
+func runForTerminalWebhook(run *domain.JobRun, status domain.RunStateName, fields *store.RunFields) *domain.JobRun {
 	webhookRun := *run
 	applyTerminalRunFields(&webhookRun, status, fields)
 	return &webhookRun

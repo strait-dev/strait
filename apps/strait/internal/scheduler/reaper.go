@@ -132,12 +132,6 @@ type AdvisoryLockRunner interface {
 // stalledActionReconcile is the default handling of a stalled pipeline run.
 const stalledActionReconcile = "reconcile"
 
-// Keys of the run columns a reaper move writes.
-const (
-	runFieldError      = "error"
-	runFieldFinishedAt = "finished_at"
-)
-
 type Reaper struct {
 	store                      ReaperStore
 	interval                   time.Duration
@@ -642,12 +636,11 @@ func (r *Reaper) reapStale(ctx context.Context) {
 		run.Status = move.To
 		recordHeartbeatReclaim(ctx)
 		if move.To == domain.RunStateQueued {
-			slog.Warn("stale run requeued after heartbeat loss", "run_id", run.ID, "job_id", run.JobID,
-				"attempt", move.Fields["attempt"], "next_retry_at", move.Fields["next_retry_at"])
+			logStaleRequeue(run, &move.Fields)
 			continue
 		}
 		run.FailureReason = domain.FailureReasonCrash
-		run.Error, _ = move.Fields[runFieldError].(string)
+		run.Error, _ = move.Fields.Error.Get()
 		ended = append(ended, run)
 		slog.Warn("stale run ended after heartbeat loss", "run_id", run.ID, "job_id", run.JobID, "status", move.To)
 	}
@@ -809,7 +802,7 @@ func (r *Reaper) staleRunSteps(ctx context.Context, runs []domain.JobRun) (steps
 // staleRunMove is a move of a run judged stale. It is fenced on the claim this
 // pass read and on that claim's last heartbeat, so a run that moved on or
 // reported in since the read is left alone.
-func staleRunMove(run *domain.JobRun, to domain.RunStateName, fields map[string]any) store.RunMove {
+func staleRunMove(run *domain.JobRun, to domain.RunStateName, fields store.RunFields) store.RunMove {
 	return store.RunMove{
 		RunID:   run.ID,
 		From:    domain.RunStateRunning,
@@ -820,16 +813,23 @@ func staleRunMove(run *domain.JobRun, to domain.RunStateName, fields map[string]
 	}
 }
 
+func logStaleRequeue(run *domain.JobRun, fields *store.RunFields) {
+	attempt, _ := fields.Attempt.Get()
+	retryAt, _ := fields.NextRetryAt.Get()
+	slog.Warn("stale run requeued after heartbeat loss", "run_id", run.ID, "job_id", run.JobID,
+		"attempt", attempt, "next_retry_at", retryAt)
+}
+
 // requeueStaleMove requeues the run and sets its retry time in one write, so a
 // crash cannot leave one without the other.
 func requeueStaleMove(run *domain.JobRun, wait time.Duration, now time.Time) store.RunMove {
-	return staleRunMove(run, domain.RunStateQueued, map[string]any{
-		"attempt":          run.Attempt + 1,
-		"started_at":       nil,
-		runFieldFinishedAt: nil,
-		"next_retry_at":    time.Now().Add(wait),
-		"retrying_since":   run.FirstFailureStart(now),
-		runFieldError:      "heartbeat lost; retry scheduled",
+	return staleRunMove(run, domain.RunStateQueued, store.RunFields{
+		Attempt:       store.WriteValue(run.Attempt + 1),
+		StartedAt:     store.ClearTime(),
+		FinishedAt:    store.ClearTime(),
+		NextRetryAt:   store.WriteTime(time.Now().Add(wait)),
+		RetryingSince: store.WriteTime(run.FirstFailureStart(now)),
+		Error:         store.WriteValue("heartbeat lost; retry scheduled"),
 	})
 }
 
@@ -860,10 +860,10 @@ func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun, err
 		if i < len(admitted) && !admitted[i] {
 			target, errMsg = deadletter.TurnedAway(errMsg)
 		}
-		moves[i] = staleRunMove(run, target, map[string]any{
-			runFieldFinishedAt: now,
-			runFieldError:      errMsg,
-			"failure_reason":   domain.FailureReasonCrash,
+		moves[i] = staleRunMove(run, target, store.RunFields{
+			FinishedAt:    store.WriteTime(now),
+			Error:         store.WriteValue(errMsg),
+			FailureReason: domain.FailureReasonCrash,
 		})
 		if target == domain.RunStateDeadLetter {
 			moves[i].DeadLetterLimits = trim
@@ -889,7 +889,7 @@ func (r *Reaper) reapExpired(ctx context.Context) {
 	results := r.moveRuns(ctx, operation, lo.Map(runs, func(run domain.JobRun, _ int) store.RunMove {
 		return store.RunMove{
 			RunID: run.ID, From: run.Status, To: domain.RunStateExpired,
-			Fields: map[string]any{runFieldFinishedAt: now, runFieldError: "run expired"},
+			Fields: store.RunFields{FinishedAt: store.WriteTime(now), Error: store.WriteValue("run expired")},
 		}
 	}))
 	var expired []*domain.JobRun

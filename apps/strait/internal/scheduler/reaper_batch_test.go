@@ -137,11 +137,11 @@ func TestReaper_StaleRunsAreMovedAsOneBatch(t *testing.T) {
 			assert.Equal(t, domain.RunStateRunning, moves[run.ID].From, run.ID)
 		}
 		assert.Equal(t, domain.RunStateQueued, moves["retry-1"].To)
-		assert.Equal(t, 2, moves["retry-1"].Fields["attempt"])
-		assert.Equal(t, 3, moves["retry-2"].Fields["attempt"])
-		assert.Equal(t, "heartbeat lost; retry scheduled", moves["retry-1"].Fields["error"])
+		assert.Equal(t, store.WriteValue(2), moves["retry-1"].Fields.Attempt)
+		assert.Equal(t, store.WriteValue(3), moves["retry-2"].Fields.Attempt)
+		assert.Equal(t, store.WriteValue("heartbeat lost; retry scheduled"), moves["retry-1"].Fields.Error)
 		assert.Equal(t, domain.RunStateDeadLetter, moves["dead-1"].To)
-		assert.Equal(t, domain.FailureReasonCrash, moves["dead-1"].Fields["failure_reason"])
+		assert.Equal(t, domain.FailureReasonCrash, moves["dead-1"].Fields.FailureReason)
 		assert.Equal(t, []string{"dead-1:dead_letter"}, callbacks.ended)
 	})
 
@@ -170,7 +170,7 @@ func TestReaper_StaleRunsAreMovedAsOneBatch(t *testing.T) {
 		require.Len(t, s.statements, 1)
 		assert.ElementsMatch(t, []string{"kept>dead_letter", "turned-away>failed"}, movedIDs(s.statements[0]))
 		turned, _ := lo.Find(s.statements[0], func(m store.RunMove) bool { return m.RunID == "turned-away" })
-		assert.Equal(t, "dlq overflow: cap reached before dead-lettering run: heartbeat lost", turned.Fields["error"])
+		assert.Equal(t, store.WriteValue("dlq overflow: cap reached before dead-lettering run: heartbeat lost"), turned.Fields.Error)
 		assert.Zero(t, turned.DeadLetterLimits)
 	})
 
@@ -249,7 +249,7 @@ func TestReaper_ExpiryPassesMoveAsOneBatch(t *testing.T) {
 		require.Len(t, s.statements, 1)
 		assert.Equal(t, []string{"queued>expired", "claimed>expired", "last>expired"}, movedIDs(s.statements[0]))
 		assert.Equal(t, domain.RunStateQueued, s.statements[0][2].From)
-		assert.Equal(t, "run expired", s.statements[0][2].Fields["error"])
+		assert.Equal(t, store.WriteValue("run expired"), s.statements[0][2].Fields.Error)
 		assert.Equal(t, []string{"queued:expired", "last:expired"}, callbacks.ended)
 	})
 

@@ -37,7 +37,7 @@ func (e *Executor) handleSuccessWithStats(
 	from := run.Status
 	run.FinishedAt = &transition.finished
 	run.Status = transition.to
-	err := e.completeRunWithWebhook(ctx, run, job, transition.to, transition.fields)
+	err := e.completeRunWithWebhook(ctx, run, job, transition.to, &transition.fields)
 	if store.RefusedValue(err) {
 		e.logger.ErrorContext(ctx, "the database refused the result of a run", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		run.Status, run.FinishedAt = from, nil
@@ -54,7 +54,7 @@ func (e *Executor) handleSuccessWithStats(
 		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateCompleted), Result: result, ResultRef: run.ResultRef})
 		return err
 	}
-	applyTerminalRunFields(run, transition.to, transition.fields)
+	applyTerminalRunFields(run, transition.to, &transition.fields)
 	e.recordTerminalRunCost(ctx, job, run)
 	e.recordSuccessfulDispatchSignals(ctx, job, transition)
 
@@ -65,7 +65,7 @@ func (e *Executor) handleSuccessWithStats(
 		"attempt", run.Attempt,
 	)
 	e.emit(ctx, newCompletedRunEvent(run, job, execTrace, transition))
-	e.notifyStepEnd(ctx, run, transition.fields)
+	e.notifyStepEnd(ctx, run, &transition.fields)
 
 	e.recordSuccessfulLatencyAnomaly(ctx, run, job, transition, stats)
 	return nil

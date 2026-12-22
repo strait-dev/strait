@@ -137,6 +137,30 @@ func (f chargeFixture) reached(t *testing.T, ctx context.Context, state domain.R
 	}
 }
 
+// runFieldsOf is what a batch writes for the fields UpdateRunStatus takes, for a case that makes the same move
+// both ways.
+func runFieldsOf(fields map[string]any) (f store.RunFields) {
+	if attempt, ok := fields["attempt"].(int); ok {
+		f.Attempt = store.WriteValue(attempt)
+	}
+	if text, ok := fields["error"].(string); ok {
+		f.Error = store.WriteValue(text)
+	}
+	f.FailureReason, _ = fields["failure_reason"].(domain.FailureReason)
+	for name, field := range map[string]*store.FieldWrite[*time.Time]{
+		"started_at": &f.StartedAt, "finished_at": &f.FinishedAt, "next_retry_at": &f.NextRetryAt,
+	} {
+		if value, ok := fields[name]; ok {
+			at, isTime := value.(time.Time)
+			*field = store.ClearTime()
+			if isTime {
+				*field = store.WriteTime(at)
+			}
+		}
+	}
+	return f
+}
+
 // singleMovers are the two ways one run is ended by the mover that names it.
 func (f chargeFixture) singleMovers() map[string]func(context.Context, *domain.JobRun, domain.RunStateName, domain.RunStateName, map[string]any) error {
 	return map[string]func(context.Context, *domain.JobRun, domain.RunStateName, domain.RunStateName, map[string]any) error{
@@ -144,7 +168,7 @@ func (f chargeFixture) singleMovers() map[string]func(context.Context, *domain.J
 			return f.q.UpdateRunStatus(ctx, run.ID, from, to, fields)
 		},
 		"batch move": func(ctx context.Context, run *domain.JobRun, from, to domain.RunStateName, fields map[string]any) error {
-			results, err := f.q.MoveRuns(ctx, []store.RunMove{{RunID: run.ID, From: from, To: to, Fields: fields}})
+			results, err := f.q.MoveRuns(ctx, []store.RunMove{{RunID: run.ID, From: from, To: to, Fields: runFieldsOf(fields)}})
 			if err != nil {
 				return err
 			}

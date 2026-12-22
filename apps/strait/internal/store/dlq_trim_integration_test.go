@@ -33,7 +33,7 @@ func deadLetterMoves(limits store.DLQLimits, ids ...string) []store.RunMove {
 	return lo.Map(ids, func(id string, _ int) store.RunMove {
 		return store.RunMove{
 			RunID: id, From: domain.RunStateRunning, To: domain.RunStateDeadLetter,
-			Fields:           map[string]any{"finished_at": time.Now(), "error": "gave up", "failure_reason": domain.FailureReasonCrash},
+			Fields:           store.RunFields{FinishedAt: store.WriteTime(time.Now()), Error: store.WriteValue("gave up"), FailureReason: domain.FailureReasonCrash},
 			DeadLetterLimits: limits,
 		}
 	})

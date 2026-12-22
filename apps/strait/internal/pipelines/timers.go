@@ -534,7 +534,9 @@ func (d *TimerDriver) timeOutRuns(ctx context.Context, q *store.Queries, ids []s
 		moves := lo.Map(ending, func(run *domain.JobRun, _ int) store.RunMove {
 			return store.RunMove{
 				RunID: run.ID, From: run.Status, To: domain.RunStateTimedOut,
-				Fields: map[string]any{fieldFinishedAt: now, "next_retry_at": nil, fieldError: "run timeout exceeded"},
+				Fields: store.RunFields{
+					FinishedAt: store.WriteTime(now), NextRetryAt: store.ClearTime(), Error: store.WriteValue("run timeout exceeded"),
+				},
 			}
 		})
 		results, err := q.MoveRuns(ctx, moves)

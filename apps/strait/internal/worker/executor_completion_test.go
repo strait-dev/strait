@@ -34,7 +34,7 @@ func TestCompleteRunWithWebhook_NoTxPool(t *testing.T) {
 	job := &domain.Job{ID: "job-1"}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.RunStateCompleted, map[string]any{"result": "ok"})
+		domain.RunStateCompleted, &orcstore.RunFields{Result: orcstore.WriteValue(json.RawMessage(`"ok"`))})
 	require.NoError(
 		t, err)
 
@@ -64,7 +64,7 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 
 	complete := func(exec *Executor, ctx context.Context, run *domain.JobRun, job *domain.Job) error {
 		return exec.completeRunWithWebhook(ctx, run, job, domain.RunStateCompleted,
-			map[string]any{"result": json.RawMessage(`{"ok":true}`)})
+			&orcstore.RunFields{Result: orcstore.WriteValue(json.RawMessage(`{"ok":true}`))})
 	}
 
 	t.Run("USE-057 a move that wrote the cost leaves nothing for the recorder, and one that did not does", func(t *testing.T) {
@@ -159,7 +159,7 @@ func TestCompleteRunWithWebhook_StoreError_Propagated(t *testing.T) {
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.RunStateCompleted, map[string]any{})
+		domain.RunStateCompleted, &orcstore.RunFields{})
 	require.Error(t,
 		err)
 	require.Equal(t,
@@ -188,7 +188,7 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorRetries(t *testing.T) {
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.RunStateCompleted, map[string]any{})
+		domain.RunStateCompleted, &orcstore.RunFields{})
 	require.NoError(t, err)
 	require.EqualValues(t, 3, attempts.Load())
 	require.Len(t, store.statusUpdates(), 3)
@@ -237,7 +237,7 @@ func TestCompleteRunKeepsTheResultTheDatabaseDidNotTake(t *testing.T) {
 			run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
 
 			err := exec.completeRunWithWebhook(context.Background(), run, &domain.Job{ID: "job-1"},
-				domain.RunStateCompleted, map[string]any{})
+				domain.RunStateCompleted, &orcstore.RunFields{})
 
 			require.NoError(t, err)
 			assert.EqualValues(t, 2, attempts.Load())
@@ -265,7 +265,7 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorStopsOnContextCancel(t *testi
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
 	err := exec.completeRunWithWebhook(ctx, run, job,
-		domain.RunStateCompleted, map[string]any{})
+		domain.RunStateCompleted, &orcstore.RunFields{})
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Len(t, store.statusUpdates(), 1)
@@ -282,10 +282,7 @@ func TestTerminalRunCompletion_CompletedEndpointWebhook(t *testing.T) {
 		EndpointURL: "https://example.com/run",
 		WebhookURL:  "https://example.com/hook",
 	}
-	fields := map[string]any{
-		"finished_at": finishedAt,
-		"result":      result,
-	}
+	fields := &orcstore.RunFields{FinishedAt: orcstore.WriteTime(finishedAt), Result: orcstore.WriteValue(result)}
 
 	completion := newTerminalRunCompletion(job, domain.RunStateCompleted, fields)
 	require.Equal(t,
@@ -298,10 +295,8 @@ func TestTerminalRunCompletion_CompletedEndpointWebhook(t *testing.T) {
 		completion.
 			to,
 	)
-	require.Equal(t,
-		string(result),
-		string(completion.
-			fields["result"].(json.RawMessage)))
+	stored, _ := completion.fields.Result.Get()
+	require.Equal(t, string(result), string(stored))
 	require.True(t,
 		completion.recordEndpointSuccess,
 	)
@@ -316,10 +311,7 @@ func TestTerminalRunCompletion_FailedRunSkipsEndpointSuccess(t *testing.T) {
 		ProjectID:   "project-1",
 		EndpointURL: "https://example.com/run",
 	}
-	fields := map[string]any{
-		"finished_at": finishedAt,
-		"error":       "failed",
-	}
+	fields := &orcstore.RunFields{FinishedAt: orcstore.WriteTime(finishedAt), Error: orcstore.WriteValue("failed")}
 
 	completion := newTerminalRunCompletion(job, domain.RunStateDeadLetter, fields)
 	require.False(t,
