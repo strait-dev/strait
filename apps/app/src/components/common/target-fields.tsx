@@ -1,8 +1,8 @@
-import { Field, FieldLabel } from "@strait/ui/components/field";
+import { Field, FieldLabel } from "@setluca/ui/components/field";
 import {
   NativeSelect,
   NativeSelectOption,
-} from "@strait/ui/components/native-select";
+} from "@setluca/ui/components/native-select";
 import { useId } from "react";
 import type { RunKind } from "@/hooks/api/types";
 import { useTargets } from "@/hooks/api/use-targets";

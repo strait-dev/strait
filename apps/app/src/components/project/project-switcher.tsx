@@ -6,9 +6,9 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@strait/ui/components/dropdown-menu";
-import { SidebarMenuButton } from "@strait/ui/components/sidebar";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/dropdown-menu";
+import { SidebarMenuButton } from "@setluca/ui/components/sidebar";
+import { toast } from "@setluca/ui/components/toast";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Project } from "@/hooks/api/types";
@@ -72,7 +72,7 @@ const ProjectSwitcher = ({ user }: Props) => {
 
     toast.promise(switchPromise, {
       loading: "Switching project...",
-      success: "Project switched!",
+      success: "Project switched",
       error: "Failed to switch project",
     });
 

@@ -1,4 +1,4 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import type { ErrorComponentProps } from "@tanstack/react-router";
 import {
   ErrorComponent,

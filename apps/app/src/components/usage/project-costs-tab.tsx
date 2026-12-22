@@ -1,14 +1,14 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import type { ChartConfig } from "@strait/ui/components/chart";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { BarChart } from "@strait/ui/components/charts";
-import { MetricCard } from "@strait/ui/components/metric-card";
+} from "@setluca/ui/components/card";
+import type { ChartConfig } from "@setluca/ui/components/chart";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
+import { BarChart } from "@setluca/ui/components/charts";
+import { MetricCard } from "@setluca/ui/components/metric-card";
 import {
   Table,
   TableBody,
@@ -16,7 +16,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@strait/ui/components/table";
+} from "@setluca/ui/components/table";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { projectCostsQueryOptions } from "@/hooks/usage/use-project-costs";
@@ -29,7 +29,7 @@ type BudgetDialogState = {
 } | null;
 
 const COST_BY_PROJECT_CONFIG = {
-  total_microusd: { label: "Total cost", color: "chart-3" },
+  total_microusd: { label: "Total cost", color: "chart-1" },
 } satisfies ChartConfig;
 
 const ProjectCostsTab = () => {
@@ -83,10 +83,11 @@ const ProjectCostsTab = () => {
 
       <Card>
         <CardHeader>
-          <CardTitle className="font-medium text-sm">Cost by project</CardTitle>
+          <CardTitle>Cost by project</CardTitle>
         </CardHeader>
         <CardContent>
           <BarChart
+            barSize={24}
             config={COST_BY_PROJECT_CONFIG}
             containerHeight={Math.max(200, costs.length * 36)}
             data={sortedCosts}
@@ -101,9 +102,7 @@ const ProjectCostsTab = () => {
 
       <Card>
         <CardHeader>
-          <CardTitle className="font-medium text-sm">
-            Per-Project Breakdown
-          </CardTitle>
+          <CardTitle>Breakdown by project</CardTitle>
         </CardHeader>
         <CardContent>
           <Table>

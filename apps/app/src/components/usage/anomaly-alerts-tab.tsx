@@ -1,14 +1,14 @@
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Label } from "@strait/ui/components/label";
-import { NoticeBanner } from "@strait/ui/components/notice-banner";
-import { NumberInputWithChevrons } from "@strait/ui/components/number-input-with-chevrons";
+} from "@setluca/ui/components/card";
+import { Label } from "@setluca/ui/components/label";
+import { NoticeBanner } from "@setluca/ui/components/notice-banner";
+import { NumberInputWithChevrons } from "@setluca/ui/components/number-input-with-chevrons";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -48,7 +48,7 @@ const AnomalyAlertsTab = () => {
       {/* Anomaly alerts */}
       <Card>
         <CardHeader>
-          <CardTitle className="font-medium text-sm">Anomaly alerts</CardTitle>
+          <CardTitle>Anomaly alerts</CardTitle>
         </CardHeader>
         <CardContent>
           {!alerts || alerts.length === 0 ? (
@@ -114,9 +114,7 @@ const ThresholdConfigCard = ({
 }) => (
   <Card>
     <CardHeader>
-      <CardTitle className="font-medium text-sm">
-        Anomaly detection thresholds
-      </CardTitle>
+      <CardTitle>Anomaly detection thresholds</CardTitle>
     </CardHeader>
     <CardContent>
       <p className="mb-4 text-muted-foreground text-sm">

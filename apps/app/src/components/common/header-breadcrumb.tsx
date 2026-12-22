@@ -5,7 +5,7 @@ import {
   BreadcrumbList,
   BreadcrumbPage,
   BreadcrumbSeparator,
-} from "@strait/ui/components/breadcrumb";
+} from "@setluca/ui/components/breadcrumb";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Fragment } from "react";
 import { shortRunId } from "@/lib/run-id";

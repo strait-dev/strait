@@ -1,12 +1,12 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Shell } from "@strait/ui/components/shell";
-import { Skeleton } from "@strait/ui/components/skeleton";
+import { Shell } from "@setluca/ui/components/shell";
+import { Skeleton } from "@setluca/ui/components/skeleton";
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
-} from "@strait/ui/components/tabs";
+} from "@setluca/ui/components/tabs";
 import { createFileRoute } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
@@ -59,9 +59,7 @@ function RouteComponent() {
     <Shell>
       <div className="flex w-full flex-col gap-6">
         <div>
-          <h1 className="text-balance font-normal text-xl tracking-tight">
-            Usage
-          </h1>
+          <h1 className="text-balance text-h4">Usage</h1>
           <p className="text-muted-foreground text-sm">
             Track run cost per project, set monthly budgets, and review cost
             anomalies.

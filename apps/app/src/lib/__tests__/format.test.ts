@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { capitalize, formatBytes, formatMicroUsd } from "../format";
+import {
+  capitalize,
+  formatBytes,
+  formatLimit,
+  formatMicroUsd,
+} from "../format";
 
 describe("formatMicroUsd", () => {
   it("formats zero", () => {
@@ -50,5 +55,15 @@ describe("formatBytes", () => {
     [10_485_760, "10.0 MB"],
   ])("formats %d", (bytes, text) => {
     expect(formatBytes(bytes)).toBe(text);
+  });
+});
+
+describe("formatLimit", () => {
+  it("shows a limit with its unit", () => {
+    expect(formatLimit(30, "s")).toBe("30s");
+  });
+
+  it.each([undefined, 0])("shows %s as no limit", (value) => {
+    expect(formatLimit(value, "s")).toBe("No limit");
   });
 });

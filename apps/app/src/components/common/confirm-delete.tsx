@@ -7,7 +7,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@strait/ui/components/alert-dialog";
+} from "@setluca/ui/components/alert-dialog";
 
 type ConfirmDeleteProps = {
   description: string;

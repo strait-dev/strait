@@ -1,4 +1,4 @@
-import { Shell } from "@strait/ui/components/shell";
+import { Shell } from "@setluca/ui/components/shell";
 import { createFileRoute } from "@tanstack/react-router";
 import { GettingStarted } from "@/components/common/getting-started";
 import { seo } from "@/lib/seo";

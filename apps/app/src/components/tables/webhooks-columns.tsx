@@ -1,9 +1,9 @@
-import { Badge } from "@strait/ui/components/badge";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+import { Badge } from "@setluca/ui/components/badge";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { Link } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
 import { RelativeTime } from "@/components/common/relative-time";
 import type { WebhookSubscription } from "@/hooks/api/types";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { EyeIcon, TrashIcon } from "@/lib/icons";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
 
@@ -15,7 +15,7 @@ type WebhookColumnActions = {
 
 export const createWebhookColumns = (
   actions: WebhookColumnActions = {}
-): ColumnDef<WebhookSubscription>[] => [
+): AppColumnDef<WebhookSubscription>[] => [
   createSelectColumn<WebhookSubscription>(),
   {
     accessorKey: "webhook_url",
@@ -35,7 +35,7 @@ export const createWebhookColumns = (
     accessorKey: "enabled",
     header: "Status",
     cell: ({ row }) => (
-      <StatusBadge status={row.original.enabled ? "completed" : "pending"} />
+      <StatusBadge status={row.original.enabled ? "enabled" : "disabled"} />
     ),
   },
   {

@@ -1,22 +1,22 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { CodeBlock } from "@strait/ui/components/code-block";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Frame, FramePanel } from "@strait/ui/components/frame";
+} from "@setluca/ui/components/card";
+import { CodeBlock } from "@setluca/ui/components/code-block";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Frame, FramePanel } from "@setluca/ui/components/frame";
 import {
   InputOTP,
   InputOTPGroup,
   InputOTPSlot,
-} from "@strait/ui/components/input-otp";
-import { PasswordInput } from "@strait/ui/components/password-input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/input-otp";
+import { PasswordInput } from "@setluca/ui/components/password-input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { useState } from "react";

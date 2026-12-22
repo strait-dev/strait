@@ -3,10 +3,10 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import type { ChartConfig } from "@strait/ui/components/chart";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { BarChart } from "@strait/ui/components/charts";
+} from "@setluca/ui/components/card";
+import type { ChartConfig } from "@setluca/ui/components/chart";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
+import { BarChart } from "@setluca/ui/components/charts";
 import { useQuery } from "@tanstack/react-query";
 import { analyticsQueryOptions } from "@/hooks/api/use-dashboard";
 import { ActivityIcon } from "@/lib/icons";
@@ -42,7 +42,7 @@ const ThroughputChart = ({ hasProject = true }: { hasProject?: boolean }) => {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="font-medium text-sm">Throughput (24h)</CardTitle>
+        <CardTitle>Throughput (24h)</CardTitle>
       </CardHeader>
       <CardContent>
         <div className="h-[240px]">

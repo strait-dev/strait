@@ -8,31 +8,26 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@strait/ui/components/alert-dialog";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert-dialog";
+import { Button } from "@setluca/ui/components/button";
 import {
   DataGrid,
   DataGridContainer,
   DataGridScrollArea,
   DataGridSelectionBar,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/empty";
+import { Shell } from "@setluca/ui/components/shell";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { useState } from "react";
 import { z } from "zod/v4";
@@ -156,7 +151,7 @@ function WebhooksPage() {
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
   const actionPermissions = webhookResourcePermissions(permissions);
 
-  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
+  const [rowSelection, setRowSelection] = useState<Record<string, true>>({});
   const tableData = useHydratedTableData(filteredData);
   const table = useAppReactTable({
     data: tableData.data,
@@ -167,9 +162,6 @@ function WebhooksPage() {
         : undefined,
       disabled: !tableData.isHydrated,
     }),
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     manualPagination: true,
     enableRowSelection: true,
     initialState: getResourceTableInitialState(),
@@ -238,7 +230,7 @@ function WebhooksPage() {
             {filteredData.length === 1 ? "" : "s"}
           </span>
           <span className="flex items-center gap-1.5">
-            <StatusBadge dotOnly size="xs" status="active" />
+            <StatusBadge dotOnly size="xs" status="enabled" />
             <span className="tabular-nums">{summary.active}</span>
             <span className="text-muted-foreground">active</span>
           </span>
@@ -275,6 +267,7 @@ function WebhooksPage() {
             className="ml-auto"
             disabled={!hasProject}
             render={<Link to="/app/webhooks/new" />}
+            variant="brand-solid"
           >
             <HugeiconsIcon className="mr-1.5" icon={PlusIcon} size={14} />
             Create webhook

@@ -1,7 +1,6 @@
-import { Shell } from "@strait/ui/components/shell";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { useState } from "react";
 import { z } from "zod/v4";
@@ -22,6 +21,7 @@ import {
   eventsQueryOptions,
 } from "@/hooks/api/use-events";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { LayersIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
@@ -58,7 +58,7 @@ export const Route = createFileRoute("/app/events/")({
   component: EventsPage,
 });
 
-const columns: ColumnDef<StoredEvent>[] = [
+const columns: AppColumnDef<StoredEvent>[] = [
   {
     accessorKey: "id",
     header: "Event ID",

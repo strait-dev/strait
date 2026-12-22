@@ -5,13 +5,13 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Label } from "@strait/ui/components/label";
+} from "@setluca/ui/components/empty";
+import { Label } from "@setluca/ui/components/label";
 import {
   NativeSelect,
   NativeSelectOption,
-} from "@strait/ui/components/native-select";
-import { Shell } from "@strait/ui/components/shell";
+} from "@setluca/ui/components/native-select";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";

@@ -9,38 +9,37 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@strait/ui/components/alert-dialog";
+} from "@setluca/ui/components/alert-dialog";
 import {
   Avatar,
   AvatarFallback,
   AvatarImage,
-} from "@strait/ui/components/avatar";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/avatar";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import {
   DataGrid,
   DataGridContainer,
   DataGridScrollArea,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/empty";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type ColumnDef, getCoreRowModel } from "@tanstack/react-table";
 import ChangeRoleDropdown from "@/components/(settings)/change-role-dropdown";
 import InviteMemberDialog from "@/components/(settings)/invite-member-dialog";
 import type { InvitationData } from "@/hooks/auth/use-invitation";
@@ -56,7 +55,10 @@ import {
   useRemoveMember,
 } from "@/hooks/auth/use-member";
 import { useOrganizationRole } from "@/hooks/auth/use-permissions";
-import { useAppReactTable } from "@/hooks/use-app-react-table";
+import {
+  type AppColumnDef,
+  useAppReactTable,
+} from "@/hooks/use-app-react-table";
 import { LogOutIcon, MailIcon, RefreshIcon, TrashIcon } from "@/lib/icons";
 
 interface TeamMembersProps {
@@ -166,7 +168,7 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
     }
   };
 
-  const memberColumns: ColumnDef<MemberData>[] = [
+  const memberColumns: AppColumnDef<MemberData>[] = [
     {
       accessorKey: "name",
       header: "Member",
@@ -311,7 +313,7 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
     },
   ];
 
-  const invitationColumns: ColumnDef<InvitationData>[] = [
+  const invitationColumns: AppColumnDef<InvitationData>[] = [
     {
       accessorKey: "email",
       header: "Email",
@@ -408,7 +410,6 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
   const membersTable = useAppReactTable({
     data: members ?? [],
     columns: memberColumns,
-    getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
     getRowId: (row) => row.id,
   });
@@ -416,7 +417,6 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
   const invitationsTable = useAppReactTable({
     data: pendingInvitations,
     columns: invitationColumns,
-    getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
     getRowId: (row) => row.id,
   });

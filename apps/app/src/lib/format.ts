@@ -44,3 +44,8 @@ export function formatBytes(bytes: number): string {
   }
   return `${(bytes / KIB / KIB).toFixed(1)} MB`;
 }
+
+/** A limit of a resource. The API leaves out a limit that is not set. */
+export function formatLimit(value: number | undefined, unit = ""): string {
+  return value ? `${value}${unit}` : "No limit";
+}

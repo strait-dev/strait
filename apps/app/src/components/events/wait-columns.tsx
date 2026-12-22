@@ -1,15 +1,15 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@strait/ui/components/badge";
-import { DropdownMenuItem } from "@strait/ui/components/dropdown-menu";
-import { StatusBadge } from "@strait/ui/components/status-badge";
-import type { ColumnDef } from "@tanstack/react-table";
+import { Badge } from "@setluca/ui/components/badge";
+import { DropdownMenuItem } from "@setluca/ui/components/dropdown-menu";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { formatDistanceToNow } from "date-fns";
 
 import { createActionsColumn } from "@/components/tables/shared-columns";
 import type { Wait } from "@/hooks/api/types";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { FileTextIcon, LinkSquareIcon } from "@/lib/icons";
 
-export const waitColumns: ColumnDef<Wait>[] = [
+export const waitColumns: AppColumnDef<Wait>[] = [
   {
     accessorKey: "status",
     header: "Status",

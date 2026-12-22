@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -10,29 +10,24 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@strait/ui/components/alert-dialog";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert-dialog";
+import { Button } from "@setluca/ui/components/button";
 import {
   DataGrid,
   DataGridContainer,
   DataGridScrollArea,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Shell } from "@strait/ui/components/shell";
+} from "@setluca/ui/components/empty";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { useState } from "react";
 import { z } from "zod/v4";
@@ -124,7 +119,7 @@ function DlqPage() {
     enabled: hasProject,
   });
 
-  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
+  const [rowSelection, setRowSelection] = useState<Record<string, true>>({});
   const [selectedRun, setSelectedRun] = useState<RunSummary | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [purgeTarget, setPurgeTarget] = useState<string[] | null>(null);
@@ -185,9 +180,6 @@ function DlqPage() {
         : undefined,
       disabled: !tableData.isHydrated,
     }),
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     manualPagination: true,
     enableRowSelection: true,
     initialState: getResourceTableInitialState(),

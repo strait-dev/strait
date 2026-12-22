@@ -1,11 +1,11 @@
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import InlineError from "@/components/common/inline-error";
@@ -51,7 +51,7 @@ export function TargetSchedules({
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between pb-3">
-        <CardTitle className="font-medium text-sm">{title}</CardTitle>
+        <CardTitle>{title}</CardTitle>
         {canCreate ? (
           <Button
             render={

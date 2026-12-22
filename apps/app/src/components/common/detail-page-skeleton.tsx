@@ -1,6 +1,6 @@
-import { Card, CardContent, CardHeader } from "@strait/ui/components/card";
-import { Shell } from "@strait/ui/components/shell";
-import { Skeleton } from "@strait/ui/components/skeleton";
+import { Card, CardContent, CardHeader } from "@setluca/ui/components/card";
+import { Shell } from "@setluca/ui/components/shell";
+import { Skeleton } from "@setluca/ui/components/skeleton";
 
 const METRIC_KEYS = ["metric-0", "metric-1", "metric-2", "metric-3"];
 const TAB_KEYS = ["tab-0", "tab-1", "tab-2"];

@@ -1,4 +1,4 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Dialog,
   DialogClose,
@@ -7,9 +7,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@strait/ui/components/dialog";
-import { Field, FieldLabel } from "@strait/ui/components/field";
-import { Textarea } from "@strait/ui/components/textarea";
+} from "@setluca/ui/components/dialog";
+import { Field, FieldLabel } from "@setluca/ui/components/field";
+import { Textarea } from "@setluca/ui/components/textarea";
 import { useState } from "react";
 import type { Schedule } from "@/hooks/api/types";
 import { usePauseSchedule } from "@/hooks/api/use-schedules";

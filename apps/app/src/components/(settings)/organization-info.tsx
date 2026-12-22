@@ -1,6 +1,6 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Avatar, AvatarFallback } from "@strait/ui/components/avatar";
-import { Button } from "@strait/ui/components/button";
+import { Avatar, AvatarFallback } from "@setluca/ui/components/avatar";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
@@ -8,12 +8,12 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { Textarea } from "@strait/ui/components/textarea";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/card";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { Textarea } from "@setluca/ui/components/textarea";
+import { toast } from "@setluca/ui/components/toast";
 import { useForm } from "@tanstack/react-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useTransition } from "react";
@@ -112,7 +112,7 @@ const OrganizationInfo = ({
               }),
             {
               loading: "Updating organization...",
-              success: "Organization updated successfully!",
+              success: "Organization updated",
               error: (err: unknown) => {
                 captureException(err);
                 return "Failed to update organization.";

@@ -93,8 +93,27 @@ Optional variables enable OAuth, email, Sentry, and PostHog. OAuth callback URLs
 | TanStack Query | Server state management |
 | Better Auth | Authentication (PostgreSQL + organization plugin) |
 | Effect | Error handling |
-| Recharts (via @strait/ui) | Dashboard charts |
+| Recharts (via @setluca/ui) | Dashboard charts |
 | Biome | Linting and formatting |
+
+## Design
+
+The components, fonts and base tokens come from `@setluca/ui`, imported one module at a time
+(`@setluca/ui/components/button`). Its reference is `node_modules/@setluca/ui/llms-full.txt`. The Strait brand sits on
+top of its tokens in `src/styles.css`, and `public/` holds the logo and the icons.
+
+- Dark is the default. A theme that a person picks is kept.
+- Orange (`brand-solid`, `--brand`) is for the logo, the one main action of a page, and work that is running. Its text is
+  black: white on it is too weak to read.
+- Status goes through `StatusBadge`, which always has a word. `enabled` is for a thing that is on, `active` for one that is
+  running now.
+- Charts color an outcome with `chart-positive`, `chart-negative`, `chart-caution` or `chart-neutral`, and everything
+  else with the ink ramp `chart-1` to `chart-5`.
+- IDs, code and the small labels over a group (`eyebrow`) are in the mono font.
+- A page belongs to a group of the menu in `src/components/common/sidebar-commands.ts`, which also feeds the command
+  palette.
+- Tables use `useAppReactTable`. A table that gets its pages from the API sets `manualPagination`, or only the first ten
+  rows show.
 
 ## Project Structure
 
@@ -380,7 +399,7 @@ Do not give a query its own `refetchInterval`: a unit test refuses it.
 
 | Package | Path | Purpose |
 |---|---|---|
-| `@strait/ui` | npm package | Shared component library (Tailwind v4, Base UI) |
+| `@setluca/ui` | npm package | Shared component library (Tailwind v4, Base UI) |
 
 ## Validation
 

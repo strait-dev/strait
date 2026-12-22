@@ -3,36 +3,36 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { CodeBlock } from "@strait/ui/components/code-block";
-import { CopyButton } from "@strait/ui/components/copy-button";
+} from "@setluca/ui/components/card";
+import { CodeBlock } from "@setluca/ui/components/code-block";
+import { CopyButton } from "@setluca/ui/components/copy-button";
 import {
   DescriptionDetails,
   DescriptionList,
   DescriptionTerm,
-} from "@strait/ui/components/description-list";
+} from "@setluca/ui/components/description-list";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { ExecutionTraceBar } from "@strait/ui/components/execution-trace-bar";
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/empty";
+import { ExecutionTraceBar } from "@setluca/ui/components/execution-trace-bar";
+import { Shell } from "@setluca/ui/components/shell";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
-} from "@strait/ui/components/tabs";
+} from "@setluca/ui/components/tabs";
 import {
   Timeline,
   TimelineDate,
@@ -41,11 +41,11 @@ import {
   TimelineItem,
   TimelineSeparator,
   TimelineTitle,
-} from "@strait/ui/components/timeline";
+} from "@setluca/ui/components/timeline";
 import {
   ToggleGroup,
   ToggleGroupItem,
-} from "@strait/ui/components/toggle-group";
+} from "@setluca/ui/components/toggle-group";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Fragment, useState } from "react";
@@ -118,13 +118,13 @@ const DISPATCH_TRACE_SEGMENTS: {
   {
     key: "queue_wait_ms",
     label: "Queue wait",
-    color: "var(--muted-foreground)",
+    color: "var(--warning)",
   },
-  { key: "dequeue_ms", label: "Dequeue", color: "var(--chart-1)" },
-  { key: "dispatch_ms", label: "Dispatch", color: "var(--info)" },
-  { key: "connect_ms", label: "Connect", color: "var(--primary)" },
-  { key: "ttfb_ms", label: "TTFB", color: "var(--warning)" },
-  { key: "transfer_ms", label: "Transfer", color: "var(--success)" },
+  { key: "dequeue_ms", label: "Dequeue", color: "var(--chart-5)" },
+  { key: "dispatch_ms", label: "Dispatch", color: "var(--chart-4)" },
+  { key: "connect_ms", label: "Connect", color: "var(--chart-3)" },
+  { key: "ttfb_ms", label: "TTFB", color: "var(--brand)" },
+  { key: "transfer_ms", label: "Transfer", color: "var(--chart-1)" },
 ];
 
 function RunDetailPage() {
@@ -194,7 +194,7 @@ function RunDetailPage() {
       <div className="flex flex-col gap-3 pt-4 pb-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex flex-col gap-2 overflow-hidden">
           <div className="flex items-center gap-3">
-            <h1 className="truncate text-balance font-mono font-normal text-xl tracking-tight">
+            <h1 className="truncate text-balance font-mono text-h4">
               {run.id}
             </h1>
             <StatusBadge showDot status={run.status} />
@@ -300,7 +300,7 @@ function RunDetailPage() {
 
       {/* Tabs */}
       <Tabs className="w-full" onValueChange={setActiveTab} value={activeTab}>
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList>
             <TabsTrigger value="logs">Logs ({events.length})</TabsTrigger>
             <TabsTrigger value="payload">Payload</TabsTrigger>
@@ -331,7 +331,12 @@ function RunDetailPage() {
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
-              <CopyButton className="ml-2" text={logText} variant="outline">
+              <CopyButton
+                className="ml-2"
+                size="sm"
+                text={logText}
+                variant="outline"
+              >
                 Copy
               </CopyButton>
             </div>
@@ -382,11 +387,14 @@ function RunTimeline({ run }: { run: Run }) {
   const isHydrated = useIsHydrated();
   const steps: TimelineStep[] = [
     { label: "Created", at: run.created_at },
-    { label: "Scheduled", at: run.scheduled_at },
+    ...(run.scheduled_at ? [{ label: "Scheduled", at: run.scheduled_at }] : []),
     { label: "Started", at: run.started_at },
     { label: "Finished", at: run.finished_at },
   ];
-  const activeStep = steps.filter((step) => !!step.at).length;
+  const activeStep = steps.reduce(
+    (last, step, index) => (step.at ? index + 1 : last),
+    0
+  );
   const duration =
     run.finished_at || isHydrated
       ? formatDuration(run.started_at ?? null, run.finished_at ?? null)

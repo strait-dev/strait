@@ -1,51 +1,45 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { ConfigRow } from "@strait/ui/components/config-row";
+} from "@setluca/ui/components/card";
+import { ConfigRow } from "@setluca/ui/components/config-row";
 import {
   DataGrid,
   DataGridContainer,
   DataGridPagination,
   DataGridScrollArea,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
+} from "@setluca/ui/components/empty";
 import {
   Item,
   ItemActions,
   ItemContent,
   ItemGroup,
   ItemTitle,
-} from "@strait/ui/components/item";
-import { MetricCard } from "@strait/ui/components/metric-card";
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/item";
+import { MetricCard } from "@setluca/ui/components/metric-card";
+import { Shell } from "@setluca/ui/components/shell";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
-} from "@strait/ui/components/tabs";
+} from "@setluca/ui/components/tabs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-  type ColumnDef,
-  getCoreRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { formatDistanceToNow } from "date-fns";
 import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
@@ -76,9 +70,13 @@ import {
   type ProjectPermissionFlags,
   useProjectPermissions,
 } from "@/hooks/auth/use-project-permissions";
-import { useAppReactTable } from "@/hooks/use-app-react-table";
+import {
+  type AppColumnDef,
+  useAppReactTable,
+} from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
+import { formatLimit } from "@/lib/format";
 import {
   ActivityIcon,
   CheckCircleIcon,
@@ -175,7 +173,7 @@ function averagePipelineRunDuration(runs: RunSummary[]) {
   return formatDurationMs(avg);
 }
 
-const pipelineRunColumns: ColumnDef<RunSummary>[] = [
+const pipelineRunColumns: AppColumnDef<RunSummary>[] = [
   {
     accessorKey: "id",
     header: "Run ID",
@@ -249,7 +247,7 @@ function PipelineStepsCard({ steps }: { steps: PipelineDagStep[] }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-sm">Pipeline steps</CardTitle>
+        <CardTitle>Pipeline steps</CardTitle>
       </CardHeader>
       <CardContent>
         {steps.length === 0 ? (
@@ -301,7 +299,7 @@ function FailureSummaryCard({ failedRuns }: { failedRuns: number }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-sm">Failure summary</CardTitle>
+        <CardTitle>Failure summary</CardTitle>
       </CardHeader>
       <CardContent>
         <p className="text-muted-foreground text-sm">
@@ -332,6 +330,7 @@ function PipelineActions({
         <Button
           disabled={!isHydrated || triggerPipeline.isPending}
           onClick={() => triggerPipeline.mutate({ pipelineId: pipeline.id })}
+          variant="brand-solid"
         >
           <HugeiconsIcon className="mr-1.5 size-3.5" icon={PlayActionIcon} />
           Trigger
@@ -392,9 +391,6 @@ function PipelineDetailPage() {
   const runsTable = useAppReactTable({
     data: tableData.data,
     columns: pipelineRunColumns,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
   });
 
   // Compute overview stats from runs
@@ -423,12 +419,10 @@ function PipelineDetailPage() {
       <div className="flex items-start justify-between pt-4 pb-6">
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-3">
-            <h1 className="text-balance font-normal text-xl tracking-tight">
-              {pipeline.name}
-            </h1>
+            <h1 className="text-balance text-h4">{pipeline.name}</h1>
             <StatusBadge
               showDot
-              status={pipeline.enabled ? "completed" : "paused"}
+              status={pipeline.enabled ? "enabled" : "paused"}
             />
           </div>
           {pipeline.description && (
@@ -484,7 +478,7 @@ function PipelineDetailPage() {
           {/* Recent activity timeline */}
           <Card>
             <CardHeader>
-              <CardTitle className="text-sm">Recent activity</CardTitle>
+              <CardTitle>Recent activity</CardTitle>
             </CardHeader>
             <CardContent>
               {recentRuns.length === 0 ? (
@@ -575,25 +569,23 @@ function PipelineDetailPage() {
           {/* Configuration */}
           <Card>
             <CardHeader>
-              <CardTitle className="font-medium text-muted-foreground text-xs uppercase tracking-wider">
-                Configuration
-              </CardTitle>
+              <CardTitle>Configuration</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5">
               <ConfigRow
                 icon={ClockIcon}
                 label="Timeout"
-                value={`${pipeline.timeout_secs}s`}
+                value={formatLimit(pipeline.timeout_secs, "s")}
               />
               <ConfigRow
                 icon={RefreshIcon}
                 label="Max concurrent runs"
-                value={String(pipeline.max_concurrent_runs)}
+                value={formatLimit(pipeline.max_concurrent_runs)}
               />
               <ConfigRow
                 icon={RefreshIcon}
                 label="Max parallel steps"
-                value={String(pipeline.max_parallel_steps)}
+                value={formatLimit(pipeline.max_parallel_steps)}
               />
               <ConfigRow
                 icon={RefreshIcon}
@@ -614,7 +606,7 @@ function PipelineDetailPage() {
           {pipeline.tags && Object.keys(pipeline.tags).length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs uppercase tracking-wider">
+                <CardTitle className="flex items-center gap-1.5">
                   <HugeiconsIcon icon={TagIcon} size={12} />
                   Tags
                 </CardTitle>

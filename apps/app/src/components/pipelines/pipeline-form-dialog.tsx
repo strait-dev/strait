@@ -1,6 +1,6 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
-import { Checkbox } from "@strait/ui/components/checkbox";
+import { Button } from "@setluca/ui/components/button";
+import { Checkbox } from "@setluca/ui/components/checkbox";
 import {
   Dialog,
   DialogClose,
@@ -9,19 +9,19 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@strait/ui/components/dialog";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
+} from "@setluca/ui/components/dialog";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@strait/ui/components/select";
-import { Spinner } from "@strait/ui/components/spinner";
-import { Textarea } from "@strait/ui/components/textarea";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/select";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { Textarea } from "@setluca/ui/components/textarea";
+import { toast } from "@setluca/ui/components/toast";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Job, PaginatedResponse, Pipeline } from "@/hooks/api/types";

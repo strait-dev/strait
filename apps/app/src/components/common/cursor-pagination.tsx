@@ -1,18 +1,19 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Pagination,
   PaginationContent,
   PaginationItem,
-} from "@strait/ui/components/pagination";
+} from "@setluca/ui/components/pagination";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@strait/ui/components/select";
-import type { Table } from "@tanstack/react-table";
+} from "@setluca/ui/components/select";
+import type { RowData } from "@tanstack/react-table";
+import type { AppTable } from "@/hooks/use-app-react-table";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { ChevronLeftIcon, ChevronRightIcon } from "@/lib/icons";
 
@@ -28,11 +29,11 @@ export type CursorPaginationProps = {
 };
 
 /** The rows on the page: of a table, or counted by a list that has none. */
-type CursorPaginationPropsWithRows<TData> = {
+type CursorPaginationPropsWithRows<TData extends RowData> = {
   cursor: CursorPaginationProps;
-} & ({ table: Table<TData> } | { rowCount: number });
+} & ({ table: AppTable<TData> } | { rowCount: number });
 
-export const CursorPagination = <TData,>({
+export const CursorPagination = <TData extends RowData>({
   cursor,
   ...rows
 }: CursorPaginationPropsWithRows<TData>) => {
@@ -44,7 +45,7 @@ export const CursorPagination = <TData,>({
   const pageSize = String(cursor.pageSize);
 
   return (
-    <div className="flex w-full flex-col gap-2 self-center sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex w-full flex-col gap-2 self-center pt-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="flex-1 text-muted-foreground text-sm tabular-nums">
         {selectedCount > 0
           ? `${selectedCount} of ${visibleCount} row(s) selected`

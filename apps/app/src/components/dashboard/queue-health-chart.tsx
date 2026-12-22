@@ -3,10 +3,10 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import type { ChartConfig } from "@strait/ui/components/chart";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { BarChart } from "@strait/ui/components/charts";
+} from "@setluca/ui/components/card";
+import type { ChartConfig } from "@setluca/ui/components/chart";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
+import { BarChart } from "@setluca/ui/components/charts";
 import { useQuery } from "@tanstack/react-query";
 import {
   analyticsQueryOptions,
@@ -17,7 +17,7 @@ import { ClockIcon } from "@/lib/icons";
 const CHART_CONFIG = {
   count: {
     label: "Count",
-    color: "chart-4",
+    color: "chart-1",
   },
 } satisfies ChartConfig;
 
@@ -53,7 +53,7 @@ const QueueHealthChart = ({ hasProject = true }: { hasProject?: boolean }) => {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="font-medium text-sm">Queue health</CardTitle>
+        <CardTitle>Queue health</CardTitle>
       </CardHeader>
       <CardContent>
         <div className="h-[240px]">

@@ -1,17 +1,17 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@strait/ui/components/badge";
-import { BarList } from "@strait/ui/components/bar-list";
-import { Button } from "@strait/ui/components/button";
+import { Badge } from "@setluca/ui/components/badge";
+import { BarList } from "@setluca/ui/components/bar-list";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import type { ChartConfig } from "@strait/ui/components/chart";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { DonutChart } from "@strait/ui/components/charts";
-import { ConfigRow } from "@strait/ui/components/config-row";
+} from "@setluca/ui/components/card";
+import type { ChartConfig } from "@setluca/ui/components/chart";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
+import { DonutChart } from "@setluca/ui/components/charts";
+import { ConfigRow } from "@setluca/ui/components/config-row";
 import {
   DataGrid,
   DataGridContainer,
@@ -19,31 +19,25 @@ import {
   DataGridScrollArea,
   DataGridSelectionBar,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { MetricCard } from "@strait/ui/components/metric-card";
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/empty";
+import { MetricCard } from "@setluca/ui/components/metric-card";
+import { Shell } from "@setluca/ui/components/shell";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
-} from "@strait/ui/components/tabs";
+} from "@setluca/ui/components/tabs";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
@@ -135,10 +129,10 @@ const HEALTH_WINDOWS: { value: HealthWindow; label: string }[] = [
 ];
 
 const STATUS_DISTRIBUTION_CONFIG = {
-  Completed: { label: "Completed", color: "chart-1" },
-  Failed: { label: "Failed", color: "chart-2" },
-  "Timed out": { label: "Timed out", color: "chart-5" },
-  Canceled: { label: "Canceled", color: "chart-5" },
+  Completed: { label: "Completed", color: "chart-positive" },
+  Failed: { label: "Failed", color: "chart-negative" },
+  "Timed out": { label: "Timed out", color: "chart-caution" },
+  Canceled: { label: "Canceled", color: "chart-neutral" },
 } satisfies ChartConfig;
 
 type JobHeaderActionsProps = {
@@ -150,6 +144,14 @@ type JobHeaderActionsProps = {
   resumeJob: ReturnType<typeof useResumeJob>;
   triggerJob: ReturnType<typeof useTriggerJob>;
 };
+
+/** How often a run of the job is tried, and how the waits between the tries grow. */
+function retrySummary(job: Job) {
+  const attempts =
+    job.max_attempts === 1 ? "1 attempt" : `${job.max_attempts} attempts`;
+  const backoff = job.retry_policy?.backoff ?? job.retry_strategy;
+  return backoff ? `${attempts} (${backoff})` : attempts;
+}
 
 function JobHeaderActions({
   isHydrated,
@@ -166,6 +168,7 @@ function JobHeaderActions({
         <Button
           disabled={!isHydrated || triggerJob.isPending}
           onClick={() => triggerJob.mutate({ id: job.id })}
+          variant="brand-solid"
         >
           <HugeiconsIcon className="mr-1.5" icon={PlayActionIcon} size={14} />
           {triggerJob.isPending ? "Triggering..." : "Trigger"}
@@ -211,7 +214,7 @@ function JobDetailPage() {
   const [healthWindow, setHealthWindow] = useState<HealthWindow>("7d");
   const [selectedRun, setSelectedRun] = useState<RunSummary | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
+  const [rowSelection, setRowSelection] = useState<Record<string, true>>({});
   const isHydrated = useIsHydrated();
 
   const { data: health } = useQuery(jobHealthQueryOptions(id, healthWindow));
@@ -236,10 +239,6 @@ function JobDetailPage() {
         ? (run) => cancelRun.mutate({ run_id: run.id })
         : undefined,
     }),
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
     enableRowSelection: true,
     onRowSelectionChange: setRowSelection,
     state: { rowSelection },
@@ -316,10 +315,8 @@ function JobDetailPage() {
       <div className="flex flex-col gap-3 pt-4 pb-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-3">
-            <h1 className="text-balance font-normal text-xl tracking-tight">
-              {job.name}
-            </h1>
-            <StatusBadge showDot status={isPaused ? "paused" : "completed"} />
+            <h1 className="text-balance text-h4">{job.name}</h1>
+            <StatusBadge showDot status={isPaused ? "paused" : "enabled"} />
           </div>
           {job.description && (
             <p className="text-pretty text-muted-foreground text-sm">
@@ -382,9 +379,7 @@ function JobDetailPage() {
           {/* Run status distribution */}
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="font-medium text-sm">
-                Run status distribution
-              </CardTitle>
+              <CardTitle>Run status distribution</CardTitle>
             </CardHeader>
             <CardContent>
               {chartData.length > 0 ? (
@@ -415,9 +410,7 @@ function JobDetailPage() {
           {/* Configuration card */}
           <Card>
             <CardHeader className="pb-3">
-              <CardTitle className="font-medium text-sm">
-                Configuration
-              </CardTitle>
+              <CardTitle>Configuration</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               <ConfigRow
@@ -428,7 +421,7 @@ function JobDetailPage() {
               <ConfigRow
                 icon={RefreshIcon}
                 label="Retry"
-                value={`${job.max_attempts} attempts (${job.retry_strategy})`}
+                value={retrySummary(job)}
               />
               <ConfigRow
                 icon={ClockIcon}
@@ -449,7 +442,7 @@ function JobDetailPage() {
           {job.tags && Object.keys(job.tags).length > 0 && (
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="flex items-center gap-1.5 font-medium text-sm">
+                <CardTitle className="flex items-center gap-1.5">
                   <HugeiconsIcon icon={TagIcon} size={14} />
                   Tags
                 </CardTitle>

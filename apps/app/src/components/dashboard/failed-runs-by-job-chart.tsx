@@ -3,16 +3,16 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import type { ChartConfig } from "@strait/ui/components/chart";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { BarChart } from "@strait/ui/components/charts";
+} from "@setluca/ui/components/card";
+import type { ChartConfig } from "@setluca/ui/components/chart";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
+import { BarChart } from "@setluca/ui/components/charts";
 import { useQuery } from "@tanstack/react-query";
 import { analyticsQueryOptions } from "@/hooks/api/use-dashboard";
 import { AlertIcon } from "@/lib/icons";
 
 const CHART_CONFIG = {
-  failures: { label: "Failures", color: "chart-2" },
+  failures: { label: "Failures", color: "chart-negative" },
 } satisfies ChartConfig;
 
 const FailedRunsByJobChart = ({
@@ -42,9 +42,7 @@ const FailedRunsByJobChart = ({
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="font-medium text-sm">
-          Failed runs by job
-        </CardTitle>
+        <CardTitle>Failed runs by job</CardTitle>
       </CardHeader>
       <CardContent>
         <div className="h-[240px]">

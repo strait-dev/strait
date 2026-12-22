@@ -16,7 +16,7 @@ vi.mock("@/lib/effect-api.server", () => ({
   apiEffect: vi.fn(),
   runWithSentryReport: vi.fn(),
 }));
-vi.mock("@strait/ui/components/sidebar", () => ({
+vi.mock("@setluca/ui/components/sidebar", () => ({
   SidebarMenuButton: (props: ComponentProps<"button">) => <button {...props} />,
 }));
 vi.mock("@/components/project/create-project-dialog", () => ({

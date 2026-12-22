@@ -1,17 +1,17 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import {
   DescriptionDetails,
   DescriptionList,
   DescriptionTerm,
-} from "@strait/ui/components/description-list";
-import { Shell } from "@strait/ui/components/shell";
+} from "@setluca/ui/components/description-list";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -113,9 +113,7 @@ function ScheduleDetailPage() {
       <div className="flex flex-wrap items-start justify-between gap-3 pt-4 pb-6">
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-3">
-            <h1 className="text-balance font-normal text-xl tracking-tight">
-              {schedule.name}
-            </h1>
+            <h1 className="text-balance text-h4">{schedule.name}</h1>
             <ScheduleStatus schedule={schedule} />
           </div>
           {schedule.paused_at && schedule.pause_reason ? (
@@ -180,7 +178,7 @@ function ScheduleDetailPage() {
       <div className="flex flex-col gap-6">
         <Card>
           <CardHeader>
-            <CardTitle className="font-medium text-sm">Configuration</CardTitle>
+            <CardTitle>Configuration</CardTitle>
           </CardHeader>
           <CardContent>
             <DescriptionList orientation="horizontal" size="sm">

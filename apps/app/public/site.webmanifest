@@ -2,27 +2,27 @@
   "id": "/",
   "name": "Strait",
   "short_name": "Strait",
-  "description": "Strait is a production-grade job orchestration platform for scheduling, executing, and monitoring distributed workloads.",
+  "description": "Durable workflows for AI agents and humans.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "theme_color": "#ffffff",
-  "background_color": "#ffffff",
+  "theme_color": "#0A0A0A",
+  "background_color": "#0A0A0A",
   "icons": [
     {
-      "src": "/android-chrome-192x192.png",
+      "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/android-chrome-512x512.png",
+      "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/android-chrome-512x512.png",
+      "src": "/icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

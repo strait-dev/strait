@@ -1,5 +1,5 @@
-import type { BadgeProps } from "@strait/ui/components/badge";
-import { Badge } from "@strait/ui/components/badge";
+import type { BadgeProps } from "@setluca/ui/components/badge";
+import { Badge } from "@setluca/ui/components/badge";
 import { SCOPE_DESCRIPTIONS, type ScopeLevel } from "@/lib/oauth-scopes";
 
 type Group = ScopeLevel | "other";

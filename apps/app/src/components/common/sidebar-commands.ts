@@ -28,7 +28,6 @@ export type NavItem = {
   title: string;
   url: string;
   icon: typeof DashboardIcon;
-  exact?: boolean;
   /** Leaves the item out for a person without the permission. */
   requires?: Exclude<keyof ProjectPermissionFlags, "permissions">;
 };
@@ -47,36 +46,60 @@ export type SidebarCommandGroup = {
   items: SidebarCommandItem[];
 };
 
-export const mainNav: NavItem[] = [
+export type NavGroup = {
+  /** Left out for the group at the top. */
+  label?: string;
+  items: NavItem[];
+};
+
+/** The side menu, grouped by what a person comes to do. */
+export const navGroups: NavGroup[] = [
   {
-    title: "Getting started",
-    url: "/app",
-    icon: SparklesIcon,
-    exact: true,
+    items: [
+      { title: "Dashboard", url: "/app/dashboard", icon: DashboardIcon },
+      { title: "Runs", url: "/app/runs", icon: PlayActionIcon },
+      { title: "Approvals", url: "/app/approvals", icon: CheckCircleIcon },
+    ],
   },
-  { title: "Dashboard", url: "/app/dashboard", icon: DashboardIcon },
-  { title: "Analytics", url: "/app/analytics", icon: TrendingUpIcon },
-  { title: "Jobs", url: "/app/jobs", icon: BriefcaseIcon },
-  { title: "Pipelines", url: "/app/pipelines", icon: PipelineIcon },
-  { title: "Runs", url: "/app/runs", icon: PlayActionIcon },
-  { title: "Approvals", url: "/app/approvals", icon: CheckCircleIcon },
-  { title: "Schedules", url: "/app/schedules", icon: ClockIcon },
-  { title: "Dead letters", url: "/app/dlq", icon: AlertIcon },
+  {
+    label: "Build",
+    items: [
+      { title: "Jobs", url: "/app/jobs", icon: BriefcaseIcon },
+      { title: "Pipelines", url: "/app/pipelines", icon: PipelineIcon },
+      { title: "Schedules", url: "/app/schedules", icon: ClockIcon },
+    ],
+  },
+  {
+    label: "Events",
+    items: [
+      { title: "Events", url: "/app/events", icon: LayersIcon },
+      { title: "Event triggers", url: "/app/event-triggers", icon: ZapIcon },
+      { title: "Waits", url: "/app/waits", icon: PauseActionIcon },
+      { title: "Webhooks", url: "/app/webhooks", icon: WebhookIcon },
+    ],
+  },
+  {
+    label: "Monitor",
+    items: [
+      { title: "Analytics", url: "/app/analytics", icon: TrendingUpIcon },
+      { title: "Dead letters", url: "/app/dlq", icon: AlertIcon },
+      {
+        title: "Log drains",
+        url: "/app/log-drains",
+        icon: FileTextIcon,
+        requires: "canWriteLogDrains",
+      },
+      { title: "Usage", url: "/app/usage", icon: CoinsIcon },
+    ],
+  },
 ];
 
-export const observabilityNav: NavItem[] = [
-  { title: "Events", url: "/app/events", icon: LayersIcon },
-  { title: "Waits", url: "/app/waits", icon: PauseActionIcon },
-  { title: "Event triggers", url: "/app/event-triggers", icon: ZapIcon },
-  { title: "Webhooks", url: "/app/webhooks", icon: WebhookIcon },
-  {
-    title: "Log drains",
-    url: "/app/log-drains",
-    icon: FileTextIcon,
-    requires: "canWriteLogDrains",
-  },
-  { title: "Usage", url: "/app/usage", icon: CoinsIcon },
-];
+/** Opens from the logo and the command palette. */
+const gettingStarted: NavItem = {
+  title: "Getting started",
+  url: "/app",
+  icon: SparklesIcon,
+};
 
 /** The items the person may open. */
 export function visibleNav(
@@ -131,14 +154,15 @@ export function buildSidebarCommandGroups(
   const groups: SidebarCommandGroup[] = [
     {
       heading: "Navigation",
-      items: visibleNav([...mainNav, ...observabilityNav], permissions).map(
-        (item) => ({
-          label: item.title,
-          url: item.url,
-          icon: item.icon,
-          keywords: [item.title.toLowerCase()],
-        })
-      ),
+      items: visibleNav(
+        [gettingStarted, ...navGroups.flatMap(({ items }) => items)],
+        permissions
+      ).map((item) => ({
+        label: item.title,
+        url: item.url,
+        icon: item.icon,
+        keywords: [item.title.toLowerCase()],
+      })),
     },
     {
       heading: "Settings",

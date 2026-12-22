@@ -1,11 +1,11 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
-import { EmptyMedia } from "@strait/ui/components/empty";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { PasswordInput } from "@strait/ui/components/password-input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
+import { EmptyMedia } from "@setluca/ui/components/empty";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { PasswordInput } from "@setluca/ui/components/password-input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useForm } from "@tanstack/react-form";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import * as z from "zod";

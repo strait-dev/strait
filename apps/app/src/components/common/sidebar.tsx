@@ -1,10 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@strait/ui/components/collapsible";
-import {
   Command,
   CommandEmpty,
   CommandGroup,
@@ -12,43 +7,41 @@ import {
   CommandItem,
   CommandList,
   CommandShortcut,
-} from "@strait/ui/components/command";
+} from "@setluca/ui/components/command";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "@strait/ui/components/dialog";
+} from "@setluca/ui/components/dialog";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
-  SidebarGroupContent,
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarRail,
+  SidebarSearchButton,
   SidebarSeparator,
-} from "@strait/ui/components/sidebar";
+} from "@setluca/ui/components/sidebar";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
-import { ChevronDownIcon, HelpCircleIcon, SearchIcon } from "@/lib/icons";
+import { HelpCircleIcon } from "@/lib/icons";
 import { DOCS_URL } from "@/lib/project-links";
 import type { Session } from "@/routes/__root";
 import OrganizationDropdownMenu from "../organization/organization-dropdown-menu";
 import ProjectSwitcher from "../project/project-switcher";
+import { BrandLogo } from "./brand-logo";
 import {
-  buildQuickCreateCommands,
   buildSidebarCommandGroups,
   commandValue,
-  mainNav,
   type NavItem,
-  observabilityNav,
+  navGroups,
   type SidebarCommandItem,
   visibleNav,
 } from "./sidebar-commands";
@@ -62,25 +55,12 @@ const AppSidebar = ({ session }: Props) => {
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
   const [commandOpen, setCommandOpen] = useState(false);
 
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        setCommandOpen(true);
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, []);
-
   const pathname = useRouterState({
     select: (s) => s.location.pathname,
   });
   const orgSettingsRoute = session.user.defaultOrganizationId
     ? `/app/org/${session.user.defaultOrganizationId}`
     : "/app/settings";
-
-  const quickActions = buildQuickCreateCommands(permissions);
 
   const commandGroups = buildSidebarCommandGroups(
     permissions,
@@ -97,36 +77,23 @@ const AppSidebar = ({ session }: Props) => {
     }
   };
 
-  /** Check whether a nav item is active based on the current pathname. */
-  const isActive = (item: NavItem) => {
-    if (item.exact) {
-      return pathname === item.url;
-    }
-    // Match the item's url and any nested routes beneath it.
-    return pathname === item.url || pathname.startsWith(`${item.url}/`);
-  };
+  /** The item of the page, or of a page under it. */
+  const isActive = (item: NavItem) =>
+    pathname === item.url || pathname.startsWith(`${item.url}/`);
 
   return (
     <Sidebar collapsible="offcanvas">
       <SidebarHeader className="h-16">
         <div className="flex h-full w-full items-center px-2">
           <Link to="/app">
-            <span className="sr-only">Strait</span>
-            <img
-              alt="Strait"
-              className="h-8 w-auto"
-              height={32}
-              src="/strait-logo-wordmark.svg"
-              width={74}
-            />
+            <BrandLogo />
           </Link>
         </div>
       </SidebarHeader>
-      <SidebarSeparator />
+      <SidebarSeparator className="mx-0" />
 
       <SidebarContent className="pt-2">
         <SidebarGroup>
-          <SidebarGroupLabel>Project</SidebarGroupLabel>
           <SidebarMenu>
             <SidebarMenuItem>
               <ProjectSwitcher user={session.user} />
@@ -135,47 +102,10 @@ const AppSidebar = ({ session }: Props) => {
         </SidebarGroup>
 
         <SidebarGroup>
-          <button
-            className="group/search flex h-8 w-full items-center gap-2 rounded-md border border-sidebar-border bg-transparent px-2 text-left text-muted-foreground text-sm outline-none ring-sidebar-ring transition-colors hover:bg-sidebar-accent/40 hover:text-sidebar-accent-foreground focus-visible:ring-3"
-            onClick={() => setCommandOpen(true)}
-            type="button"
-          >
-            <HugeiconsIcon className="size-4 shrink-0" icon={SearchIcon} />
-            <span className="flex-1 truncate">Search...</span>
-            <kbd className="rounded border border-sidebar-border px-1.5 font-mono text-micro">
-              ⌘K
-            </kbd>
-          </button>
-          <div className="mt-2 space-y-1">
-            <input
-              aria-label="Command palette"
-              className="h-8 w-full rounded-md border border-sidebar-border bg-transparent px-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-sidebar-ring"
-              placeholder="Type a command..."
-            />
-            {quickActions.length > 0 ? (
-              <div className="grid gap-1">
-                {quickActions.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <SidebarMenuButton
-                      key={item.label}
-                      render={(props) => (
-                        <a {...props} href={item.href}>
-                          {props.children}
-                        </a>
-                      )}
-                      size="sm"
-                    >
-                      {Icon ? (
-                        <HugeiconsIcon className="size-4" icon={Icon} />
-                      ) : null}
-                      <span>{item.label}</span>
-                    </SidebarMenuButton>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
+          <SidebarSearchButton
+            onTrigger={() => setCommandOpen(true)}
+            placeholder="Search..."
+          />
           <Dialog onOpenChange={setCommandOpen} open={commandOpen}>
             <DialogContent
               className="top-1/3 translate-y-0 overflow-hidden rounded-lg! p-0"
@@ -223,65 +153,28 @@ const AppSidebar = ({ session }: Props) => {
           </Dialog>
         </SidebarGroup>
 
-        <SidebarGroup>
-          <SidebarMenu>
-            {mainNav.map((item) => (
-              <SidebarMenuItem key={item.url}>
-                <SidebarMenuButton
-                  active={isActive(item)}
-                  render={<Link reloadDocument to={item.url} />}
-                  tooltip={item.title}
-                >
-                  <HugeiconsIcon
-                    className="text-muted-foreground group-data-[active=true]/menu-button:text-primary"
-                    icon={item.icon}
-                    size={22}
-                  />
-                  <span>{item.title}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </SidebarMenu>
-        </SidebarGroup>
-
-        <SidebarGroup>
-          <Collapsible className="group/collapsible" defaultOpen>
-            <SidebarGroupLabel
-              render={<CollapsibleTrigger className="w-full" />}
-            >
-              Observability
-              <HugeiconsIcon
-                className="ml-auto size-4 transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90"
-                icon={ChevronDownIcon}
-              />
-            </SidebarGroupLabel>
-            <CollapsibleContent>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  {visibleNav(observabilityNav, permissions).map((item) => (
-                    <SidebarMenuItem key={item.url}>
-                      <SidebarMenuButton
-                        active={isActive(item)}
-                        render={<Link reloadDocument to={item.url} />}
-                        tooltip={item.title}
-                      >
-                        <HugeiconsIcon
-                          className="text-muted-foreground group-data-[active=true]/menu-button:text-primary"
-                          icon={item.icon}
-                          size={22}
-                        />
-                        <span>{item.title}</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  ))}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </CollapsibleContent>
-          </Collapsible>
-        </SidebarGroup>
+        {navGroups.map(({ label, items }) => (
+          <SidebarGroup key={label ?? "main"}>
+            {label ? <SidebarGroupLabel>{label}</SidebarGroupLabel> : null}
+            <SidebarMenu>
+              {visibleNav(items, permissions).map((item) => (
+                <SidebarMenuItem key={item.url}>
+                  <SidebarMenuButton
+                    active={isActive(item)}
+                    render={<Link reloadDocument to={item.url} />}
+                    tooltip={item.title}
+                  >
+                    <HugeiconsIcon icon={item.icon} />
+                    <span>{item.title}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroup>
+        ))}
       </SidebarContent>
 
-      <SidebarSeparator />
+      <SidebarSeparator className="mx-0" />
       <SidebarFooter className="flex flex-col">
         <SidebarMenu>
           <SidebarMenuItem>
@@ -298,11 +191,7 @@ const AppSidebar = ({ session }: Props) => {
               )}
               tooltip="Documentation"
             >
-              <HugeiconsIcon
-                className="text-muted-foreground"
-                icon={HelpCircleIcon}
-                size={20}
-              />
+              <HugeiconsIcon icon={HelpCircleIcon} />
               <span>Documentation</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -319,7 +208,6 @@ const AppSidebar = ({ session }: Props) => {
           <OrganizationDropdownMenu session={session} user={session.user} />
         </Suspense>
       </SidebarFooter>
-      <SidebarRail />
     </Sidebar>
   );
 };

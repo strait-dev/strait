@@ -1,8 +1,7 @@
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+import { Shell } from "@setluca/ui/components/shell";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
 import { useState } from "react";
 import { ConfirmDelete } from "@/components/common/confirm-delete";
 import ErrorComponent from "@/components/common/error-component";
@@ -24,6 +23,7 @@ import {
   useSetLogDrainEnabled,
 } from "@/hooks/api/use-log-drains";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import {
   FileTextIcon,
   PauseActionIcon,
@@ -45,13 +45,13 @@ export const Route = createFileRoute("/app/log-drains/")({
 });
 
 const DRAIN_STATUS = {
-  active: "active",
+  active: "enabled",
   failing: "failed",
   stopped: "failed",
-  disabled: "inactive",
+  disabled: "disabled",
 } as const satisfies Record<LogDrain["status"], string>;
 
-const columns: ColumnDef<LogDrain>[] = [
+const columns: AppColumnDef<LogDrain>[] = [
   { accessorKey: "name", header: "Name" },
   {
     accessorKey: "drain_type",

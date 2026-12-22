@@ -3,9 +3,9 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/card";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
   Table,
   TableBody,
@@ -13,7 +13,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@strait/ui/components/table";
+} from "@setluca/ui/components/table";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNow } from "date-fns";
@@ -54,7 +54,7 @@ const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="font-medium text-sm">Recent runs</CardTitle>
+        <CardTitle>Recent runs</CardTitle>
       </CardHeader>
       <CardContent className="p-0">
         <Table>

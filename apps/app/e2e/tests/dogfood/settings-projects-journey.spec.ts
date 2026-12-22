@@ -82,11 +82,9 @@ test.describe("Dogfood settings and project journeys", () => {
         "Default project",
         secondProjectName
       );
-      await expect(page.getByText("Project created successfully!")).toBeVisible(
-        {
-          timeout: 15_000,
-        }
-      );
+      await expect(page.getByText("Project created")).toBeVisible({
+        timeout: 15_000,
+      });
       await expect(
         page.getByRole("button", { name: secondProjectName }).first()
       ).toBeVisible({ timeout: 15_000 });

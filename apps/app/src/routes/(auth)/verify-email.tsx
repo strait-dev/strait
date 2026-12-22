@@ -1,6 +1,6 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
-import { EmptyMedia } from "@strait/ui/components/empty";
+import { Button } from "@setluca/ui/components/button";
+import { EmptyMedia } from "@setluca/ui/components/empty";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import * as z from "zod";
 import AuthLayout from "@/components/(auth)/auth-layout";

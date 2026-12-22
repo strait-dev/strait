@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import { useTheme } from "next-themes";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { MoonIcon, SunIcon } from "@/lib/icons";

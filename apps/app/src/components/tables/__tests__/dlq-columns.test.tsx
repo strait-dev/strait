@@ -1,7 +1,7 @@
-import type { CellContext } from "@tanstack/react-table";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { RunSummary } from "@/hooks/api/types";
+import type { AppCellContext } from "@/hooks/use-app-react-table";
 import { createDlqColumns } from "../dlq-columns";
 
 const RUN_ID = "019b3a4c-7d21-7c3e-8a10-5f2e9b6d41a7";
@@ -16,7 +16,7 @@ function renderRunIdCell(id: string) {
   }
   const context = {
     row: { original: { id } as RunSummary },
-  } as unknown as CellContext<RunSummary, unknown>;
+  } as unknown as AppCellContext<RunSummary>;
   return render(<div>{cell(context)}</div>);
 }
 

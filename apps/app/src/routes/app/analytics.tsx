@@ -1,14 +1,14 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import type { ChartConfig } from "@strait/ui/components/chart";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { AreaChart, BarChart, LineChart } from "@strait/ui/components/charts";
-import { Shell } from "@strait/ui/components/shell";
+} from "@setluca/ui/components/card";
+import type { ChartConfig } from "@setluca/ui/components/chart";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
+import { AreaChart, BarChart, LineChart } from "@setluca/ui/components/charts";
+import { Shell } from "@setluca/ui/components/shell";
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
@@ -37,11 +37,11 @@ const WINDOWS: { value: AnalyticsWindow; label: string }[] = [
 ];
 
 const COST_TRENDS_CONFIG = {
-  amount_cents: { label: "Cost", color: "chart-3" },
+  amount_cents: { label: "Cost", color: "chart-1" },
 } satisfies ChartConfig;
 
 const TOP_COSTS_CONFIG = {
-  amount_cents: { label: "Cost", color: "chart-4" },
+  amount_cents: { label: "Cost", color: "chart-1" },
 } satisfies ChartConfig;
 
 const RUN_VOLUME_CONFIG = {
@@ -49,11 +49,20 @@ const RUN_VOLUME_CONFIG = {
 } satisfies ChartConfig;
 
 const SUCCESS_RATE_CONFIG = {
-  success_rate: { label: "Success rate", color: "chart-1" },
+  success_rate: { label: "Success rate", color: "chart-positive" },
 } satisfies ChartConfig;
 
 const formatDollars = (value: number) => `$${(value / 100).toFixed(2)}`;
 const formatDollarsAxis = (value: number) => `$${(value / 100).toFixed(0)}`;
+
+/** The day of a point on a time axis. The API counts days in UTC. */
+const formatDay = (value: string) =>
+  new Date(value).toLocaleDateString("en-US", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+
 const formatPercent = (value: number) => `${value.toFixed(1)}%`;
 
 const analyticsSearchSchema = z.object({
@@ -118,9 +127,7 @@ function AnalyticsPage() {
     <Shell>
       <div className="flex flex-col gap-3 pt-4 pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-balance font-normal text-xl tracking-tight">
-            Analytics
-          </h1>
+          <h1 className="text-balance text-h4">Analytics</h1>
           <p className="text-muted-foreground text-sm">
             Overview of cost, performance, and orchestration-run volume.
           </p>
@@ -155,7 +162,7 @@ function AnalyticsPage() {
           {/* Cost trends */}
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="font-medium text-sm">Cost trends</CardTitle>
+              <CardTitle>Cost trends</CardTitle>
             </CardHeader>
             <CardContent>
               <ChartAnswer query={costTrends}>
@@ -168,7 +175,11 @@ function AnalyticsPage() {
                       dataKey="date"
                       legend={false}
                       valueFormatter={formatDollars}
-                      yAxisProps={{ tickFormatter: formatDollarsAxis }}
+                      xAxisProps={{ tickFormatter: formatDay }}
+                      yAxisProps={{
+                        domain: [0, "auto"],
+                        tickFormatter: formatDollarsAxis,
+                      }}
                     />
                   </div>
                 ) : (
@@ -181,15 +192,14 @@ function AnalyticsPage() {
           {/* Top cost contributors */}
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="font-medium text-sm">
-                Top cost contributors
-              </CardTitle>
+              <CardTitle>Top cost contributors</CardTitle>
             </CardHeader>
             <CardContent>
               <ChartAnswer query={topCosts}>
                 {topCostData.length > 0 ? (
                   <div className="h-[240px]">
                     <BarChart
+                      barSize={24}
                       config={TOP_COSTS_CONFIG}
                       containerHeight={240}
                       data={topCostData}
@@ -211,7 +221,7 @@ function AnalyticsPage() {
           {/* Run volume */}
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="font-medium text-sm">Run volume</CardTitle>
+              <CardTitle>Run volume</CardTitle>
             </CardHeader>
             <CardContent>
               <ChartAnswer query={costTrends}>
@@ -223,6 +233,8 @@ function AnalyticsPage() {
                       data={costData}
                       dataKey="date"
                       legend={false}
+                      xAxisProps={{ tickFormatter: formatDay }}
+                      yAxisProps={{ allowDecimals: false, domain: [0, "auto"] }}
                     />
                   </div>
                 ) : (
@@ -235,9 +247,7 @@ function AnalyticsPage() {
           {/* Performance */}
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="font-medium text-sm">
-                Success rate
-              </CardTitle>
+              <CardTitle>Success rate</CardTitle>
             </CardHeader>
             <CardContent>
               <ChartAnswer query={performance}>

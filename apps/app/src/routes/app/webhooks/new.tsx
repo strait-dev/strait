@@ -3,21 +3,21 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
-import { SecretInput } from "@strait/ui/components/secret-input";
-import { Shell } from "@strait/ui/components/shell";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/card";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
+import { SecretInput } from "@setluca/ui/components/secret-input";
+import { Shell } from "@setluca/ui/components/shell";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod/v4";
@@ -188,9 +188,7 @@ function CreateWebhookPage() {
         <Button render={<Link to="/app/webhooks" />} variant="ghost">
           <HugeiconsIcon icon={ChevronLeftIcon} size={14} />
         </Button>
-        <h1 className="text-balance font-normal text-xl tracking-tight">
-          Create webhook
-        </h1>
+        <h1 className="text-balance text-h4">Create webhook</h1>
       </div>
 
       {createdWebhook && (
@@ -326,6 +324,7 @@ function CreateWebhookPage() {
             disabled={!isHydrated || createWebhook.isPending}
             onClick={() => handleSubmit()}
             type="button"
+            variant="brand-solid"
           >
             {createWebhook.isPending ? (
               <Spinner />

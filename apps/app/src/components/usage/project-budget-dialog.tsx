@@ -1,4 +1,4 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Dialog,
   DialogClose,
@@ -7,16 +7,16 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@strait/ui/components/dialog";
-import { Input } from "@strait/ui/components/input";
-import { Label } from "@strait/ui/components/label";
+} from "@setluca/ui/components/dialog";
+import { Input } from "@setluca/ui/components/input";
+import { Label } from "@setluca/ui/components/label";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@strait/ui/components/select";
+} from "@setluca/ui/components/select";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { LimitAction } from "@/hooks/usage/types";

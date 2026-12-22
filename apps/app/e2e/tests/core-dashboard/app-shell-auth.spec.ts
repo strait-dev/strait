@@ -10,7 +10,6 @@ test.describe("Authenticated app shell", () => {
 
     await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
 
-    await expect(page.getByText("Project", { exact: true })).toBeVisible();
     for (const item of [
       "Dashboard",
       "Jobs",
@@ -25,7 +24,9 @@ test.describe("Authenticated app shell", () => {
       "Webhooks",
     ]) {
       await expect(
-        page.locator('[data-sidebar="menu-button"]', { hasText: item })
+        page
+          .locator('[data-slot="sidebar"]')
+          .getByRole("link", { exact: true, name: item })
       ).toBeVisible();
     }
 

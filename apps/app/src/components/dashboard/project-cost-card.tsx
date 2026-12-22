@@ -1,16 +1,16 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import {
   DescriptionDetails,
   DescriptionList,
   DescriptionTerm,
-} from "@strait/ui/components/description-list";
-import { Progress } from "@strait/ui/components/progress";
+} from "@setluca/ui/components/description-list";
+import { Progress } from "@setluca/ui/components/progress";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
@@ -34,9 +34,7 @@ const ProjectCostCard = ({ activeProjectId }: { activeProjectId: string }) => {
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between pb-2">
-        <CardTitle className="font-medium text-sm">
-          This project's cost
-        </CardTitle>
+        <CardTitle>This project's cost</CardTitle>
         <Button render={<Link to="/app/usage" />} variant="link">
           View usage
         </Button>

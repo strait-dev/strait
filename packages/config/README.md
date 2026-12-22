@@ -16,7 +16,7 @@ These files are the source of truth for TypeScript compiler defaults in workspac
 
 ## Used by
 
-- `@strait/ui` -- npm-hosted design system package
+- `@setluca/ui` -- npm-hosted design system package
 
 These are `tsconfig` presets only. No runtime code is exported.
 

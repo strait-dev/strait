@@ -57,7 +57,7 @@ test.describe("Job filter combinations", () => {
     await expect(chip.getByRole("button", { name: "Enabled" })).toBeVisible();
     await expect(page.getByText(`${prefix}-0`)).toBeVisible();
 
-    await chip.getByRole("button", { name: "Remove filter" }).click();
+    await chip.getByRole("button", { name: "Remove Status filter" }).click();
     await expect(chip).toBeHidden();
   });
 });

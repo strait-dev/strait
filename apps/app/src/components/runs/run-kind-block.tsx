@@ -1,16 +1,16 @@
-import { Badge } from "@strait/ui/components/badge";
+import { Badge } from "@setluca/ui/components/badge";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import {
   DescriptionDetails,
   DescriptionList,
   DescriptionTerm,
-} from "@strait/ui/components/description-list";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/description-list";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
   Table,
   TableBody,
@@ -18,7 +18,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@strait/ui/components/table";
+} from "@setluca/ui/components/table";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode } from "react";
 import { RunLink, RunTargetLink } from "@/components/runs/run-target";

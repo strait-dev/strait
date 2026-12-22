@@ -1,11 +1,13 @@
-import { FieldSeparator } from "@strait/ui/components/field";
+import { FieldSeparator } from "@setluca/ui/components/field";
 
 type AuthDividerProps = {
   label?: string;
 };
 
 const AuthDivider = ({ label = "or" }: AuthDividerProps) => (
-  <FieldSeparator>{label}</FieldSeparator>
+  <FieldSeparator className="*:data-[slot=field-separator-content]:bg-card">
+    {label}
+  </FieldSeparator>
 );
 
 export default AuthDivider;

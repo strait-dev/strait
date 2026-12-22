@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Empty,
   EmptyContent,
@@ -7,7 +7,7 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
+} from "@setluca/ui/components/empty";
 import { useState } from "react";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
 import { useOrganizationRole } from "@/hooks/auth/use-permissions";
@@ -45,7 +45,7 @@ const NoProjectState = ({ user }: Props) => {
 
       {organizationId && isAdmin ? (
         <EmptyContent>
-          <Button onClick={() => setCreateOpen(true)}>
+          <Button onClick={() => setCreateOpen(true)} variant="brand-solid">
             <HugeiconsIcon className="size-4" icon={PlusIcon} />
             Create project
           </Button>

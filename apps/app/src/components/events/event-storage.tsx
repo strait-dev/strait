@@ -2,7 +2,7 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from "@strait/ui/components/alert";
+} from "@setluca/ui/components/alert";
 import { useQuery } from "@tanstack/react-query";
 import { eventStorageQueryOptions } from "@/hooks/api/use-events";
 

@@ -1,5 +1,5 @@
-import { Shell } from "@strait/ui/components/shell";
-import { Skeleton } from "@strait/ui/components/skeleton";
+import { Shell } from "@setluca/ui/components/shell";
+import { Skeleton } from "@setluca/ui/components/skeleton";
 import {
   Table,
   TableBody,
@@ -7,7 +7,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@strait/ui/components/table";
+} from "@setluca/ui/components/table";
 
 const HEADER_KEYS = ["hdr-0", "hdr-1", "hdr-2", "hdr-3", "hdr-4"];
 const ROW_KEYS = [

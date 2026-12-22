@@ -4,8 +4,8 @@ import {
   ItemContent,
   ItemDescription,
   ItemTitle,
-} from "@strait/ui/components/item";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/item";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { Link } from "@tanstack/react-router";
 import { RelativeTime } from "@/components/common/relative-time";
 import type { Approval } from "@/hooks/api/types";

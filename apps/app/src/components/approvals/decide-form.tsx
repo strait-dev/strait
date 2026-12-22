@@ -1,5 +1,5 @@
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
 import {
   Field,
   FieldDescription,
@@ -7,14 +7,14 @@ import {
   FieldLabel,
   FieldLegend,
   FieldSet,
-} from "@strait/ui/components/field";
+} from "@setluca/ui/components/field";
 import {
   NativeSelect,
   NativeSelectOption,
-} from "@strait/ui/components/native-select";
-import { RadioGroup, RadioGroupItem } from "@strait/ui/components/radio-group";
-import { Spinner } from "@strait/ui/components/spinner";
-import { Textarea } from "@strait/ui/components/textarea";
+} from "@setluca/ui/components/native-select";
+import { RadioGroup, RadioGroupItem } from "@setluca/ui/components/radio-group";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { Textarea } from "@setluca/ui/components/textarea";
 import { type FormEvent, useId, useState } from "react";
 import type { Approval, ApprovalAnswer } from "@/hooks/api/types";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";

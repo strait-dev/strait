@@ -190,7 +190,7 @@ export default defineConfig(({ command }) => {
       exclude: [
         // Keep the design-system package out of Vite's prebundle cache. Its
         // many subpath exports can otherwise be invalidated mid-reload in dev.
-        "@strait/ui",
+        "@setluca/ui",
         "@electric-sql/pglite",
         "drizzle-orm/pglite",
       ],

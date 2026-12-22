@@ -1,16 +1,16 @@
-import { CodeBlock } from "@strait/ui/components/code-block";
+import { CodeBlock } from "@setluca/ui/components/code-block";
 import {
   DescriptionDetails,
   DescriptionList,
   DescriptionTerm,
-} from "@strait/ui/components/description-list";
+} from "@setluca/ui/components/description-list";
 import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
-} from "@strait/ui/components/sheet";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/sheet";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import InlineError from "@/components/common/inline-error";
 import { RunLink, RunTargetLink } from "@/components/runs/run-target";

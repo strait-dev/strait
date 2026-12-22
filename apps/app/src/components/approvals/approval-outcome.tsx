@@ -2,7 +2,7 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from "@strait/ui/components/alert";
+} from "@setluca/ui/components/alert";
 import { RelativeTime } from "@/components/common/relative-time";
 import type { Approval } from "@/hooks/api/types";
 import { type ApprovalNames, reasonLabel } from "@/lib/approvals";

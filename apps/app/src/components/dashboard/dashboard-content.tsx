@@ -1,6 +1,5 @@
-import { CHART_COLORS } from "@strait/ui/components/chart";
-import { MetricCard } from "@strait/ui/components/metric-card";
-import { Shell } from "@strait/ui/components/shell";
+import { MetricCard } from "@setluca/ui/components/metric-card";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import AnalyticsNotice from "@/components/common/analytics-notice";
 import InlineError from "@/components/common/inline-error";
@@ -79,30 +78,24 @@ const DashboardContent = ({
   return (
     <Shell>
       <h1 className="sr-only">Dashboard</h1>
-      <h2 className="font-medium text-muted-foreground text-xs uppercase tracking-wider">
-        Overview
-      </h2>
+      <h2 className="eyebrow">Overview</h2>
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <MetricCard
-          color={CHART_COLORS["chart-3"]}
           icon={ActivityIcon}
           title="Total runs (24h)"
           value={metric(totalRuns.toLocaleString())}
         />
         <MetricCard
-          color={CHART_COLORS["chart-1"]}
           icon={CheckCircleIcon}
           title="Success rate"
           value={metric(`${successRate.toFixed(1)}%`)}
         />
         <MetricCard
-          color={CHART_COLORS["chart-2"]}
           icon={AlertIcon}
           title="Failed runs"
           value={metric(failedRuns.toLocaleString())}
         />
         <MetricCard
-          color={CHART_COLORS["chart-5"]}
           icon={ClockIcon}
           title="Queued"
           value={totalActive.toLocaleString()}
