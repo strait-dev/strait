@@ -13,7 +13,7 @@ export type paths = {
         };
         /**
          * Health check
-         * @description Returns the service health status.
+         * @description Returns the service health status, the version of the API and the oldest Strait CLI that works with this server.
          *
          *     Permission: none. Anyone may ask.
          */
@@ -1436,6 +1436,28 @@ export type paths = {
          *     Permission: none. The device has no key yet: a person approves its code.
          */
         post: operations["poll-device-token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/endpoints/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync an endpoint
+         * @description Makes the signed describe call to the address where serve() answers and registers what it answers with: its code version, its per-build URL, its workflows and its jobs, all or none. The code version becomes current, also a known one, so a sync of an older build rolls back; running runs keep their version. The same code version with the same definitions changes nothing. Workflows the endpoint no longer has are listed in missing_workflows and stay. A new endpoint needs signing_secret, and setting it needs secrets:write, as does moving a workflow or a job with secrets to another address. Errors: 404 environment_not_found, 422 ssrf_blocked, signing_secret_required or describe_invalid, 502 endpoint_unreachable or describe_signature_invalid.
+         *
+         *     Permission: `deployments:write`.
+         */
+        post: operations["sync-endpoint"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6103,7 +6125,7 @@ export type components = {
              * @description Canonical Strait error code
              * @enum {string}
              */
-            code: "bad_request" | "authentication_required" | "forbidden" | "not_found" | "conflict" | "invalid_run_status" | "not_supported_for_kind" | "gone" | "length_required" | "payload_too_large" | "validation_failed" | "rate_limited" | "limit_exceeded" | "enqueue_throttled" | "internal_error" | "not_implemented" | "service_unavailable" | "service_degraded" | "method_not_allowed" | "gateway_timeout" | "analytics_not_configured" | "analytics_unavailable" | "analytics_timeout" | "code_version_conflict" | "url_not_allowed" | "too_large" | "upgrade_required" | "server_older" | "claim_lost" | "code_changed" | "too_many_steps" | "run_ended" | "value_missing" | "unsupported_step_type" | "run_cost_cap_exceeded" | "result_schema_validation_failed";
+            code: "bad_request" | "authentication_required" | "forbidden" | "not_found" | "conflict" | "invalid_run_status" | "not_supported_for_kind" | "gone" | "length_required" | "payload_too_large" | "validation_failed" | "rate_limited" | "limit_exceeded" | "enqueue_throttled" | "internal_error" | "not_implemented" | "service_unavailable" | "service_degraded" | "method_not_allowed" | "gateway_timeout" | "analytics_not_configured" | "analytics_unavailable" | "analytics_timeout" | "code_version_conflict" | "url_not_allowed" | "too_large" | "upgrade_required" | "server_older" | "claim_lost" | "code_changed" | "too_many_steps" | "run_ended" | "value_missing" | "unsupported_step_type" | "run_cost_cap_exceeded" | "result_schema_validation_failed" | "environment_not_found" | "ssrf_blocked" | "endpoint_unreachable" | "describe_signature_invalid" | "describe_invalid" | "signing_secret_required";
             /**
              * Format: int64
              * @description The amount used when the call was refused
@@ -6111,6 +6133,8 @@ export type components = {
             current?: number;
             /** @description Optional supplemental error details (e.g. per-field validation messages) */
             details?: string[] | null;
+            /** @description The field of the request the error is about, when it is about one */
+            field?: string;
             /** @description The limit that was reached, such as runs_per_month or jobs */
             kind?: string;
             /**
@@ -7070,7 +7094,10 @@ export type components = {
              */
             readonly $schema?: string;
             environment_id?: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description Days until the key ends, 1 to 36500. Required unless the project sets max_key_lifetime_days, which then gives a key that names none that lifetime.
+             */
             expires_in_days?: number;
             name: string;
             organization_id?: string;
@@ -7079,7 +7106,8 @@ export type components = {
             /** Format: int64 */
             rotation_interval_days?: number;
             rotation_webhook_url?: string;
-            scopes?: string[] | null;
+            /** @description The permissions of the key, at least one */
+            scopes: string[] | null;
         };
         CreateAPIKeyResponse: {
             /**
@@ -8212,6 +8240,33 @@ export type components = {
              * @example ok
              */
             status: string;
+        };
+        HealthOutputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/HealthOutputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description The version of the HTTP API, major.minor.patch. A client that knows another major version does not know this API.
+             * @example 2.0.0
+             */
+            api_version: string;
+            /**
+             * @description The oldest Strait CLI that works with this server, major.minor.patch
+             * @example 0.2.0
+             */
+            min_cli_version: string;
+            /**
+             * @description Service health status
+             * @example ok
+             */
+            status: string;
+            /** @description The time of the answer, RFC 3339 in UTC */
+            timestamp: string;
+            /** @description The build of the server */
+            version: string;
         };
         HealthSummary: {
             /** Format: int64 */
@@ -11126,11 +11181,14 @@ export type components = {
             attempt: number;
             /**
              * Format: date-time
-             * @description The steps of a workflow run have no times yet.
+             * @description Absent for a step of a workflow run, which is saved once it has started.
              */
             created_at?: string;
             error?: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the step completed or failed for good. Absent for a step that has not ended, and for one that waited for parallel branches.
+             */
             finished_at?: string;
             /** @description The id of the step of a pipeline run, or the key of the step of a workflow run. */
             id: string;
@@ -11140,7 +11198,10 @@ export type components = {
             /** @description What only a step of a pipeline run has. */
             pipeline?: components["schemas"]["RunPipelineStep"];
             run_id: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the first try of the step began, or when its wait opened.
+             */
             started_at?: string;
             status: string;
             /** @description The name of the step. */
@@ -11163,6 +11224,8 @@ export type components = {
             failed: number;
             /** Format: double */
             p95_duration_ms: number;
+            /** Format: double */
+            p99_duration_ms: number;
             /** Format: double */
             success_rate: number;
             /** Format: int64 */
@@ -11235,7 +11298,17 @@ export type components = {
             error?: unknown;
             /** @description What the step is, such as run, sleep or wait. */
             kind: string;
+            /**
+             * Format: date-time
+             * @description When a failed step with tries left runs again.
+             */
+            next_try_at?: string;
             timed_out: boolean;
+            /**
+             * Format: date-time
+             * @description When an open sleep ends, or an open wait times out.
+             */
+            wait_until?: string;
         };
         RunsByTrigger: {
             /** Format: double */
@@ -11868,6 +11941,53 @@ export type components = {
             revoked_at?: string;
             /** @description False: the reader sees hashes of payloads and outputs. True: the reader sees them as the project does, with secrets still hidden. */
             values_allowed: boolean;
+        };
+        SyncEndpointRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SyncEndpointRequest.json
+             */
+            readonly $schema?: string;
+            /** @description The slug of the environment of the project that receives the code. */
+            environment: string;
+            /** @description The signing secret of the endpoint, 32 to 4096 bytes. Needed when the endpoint is new to Strait or its secret changed. Setting it needs secrets:write. */
+            signing_secret?: string;
+            /** @description Where serve() answers, such as https://app.example.com/api/strait. It must pass the SSRF guard. */
+            url: string;
+        };
+        SyncEndpointResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SyncEndpointResponse.json
+             */
+            readonly $schema?: string;
+            /** @description The code version the endpoint reported. */
+            code_version: string;
+            /** @description One entry for each job the endpoint answered with. */
+            jobs: components["schemas"]["SyncedItem"][] | null;
+            /** @description The workflows of the environment the endpoint no longer answers with. They stay. */
+            missing_workflows: string[] | null;
+            /** @description The address of this one build, which the code version and the jobs are registered at. Absent when the host of the endpoint gives none. */
+            per_build_url?: string;
+            /**
+             * @description created when a code version is new for the environment, updated when the sync changed something else, unchanged when it changed nothing.
+             * @enum {string}
+             */
+            status: "created" | "updated" | "unchanged";
+            /** @description The address the sync called. */
+            url: string;
+            /** @description One entry for each workflow the endpoint answered with. */
+            workflows: components["schemas"]["SyncedItem"][] | null;
+        };
+        SyncedItem: {
+            slug: string;
+            /**
+             * @description created: a new code version or job. updated: a known code version made current again or moved, or a job whose address, schemas or secret changed. unchanged: nothing.
+             * @enum {string}
+             */
+            status: "created" | "updated" | "unchanged";
         };
         TagCost: {
             /** Format: int64 */
@@ -13086,7 +13206,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HealthCheckOutputBody"];
+                    "application/json": components["schemas"]["HealthOutputBody"];
                 };
             };
             /** @description Error */
@@ -19245,6 +19365,120 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "sync-endpoint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncEndpointRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncEndpointResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

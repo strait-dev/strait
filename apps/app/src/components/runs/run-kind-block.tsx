@@ -21,6 +21,7 @@ import {
 } from "@setluca/ui/components/table";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode } from "react";
+import { RunSteps } from "@/components/runs/run-steps";
 import { RunLink, RunTargetLink } from "@/components/runs/run-target";
 import type {
   PaginatedResponse,
@@ -29,8 +30,6 @@ import type {
   RunSummary,
 } from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
-import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import { formatDuration } from "@/lib/format";
 import { RUN_KIND_LABELS } from "@/lib/status";
 
 const UNDO_LABELS = {
@@ -104,7 +103,16 @@ const FACTS = {
 } as const;
 
 /** What only a run of this kind has: its facts, its steps and its runs. */
-export function RunKindBlock({ run, steps }: { run: Run; steps: RunStep[] }) {
+export function RunKindBlock({
+  run,
+  steps,
+  hasMoreSteps,
+}: {
+  run: Run;
+  steps: RunStep[];
+  /** Whether the run has more steps than `steps`. */
+  hasMoreSteps: boolean;
+}) {
   const facts = FACTS[run.kind](run).filter(
     ({ value }) => value !== undefined && value !== ""
   );
@@ -128,73 +136,12 @@ export function RunKindBlock({ run, steps }: { run: Run; steps: RunStep[] }) {
             </Fragment>
           ))}
         </DescriptionList>
-        {run.kind === "job" ? null : <RunSteps steps={steps} />}
+        {run.kind === "job" ? null : (
+          <RunSteps hasMore={hasMoreSteps} run={run} steps={steps} />
+        )}
         <ChildRuns runId={run.id} />
       </CardContent>
     </Card>
-  );
-}
-
-/** How long something took, or how long it runs already once in the browser. */
-function Duration({ start, end }: { start?: string; end?: string }) {
-  const isHydrated = useIsHydrated();
-  if (!start) {
-    return "-";
-  }
-  return end || isHydrated ? formatDuration(start, end ?? null) : "In progress";
-}
-
-/** The run that does the step, for a step that has one. */
-function StepRun({ step }: { step: RunStep }) {
-  const id = step.pipeline?.job_run_id ?? step.workflow?.child_run_id;
-  return id ? <RunLink id={id} /> : "-";
-}
-
-function RunSteps({ steps }: { steps: RunStep[] }) {
-  return (
-    <section aria-label="Steps" className="flex flex-col gap-2">
-      <h2 className="font-medium text-sm">Steps</h2>
-      {steps.length === 0 ? (
-        <p className="text-muted-foreground text-sm">
-          No step of this run has started yet.
-        </p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Step</TableHead>
-              <TableHead>Run</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Attempt</TableHead>
-              <TableHead>Duration</TableHead>
-              <TableHead>Error</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {steps.map((step) => (
-              <TableRow key={step.id}>
-                <TableCell className="font-mono text-sm">
-                  {step.step_ref}
-                </TableCell>
-                <TableCell>
-                  <StepRun step={step} />
-                </TableCell>
-                <TableCell>
-                  <StatusBadge status={step.status} />
-                </TableCell>
-                <TableCell className="tabular-nums">{step.attempt}</TableCell>
-                <TableCell className="font-mono text-sm tabular-nums">
-                  <Duration end={step.finished_at} start={step.started_at} />
-                </TableCell>
-                <TableCell className="text-muted-foreground text-sm">
-                  {step.error || "-"}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-    </section>
   );
 }
 
