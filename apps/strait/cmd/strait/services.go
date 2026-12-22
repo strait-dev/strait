@@ -1131,12 +1131,12 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 		if adaptive != nil {
 			pressure := newWorkerPressure(deps.dispatch.pool, cfg)
 			adaptive.Run(ctx, 3*time.Second, func(probeCtx context.Context) (int, float64, bool, error) {
-				stats, err := deps.dispatch.queries.QueueStats(probeCtx)
+				queued, err := deps.dispatch.queries.QueuedRunsUpTo(probeCtx, int64(adaptive.DepthOfInterest()))
 				if err != nil {
 					return 0, 0, false, err
 				}
 				//nolint:contextcheck // a gauge read has no request context
-				return stats.Queued, adaptive.PeakUtilization(p.ActiveCount()), pressure.high(), nil
+				return int(queued), adaptive.PeakUtilization(p.ActiveCount()), pressure.high(), nil
 			}, slog.Default())
 		}
 		return nil

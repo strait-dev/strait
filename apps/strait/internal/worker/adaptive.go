@@ -50,6 +50,15 @@ func NewAdaptiveConcurrency(minLimit, maxLimit, initial int) *AdaptiveConcurrenc
 	}
 }
 
+// deepQueue is the backlog over which the limit doubles.
+const deepQueue = 1000
+
+// DepthOfInterest is the backlog the probe has to count up to: a longer one changes no decision, and counting it would
+// read every run that waits.
+func (a *AdaptiveConcurrency) DepthOfInterest() int {
+	return max(deepQueue, a.CurrentLimit()*2) + 1
+}
+
 // ObserveActive tells the limit how many runs are going after a claim. The limit is judged by the
 // most there were between two checks: at one instant the slots can be empty because their runs
 // finished in one batch and the next claim is on its way, while the limit is what holds the
@@ -96,7 +105,7 @@ func (a *AdaptiveConcurrency) ObserveWithPressure(queueDepth int, utilization fl
 	// Scale up: tiered by queue depth severity.
 	if queueDepth > current*2 && utilization > 0.70 {
 		factor := 0.25 // 25% increase on mild backlog
-		if queueDepth > 1000 {
+		if queueDepth > deepQueue {
 			factor = 1.0 // Double on deep queue
 		} else if queueDepth > 100 {
 			factor = 0.50 // 50% increase on moderate queue

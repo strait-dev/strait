@@ -266,3 +266,17 @@ func BenchmarkAdaptiveConcurrencyObserveIdle(b *testing.B) {
 		}
 	}
 }
+
+// The probe stops counting at DepthOfInterest, so a backlog over it has to lead to the same limit as its full count.
+func TestAdaptiveConcurrencyDepthOfInterest(t *testing.T) {
+	t.Parallel()
+	for start := 1; start <= 1200; start += 7 {
+		for _, depth := range []int{0, 1, start, start * 2, start*2 + 1, 100, 101, 1000, 1001, 5000, 1_000_000} {
+			full := NewAdaptiveConcurrency(1, 5000, start)
+			counted := NewAdaptiveConcurrency(1, 5000, start)
+			want := full.Observe(depth, 1)
+			got := counted.Observe(min(depth, counted.DepthOfInterest()), 1)
+			require.Equal(t, want, got, "limit %d, backlog %d", start, depth)
+		}
+	}
+}
