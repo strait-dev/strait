@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net"
 	"os"
 	"slices"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -29,7 +31,7 @@ import (
 // target to deliver to, and "webhooks" ones a subscription to run.completed.
 // RELAY_DRAIN_EVENTS sets the size of the backlog, 100,000 by default,
 // RELAY_DRAIN_BATCH the batch size, and RELAY_DRAIN_STATEMENTS=1 logs the time
-// of each statement. Run it with -benchtime=1x.
+// of each statement. RELAY_DRAIN_RTT_US adds a network round trip. Run it with -benchtime=1x.
 func BenchmarkRelayDrain(b *testing.B) {
 	for _, hooks := range []bool{false, true} {
 		name := "plain"
@@ -64,10 +66,9 @@ func benchRelayDrain(b *testing.B, hooks bool) {
 		}
 	}
 
-	counter := &testutil.RoundTrips{}
+	counter := &testutil.RoundTrips{LockStatement: "FOR UPDATE OF h"}
 	timer := &statementTimer{RoundTrips: counter, spent: map[string]time.Duration{}, calls: map[string]int{}}
-	pool, err := eventsDB.TracedPool(ctx, timer)
-	require.NoError(b, err)
+	pool := drainPool(b, ctx, timer)
 	b.Cleanup(pool.Close)
 	batch := envInt(b, "RELAY_DRAIN_BATCH", 0)
 	relay, err := events.NewRelay(events.Config{
@@ -122,14 +123,48 @@ func benchRelayDrain(b *testing.B, hooks bool) {
 	var left int
 	require.NoError(b, eventsDB.Pool.QueryRow(ctx, `SELECT count(*) FROM event_outbox WHERE published_at IS NULL`).Scan(&left))
 	require.Zero(b, left)
-	passes := timer.passes()
+	// A pass is one transaction while no sink is owed anything.
+	passes := counter.Commits()
 	b.ReportMetric(float64(drained)/took.Seconds(), "events/s")
 	b.ReportMetric(float64(counter.Count())/float64(passes), "rt/pass")
 	b.ReportMetric(float64(counter.Statements())/float64(passes), "stmt/pass")
 	b.ReportMetric(float64(passes), "passes")
+	_, held := counter.Locked()
+	b.ReportMetric(float64(held.Microseconds())/1000/float64(passes), "lock-ms/pass")
 	if os.Getenv("RELAY_DRAIN_STATEMENTS") != "" {
 		timer.log(b, took)
 	}
+}
+
+// drainPool is a pool whose every write to the server first waits RELAY_DRAIN_RTT_US
+// microseconds, the round trip to a database that is not on this machine.
+func drainPool(b *testing.B, ctx context.Context, tracer pgx.QueryTracer) *pgxpool.Pool { //nolint:revive // b first, as in testutil
+	b.Helper()
+	cfg, err := pgxpool.ParseConfig(eventsDB.ConnStr)
+	require.NoError(b, err)
+	cfg.MaxConns = 4
+	cfg.ConnConfig.Tracer = tracer
+	if delay := time.Duration(envInt(b, "RELAY_DRAIN_RTT_US", 0)) * time.Microsecond; delay > 0 {
+		dial := cfg.ConnConfig.DialFunc
+		cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := dial(ctx, network, addr)
+			return delayedConn{Conn: conn, delay: delay}, err
+		}
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(b, err)
+	return pool
+}
+
+type delayedConn struct {
+	net.Conn
+
+	delay time.Duration
+}
+
+func (c delayedConn) Write(p []byte) (int, error) {
+	time.Sleep(c.delay)
+	return c.Conn.Write(p)
 }
 
 func envInt(tb testing.TB, name string, fallback int) int {
@@ -198,14 +233,6 @@ func (t *statementTimer) reset() {
 	defer t.mu.Unlock()
 	clear(t.spent)
 	clear(t.calls)
-}
-
-// passes is how many transactions began, which is one for each pass while no sink
-// is owed anything.
-func (t *statementTimer) passes() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.calls["begin"]
 }
 
 func (t *statementTimer) log(b *testing.B, took time.Duration) {

@@ -332,6 +332,7 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 | `WEBHOOK_IDLE_CONN_TIMEOUT` | `1m` | Idle connection timeout for webhook transports. |
 | `WEBHOOK_MAX_PAYLOAD_BYTES` | `1048576` | Max webhook payload size. |
 | `WEBHOOK_MAX_ATTEMPTS` | `3` | Max attempts for webhook delivery. |
+| `OUTBOX_RELAY_BATCH_SIZE` | `500` | How many events the outbox relay publishes in one transaction, from `1` to `2000`. The relay turns state changes into webhook and notification deliveries, live updates and audit entries. Raise it if the age of the oldest unpublished event grows under load. A larger value uses more memory, because the relay holds the results of all runs of a batch that a webhook carries. |
 | `WEBHOOK_CONCURRENCY` | `50` | Max concurrent webhook deliveries per process. A fifth of these slots, and at least one, are kept for endpoint hosts with no delivery in progress, so a few slow hosts cannot take them all. |
 | `WEBHOOK_HOST_CONCURRENCY` | `10` | Max concurrent webhook deliveries per process to one endpoint host, so a slow host cannot take every delivery slot. It also caps the size of a batch when `WEBHOOK_BATCH_ENABLED` is set. |
 | `WEBHOOK_BATCH_ENABLED` | `false` | Enable batch webhook delivery when supported by the target. |

@@ -119,14 +119,16 @@ A live update names what changed in `table`: `runs` for a run of any kind, `wait
    drain that read events it pauses until `PassSpacing` (35 ms) has passed since the drain began, then
    waits for a notification for at most the poll interval (250 ms). The poll alone keeps
    write-to-dashboard under a second when a notification is lost.
-3. A pass is one transaction. In order, it holds the fence; reads up to 500 due events in `seq` order;
+3. A pass is one transaction. In order, it holds the fence; reads up to `OUTBOX_RELAY_BATCH_SIZE` (500) due events in `seq` order;
    plans every row in memory from one read of the delivery targets, one of the runs something is to be
    sent about and one of the new event waits; reads the announced Record entries; settles the cache barriers; then, under one
    savepoint, writes the webhook deliveries, the notification deliveries, the `run_stats` upsert
    and the log drain feed, one statement per table; publishes the
    invalidations and the live updates, one Redis round trip each; marks the events; and appends the Record entries last, so
-   a chain's head is locked only for that append and the commit. Round trips do not grow with the
-   batch. With an analytics store, the same mark also sets exported on an event that would write no
+   a chain's head is locked only for that append and the commit. Writes whose answer nobody reads wait for the next
+   statement that has one (`Store.KeepWrites`, `store.WithDeferringTx`), so a pass is 7 round trips to PostgreSQL, or 10
+   with webhooks, and they do not grow with the batch. The savepoint goes alone: the driver prepares every new statement of a
+   round trip before it runs the first, so a locked table would fail it before there is a savepoint to go back to. With an analytics store, the same mark also sets exported on an event that would write no
    row; with none configured, on every event. `Config.ExportConfigured` without `Analytics` is a process that
    could not make its client: it marks nothing that has a row, so the events wait for one that can export.
 4. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record entries
@@ -251,7 +253,8 @@ The models are [outbox](../../specs/outbox/README.md), [sinkowed](../../specs/si
   try it, and only the retries do, after 1 s, doubling to 5 s, or to 30 s when they time out. One event at fault, alone in a
   quiet sink, looks like an outage, so the events after it can be up to 5 s late there. The leader keeps this in memory (`sinkStates`), so a
   new leader finds out again with its first pass. The first pass that meets a locked table waits for the pool's
-  `lock_timeout` once.
+  `lock_timeout`, and then for 1 s more: the error of the write of all sinks does not say whose it is, so the sink is
+  found by trying each.
 - **A sink refuses one event for good.** After 10 counted tries its note gets `failed_at` and the later events of
   the object go on. It is kept 14 days and counted in `strait_events_outbox_failed`.
 - **A late row is built from the targets of that moment.** A webhook or channel that was added while the sink was down gets the
@@ -283,7 +286,7 @@ defaults set in `relay.go`, and `cmd/strait` leaves them at the default.
 | `WEBHOOK_MAX_ATTEMPTS` | 3 | Attempts a webhook delivery row is given (`Config.WebhookMaxAttempts`). A job webhook gets the same from `store.Queries.SetWebhookMaxAttempts`. |
 | `Config.PassSpacing` | 35 ms | Least time between starts of two busy passes; the most it adds to a delivery. Negative turns it off. |
 | `Config.PollInterval` | 250 ms | How long an idle relay waits for a wake before it looks. |
-| `Config.BatchSize` | 500 | Events one pass reads. |
+| `OUTBOX_RELAY_BATCH_SIZE` | 500 | Events one pass reads (`Config.BatchSize`), 1 to 2000. More makes a backlog drain faster, and holds the heads of the chains and the rows of a batch in memory longer. |
 | `Config.ExportInterval` | 2 s | Spacing of analytics inserts, doubled for each failure in a row after the first, to 60 s. |
 | `Config.BarrierPassBudget` | 4 s | Time a pass may spend on cache barriers. |
 

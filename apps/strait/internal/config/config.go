@@ -292,6 +292,11 @@ type Config struct {
 	WebhookBatchEnabled        bool          `env:"WEBHOOK_BATCH_ENABLED" default:"false"`
 	WebhookMaxBatchSize        int           `env:"WEBHOOK_MAX_BATCH_SIZE" default:"50"`
 
+	// OutboxRelayBatchSize is how many events one pass of the outbox relay
+	// publishes. A pass keeps their rows, with the results a webhook carries, in
+	// memory and in one transaction.
+	OutboxRelayBatchSize int `env:"OUTBOX_RELAY_BATCH_SIZE" default:"500" min:"none"`
+
 	// Worker settings
 	WebhookMaxAttempts       int `env:"WEBHOOK_MAX_ATTEMPTS" default:"3"`
 	DefaultJobMaxAttempts    int `env:"DEFAULT_JOB_MAX_ATTEMPTS" default:"3"`

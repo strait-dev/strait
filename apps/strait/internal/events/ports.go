@@ -15,11 +15,17 @@ type Store interface {
 	// InTx runs fn in a transaction, or in a savepoint when the Store is already
 	// inside one.
 	InTx(ctx context.Context, fn func(tx Store) error) error
+	// KeepWrites is the same transaction, whose writes may wait for the next statement
+	// that has an answer and go out with it in one round trip. The error of one that
+	// waited comes from that statement.
+	KeepWrites() Store
+	// FlushKept sends the writes that wait.
+	FlushKept(ctx context.Context) error
 	// EnterPlatformScope lets the transaction see every project's rows.
 	EnterPlatformScope(ctx context.Context) error
 
 	AcquireOutboxFence(ctx context.Context, system store.SystemScope) (int64, error)
-	HoldOutboxFence(ctx context.Context, system store.SystemScope, fence int64) (bool, error)
+	HoldOutboxFence(ctx context.Context, system store.SystemScope, fence int64) error
 	ListPendingOutboxEvents(ctx context.Context, system store.SystemScope, limit int) ([]store.OutboxEvent, error)
 	MarkOutboxEvents(ctx context.Context, system store.SystemScope, outcomes []store.OutboxOutcome, exportDone bool) error
 	// LimitSinkWrites shortens the time limits of the statements that follow in the
@@ -62,16 +68,32 @@ type Store interface {
 
 // NewStore adapts the store queries. They must carry the audit signing key: the
 // relay writes run audit entries.
-func NewStore(q *store.Queries) Store { return queriesStore{q} }
+func NewStore(q *store.Queries) Store { return queriesStore{Queries: q} }
 
-type queriesStore struct{ *store.Queries }
+type queriesStore struct {
+	*store.Queries
+
+	inTx bool
+}
 
 var _ Store = queriesStore{}
 
 func (s queriesStore) InTx(ctx context.Context, fn func(Store) error) error {
-	return s.WithTxQueries(ctx, func(tx *store.Queries) error {
-		return fn(queriesStore{tx})
+	return s.WithDeferringTx(ctx, func(tx *store.Queries) error {
+		// A savepoint is there before the statements it is for are sent. The driver
+		// prepares every new statement of a round trip before it runs the first, and one
+		// that cannot be prepared, as on a locked table, would leave none to go back to.
+		if s.inTx {
+			if err := tx.FlushKept(ctx); err != nil {
+				return err
+			}
+		}
+		return fn(queriesStore{Queries: tx, inTx: true})
 	})
+}
+
+func (s queriesStore) KeepWrites() Store {
+	return queriesStore{Queries: s.Queries.KeepWrites(), inTx: s.inTx}
 }
 
 // Listener is the relay's own database session: the leader lock and the wake-up

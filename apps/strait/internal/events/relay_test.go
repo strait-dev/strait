@@ -168,9 +168,16 @@ func (m *relayMemory) AcquireOutboxFence(context.Context, store.SystemScope) (in
 	return 1, nil
 }
 
-func (m *relayMemory) HoldOutboxFence(context.Context, store.SystemScope, int64) (bool, error) {
-	return !m.replaced, nil
+func (m *relayMemory) HoldOutboxFence(context.Context, store.SystemScope, int64) error {
+	if m.replaced {
+		return store.ErrOutboxFenceLost
+	}
+	return nil
 }
+
+func (m *relayMemory) KeepWrites() Store { return m }
+
+func (m *relayMemory) FlushKept(context.Context) error { return nil }
 
 // ListPendingOutboxEvents mirrors the query: unpublished, not failed, due, and
 // not behind an earlier row of the same aggregate that is backing off.
@@ -992,7 +999,7 @@ func TestRelayAppendsAPassTogether(t *testing.T) {
 
 		require.NoError(t, relay.Drain(t.Context()))
 
-		assert.Equal(t, []int{3, 1, 1, 1}, memory.appends, "one try together, then one per event")
+		assert.Equal(t, []int{3, 3, 1, 1, 1}, memory.appends, "one try with the other sinks, one alone, then one per event")
 		require.Len(t, memory.audits, 2)
 		assert.Equal(t, []string{memory.events[0].ID, memory.events[2].ID}, []string{memory.audits[0].ID, memory.audits[1].ID})
 		assert.Len(t, memory.webhooks, 3, "the webhooks do not wait for the record")
@@ -1091,7 +1098,7 @@ func TestRelayWritesAPassAsSets(t *testing.T) {
 		assert.Equal(t, runB, memory.webhooks[0].RunID)
 		assert.Len(t, memory.notifications, 2)
 		assert.Len(t, memory.audits, 4)
-		assert.Equal(t, []int{2, 1, 1}, memory.webhookInserts, "together, then one event at a time")
+		assert.Equal(t, []int{2, 2, 1, 1}, memory.webhookInserts, "with the other sinks, alone, then one event at a time")
 	})
 
 	t.Run("EVT-060 a delivery that cannot be built holds back its aggregate only", func(t *testing.T) {

@@ -265,3 +265,81 @@ func TestRequestTx_KeptStatements(t *testing.T) {
 		usable(t)
 	})
 }
+
+// A deferring transaction sends its BEGIN and its scope with the first statement, and that
+// statement must already run under the scope of its context.
+func TestDeferringTx_Isolation(t *testing.T) {
+	ctx := t.Context()
+	projects, jobs := requestTxProjects(t, ctx)
+	pool := appRolePool(t, ctx, pgx.QueryExecModeCacheStatement, nil)
+	q := store.NewWithContextRouting(store.NewScopedPool(pool, pool, false))
+	visible := func(ctx context.Context, t *testing.T) []string {
+		t.Helper()
+		var ids []string
+		require.NoError(t, q.WithDeferringTx(ctx, func(tx *store.Queries) error {
+			return tx.WithDeferringTx(ctx, func(savepoint *store.Queries) error {
+				for _, id := range jobs {
+					if job, err := savepoint.GetJob(ctx, id); err == nil {
+						ids = append(ids, job.ID)
+					} else if !errors.Is(err, store.ErrJobNotFound) {
+						return err
+					}
+				}
+				return nil
+			})
+		}))
+		return ids
+	}
+
+	for i := range projects {
+		assert.Equal(t, []string{jobs[i]}, visible(store.ProjectScopedContext(ctx, projects[i]), t))
+	}
+	assert.Equal(t, jobs[:], visible(store.PlatformContext(ctx, store.PlatformRelay), t))
+	assert.Empty(t, visible(ctx, t), "a context with no scope")
+}
+
+// A write that was kept back and is refused must fail its transaction: from FlushKept, or from the
+// commit of a caller that never asked.
+func TestDeferringTx_KeptWriteFails(t *testing.T) {
+	ctx := t.Context()
+	projects, _ := requestTxProjects(t, ctx)
+	q := store.New(testDB.Pool)
+	system := store.NewSystemScope("test")
+	delivery := func(channel string) []domain.NotificationDelivery {
+		return []domain.NotificationDelivery{{ChannelID: channel, ProjectID: projects[0], EventType: "run.failed", Payload: []byte(`{}`), Status: "pending"}}
+	}
+	count := func() (n int) {
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM notification_deliveries WHERE project_id = $1`, projects[0]).Scan(&n))
+		return n
+	}
+	channel := &domain.NotificationChannel{
+		ProjectID: projects[0], ChannelType: domain.ChannelTypeWebhook, Name: "ops", Config: []byte(`{"url":"https://example.com"}`), Enabled: true,
+	}
+	require.NoError(t, q.CreateNotificationChannel(ctx, channel))
+
+	for name, flush := range map[string]bool{"at the flush": true, "at the commit": false} {
+		t.Run(name, func(t *testing.T) {
+			reached := false
+			err := q.WithDeferringTx(ctx, func(tx *store.Queries) error {
+				kept := tx.KeepWrites()
+				require.NoError(t, kept.CreateOutboxNotificationDeliveries(ctx, system, delivery(channel.ID)))
+				require.NoError(t, kept.CreateOutboxNotificationDeliveries(ctx, system, delivery(newID())), "nothing was sent yet")
+				if flush {
+					if err := tx.FlushKept(ctx); err != nil {
+						return err
+					}
+				}
+				reached = true
+				return nil
+			})
+			require.ErrorContains(t, err, "notification_deliveries_channel_id_fkey")
+			assert.Equal(t, !flush, reached)
+			assert.Zero(t, count(), "the write before it went with it")
+		})
+	}
+
+	require.NoError(t, q.WithDeferringTx(ctx, func(tx *store.Queries) error {
+		return tx.KeepWrites().CreateOutboxNotificationDeliveries(ctx, system, delivery(channel.ID))
+	}))
+	assert.Equal(t, 1, count())
+}

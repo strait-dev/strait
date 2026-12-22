@@ -78,7 +78,7 @@ func (q *Queries) AppendAuditEventsUnannounced(ctx context.Context, events ...*d
 		trace.WithAttributes(attribute.Int("record.entries", len(events))))
 	defer span.End()
 
-	if err := q.appendRecordEntriesAs(ctx, events, recordAppend{}); err != nil {
+	if err := q.appendRecordEntriesAs(ctx, events, recordAppend{together: true}); err != nil {
 		return fmt.Errorf("append audit events: %w", err)
 	}
 	return nil
