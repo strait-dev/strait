@@ -98,7 +98,7 @@ func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatc
 		e.logger.Warn("worker dequeue failed", "claimed", len(workerRuns), "error", wErr)
 	}
 	e.observeWorkerCalls(len(workerRuns), open)
-	more := claimMore{backlog: short || filledAQueue(&slots, workerRuns)}
+	more := claimMore{backlog: short || filledAQueue(slots, workerRuns)}
 	if len(workerRuns) >= workerLimit {
 		// Slots of the workers that are all taken open again only when a run ends.
 		more = claimMore{backlog: true, refill: beyond > 0}
@@ -140,7 +140,7 @@ func (e *Executor) workerRoom(open, shared int, own bool) (room, beyond int) {
 }
 
 // filledAQueue reports whether the claim, which counted its runs in slots, took all the room of a queue.
-func filledAQueue(slots *domain.WorkerQueueAvailability, runs []domain.JobRun) bool {
+func filledAQueue(slots domain.WorkerQueueAvailability, runs []domain.JobRun) bool {
 	if slots.Free == nil {
 		return false
 	}
