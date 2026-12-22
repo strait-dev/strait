@@ -13,7 +13,7 @@ import (
 
 // workerQueueDequeuer claims worker-mode runs for specific queues.
 type workerQueueDequeuer interface {
-	DequeueNForWorkerQueues(ctx context.Context, n int, queues []domain.WorkerQueueRef) ([]domain.JobRun, error)
+	DequeueForWorkerSlots(ctx context.Context, n int, slots domain.WorkerQueueAvailability) ([]domain.JobRun, error)
 }
 
 // QueueSnapshotter returns the environment-qualified queues whose workers this
@@ -77,15 +77,15 @@ func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatc
 	if e.queueSnapshotter == nil {
 		return claimMore{}
 	}
-	availability := e.queueSnapshotter.SnapshotWorkerQueueAvailability()
-	workerLimit := min(claimed.remaining(), availability.SlotsAvailable)
-	workerQueues := e.partitionWorkerQueues(availability.Queues)
+	slots, short := e.slots.open(e.queueSnapshotter.SnapshotWorkerQueueAvailability)
+	slots.Queues = e.partitionWorkerQueues(slots.Queues)
+	room, open := claimed.remaining(), slots.SlotsAvailable
+	workerLimit := min(room, open)
 	wq, ok := e.queue.(workerQueueDequeuer)
-	if !ok || len(workerQueues) == 0 || workerLimit <= 0 {
-		return claimMore{}
+	if !ok || len(slots.Queues) == 0 || workerLimit <= 0 {
+		return claimMore{backlog: short}
 	}
-	room := claimed.remaining()
-	workerRuns, wErr := wq.DequeueNForWorkerQueues(ctx, workerLimit, workerQueues)
+	workerRuns, wErr := wq.DequeueForWorkerSlots(ctx, workerLimit, slots)
 	// A scan that fails on a later route still returns what it claimed before it.
 	claimed.append(workerRuns)
 	if wErr != nil {
@@ -94,7 +94,17 @@ func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatc
 	}
 	full := len(workerRuns) >= workerLimit
 	// Slots of the workers that are all taken open again only when a run ends.
-	return claimMore{backlog: full, refill: full && workerLimit == room && availability.SlotsAvailable > workerLimit}
+	return claimMore{backlog: full || short || filledAQueue(&slots, workerRuns), refill: full && open > room}
+}
+
+// filledAQueue reports whether the claim, which counted its runs in slots, took all the room of a queue.
+func filledAQueue(slots *domain.WorkerQueueAvailability, runs []domain.JobRun) bool {
+	if slots.Free == nil {
+		return false
+	}
+	return slices.ContainsFunc(runs, func(run domain.JobRun) bool {
+		return run.WorkerRoute != domain.WorkerQueueRef{} && slots.Room(run.WorkerRoute) == 0
+	})
 }
 
 func (e *Executor) dequeueAcrossPartitions(ctx context.Context, capacity int) ([]domain.JobRun, error) {

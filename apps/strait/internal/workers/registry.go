@@ -492,7 +492,7 @@ func (r *ConnectionRegistry) SnapshotWorkerQueueAvailability() domain.WorkerQueu
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	seen := make(map[domain.WorkerQueueRef]struct{})
+	free := make(map[domain.WorkerQueueRef]int)
 	slotsAvailable := 0
 	for _, w := range r.workers {
 		if readyFree(w) == 0 {
@@ -500,23 +500,24 @@ func (r *ConnectionRegistry) SnapshotWorkerQueueAvailability() domain.WorkerQueu
 		}
 		slotsAvailable += int(w.SlotsAvailable)
 		for _, q := range w.Queues {
-			seen[domain.WorkerQueueRef{
+			free[domain.WorkerQueueRef{
 				ProjectID:     w.ProjectID,
 				QueueName:     q,
 				EnvironmentID: w.EnvironmentID,
-			}] = struct{}{}
+			}] += int(w.SlotsAvailable)
 		}
 	}
-	if len(seen) == 0 {
+	if len(free) == 0 {
 		return domain.WorkerQueueAvailability{}
 	}
-	out := make([]domain.WorkerQueueRef, 0, len(seen))
-	for ref := range seen {
+	out := make([]domain.WorkerQueueRef, 0, len(free))
+	for ref := range free {
 		out = append(out, ref)
 	}
 	return domain.WorkerQueueAvailability{
 		Queues:         out,
 		SlotsAvailable: slotsAvailable,
+		Free:           free,
 	}
 }
 

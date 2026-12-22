@@ -133,7 +133,8 @@ a gateway every 500 ms (`deliveryPollInterval`).
 
 **Steps.**
 
-1. **Claim.** The engine claims runs of the queues with a free slot on a worker that a gateway delivers to.
+1. **Claim.** The engine claims runs of the queues with a free slot on a worker that a gateway delivers to,
+   and of each no more than those workers have open slots (`WorkerQueueAvailability.Free`).
 2. **Route.** It [picks a worker](#the-choice-of-a-worker) and writes the row with status `assigned`. Runs
    claimed together are routed with one read and one write, or with none when the workers were read just now.
 3. **Take.** One loop of the gateway (`delivery`) claims its rows with `ClaimGatewayTasks`, which stamps

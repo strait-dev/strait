@@ -149,7 +149,14 @@ func (e *Executor) submitClaimed(ctx context.Context, runs []domain.JobRun, clai
 		addWorkerRunBreadcrumb(execCtx, "queue.claim", "run claimed", &run, nil, map[string]any{
 			"priority": run.Priority,
 		})
-		e.pool.submit(execCtx, func() { e.executeClaimed(execCtx, &run, claimedAt) }, e.slotFreed)
+		slotTaken := func() {}
+		if run.ExecutionMode == domain.ExecutionModeWorker {
+			execCtx, slotTaken = e.awaitSlot(execCtx, &run)
+		}
+		e.pool.submit(execCtx, func() {
+			defer slotTaken()
+			e.executeClaimed(execCtx, &run, claimedAt)
+		}, e.slotFreed)
 	}
 }
 

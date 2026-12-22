@@ -567,27 +567,31 @@ func TestExecuteWorkerMode_UnknownStatusTreatedAsFailure_WRK081(t *testing.T) {
 	requireNoStatusUpdateTo(t, ms.statusUpdates(), domain.RunStateCompleted)
 }
 
-// TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker_RUNS276 asserts that the
-// existing "no worker available" path requeues the run unchanged.
+// A run claimed for a slot that was gone goes back to the queue unchanged but for a short wait. Sent back at once
+// it would be claimed and refused in a loop while the count of open slots is behind.
 func TestExecuteWorkerMode_DispatchErrorRequeuesOnNoWorker_RUNS276(t *testing.T) {
 	t.Parallel()
 	dispatcher := &fakeWorkerDispatcher{
 		err: fmt.Errorf("dispatcher busy: %w", workers.ErrNoWorkerForQueue),
 	}
-
-	ms := &mockExecutorStore{
-		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
-			return workerModeJob(3), nil
-		},
-	}
+	ms := &mockExecutorStore{}
 	exec, _ := newWorkerModeExecutor(t, ms, dispatcher)
+	exec.queue = &mockExecQueue{enqueueExistingFn: func(context.Context, *domain.JobRun) error {
+		assert.Fail(t, "a run that waits is sent again by the release of due runs")
+		return nil
+	}}
 
 	run := testRun(1)
 	run.Status = domain.RunStateRunning
+	before := time.Now()
 	exec.executeWorkerMode(context.Background(), run, workerModeJob(3))
 
 	requeue := requireRetryTransition(t, ms.statusUpdates())
-	assertQueuedResetFields(t, requeue.fields)
+	wakeAt, ok := requeue.fields["next_retry_at"].(*time.Time)
+	require.True(t, ok)
+	assert.WithinDuration(t, before.Add(noFreeWorkerWait), *wakeAt, 500*time.Millisecond)
+	delete(requeue.fields, "next_retry_at")
+	assert.Equal(t, map[string]any{"error": nil, "finished_at": nil, "heartbeat_at": nil, "started_at": nil}, requeue.fields)
 }
 
 // WRK-063: a run whose job no live worker runs stays out of the queue for a moment and spends no

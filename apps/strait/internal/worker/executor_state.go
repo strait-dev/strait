@@ -111,6 +111,7 @@ type Executor struct {
 	// worker-mode runs filtered to those queues. Injected through
 	// the QueueSnapshotter interface (no circular import).
 	queueSnapshotter QueueSnapshotter
+	slots            workerSlots
 	// queueMetrics caches the process-wide queue metrics handle so the
 	// hot-path lifecycle emit/drop paths avoid a sync.Once + error-check
 	// lookup per event. Resolved once in NewExecutor; may be nil if the

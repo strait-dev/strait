@@ -75,7 +75,8 @@ cost with the final move and `usage` settles what is left owed (`RunMove.Charge`
    one that the free slots of the workers held back is asked for again only when a run ends. A poll is skipped when memory pressure trips, the database circuit is open, or the
    pool has no free slot. When the notifier degrades, the loop polls at the degraded interval.
 2. **Claim.** `dequeueRuns` asks the queue for as many runs as the pool has free slots under the limit of
-   `AdaptiveConcurrency`, up to `MAX_DEQUEUE_BATCH_SIZE`, optionally by partition. The claim runs under its own context that outlives the
+   `AdaptiveConcurrency`, up to `MAX_DEQUEUE_BATCH_SIZE`, optionally by partition. Of a worker queue it asks for no more runs than its
+   workers have open slots, less the runs claimed before that have not taken a slot yet (`workerSlots`). The claim runs under its own context that outlives the
    shutdown signal by `claimShutdownGrace` (5 s), because a claim cut mid-statement can commit without its
    reply being read. Every claimed run is submitted to the pool.
 3. **Execute.** Each status write is fenced on the run's claim generation (`store.WithRunClaim`), so an
@@ -84,7 +85,8 @@ cost with the final move and `usage` settles what is left owed (`RunMove.Charge`
    health score and gate guards, then the per-job bulkhead slot); move the run to `running`; register the
    heartbeat; call with an attempt timeout bounded by the run timeout; on success write the result, on error
    apply the retry policy or dead-letter, on timeout `handleTimeout`. A worker-mode run is dispatched to a
-   connected worker instead; `ErrNoWorkerAvailable` leaves the run queued.
+   connected worker instead; `ErrNoWorkerAvailable` puts the run back in the queue on the same attempt, not to be
+   claimed for `noFreeWorkerWait` (1 s): the release of due runs sends it again.
 4. **Waits cost no slot.** A run whose call cannot be made yet (a full or closed endpoint, a bulkhead at
    capacity, a gate that is closed) is moved back to `queued` with a wake time and holds no worker and no
    concurrency slot. A gate-closed run is parked behind the gate and spends no attempt and no snooze budget

@@ -12,6 +12,8 @@ library.
 
 - `Result`: the assignment it closes, the status, the worker's error message and the output.
 - `Result.Succeeded` and `Result.FailureMessage`: the one reading of a status.
+- `WithSlotTaken` and `SlotTaken`: the worker plane says that a call took the slot of a worker, so the executor stops
+  counting the run as waiting for one. Without a listener on the context it does nothing.
 
 ## Invariants and gotchas
 

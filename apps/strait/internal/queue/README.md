@@ -39,7 +39,8 @@ The API, the worker, the scheduler, the pipeline engine and `cmd/strait` call it
   announcer the store gets for the runs a resume or a release of held runs queues: it sends under
   `DeferRouteSetup`, and the store rolls back, calls its `PrepareRoutes` and runs the transaction again.
 - **Claim:** `Dequeue`, `DequeueN`, `DequeueNByProject`, `DequeueNForWorkerQueues`. A returned run is
-  `running`, with an open attempt and a slot.
+  `running`, with an open attempt and a slot. `DequeueForWorkerSlots` takes no more runs of a worker queue than
+  its workers have open slots, and sets `WorkerRoute` on each to say whose slot it goes to.
 - **Admission before the transaction:** `AdmitEnqueue` (with `WithAdmittedEnqueue` on the context) takes
   a project's token in a statement of its own; `PrepareLeases` tops a lease up; `WithTxEnd` lets a
   caller report how its transaction ends so the lease is settled at that commit. `ReserveEnqueues` takes the

@@ -52,10 +52,10 @@ func (m *mockStrategyQueue) DequeueNByProject(_ context.Context, _ int, _ string
 	return nil, nil
 }
 
-func (m *mockStrategyQueue) DequeueNForWorkerQueues(_ context.Context, n int, queues []domain.WorkerQueueRef) ([]domain.JobRun, error) {
+func (m *mockStrategyQueue) DequeueForWorkerSlots(_ context.Context, n int, slots domain.WorkerQueueAvailability) ([]domain.JobRun, error) {
 	m.workerQueueCalled.Add(1)
 	m.workerQueueN.Store(int32(n))
-	m.workerQueueInputs = queues
+	m.workerQueueInputs = slots.Queues
 	// Like the real queue, a scan that fails on a later route returns what it claimed.
 	return m.workerRuns[:min(n, len(m.workerRuns))], m.workerErr
 }
