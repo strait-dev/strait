@@ -49,9 +49,9 @@ func (item BulkTriggerItem) triggerRequest() TriggerRequest {
 }
 
 type BulkTriggerResult struct {
-	ID             string `json:"id"`
-	Status         string `json:"status"`
-	IdempotencyHit bool   `json:"idempotency_hit"`
+	ID             string              `json:"id"`
+	Status         domain.RunStateName `json:"status"`
+	IdempotencyHit bool                `json:"idempotency_hit"`
 }
 
 type BulkTriggerResponse struct {

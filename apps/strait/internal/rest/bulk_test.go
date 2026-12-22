@@ -80,9 +80,7 @@ func TestHandleBulkTrigger_Success(t *testing.T) {
 	for _, r := range resp.Results {
 		assert.NotEmpty(t, r.ID)
 		assert.Equal(
-			t, string(domain.
-				RunStateQueued,
-			), r.Status,
+			t, domain.RunStateQueued, r.Status,
 		)
 	}
 }
@@ -234,13 +232,9 @@ func TestHandleBulkTrigger_WithScheduledAt(t *testing.T) {
 	require.Len(t,
 		resp.Results, 2,
 	)
-	require.Equal(t, string(domain.
-		RunStateScheduled,
-	), resp.
+	require.Equal(t, domain.RunStateScheduled, resp.
 		Results[0].Status)
-	require.Equal(t, string(domain.
-		RunStateQueued,
-	), resp.
+	require.Equal(t, domain.RunStateQueued, resp.
 		Results[1].Status)
 }
 
@@ -434,9 +428,7 @@ func TestHandleBulkTrigger_SingleItem_RUNS240(t *testing.T) {
 		1 || resp.
 		Created !=
 		1 || len(resp.Results) != 1)
-	require.Equal(t, string(domain.
-		RunStateQueued,
-	), resp.
+	require.Equal(t, domain.RunStateQueued, resp.
 		Results[0].Status)
 }
 

@@ -332,7 +332,7 @@ func (a bulkItemAnswer) result(created []runs.IntakeResult) BulkTriggerResult {
 		run = &created[a.newRun].Run
 		idempotencyHit = idempotencyHit || (created[a.newRun].Existing && !a.repeats)
 	}
-	return BulkTriggerResult{ID: run.ID, Status: string(run.State), IdempotencyHit: idempotencyHit}
+	return BulkTriggerResult{ID: run.ID, Status: run.State, IdempotencyHit: idempotencyHit}
 }
 
 // intakeTx is the transaction that already holds the batch row, which the runs

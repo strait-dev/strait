@@ -23,6 +23,7 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   for each in order (`IntakeResult`). A run whose key is held, by an earlier request or by an earlier
   run of the same one, answers with the holder and `Existing`. Any other refusal fails the request and
   the caller rolls back. The caller checks the job, the dead-letter cap and the counted limits first.
+  Runs of more than one project or job are refused with `ErrMixedBatch` before anything is written.
 - `Triggerer.ExistingByKey(ctx, scope, jobID, keys)` is `Existing` for many keys of a job.
 - `Triggerer.TriggerAcceptedBatch(ctx, tx, runs)` enqueues many already accepted runs with one
   write, for the schedule leader. It needs `WithBatchQueue`, and one refusal fails them all.
@@ -60,7 +61,8 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
 Errors: `ErrInvalidTrigger` (as `*InvalidTriggerError` with `job_disabled`, `job_paused` or `payload_too_large`),
 `ErrLimitReached`, `ErrDeadLetterFull`, `ErrQueuedQuota`, `ErrExecutingQuota`, `ErrJobRateLimit`,
 `ErrCostBudget` (each an `ErrLimitReached`), `ErrAdmissionBusy` (the locks were held too long, so
-the trigger may be sent again), `ErrJobNotFound`, `ErrRunNotFound`. Controls add `ErrInvalidRunStatus` (as
+the trigger may be sent again), `ErrJobNotFound`, `ErrRunNotFound`, `ErrMixedBatch` (as
+`*MixedBatchError` with the first run that differs). Controls add `ErrInvalidRunStatus` (as
 `*InvalidStatusError` with the status), `ErrNotSupportedByKind`, `ErrInvalidReplay`, `ErrReasonTooLong`,
 `ErrRunTargetOutOfReach`, `ErrReplayTargetMissing`, `ErrReplayTargetDisabled` and `*AlreadyReplayedError`, with the id of
 the first replay.
