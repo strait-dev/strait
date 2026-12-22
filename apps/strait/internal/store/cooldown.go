@@ -59,6 +59,17 @@ func (c *Cooldown) Claim(id, value string) bool {
 	return c.entries.CompareAndSwap(id, held, next)
 }
 
+// Held reports whether Claim would refuse id with value now. It claims nothing, so of the callers
+// that find it free only one goes on to win the claim.
+func (c *Cooldown) Held(id, value string) bool {
+	held, ok := c.entries.Load(id)
+	if !ok {
+		return false
+	}
+	entry, ok := held.(cooldownEntry)
+	return ok && entry.value == value && time.Now().UnixNano()-entry.at < c.window.Load()
+}
+
 // Forget drops what is remembered for id.
 func (c *Cooldown) Forget(id string) {
 	if _, loaded := c.entries.LoadAndDelete(id); loaded {

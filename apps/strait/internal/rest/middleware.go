@@ -638,14 +638,17 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		recordAuthDecision(r.Context(), fieldAPIKey, fieldSuccess)
 		recordAuthTokenAge(r.Context(), fieldAPIKey, apiKey.CreatedAt)
 
-		touchCtx := store.PlatformContext(context.WithoutCancel(r.Context()), store.PlatformCredential)
-		s.runInBackground("api key last use", func() {
-			ctx, cancel := context.WithTimeout(touchCtx, 2*time.Second)
-			defer cancel()
-			if err := s.apiKeyStore().TouchAPIKeyLastUsed(ctx, apiKey.ID); err != nil {
-				slog.ErrorContext(ctx, "failed to touch api key last used", "key_id", apiKey.ID, fieldError, err)
-			}
-		})
+		// A key in use is touched once a minute, so most requests start no task for it.
+		if store.APIKeyTouchDue(apiKey.ID) {
+			touchCtx := store.PlatformContext(context.WithoutCancel(r.Context()), store.PlatformCredential)
+			s.runInBackground("api key last use", func() {
+				ctx, cancel := context.WithTimeout(touchCtx, 2*time.Second)
+				defer cancel()
+				if err := s.apiKeyStore().TouchAPIKeyLastUsed(ctx, apiKey.ID); err != nil {
+					slog.ErrorContext(ctx, "failed to touch api key last used", "key_id", apiKey.ID, fieldError, err)
+				}
+			})
+		}
 
 		// Actor identity: API key requests are always attributed to the key itself.
 		// User-level actor context is only set via internal secret auth (see below)
