@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -68,56 +67,6 @@ func (s *unitWorkerStream) SendHeader(metadata.MD) error { return nil }
 func (s *unitWorkerStream) SetTrailer(metadata.MD)       {}
 func (s *unitWorkerStream) SendMsg(any) error            { return nil }
 func (s *unitWorkerStream) RecvMsg(any) error            { return nil }
-
-type fakeWorkerAckQueries struct {
-	err   error
-	acked [][]string
-}
-
-func (f *fakeWorkerAckQueries) AcknowledgeWorkerTask(_ context.Context, scope store.ProjectScope, workerID, runID, taskID string) error {
-	f.acked = append(f.acked, []string{workerID, scope.ProjectID(), runID, taskID})
-	return f.err
-}
-
-func TestHandleWorkerAck_WRK065(t *testing.T) {
-	t.Parallel()
-
-	t.Run("nil and empty ack skip store", func(t *testing.T) {
-		t.Parallel()
-
-		queries := &fakeWorkerAckQueries{}
-		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", nil))
-		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{}))
-		require.Empty(t, queries.acked)
-	})
-
-	t.Run("oversized run id skips store", func(t *testing.T) {
-		t.Parallel()
-
-		queries := &fakeWorkerAckQueries{}
-		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{
-			Id: strings.Repeat("r", maxRunIDLen+1),
-		}))
-		require.Empty(t, queries.acked)
-	})
-
-	t.Run("an ack is one write for the stream's own worker and project", func(t *testing.T) {
-		t.Parallel()
-
-		queries := &fakeWorkerAckQueries{}
-		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{Id: "run-1"}))
-		require.NoError(t, handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{Id: "run-1", AssignmentId: "task-1"}))
-		require.Equal(t, [][]string{{"worker-1", "proj-1", "run-1", ""}, {"worker-1", "proj-1", "run-1", "task-1"}}, queries.acked)
-	})
-
-	t.Run("a store error propagates", func(t *testing.T) {
-		t.Parallel()
-
-		queries := &fakeWorkerAckQueries{err: errors.New("update failed")}
-		err := handleWorkerAck(context.Background(), queries, "worker-1", "proj-1", &workerv1.Acknowledged{Id: "run-1"})
-		require.ErrorContains(t, err, "update failed")
-	})
-}
 
 func requireLoopErr(t *testing.T, streamErr <-chan error) error {
 	t.Helper()

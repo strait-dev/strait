@@ -67,7 +67,7 @@ func BenchmarkMoveRunsLargeResult(b *testing.B) {
 					require.NoError(b, q.CreateRun(ctx, run))
 					moves[i] = store.RunMove{
 						RunID: run.ID, From: domain.RunStateRunning, To: domain.RunStateCompleted,
-						Fields: map[string]any{"result": result, "finished_at": time.Now()},
+						Fields: store.RunFields{Result: store.WriteValue(result), FinishedAt: store.WriteTime(time.Now())},
 					}
 				}
 				b.StartTimer()

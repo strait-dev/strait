@@ -27,7 +27,7 @@ func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, 
 	})
 
 	transition := newSystemFailureTransition(run, reason, time.Now())
-	transition.to = e.deadLetterTarget(ctx, run, transition.fields)
+	transition.to = e.deadLetterTarget(ctx, run, &transition.fields)
 	err := e.endRun(ctx, run, transition)
 	run.FinishedAt = &transition.finished
 	if err != nil {
@@ -39,9 +39,9 @@ func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, 
 		)
 		return
 	}
-	applyTerminalRunFields(run, transition.to, transition.fields)
+	applyTerminalRunFields(run, transition.to, &transition.fields)
 	e.emit(ctx, newSystemFailedRunEvent(run, transition))
-	e.notifyStepEnd(ctx, run, transition.fields)
+	e.notifyStepEnd(ctx, run, &transition.fields)
 	// No webhook for system failures - job may not be available.
 }
 
@@ -54,7 +54,7 @@ func (e *Executor) endRun(ctx context.Context, run *domain.JobRun, transition sy
 	}
 	return e.retryRunWrite(ctx, run, func(ctx context.Context) error {
 		if limits == (domain.DLQLimits{}) {
-			return e.store.UpdateRunStatus(ctx, run.ID, transition.from, transition.to, transition.fields)
+			return e.store.UpdateRunStatus(ctx, run.ID, transition.from, transition.to, transition.fields.Map())
 		}
 		return e.completions.submit(ctx, store.RunMove{
 			RunID:            run.ID,

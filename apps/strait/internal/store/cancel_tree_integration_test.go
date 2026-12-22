@@ -194,7 +194,7 @@ func TestSetMovesThatEndTheSameRuns(t *testing.T) {
 		})
 		moveTo := func(to domain.RunStateName) []error {
 			results, err := q.MoveRuns(ctx, lo.Map(ids, func(id string, _ int) store.RunMove {
-				return store.RunMove{RunID: id, From: domain.RunStateRunning, To: to, Fields: map[string]any{"finished_at": time.Now()}}
+				return store.RunMove{RunID: id, From: domain.RunStateRunning, To: to, Fields: store.RunFields{FinishedAt: store.WriteTime(time.Now())}}
 			}))
 			if err != nil {
 				return lo.Times(len(ids), func(int) error { return err })

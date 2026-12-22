@@ -25,7 +25,7 @@ func TestFailureReason(t *testing.T) {
 	for name, start := range planes {
 		t.Run("PROTO-018 the reason of a failed result decides whether the run may be tried again, "+name, func(t *testing.T) {
 			p := start(t)
-			for reason, want := range map[workerv1.FailureReason]string{
+			for reason, want := range map[workerv1.FailureReason]workertask.Status{
 				workerv1.FailureReason_FAILURE_REASON_UNSPECIFIED: wordFailed,
 				workerv1.FailureReason_FAILURE_REASON_JOB_ERROR:   wordFailed,
 				nonRetryable: workertask.StatusRefused,
@@ -58,7 +58,7 @@ func TestFailureReason(t *testing.T) {
 				tr.FailureReason = nonRetryable
 				p.worker.sendResult(tr)
 			})
-			assert.Equal(t, wordFailed, got.Status, "an output that is not JSON fails the attempt, whatever else the result says")
+			assert.Equal(t, workertask.StatusFailed, got.Status, "an output that is not JSON fails the attempt, whatever else the result says")
 		})
 
 		t.Run("PROTO-018 a failure the worker reports when it connects again keeps its reason, "+name, func(t *testing.T) {

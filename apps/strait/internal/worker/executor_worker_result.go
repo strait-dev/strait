@@ -27,7 +27,8 @@ func (e *Executor) handleWorkerDispatchResult(
 		ID: result.AssignmentID, RunID: run.ID, ProjectID: run.ProjectID, Attempt: run.Attempt,
 		Call: &domain.WorkerCall{Claim: run.ClaimGeneration},
 	}
-	taskStatus, settled := e.applyWorkerRunResult(ctx, run, job, policy, checked)
+	applied := &appliedTask{id: result.AssignmentID, runID: run.ID}
+	taskStatus, settled := e.applyWorkerRunResult(withAppliedTask(ctx, applied), run, job, policy, checked)
 	if !settled {
 		held, err := e.settleUnappliedResult(ctx, task, checked)
 		if err != nil {
@@ -35,7 +36,7 @@ func (e *Executor) handleWorkerDispatchResult(
 		}
 		settled = err == nil && !held
 	}
-	if settled {
+	if settled && !applied.closed {
 		e.completeWorkerTask(ctx, result, taskStatus)
 	}
 	if !checked.Succeeded() {
@@ -43,6 +44,54 @@ func (e *Executor) handleWorkerDispatchResult(
 		return workerDispatchOutcomeError
 	}
 	return workerDispatchOutcomeSuccess
+}
+
+// appliedTask is the worker task whose answer is being applied to its run. The move that ends the run closes
+// the task in its own statement and says so in closed. An answer that ends no run, such as one that is retried,
+// leaves the task to be closed after it.
+type appliedTask struct {
+	id     string
+	runID  string
+	closed bool
+}
+
+// closedBy is how a move of the run into state to closes the task. A run that no answer ends has none.
+func (t *appliedTask) closedBy(to domain.RunStateName) *store.AnsweredTask {
+	if t == nil {
+		return nil
+	}
+	status := domain.WorkerTaskStatusFailed
+	if to == domain.RunStateCompleted {
+		status = domain.WorkerTaskStatusCompleted
+	}
+	return &store.AnsweredTask{ID: t.id, Status: status}
+}
+
+// moved notes the end of the write that closes the task.
+func (t *appliedTask) moved(err error) {
+	if t != nil && err == nil {
+		t.closed = true
+	}
+}
+
+type appliedTaskKey struct{}
+
+// withAppliedTask marks ctx as the application of the answer to task. The answer is applied by one goroutine.
+func withAppliedTask(ctx context.Context, task *appliedTask) context.Context {
+	if task.id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, appliedTaskKey{}, task)
+}
+
+// appliedTaskOf returns the task whose answer ctx applies to the run, or nil. The end of a run may end
+// others, such as the run of a pipeline, and those have no task.
+func appliedTaskOf(ctx context.Context, runID string) *appliedTask {
+	task, _ := ctx.Value(appliedTaskKey{}).(*appliedTask)
+	if task == nil || task.runID != runID {
+		return nil
+	}
+	return task
 }
 
 // FinalizeWorkerRunResult applies a result no engine waits for: one that came after its dispatch gave
@@ -161,6 +210,7 @@ func (e *Executor) applyWorkerRunResult(
 			failure = &refusedTaskError{message: result.FailureMessage()}
 		case workertask.StatusDeclared:
 			failure = dispatch.TaskFailure(result)
+		case workertask.StatusNone, workertask.StatusFailed, workertask.StatusSuccess, workertask.StatusReference:
 		}
 		return domain.WorkerTaskStatusFailed, e.handleFailure(ctx, run, job, policy, failure, nil)
 	}

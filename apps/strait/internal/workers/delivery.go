@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -222,7 +223,7 @@ func (d *delivery) refuse(ctx context.Context, task *store.GatewayTask, cause er
 	slog.ErrorContext(ctx, "grpc worker delivery: assignment could not be built",
 		"task_id", task.ID, "run_id", task.RunID, fieldError, cause)
 	recordGatewayDelivery(ctx, cause)
-	status, message := wordFailed, unbuildableAssignmentError
+	status, message := workertask.StatusFailed, unbuildableAssignmentError
 	if errors.Is(cause, errAssignmentTooLarge) {
 		status, message = workertask.StatusRefused, cause.Error()
 	}
@@ -230,7 +231,7 @@ func (d *delivery) refuse(ctx context.Context, task *store.GatewayTask, cause er
 	defer cancel()
 	receipt, err := d.store.RecordWorkerAnswer(ctx, store.WorkerAnswer{
 		TaskID: task.ID, WorkerID: task.WorkerID, ProjectID: task.ProjectID, RunID: task.RunID, Attempt: task.Attempt,
-		Claim: task.Call.Claim, GatewayID: d.gatewayID, Status: status, Error: message,
+		Claim: task.Call.Claim, GatewayID: d.gatewayID, Status: string(status), Error: message,
 	})
 	if err != nil {
 		d.failed(ctx, "refuse", err)
@@ -394,7 +395,7 @@ func stillRuns(t *workerv1.InFlightTask) bool {
 	if t.GetAssignmentId() == "" || len(t.GetAssignmentId()) > maxRunIDLen || t.GetRunId() == "" || len(t.GetRunId()) > maxRunIDLen {
 		return false
 	}
-	_, ended := inFlightTaskResult(t)
+	_, ended := reportOfInFlight(t)
 	return !ended
 }
 
@@ -418,25 +419,30 @@ func (s *workerService) gatewayID() string {
 
 // takeGatewayAnswer makes one try at storing an answer that came on the stream, and gives the task's
 // slot back once it is settled.
-func (s *workerService) takeGatewayAnswer(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
-	if err := s.storeGatewayResult(ctx, workerID, projectID, tr); err != nil {
+func (s *workerService) takeGatewayAnswer(ctx context.Context, workerID, projectID string, answer *taskAnswer) error {
+	if err := s.storeGatewayResult(ctx, workerID, projectID, answer); err != nil {
 		return err
 	}
-	s.registry.answered(projectID, workerID, tr.GetAssignmentId())
+	s.registry.answered(projectID, workerID, answer.taskID)
 	return nil
 }
 
 // storeGatewayResult makes one try at storing what a worker of this gateway answered. The engine that
 // waits for it moves the run. It gives no slot back: a task the worker reports as finished when it
 // registers takes none of the new stream's.
-func (s *workerService) storeGatewayResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
-	receipt, err := s.queries.RecordWorkerAnswer(ctx, answerOf(tr, workerID, projectID, s.gatewayID()))
+func (s *workerService) storeGatewayResult(ctx context.Context, workerID, projectID string, answer *taskAnswer) error {
+	receipt, err := s.recordAnswer(ctx, answer.row(workerID, projectID, s.gatewayID()))
 	if err != nil {
 		return err
 	}
-	s.registry.runsOf(projectID, workerID).closed(tr.GetRunId())
+	s.registry.runsOf(projectID, workerID).closed(answer.runID)
 	if !receipt.Stored {
-		return s.keepLateAnswer(ctx, workerID, projectID, tr)
+		done, err := s.answers.alone(ctx)
+		if err != nil {
+			return fmt.Errorf("late result: %w", err)
+		}
+		defer done()
+		return s.keepLateAnswer(ctx, workerID, projectID, answer)
 	}
 	crashpoint.Hit(crashpoint.WorkersAfterResultRow)
 	wakeEngines(s.notifyEngine, []string{receipt.EngineID})

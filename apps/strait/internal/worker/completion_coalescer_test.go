@@ -353,7 +353,7 @@ func TestExecutorShutdown_WritesHeldCompletions(t *testing.T) {
 
 		finished := make(chan error, 1)
 		exec.pool.Submit(context.Background(), func() {
-			finished <- exec.completeRunWithWebhook(context.Background(), run, job, domain.RunStateCompleted, map[string]any{})
+			finished <- exec.completeRunWithWebhook(context.Background(), run, job, domain.RunStateCompleted, &store.RunFields{})
 		})
 		require.Eventually(t, func() bool {
 			exec.completions.mu.Lock()

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -26,9 +25,8 @@ type RunMove struct {
 	RunID string
 	From  domain.RunStateName
 	To    domain.RunStateName
-	// Fields is what the move writes besides the state, under the names UpdateRunStatus takes.
-	// A batch writes the ones in runMoveFields only.
-	Fields map[string]any
+	// Fields is what the move writes besides the state.
+	Fields RunFields
 	// Claim is the claim generation the mover holds on the run, or 0 for a mover that holds none.
 	Claim int64
 	// Silence, when set, makes the move act on the silence of the run's holder.
@@ -41,6 +39,15 @@ type RunMove struct {
 	// Charge, when set, is told what a move that ended the run left to be done about its cost.
 	// The cost itself needs no asking (runChargeEffect).
 	Charge *RunCharge
+	// Task, when set, is the worker task whose answer the move applies. It closes with the move, so a run
+	// that ended by an answer never has that answer left to apply. Its lock comes after those of the run.
+	Task *AnsweredTask
+}
+
+// AnsweredTask is a worker task that a move closes, and the status it closes with.
+type AnsweredTask struct {
+	ID     string
+	Status domain.WorkerTaskStatus
 }
 
 // RunSilence is the last heartbeat a mover saw before it decided the holder was gone. The move
@@ -55,29 +62,11 @@ func RunClaim(ctx context.Context, runID string) int64 {
 	return generation
 }
 
-// runMoveFields maps a field a batch can write to its bit in the row's mask. A zero bit is a
-// field that needs none: the failure reason is written by every move, a declared error by every
-// move that writes the error it belongs to, and the heartbeat belongs to the attempt.
-var runMoveFields = map[string]int32{
-	fieldAttempt:       1,
-	fieldResult:        2,
-	fieldError:         4,
-	fieldStartedAt:     8,
-	fieldFinishedAt:    16,
-	fieldNextRetryAt:   32,
-	fieldDispatchTrace: 64,
-	fieldRetryingSince: 128,
-	fieldResultRef:     256,
-	fieldDeclaredError: 0,
-	fieldFailureReason: 0,
-	"heartbeat_at":     0,
-}
-
 // MoveRuns applies a batch of moves and returns one result per move, in order: nil for a move
 // that happened now or had already happened under the mover's claim, ErrRunConflict for a run
 // that left the state, claim or silence the mover saw, ErrRunNotFound for a run that does not
 // exist, and a validation error for a move that is not allowed. The side rows of a move exist
-// exactly when its result is nil.
+// exactly when its result is nil, and so does the end of the task it answers.
 //
 // The second return is a failure of the batch itself. Some of its moves may have committed, and
 // applying the batch again is safe.
@@ -125,7 +114,7 @@ type runMoveRow struct {
 	move    *RunMove
 	mask    int32
 	attempt *int32
-	// result is the result, or with the bit of fieldResultRef the reference to it.
+	// result is the result, or with the bit writesResultRef the reference to it.
 	result        []byte
 	errorText     *string
 	failureReason *string
@@ -143,160 +132,28 @@ func encodeRunMove(move *RunMove) (runMoveRow, error) {
 	if err := uuid.Validate(move.RunID); err != nil {
 		return row, fmt.Errorf("%w: %q", ErrRunNotFound, move.RunID)
 	}
-	if err := checkRunStatusMove(move.From, move.To, move.Fields); err != nil {
+	if err := checkRunStatusMove(move.From, move.To, move.Fields.FailureReason); err != nil {
 		return row, err
 	}
-	reason, _ := move.Fields[fieldFailureReason].(domain.FailureReason)
-	row.failureReason = lo.EmptyableToPtr(string(reason))
-
-	keys := lo.Keys(move.Fields)
-	slices.Sort(keys)
-	for _, key := range keys {
-		bit, ok := runMoveFields[key]
-		if !ok {
-			return row, &domain.FieldError{Field: key}
-		}
-		row.mask |= bit
-		if err := row.set(key, move.Fields[key]); err != nil {
+	if move.Task != nil {
+		if err := move.Task.check(); err != nil {
 			return row, err
 		}
+	}
+	if err := row.encodeFields(&move.Fields); err != nil {
+		return row, err
 	}
 	return row, nil
 }
 
-func (row *runMoveRow) set(key string, value any) error {
-	var err error
-	switch key {
-	case fieldAttempt:
-		return row.setAttempt(key, value)
-	case fieldResult:
-		return row.setResult(key, value)
-	case fieldResultRef:
-		return row.setResultRef(key, value)
-	case fieldError:
-		return row.setError(key, value)
-	case fieldStartedAt:
-		row.startedAt, err = runMoveTime(key, value)
-	case fieldFinishedAt:
-		row.finishedAt, err = runMoveTime(key, value)
-	case fieldNextRetryAt:
-		var due *time.Time
-		if due, err = runMoveTime(key, value); due != nil {
-			row.nextRetryIn = new(dueIn(*due).Seconds())
-		}
-	case fieldDispatchTrace:
-		return row.setTrace(key, value)
-	case fieldRetryingSince:
-		row.retryingSince, err = runMoveTime(key, value)
-	case fieldDeclaredError:
-		return row.setDeclaredError(key, value)
+func (t *AnsweredTask) check() error {
+	if err := uuid.Validate(t.ID); err != nil {
+		return fmt.Errorf("move of an answered task %q: %w", t.ID, err)
 	}
-	return err
-}
-
-func (row *runMoveRow) setError(key string, value any) error {
-	text, ok := value.(string)
-	if !ok {
-		return fmt.Errorf("move field %s: want string, got %T", key, value)
-	}
-	row.errorText = lo.EmptyableToPtr(text)
-	return nil
-}
-
-func (row *runMoveRow) setAttempt(key string, value any) error {
-	attempt, ok := value.(int)
-	if !ok {
-		return fmt.Errorf("move field %s: want int, got %T", key, value)
-	}
-	row.attempt = new(int32(attempt)) //nolint:gosec // An attempt number is within the run's attempt budget.
-	return nil
-}
-
-func (row *runMoveRow) setDeclaredError(key string, value any) error {
-	declared, ok := value.(*domain.DeclaredError)
-	if !ok && value != nil {
-		return fmt.Errorf("move field %s: want a declared error, got %T", key, value)
-	}
-	if declared == nil {
-		return nil
-	}
-	encoded, err := json.Marshal(declared)
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", key, err)
-	}
-	row.declaredError = encoded
-	return nil
-}
-
-// setResultRef puts the reference where the result goes: a run has one of the two, and the mask
-// says which, so a batch without a reference carries nothing more.
-func (row *runMoveRow) setResultRef(key string, value any) error {
-	ref, ok := value.(*domain.ValueRef)
-	if !ok || ref == nil || row.mask&runMoveFields[fieldResult] != 0 {
-		return fmt.Errorf("move field %s: want a reference and no result, got %T", key, value)
-	}
-	encoded, err := json.Marshal(ref)
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", key, err)
-	}
-	row.result = encoded
-	return nil
-}
-
-func (row *runMoveRow) setResult(key string, value any) error {
-	switch typed := value.(type) {
-	case nil:
-	case json.RawMessage:
-		row.result = nilIfEmptyBytes(typed)
-	case []byte:
-		row.result = nilIfEmptyBytes(typed)
-	default:
-		return fmt.Errorf("move field %s: want JSON, got %T", key, value)
-	}
-	// The statement embeds the value in its own JSON, so a bad one is refused here, alone.
-	if row.result != nil && !json.Valid(row.result) {
-		return fmt.Errorf("move field %s: not valid JSON", key)
+	if t.Status != domain.WorkerTaskStatusCompleted && t.Status != domain.WorkerTaskStatusFailed {
+		return fmt.Errorf("move of an answered task: %q does not close it", t.Status)
 	}
 	return nil
-}
-
-func (row *runMoveRow) setTrace(key string, value any) error {
-	var err error
-	switch typed := value.(type) {
-	case nil:
-	case *domain.ExecutionTrace:
-		if typed != nil {
-			row.trace, err = json.Marshal(typed)
-		}
-	case domain.ExecutionTrace:
-		row.trace, err = json.Marshal(typed)
-	default:
-		return fmt.Errorf("move field %s: want a trace, got %T", key, value)
-	}
-	if err != nil {
-		return fmt.Errorf("marshal %s: %w", key, err)
-	}
-	return nil
-}
-
-func nilIfEmptyBytes(b []byte) []byte {
-	if len(b) == 0 {
-		return nil
-	}
-	return b
-}
-
-func runMoveTime(key string, value any) (*time.Time, error) {
-	switch typed := value.(type) {
-	case nil:
-		return nil, nil //nolint:nilnil // A nil time clears the column.
-	case time.Time:
-		return &typed, nil
-	case *time.Time:
-		return typed, nil
-	default:
-		return nil, fmt.Errorf("move field %s: want a time, got %T", key, value)
-	}
 }
 
 const (
@@ -315,7 +172,8 @@ const (
 		last_beat timestamptz, mask int, attempt int, result jsonb, error text, failure_reason text,
 		started_at timestamptz, finished_at timestamptz, next_retry_in double precision, dispatch_trace jsonb,
 		retrying_since timestamptz, declared_error jsonb,
-		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text, webhook_attempts int)
+		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text, webhook_attempts int,
+		task_id uuid, task_status text)
 	WHERE i.ord BETWEEN 0 AND 2147483647
 )`
 
@@ -372,9 +230,26 @@ func runCircuitClose(source string) string {
 )`
 }
 
+// runTaskClose closes the worker tasks named by the CTE answered. They are locked in id order, the order every
+// statement that holds several of them uses, and a task of another run is left alone.
+func runTaskClose() string {
+	return `closed_tasks AS (
+	UPDATE worker_tasks t SET status = l.status, finished_at = now()
+	FROM (
+		SELECT o.id, a.status FROM (SELECT * FROM answered ORDER BY task_id) a
+		CROSS JOIN LATERAL (
+			SELECT w.id FROM worker_tasks w
+			WHERE w.id = a.task_id AND w.run_id = a.run_id AND w.status IS DISTINCT FROM a.status
+			FOR UPDATE OF w
+		) o
+	) l
+	WHERE t.id = l.id
+)`
+}
+
 // The side effects of a batch of moves are as many tables as the moves can touch, and each one
 // the statement names costs it the setup of that table and the statement triggers on it, whether
-// or not a row is written. A batch says which effects it can have: a closed circuit, a run that ends,
+// or not a row is written. A batch says which effects it can have: a closed circuit, an answered task, a run that ends,
 // which is charged and sends the webhook of its job, a move into running, and a move without a fence, which can
 // meet a claim it does not know (runLateClaimEffect). The statement of its shape names only those,
 // so a batch of finishes, each under its claim, does not look for late claims.
@@ -383,6 +258,7 @@ const (
 	runBatchEndings
 	runBatchIntoRunning
 	runBatchUnfenced
+	runBatchTasks
 	runBatchShapes // How many shapes the bits above make.
 )
 
@@ -397,6 +273,14 @@ var runBatchStatements = func() (statements [runBatchShapes]string) {
 		}
 		if shape&runBatchCircuits != 0 {
 			effects.WriteString(",\n" + runCircuitClose("FROM candidates i JOIN moved m ON m.id = i.id WHERE i.circuit <> ''"))
+		}
+		if shape&runBatchTasks != 0 {
+			effects.WriteString(`,
+answered AS MATERIALIZED (
+	SELECT c.task_id, c.id AS run_id, c.task_status AS status FROM candidates c JOIN moved m ON m.id = c.id
+	WHERE c.task_id IS NOT NULL
+),
+` + runTaskClose())
 		}
 		if shape&runBatchUnfenced != 0 {
 			effects.WriteString(runLateClaimEffect)
@@ -418,6 +302,9 @@ func runBatchShape(rows []runMoveRow) int {
 		if move.ClosedCircuit != "" {
 			shape |= runBatchCircuits
 		}
+		if move.Task != nil {
+			shape |= runBatchTasks
+		}
 		if move.To.IsFinal() {
 			shape |= runBatchEndings
 		}
@@ -430,11 +317,15 @@ func runBatchShape(rows []runMoveRow) int {
 	return shape
 }
 
-// runRepeatStatement closes the circuits of moves that had already happened. The other rows of a move are written by
-// the statement that made it.
+// runRepeatStatement closes the circuits of moves that had already happened, and runRepeatTasks their tasks: the
+// mover that repeats a move may not be the one that made it. The other rows of a move are written by the statement
+// that made it.
 var runRepeatStatement = "WITH input AS (\n\tSELECT * FROM unnest($1::text[]) AS i(circuit)\n),\n" +
 	runCircuitClose("FROM input i WHERE i.circuit <> ''") +
 	"\nSELECT 1"
+
+var runRepeatTasks = "WITH answered AS (\n\tSELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[]) AS a(task_id, run_id, status)\n),\n" +
+	runTaskClose() + "\nSELECT 1"
 
 // runMoveJSON is a row of runBatchInput.
 type runMoveJSON struct {
@@ -462,7 +353,9 @@ type runMoveJSON struct {
 	Releases      bool            `json:"releases"`
 	Circuit       string          `json:"circuit,omitempty"`
 	// WebhookAttempts is the attempts of the job webhook of a run that ends.
-	WebhookAttempts int `json:"webhook_attempts,omitempty"`
+	WebhookAttempts int    `json:"webhook_attempts,omitempty"`
+	TaskID          string `json:"task_id,omitempty"`
+	TaskStatus      string `json:"task_status,omitempty"`
 }
 
 // moveRunRound moves rows that each name another run, and sets the result of the refused ones.
@@ -485,6 +378,9 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 		}
 		if move.Silence != nil {
 			input[i].CheckSilence, input[i].LastBeat = true, move.Silence.LastBeat
+		}
+		if move.Task != nil {
+			input[i].TaskID, input[i].TaskStatus = move.Task.ID, string(move.Task.Status)
 		}
 		if move.To.IsFinal() {
 			input[i].WebhookAttempts = q.jobWebhookAttempts()
@@ -587,7 +483,7 @@ func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, 
 		return fmt.Errorf("move runs: read refused: %w", err)
 	}
 
-	var circuits []string
+	var repeated repeatedMoves
 	for i := range refused {
 		row := &refused[i]
 		move := row.move
@@ -595,17 +491,41 @@ func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, 
 		switch {
 		case !found:
 			results[row.index] = fmt.Errorf("%w: %s", ErrRunNotFound, move.RunID)
-		case !runAlreadyMoved(move.Claim, at.state, move.To, move.Fields, at.attempt, at.generation):
+		case !runAlreadyMoved(move.Claim, at.state, move.To, move.Fields.Attempt, at.attempt, at.generation):
 			results[row.index] = fmt.Errorf("%w: id %s from %s", ErrRunConflict, move.RunID, move.From)
-		case move.ClosedCircuit != "":
-			circuits = append(circuits, move.ClosedCircuit)
+		default:
+			repeated.add(move)
 		}
 	}
-	if len(circuits) == 0 {
-		return nil
+	return repeated.write(ctx, q)
+}
+
+// repeatedMoves collects what moves that had already happened leave to be written.
+type repeatedMoves struct {
+	circuits                        []string
+	taskIDs, taskRuns, taskStatuses []string
+}
+
+func (r *repeatedMoves) add(move *RunMove) {
+	if move.ClosedCircuit != "" {
+		r.circuits = append(r.circuits, move.ClosedCircuit)
 	}
-	if _, err := q.db.Exec(ctx, runRepeatStatement, circuits); err != nil {
-		return fmt.Errorf("move runs: write rows of repeated moves: %w", err)
+	if move.Task != nil {
+		r.taskIDs, r.taskRuns = append(r.taskIDs, move.Task.ID), append(r.taskRuns, move.RunID)
+		r.taskStatuses = append(r.taskStatuses, string(move.Task.Status))
+	}
+}
+
+func (r *repeatedMoves) write(ctx context.Context, q *Queries) error {
+	if len(r.circuits) > 0 {
+		if _, err := q.db.Exec(ctx, runRepeatStatement, r.circuits); err != nil {
+			return fmt.Errorf("move runs: write rows of repeated moves: %w", err)
+		}
+	}
+	if len(r.taskIDs) > 0 {
+		if _, err := q.db.Exec(ctx, runRepeatTasks, r.taskIDs, r.taskRuns, r.taskStatuses); err != nil {
+			return fmt.Errorf("move runs: close the tasks of repeated moves: %w", err)
+		}
 	}
 	return nil
 }

@@ -157,7 +157,7 @@ func TestBigStepResult_WFL057_RetentionDeletesTheObjectsOfARunWithIt(t *testing.
 
 	for run, finished := range map[string]time.Time{old: time.Now().Add(-60 * 24 * time.Hour), recent: time.Now()} {
 		results, err := e.q.MoveRuns(store.PlatformContext(t.Context(), store.PlatformScheduler), []store.RunMove{{
-			RunID: run, From: domain.RunStateRunning, To: domain.RunStateCompleted, Fields: map[string]any{"finished_at": finished},
+			RunID: run, From: domain.RunStateRunning, To: domain.RunStateCompleted, Fields: store.RunFields{FinishedAt: store.WriteTime(finished)},
 		}})
 		require.NoError(t, err)
 		require.NoError(t, results[0])

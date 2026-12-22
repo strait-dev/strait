@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/dispatch/workertask"
 )
 
 func TestSecurityWorkerTenantIsolation(t *testing.T) {
@@ -37,9 +37,9 @@ func TestSecurityWorkerTenantIsolation(t *testing.T) {
 		t.Parallel()
 
 		r := NewResultChannelRegistry()
-		ch, _ := r.TryRegister("run-of-b", "proj-b", "worker-b", "task-b", 1)
+		ch, _ := r.tryRegister("run-of-b", "proj-b", "worker-b", "task-b", 1)
 
-		forged := &workerv1.TaskResult{RunId: "run-of-b", Status: "success", AssignmentId: "task-b", Attempt: 1}
+		forged := &taskAnswer{runID: "run-of-b", status: workertask.StatusSuccess, taskID: "task-b", attempt: 1}
 		handoffs := 0
 		handoff := func() (bool, error) {
 			handoffs++

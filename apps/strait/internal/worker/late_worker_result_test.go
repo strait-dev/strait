@@ -103,6 +103,38 @@ func TestWorkerResultForAnEndedRun(t *testing.T) {
 		assert.Equal(t, before+1, lateWorkerResults(t, reader, domain.RunStateCanceled))
 	})
 
+	t.Run("WRK-192 the write that ends the run closes the task, and one that is refused does not", func(t *testing.T) {
+		job := workerModeJob(1)
+		for _, tc := range []struct {
+			name   string
+			result workertask.Result
+			rowErr error
+			ended  domain.RunStateName
+			status domain.WorkerTaskStatus
+			closes int32
+		}{
+			{"success", answered, nil, domain.RunStateCompleted, domain.WorkerTaskStatusCompleted, 0},
+			{"failure", failed, nil, domain.RunStateDeadLetter, domain.WorkerTaskStatusFailed, 0},
+			{"refused", answered, orcstore.ErrRunConflict, domain.RunStateCompleted, domain.WorkerTaskStatusCompleted, 1},
+		} {
+			ended := testRun(1)
+			ended.Status = domain.RunStateCanceled
+			store := &mockExecutorStore{getRunFn: func(context.Context, string) (*domain.JobRun, error) { return ended, nil }}
+			completions := &fakeCompletionStore{rowErr: tc.rowErr}
+			exec := newCompletionTestExecutor(t, store, completions)
+			dispatcher := &fakeWorkerDispatcher{}
+			exec.workerDispatcher = dispatcher
+
+			exec.handleWorkerDispatchResult(context.Background(), testRun(1), job, defaultExecutionPolicy(job), tc.result)
+
+			require.NotEmpty(t, completions.moves, tc.name)
+			move := completions.moves[0]
+			assert.Equal(t, tc.ended, move.To, tc.name)
+			assert.Equal(t, &orcstore.AnsweredTask{ID: "task-1", Status: tc.status}, move.Task, tc.name)
+			assert.Equal(t, tc.closes, dispatcher.completeCalls.Load(), "%s: closed on its own", tc.name)
+		}
+	})
+
 	t.Run("WRK-192 a write that failed with the run still running leaves the task to the sweep", func(t *testing.T) {
 		running := testRun(1)
 		store := &deadlineExecutorStore{mockExecutorStore: &mockExecutorStore{

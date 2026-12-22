@@ -353,7 +353,7 @@ type fakeWorkerRunResultFinalizer struct {
 func (f *fakeWorkerRunResultFinalizer) FinalizeWorkerRunResult(_ context.Context, task domain.WorkerTask, result workertask.Result) (domain.WorkerTaskStatus, error) {
 	f.finalized = append(f.finalized, finalizedRun{
 		runID:        task.RunID,
-		status:       result.Status,
+		status:       string(result.Status),
 		errorMessage: result.Error,
 		output:       append(json.RawMessage(nil), result.Output...),
 	})

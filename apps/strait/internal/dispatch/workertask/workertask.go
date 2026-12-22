@@ -11,33 +11,39 @@ import (
 	"strait/internal/domain"
 )
 
-// StatusSuccess is the status of a task that succeeded. Every other status but StatusReference is a
-// failure.
-const StatusSuccess = "success"
+// Status says how one task of a worker ended, as the server stores it. It is not the status of the wire: the
+// worker plane reads those into it.
+type Status string
 
-// StatusReference is the status of a task that succeeded with a reference to a value its run uploaded.
-// Output holds the reference, see OutputRef.
-const StatusReference = "reference"
-
-// StatusAbandoned is the status of a task its worker gave up without an answer,
-// as it reports on reconnect for work it lost. The attempt failed by a crash.
-const StatusAbandoned = "abandoned"
-
-// StatusRefused is the status of a task that can never succeed as it is: its worker said that a retry
-// cannot help, the server does not take the output of it, or the assignment is too large to be sent.
-// The run fails without another attempt.
-const StatusRefused = "refused"
-
-// StatusDeclared is the status of a task that failed with an error its handler declared. Output holds
-// the error, see DeclaredError.
-const StatusDeclared = "declared"
+const (
+	// StatusNone is the status of a result that names none. It is a failure.
+	StatusNone Status = ""
+	// StatusSuccess is the status of a task that succeeded. Every other status but StatusReference is a
+	// failure.
+	StatusSuccess Status = "success"
+	// StatusFailed is the status of a task that failed for no reason the others name.
+	StatusFailed Status = "failed"
+	// StatusReference is the status of a task that succeeded with a reference to a value its run uploaded.
+	// Output holds the reference, see OutputRef.
+	StatusReference Status = "reference"
+	// StatusAbandoned is the status of a task its worker gave up without an answer,
+	// as it reports on reconnect for work it lost. The attempt failed by a crash.
+	StatusAbandoned Status = "abandoned"
+	// StatusRefused is the status of a task that can never succeed as it is: its worker said that a retry
+	// cannot help, the server does not take the output of it, or the assignment is too large to be sent.
+	// The run fails without another attempt.
+	StatusRefused Status = "refused"
+	// StatusDeclared is the status of a task that failed with an error its handler declared. Output holds
+	// the error, see DeclaredError.
+	StatusDeclared Status = "declared"
+)
 
 // Result is what a worker answered for one assignment.
 type Result struct {
 	// AssignmentID names the worker task the result closes. It is empty when
 	// there is none to close.
 	AssignmentID string
-	Status       string
+	Status       Status
 	// Error is the worker's own message.
 	Error string
 	// Output is what customer code returned, a reference to it, or the declared error. It means nothing with any other
@@ -77,7 +83,7 @@ func (r Result) FailureMessage() string {
 	switch {
 	case r.Error != "":
 		return r.Error
-	case r.Status == "":
+	case r.Status == StatusNone:
 		return "worker returned malformed or empty result"
 	case r.Status == StatusRefused:
 		return "the worker said that a retry cannot help, without an error message"

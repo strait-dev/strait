@@ -300,5 +300,5 @@ func (s *Sender) storedAnswer(ctx context.Context, taskID string) (*workertask.R
 
 // storedTaskResult is taskResult for an answer another process stored.
 func storedTaskResult(taskID string, r *domain.WorkerTaskResult) *workertask.Result {
-	return &workertask.Result{AssignmentID: taskID, Status: r.Status, Error: r.Error, Output: r.Output}
+	return &workertask.Result{AssignmentID: taskID, Status: workertask.Status(r.Status), Error: r.Error, Output: r.Output}
 }

@@ -91,7 +91,7 @@ func (s *selectDB) dueNow(t *testing.T, run string) {
 func (s *selectDB) endRun(t *testing.T, run string, from, to domain.RunStateName) {
 	t.Helper()
 	results, err := s.q.MoveRuns(store.PlatformContext(t.Context(), store.PlatformScheduler), []store.RunMove{{
-		RunID: run, From: from, To: to, Fields: map[string]any{"finished_at": time.Now(), "error": "run " + string(to)},
+		RunID: run, From: from, To: to, Fields: store.RunFields{FinishedAt: store.WriteTime(time.Now()), Error: store.WriteValue("run " + string(to))},
 	}})
 	require.NoError(t, err)
 	require.NoError(t, results[0])

@@ -178,7 +178,7 @@ created by Strait v1 is refused.
 - **The run state moves only along `domain`'s table, and every move by a claim holder is fenced** on its claim
   generation. A repeat of a move that already happened succeeds. `engine_read_scope_test.go` lists the reads
   by id the engine, worker, scheduler and gRPC server still make unscoped.
-- **Batched moves.** A batch writes only the fields in `runMoveFields`, answers each move alone, and its
+- **Batched moves.** A batch writes the fields of `RunFields` and no other, answers each move alone, and its
   second return is a failure of the batch itself, after which some moves may have committed and a repeat is
   safe. A move into `dead_letter` trims the queue in the same transaction.
 - **One walk cancels the runs below a run** (`cancelDescendantsOf`, `run_deadline.go`). It goes on below a finished

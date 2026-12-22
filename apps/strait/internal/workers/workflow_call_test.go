@@ -159,7 +159,7 @@ func TestRecvLoop_ResultParkedBehindSaveOfItsRun_WRK278(t *testing.T) {
 	saver := &blockingSaver{started: make(chan int64, 4), release: make(chan struct{})}
 	svc := &workerService{
 		registry: registry, stepSaver: saver,
-		stepSaveWrites: make(chan struct{}, 4), resultWrites: make(chan struct{}, 1),
+		stepSaveWrites: make(chan struct{}, 4), besideLoop: &resultPlaces{},
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

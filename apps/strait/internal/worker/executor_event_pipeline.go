@@ -6,6 +6,7 @@ import (
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 )
 
@@ -101,7 +102,7 @@ const pipelineCallbackTimeout = 30 * time.Second
 // notifyStepEnd is notifyPipelineCallback for a run this process just ended with the given fields. The
 // run of a step takes its result and error from them: the next step of the pipeline reads both from
 // this run, not from the row. Any other run is passed on as it is.
-func (e *Executor) notifyStepEnd(ctx context.Context, run *domain.JobRun, fields map[string]any) {
+func (e *Executor) notifyStepEnd(ctx context.Context, run *domain.JobRun, fields *store.RunFields) {
 	if run.PipelineStepRunID != "" {
 		run = runForTerminalWebhook(run, run.Status, fields)
 	}

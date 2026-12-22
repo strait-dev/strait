@@ -68,10 +68,10 @@ func (e *Executor) handleRunTimeout(ctx context.Context, run *domain.JobRun, job
 	e.logger.WarnContext(ctx, "run timeout exceeded", "run_id", run.ID, "job_id", run.JobID, "attempt", run.Attempt)
 
 	now := time.Now()
-	fields := terminalStatusFields(now, runTimedOutError, domain.FailureReasonNone)
+	fields := new(terminalStatusFields(now, runTimedOutError, domain.FailureReasonNone))
 	run.FinishedAt = &now
 	run.Status = domain.RunStateTimedOut
-	e.addExecutionTraceField(fields, domain.RunStateTimedOut, execTrace)
+	e.addExecutionTrace(fields, domain.RunStateTimedOut, execTrace)
 	if err := e.completeRunWithWebhook(ctx, run, job, domain.RunStateTimedOut, fields); err != nil {
 		telemetry.FailSpan(span, err)
 		e.logger.ErrorContext(ctx, "failed to end run past its run timeout", "run_id", run.ID, "job_id", run.JobID, "error", err)

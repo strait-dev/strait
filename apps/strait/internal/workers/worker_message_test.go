@@ -39,7 +39,7 @@ func TestWorkerMessageSize(t *testing.T) {
 		assert.False(t, handle)
 
 		handle, err = guard.admit(t.Context(), "w1", resultMessage(&workerv1.TaskResult{
-			RunId: "r", AssignmentId: "a", Attempt: 1, Status: workertask.StatusSuccess, OutputJson: make([]byte, protocol.MaxInlineOutputBytes+1),
+			RunId: "r", AssignmentId: "a", Attempt: 1, Status: string(workertask.StatusSuccess), OutputJson: make([]byte, protocol.MaxInlineOutputBytes+1),
 		}))
 		require.NoError(t, err)
 		assert.True(t, handle, "a result arrives, and its output is refused")
@@ -81,10 +81,10 @@ func FuzzWorkerResultBytes_WRK226(f *testing.F) {
 		require.NoError(f, err)
 		f.Add(raw)
 	}
-	seed(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1, Status: workertask.StatusSuccess, OutputJson: []byte(`{"ok":true}`)})
-	seed(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1, Status: workertask.StatusSuccess, OutputJson: []byte(`{`)})
-	seed(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1, Status: workertask.StatusSuccess, OutputRef: &workerv1.ValueRef{Uri: "s3://b/k"}})
-	seed(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: -1, Status: workertask.StatusRefused, ClaimGeneration: -1, DurationMs: 1 << 62})
+	seed(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1, Status: string(workertask.StatusSuccess), OutputJson: []byte(`{"ok":true}`)})
+	seed(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1, Status: string(workertask.StatusSuccess), OutputJson: []byte(`{`)})
+	seed(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1, Status: string(workertask.StatusSuccess), OutputRef: &workerv1.ValueRef{Uri: "s3://b/k"}})
+	seed(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: -1, Status: string(workertask.StatusRefused), ClaimGeneration: -1, DurationMs: 1 << 62})
 	seed(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1, Status: wordFailed, FailureReason: workerv1.FailureReason_FAILURE_REASON_NON_RETRYABLE})
 	seed(&workerv1.TaskResult{RunId: strings.Repeat("r", maxRunIDLen+1), Status: "failed", ErrorMessage: "\x00"})
 	f.Add([]byte{0xff, 0xff})
@@ -105,10 +105,10 @@ func FuzzWorkerResultBytes_WRK226(f *testing.F) {
 		assert.LessOrEqual(t, len(tr.GetAssignmentId()), maxRunIDLen)
 		assert.Positive(t, tr.GetAttempt())
 
-		sentRef, succeeded := tr.GetOutputRef() != nil, tr.GetStatus() == workertask.StatusSuccess
+		sentRef, succeeded := tr.GetOutputRef() != nil, tr.GetStatus() == string(workertask.StatusSuccess)
 		permanent := tr.GetStatus() == wordFailed && tr.GetFailureReason() == workerv1.FailureReason_FAILURE_REASON_NON_RETRYABLE
-		refusal := judgeResult("w", "task_result", tr)
-		got := taskResult("task-1", tr)
+		answer, refusal := judgeReport("w", reportOfResult(tr))
+		got := answer.result()
 		assert.False(t, permanent && got.Status != workertask.StatusRefused, "a failure that a retry cannot help stays one")
 		if succeeded && sentRef {
 			require.NotNil(t, refusal)

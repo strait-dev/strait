@@ -39,7 +39,7 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 	now := time.Now()
 	transition := newTimeoutRunTransition(run, job, policy, now)
 	if transition.retry {
-		e.requeueRunForRetry(ctx, run, job, transition.retryAt, transition.fields, execTrace, retryRequeueLogMessages{
+		e.requeueRunForRetry(ctx, run, job, transition.retryAt, transition.requeue, execTrace, retryRequeueLogMessages{
 			updateFailure: "failed to re-enqueue timed out run",
 		})
 		return
@@ -57,12 +57,12 @@ func (e *Executor) finishTimedOutRun(
 	execTrace *domain.ExecutionTrace,
 	now time.Time,
 ) {
-	fields := transition.fields
+	fields := &transition.fields
 	run.FinishedAt = &now
 	targetStatus := e.deadLetterTarget(ctx, run, fields)
 	run.Status = targetStatus
 	run.FailureReason = domain.FailureReasonJobError
-	e.addExecutionTraceField(fields, targetStatus, execTrace)
+	e.addExecutionTrace(fields, targetStatus, execTrace)
 
 	e.captureExhaustedTimeout(run, policy)
 

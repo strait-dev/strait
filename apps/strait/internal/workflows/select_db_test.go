@@ -162,19 +162,19 @@ func (s *selectDB) finishChild(t *testing.T, run string, to domain.RunStateName,
 	var child string
 	require.NoError(t, s.pool.QueryRow(t.Context(),
 		`SELECT child_run_id::text FROM workflow_run_waits WHERE run_id = $1 AND kind = 'invoke'`, run).Scan(&child))
-	finished := map[string]any{"finished_at": time.Now()}
+	finished := store.RunFields{FinishedAt: store.WriteTime(time.Now())}
 	if result != "" {
-		finished["result"] = json.RawMessage(result)
+		finished.Result = store.WriteValue(json.RawMessage(result))
 	}
 	moves := make([]store.RunMove, 0, 2)
 	from := domain.RunStateRunning
 	if to == domain.RunStateCanceled {
 		from = domain.RunStateQueued
-		finished["error"] = "canceled by a person"
+		finished.Error = store.WriteValue("canceled by a person")
 	} else {
 		moves = append(moves, store.RunMove{
 			RunID: child, From: domain.RunStateQueued, To: domain.RunStateRunning,
-			Fields: map[string]any{"started_at": time.Now()},
+			Fields: store.RunFields{StartedAt: store.WriteTime(time.Now())},
 		})
 	}
 	moves = append(moves, store.RunMove{RunID: child, From: from, To: to, Fields: finished})

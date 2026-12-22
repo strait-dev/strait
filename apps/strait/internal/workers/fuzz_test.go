@@ -109,7 +109,7 @@ func FuzzRunID(f *testing.F) {
 }
 
 // FuzzTaskResult verifies that any status, error and output a worker sends makes a
-// result the executor can route: the fields are kept, and a success never carries
+// result the executor can route: a failure keeps its text, and a success never carries
 // an output that is not JSON.
 func FuzzTaskResult(f *testing.F) {
 	f.Add("", "", []byte(nil))
@@ -121,15 +121,17 @@ func FuzzTaskResult(f *testing.F) {
 	f.Add("status with\nnewline", "err\twith\ttab", []byte(`1`))
 
 	f.Fuzz(func(t *testing.T, status, errMsg string, output []byte) {
-		got := taskResult("task-1", &workerv1.TaskResult{Status: status, ErrorMessage: errMsg, OutputJson: output})
+		got := answerFrom(&workerv1.TaskResult{AssignmentId: "task-1", Status: status, ErrorMessage: errMsg, OutputJson: output}).result()
 
 		assert.Equal(t, "task-1", got.AssignmentID)
-		if got.Succeeded() && len(got.Output) > 0 {
-			assert.True(t, json.Valid(got.Output))
+		if got.Succeeded() {
+			assert.Equal(t, "success", status)
+			assert.True(t, len(got.Output) == 0 || json.Valid(got.Output))
+			return
 		}
-		if !taskResultOutputInvalid(status, output) {
-			assert.Equal(t, status, got.Status)
-			assert.Equal(t, errMsg, got.Error)
+		assert.NotEmpty(t, got.FailureMessage())
+		if status != "success" {
+			assert.Equal(t, truncateWithMarker(errMsg, maxErrorMsgBytes), got.Error)
 		}
 	})
 }

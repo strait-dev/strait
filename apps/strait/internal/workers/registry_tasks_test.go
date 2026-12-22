@@ -250,7 +250,7 @@ func reconnectNaming(t *testing.T, r *ConnectionRegistry, slots, free int32, nam
 	t.Helper()
 	reg := &workerv1.WorkerRegistration{WorkerId: "w1", Queues: []string{"default"}, SlotsTotal: slots, SlotsAvailable: free}
 	for _, id := range named {
-		reg.InFlightTasks = append(reg.InFlightTasks, &workerv1.InFlightTask{RunId: "run-" + id, AssignmentId: id, Attempt: 1, Status: statusRunning})
+		reg.InFlightTasks = append(reg.InFlightTasks, &workerv1.InFlightTask{RunId: "run-" + id, AssignmentId: id, Attempt: 1, Status: inFlightRunning})
 	}
 	send := make(chan *workerv1.ServerMessage, 8)
 	w := newConnectedWorkerFromRegistration(reg, &domain.APIKey{ID: "key"}, taskProject, send)

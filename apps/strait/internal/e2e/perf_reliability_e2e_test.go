@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -78,11 +79,12 @@ func TestE2E_WebhookDeliveryWorker_ProcessesPendingDeliveries(t *testing.T) {
 		}
 	}
 
-	deliveries, err := testStore.ListWebhookDeliveriesScoped(context.Background(), testutil.AccessProjectScope(projectID), domain.WebhookStatusDelivered, 10, nil)
-	require.NoError(t, err)
-	require.Len(t, deliveries,
-
-		1)
+	// The endpoint is called before the answer is stored.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		deliveries, err := testStore.ListWebhookDeliveriesScoped(context.Background(), testutil.AccessProjectScope(projectID), domain.WebhookStatusDelivered, 10, nil)
+		require.NoError(c, err)
+		assert.Len(c, deliveries, 1)
+	}, 2*time.Second, 20*time.Millisecond)
 }
 
 func TestE2E_WebhookCircuitBreakerBlocksDelivery(t *testing.T) {

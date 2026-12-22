@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -242,17 +241,4 @@ func (c *completionCoalescer) drain(ctx context.Context) error {
 }
 
 // completionBytes is the size of the values of a move that a customer chose.
-func completionBytes(move store.RunMove) int {
-	size := 0
-	for _, value := range move.Fields {
-		switch typed := value.(type) {
-		case json.RawMessage:
-			size += len(typed)
-		case []byte:
-			size += len(typed)
-		case string:
-			size += len(typed)
-		}
-	}
-	return size
-}
+func completionBytes(move store.RunMove) int { return move.Fields.CustomerBytes() }

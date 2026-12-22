@@ -135,7 +135,9 @@ type ConnectionRegistry struct {
 	// ready holds, for each queue of a project, the active workers that have a free slot,
 	// grouped by how many are free, so a dispatch takes the least loaded one without reading
 	// every stream of the project.
-	ready   map[projectQueue]*readyWorkers
+	ready map[projectQueue]*readyWorkers
+	// open is the sum of ready that a poll reads.
+	open    openQueues
 	byToken map[uint64]*ConnectedWorker // keyed by registration token
 	// nextToken issues monotonically increasing registration tokens. Any value
 	// > 0 is valid; a zero token signals "unassigned" and is rejected on
@@ -172,6 +174,7 @@ func NewConnectionRegistry() *ConnectionRegistry {
 		workers:  make(map[string]*ConnectedWorker),
 		byAPIKey: make(map[string][]*ConnectedWorker),
 		ready:    make(map[projectQueue]*readyWorkers),
+		open:     newOpenQueues(),
 		byToken:  make(map[uint64]*ConnectedWorker),
 		draining: make(chan struct{}),
 		turns:    make(map[string]*workerTurn),
@@ -491,34 +494,7 @@ func (r *ConnectionRegistry) Snapshot() []ConnectedWorker {
 func (r *ConnectionRegistry) SnapshotWorkerQueueAvailability() domain.WorkerQueueAvailability {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-
-	free := make(map[domain.WorkerQueueRef]int)
-	slotsAvailable := 0
-	for _, w := range r.workers {
-		if readyFree(w) == 0 {
-			continue
-		}
-		slotsAvailable += int(w.SlotsAvailable)
-		for _, q := range w.Queues {
-			free[domain.WorkerQueueRef{
-				ProjectID:     w.ProjectID,
-				QueueName:     q,
-				EnvironmentID: w.EnvironmentID,
-			}] += int(w.SlotsAvailable)
-		}
-	}
-	if len(free) == 0 {
-		return domain.WorkerQueueAvailability{}
-	}
-	out := make([]domain.WorkerQueueRef, 0, len(free))
-	for ref := range free {
-		out = append(out, ref)
-	}
-	return domain.WorkerQueueAvailability{
-		Queues:         out,
-		SlotsAvailable: slotsAvailable,
-		Free:           free,
-	}
+	return r.open.availability()
 }
 
 // takeTurn waits until nothing else registers the worker or ends a stream of it in this process, and keeps
@@ -598,12 +574,14 @@ func (r *ConnectionRegistry) addLocked(key string, w *ConnectedWorker) {
 		r.byAPIKey[w.APIKeyID] = append(r.byAPIKey[w.APIKeyID], w)
 	}
 	r.addReadyLocked(w)
+	r.open.moved(w, 0, readyFree(w))
 }
 
 // removeLocked takes a registration out of the registry and its indexes. Caller
 // holds r.mu.
 func (r *ConnectionRegistry) removeLocked(w *ConnectedWorker) {
 	r.removeReadyLocked(w)
+	r.open.moved(w, readyFree(w), 0)
 	delete(r.workers, workerRegistryKey(w.ProjectID, w.WorkerID))
 	delete(r.byToken, w.regToken)
 	if w.APIKeyID != "" {
@@ -713,9 +691,11 @@ func (r *ConnectionRegistry) removeReadyLocked(w *ConnectedWorker) {
 }
 
 // changeLocked applies a change to the slots or status of a registered worker and keeps the
-// ready index in step with it. Caller holds r.mu for writing.
+// ready index and the open queues in step with it. Caller holds r.mu for writing.
 func (r *ConnectionRegistry) changeLocked(w *ConnectedWorker, change func()) {
+	before := readyFree(w)
 	r.removeReadyLocked(w)
 	change()
 	r.addReadyLocked(w)
+	r.open.moved(w, before, readyFree(w))
 }

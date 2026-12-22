@@ -160,6 +160,10 @@ func (w *workerPool) connect(setup, wctx context.Context, conn *grpc.ClientConn,
 				continue
 			}
 			w.started.LoadOrStore(rawRunID(a.GetRunId()), time.Now())
+			// An SDK acknowledges an assignment before it starts the handler, so a run costs that too.
+			send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Ack{Ack: &workerv1.Acknowledged{
+				Id: a.GetRunId(), AssignmentId: a.GetAssignmentId(),
+			}}})
 			send(&workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{
 				RunId: a.GetRunId(), Status: "success", OutputJson: []byte(`{"ok":true}`), DurationMs: 1,
 				AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(),

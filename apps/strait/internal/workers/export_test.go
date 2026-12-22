@@ -3,6 +3,7 @@ package workers
 import (
 	"time"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
@@ -12,7 +13,8 @@ func SignAssignmentForTest(key string, task store.GatewayTask, now time.Time) (*
 	return assignmentSigner{jwtSigningKey: key}.assignment(task, now)
 }
 
-// JudgeResultForTest checks a result as the receive loop does and rewrites it to what is stored.
-func JudgeResultForTest(tr *workerv1.TaskResult) *workerv1.ErrorDetail {
-	return judgeResult("w1", "task_result", tr)
+// JudgeResultForTest checks a result as the receive loop does and returns what is stored.
+func JudgeResultForTest(tr *workerv1.TaskResult) (workertask.Result, *workerv1.ErrorDetail) {
+	answer, refusal := judgeReport("w1", reportOfResult(tr))
+	return answer.result(), refusal
 }

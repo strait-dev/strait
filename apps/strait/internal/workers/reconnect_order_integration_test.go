@@ -55,7 +55,7 @@ func (g *liveGateway) holdFlush() (release func()) {
 
 // stillRunning is how a worker reports a call it goes on with.
 func stillRunning(a *workerv1.TaskAssignment) *workerv1.InFlightTask {
-	return &workerv1.InFlightTask{RunId: a.GetRunId(), AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(), Status: statusRunning}
+	return &workerv1.InFlightTask{RunId: a.GetRunId(), AssignmentId: a.GetAssignmentId(), Attempt: a.GetAttempt(), Status: inFlightRunning}
 }
 
 type dispatchOutcome struct {
@@ -333,7 +333,7 @@ func TestReportedCallWithImpossibleID(t *testing.T) {
 			var reported []*workerv1.InFlightTask
 			for _, id := range impossible {
 				reported = append(reported,
-					&workerv1.InFlightTask{RunId: "run", AssignmentId: id, Attempt: 1, Status: statusRunning},
+					&workerv1.InFlightTask{RunId: "run", AssignmentId: id, Attempt: 1, Status: inFlightRunning},
 					&workerv1.InFlightTask{RunId: "run", AssignmentId: id, Attempt: 1, Status: "completed", OutputJson: []byte(`{}`)})
 			}
 			w := g.connect("w1", workerOptions{slots: 4, used: 3, inFlight: reported})

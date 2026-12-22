@@ -26,7 +26,7 @@ func TestAWorkerResultThatCannotBeStoredFailsTheAttempt(t *testing.T) {
 			workertask.Result{AssignmentID: "a", Status: "success", Output: []byte(`"\u0000"`)})
 
 		require.NoError(t, err)
-		assert.Equal(t, string(domain.RunStateFailed), result.Status)
+		assert.Equal(t, workertask.StatusFailed, result.Status)
 		assert.Contains(t, result.Error, "the answer cannot be stored")
 		assert.Empty(t, result.Output)
 	})

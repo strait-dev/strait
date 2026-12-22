@@ -178,9 +178,14 @@ before and what it writes now.
 | `record_entries` | an entry in 7 indexes | 6 | `record_entries_project_kind_seq`: no query filters the Record by kind. |
 | `project_rate_limits` | a take from a bucket non-HOT | HOT, page filled to 50 percent | `idx_project_rate_limits_updated_at_desc`: its one reader is the gauge sampler, which reads a table of one row per project every 15 seconds and now sorts them. |
 
-The worker path drops two indexes of `worker_tasks`, which every task writes once and updates twice
-(`idx_worker_tasks_assignment` is served by the primary key, `idx_worker_tasks_project_worker` by the
-worker index, because a worker id is global). The pipeline path drops `idx_step_runs_pipeline_run_status`:
+The worker path drops two indexes of `worker_tasks` (`idx_worker_tasks_assignment` is served by the
+primary key, `idx_worker_tasks_project_worker` by the worker index, because a worker id is global). A
+task is updated up to three times, when it is acknowledged, answered and closed, and each changes
+`status`, so no index of the table names it. Those of the open tasks name `finished_at`, which is null for
+exactly the open ones and changes once: the acknowledgement and the answer are HOT, on a page filled to
+50 percent. A query for open tasks has to ask for `finished_at IS NULL` beside the statuses it wants.
+
+The pipeline path drops `idx_step_runs_pipeline_run_status`:
 every status filter names the pipeline run, whose few step runs the unique key on `(pipeline_run_id,
 step_ref)` finds, and without it finishing a step run is HOT.
 

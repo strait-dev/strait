@@ -35,7 +35,7 @@ func TestRunCostRecorderSweepOwed(t *testing.T) {
 		f.projectBudget(t, domain.CostPeriodDay, 1_000_000, domain.CostBudgetHold)
 		results, err := q.MoveRuns(ctx, []store.RunMove{{
 			RunID: claim.RunID, From: domain.RunStateRunning, To: domain.RunStateCompleted, Claim: claim.Generation,
-			Fields: map[string]any{"finished_at": time.Now()},
+			Fields: store.RunFields{FinishedAt: store.WriteTime(time.Now())},
 		}})
 		require.NoError(t, err)
 		require.NoError(t, results[0])

@@ -22,6 +22,7 @@ import (
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -42,6 +43,9 @@ func newIntegrationService(q *store.Queries, pub pubsub.Publisher) *workerServic
 		pub:             pub,
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
+		acks:            newTaskAcks(q),
+		answers:         newAnswerRecorder(q),
+		besideLoop:      &resultPlaces{},
 		tokenSigningKey: testTokenSigningKey,
 	}
 }
@@ -54,6 +58,9 @@ func startLiveStream(t *testing.T, svc *workerService, rawKey, workerID string, 
 	stream := newBlockingWorkerStream(ctx, rawKey)
 	live := &liveStream{stream: stream, done: make(chan error, 1), workerID: workerID, cancel: cancel}
 	ended := make(chan struct{})
+	acks := tasks.New(t)
+	acks.Go(func() { svc.acks.run(ctx) })
+	t.Cleanup(acks.Wait)
 	t.Cleanup(func() {
 		// What the stream does last must not run into the next test.
 		cancel()
@@ -537,7 +544,7 @@ func TestIntegration_WorkerPlane_ScriptedSession(t *testing.T) {
 	select {
 	case got := <-dispatched:
 		require.NoError(t, got.err)
-		assert.Equal(t, "success", got.out.Status)
+		assert.Equal(t, workertask.StatusSuccess, got.out.Status)
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "the result did not reach the waiting call")
 	}

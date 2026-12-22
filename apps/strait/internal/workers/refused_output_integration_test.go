@@ -161,7 +161,7 @@ func TestRefusedOutput(t *testing.T) {
 			p := start(t)
 			got := p.dispatch(func(a *workerv1.TaskAssignment) {
 				tr := result(a, []byte(`{"key":"values/other/value"}`))
-				tr.Status = workertask.StatusReference
+				tr.Status = string(workertask.StatusReference)
 				p.worker.sendResult(tr)
 			})
 			assert.False(t, got.Succeeded(), got.Status)
@@ -190,7 +190,7 @@ func TestRefusedOutput(t *testing.T) {
 				tr.Status, tr.ErrorMessage = wordFailed, "boom"
 				p.worker.sendResult(tr)
 			})
-			assert.Equal(t, wordFailed, got.Status)
+			assert.Equal(t, workertask.StatusFailed, got.Status)
 			assert.Equal(t, "boom", got.Error)
 			assert.Empty(t, got.Output)
 			assert.Empty(t, p.worker.refusals())

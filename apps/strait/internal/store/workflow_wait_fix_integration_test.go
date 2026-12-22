@@ -230,9 +230,9 @@ func TestConform_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits(t *testing.T
 			require.True(t, w.startChild(t, waitID).Started)
 			record(t, rec, "StartKid", []any{1}, wftrace.SetKey("kids", "1", 1), wftrace.SetKey("child", "1", "running"))
 
-			fields := map[string]any{"finished_at": time.Now()}
+			fields := store.RunFields{FinishedAt: store.WriteTime(time.Now())}
 			if end != domain.RunStateCompleted {
-				fields["failure_reason"] = domain.FailureReasonSystemError
+				fields.FailureReason = domain.FailureReasonSystemError
 			}
 			results, err := w.q.MoveRuns(store.PlatformContext(t.Context(), store.PlatformScheduler), []store.RunMove{{
 				RunID: run, From: domain.RunStateRunning, To: end, Fields: fields,

@@ -68,7 +68,7 @@ func TestRunCostOwed(t *testing.T) {
 		require.NoError(t, execSQL(ctx, `DELETE FROM run_cost_owed WHERE run_id = $1`, refused.ID))
 
 		requeue := completion(retried, retriedClaim)
-		requeue.To, requeue.Fields = domain.RunStateQueued, map[string]any{"attempt": 2}
+		requeue.To, requeue.Fields = domain.RunStateQueued, store.RunFields{Attempt: store.WriteValue(2)}
 		results, err := q.MoveRuns(ctx, []store.RunMove{
 			completion(http, httpClaim), completion(worker, workerClaim), requeue, completion(refused, refusedClaim),
 		})

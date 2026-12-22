@@ -338,9 +338,6 @@ func dueResult(ctx context.Context, wait *store.OpenWorkflowWait, pairing *event
 	}
 }
 
-// runFieldError is the column of runs that keeps the error of a run.
-const runFieldError = "error"
-
 // jsonNullText is the JSON null.
 const jsonNullText = "null"
 
@@ -807,7 +804,9 @@ func cancelChildren(ctx context.Context, q *store.Queries, taken []store.Timer) 
 	for i, child := range children {
 		moves[i] = store.RunMove{
 			RunID: child.RunID, From: child.State, To: domain.RunStateCanceled,
-			Fields: map[string]any{"finished_at": now, "next_retry_at": nil, runFieldError: childCancelReason},
+			Fields: store.RunFields{
+				FinishedAt: store.WriteTime(now), NextRetryAt: store.ClearTime(), Error: store.WriteValue(childCancelReason),
+			},
 		}
 		canceled[i] = child.RunID
 	}

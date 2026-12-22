@@ -17,21 +17,19 @@ import (
 func TestDeclaredErrorOfAResult(t *testing.T) {
 	t.Parallel()
 
-	stored := func(tr *workerv1.TaskResult) workertask.Result {
-		return workertask.Result{Status: tr.GetStatus(), Output: tr.GetOutputJson(), Error: tr.GetErrorMessage()}
-	}
+	stored := func(tr *workerv1.TaskResult) workertask.Result { return answerFrom(tr).result() }
 
 	t.Run("RUNS-115 a failed result keeps the error its handler declared", func(t *testing.T) {
 		t.Parallel()
 		tr := &workerv1.TaskResult{Status: wordFailed, ErrorMessage: "trace", DeclaredError: &workerv1.DeclaredError{
 			Type: "card_declined", Message: "no funds", Retry: new(false), DataJson: []byte(`{"code":51}`),
 		}}
-		judgeResult("w", "task_result", tr)
+		got := stored(tr)
 
-		declared := stored(tr).DeclaredError()
+		declared := got.DeclaredError()
 		require.NotNil(t, declared)
 		assert.False(t, declared.Retries())
-		assert.Equal(t, "card_declined: no funds", tr.GetErrorMessage())
+		assert.Equal(t, "card_declined: no funds", got.Error)
 		assert.JSONEq(t, `{"code":51}`, string(declared.Data))
 	})
 
@@ -41,11 +39,12 @@ func TestDeclaredErrorOfAResult(t *testing.T) {
 			RunId: "r", AssignmentId: "a", Attempt: 1, Status: wordFailed,
 			DeclaredError: &workerv1.DeclaredError{Type: "not_ready", RetryAfterMs: 1500},
 		}
-		tr, ended := inFlightTaskResult(report)
+		read, ended := reportOfInFlight(report)
 		require.True(t, ended)
-		judgeResult("w", "registration.in_flight_tasks", tr)
+		answer, _ := judgeReport("w", read)
+		got := answer.result()
 
-		declared := stored(tr).DeclaredError()
+		declared := got.DeclaredError()
 		require.NotNil(t, declared)
 		assert.True(t, declared.Retries())
 		assert.Equal(t, 1500*time.Millisecond, declared.RetryAfter())
@@ -59,33 +58,33 @@ func TestDeclaredErrorOfAResult(t *testing.T) {
 		t.Run("RUNS-117 an error that cannot be read declares nothing: "+name, func(t *testing.T) {
 			t.Parallel()
 			tr := &workerv1.TaskResult{Status: wordFailed, ErrorMessage: "boom", DeclaredError: declared}
-			judgeResult("w", "task_result", tr)
-			assert.Equal(t, wordFailed, tr.GetStatus())
-			assert.Equal(t, "boom", tr.GetErrorMessage())
-			assert.Nil(t, stored(tr).DeclaredError())
+			got := stored(tr)
+			assert.Equal(t, workertask.StatusFailed, got.Status)
+			assert.Equal(t, "boom", got.Error)
+			assert.Nil(t, got.DeclaredError())
 		})
 	}
 
 	t.Run("RUNS-117 a worker cannot use the stored status or declare the error of a success", func(t *testing.T) {
 		t.Parallel()
-		forged := &workerv1.TaskResult{Status: workertask.StatusDeclared, OutputJson: []byte(`{"type":"x","retry":false}`)}
-		judgeResult("w", "task_result", forged)
-		assert.Equal(t, wordFailed, forged.GetStatus())
-		assert.Nil(t, stored(forged).DeclaredError())
+		forged := &workerv1.TaskResult{Status: string(workertask.StatusDeclared), OutputJson: []byte(`{"type":"x","retry":false}`)}
+		got := stored(forged)
+		assert.Equal(t, workertask.StatusFailed, got.Status)
+		assert.Nil(t, got.DeclaredError())
 
-		success := &workerv1.TaskResult{Status: workertask.StatusSuccess, OutputJson: []byte(`1`), DeclaredError: &workerv1.DeclaredError{Type: "x"}}
-		judgeResult("w", "task_result", success)
-		assert.Equal(t, workertask.StatusSuccess, success.GetStatus())
+		success := &workerv1.TaskResult{Status: string(workertask.StatusSuccess), OutputJson: []byte(`1`), DeclaredError: &workerv1.DeclaredError{Type: "x"}}
+		got = stored(success)
+		assert.Equal(t, workertask.StatusSuccess, got.Status)
 	})
 
 	t.Run("RUNS-115 a declared error the database refuses still stops or keeps the retries", func(t *testing.T) {
 		t.Parallel()
-		for want, retry := range map[string]*bool{workertask.StatusRefused: new(false), wordFailed: nil} {
+		for want, retry := range map[workertask.Status]*bool{workertask.StatusRefused: new(false), workertask.StatusFailed: nil} {
 			tr := &workerv1.TaskResult{Status: wordFailed, DeclaredError: &workerv1.DeclaredError{Type: "x", Retry: retry}}
-			judgeResult("w", "task_result", tr)
-			failUnstorable(tr)
-			assert.Equal(t, want, tr.GetStatus())
-			assert.Empty(t, tr.GetOutputJson())
+			got := answerFrom(tr)
+			got.unstorable()
+			assert.Equal(t, want, got.status)
+			assert.Empty(t, got.output)
 		}
 	})
 }

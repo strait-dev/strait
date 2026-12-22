@@ -117,7 +117,7 @@ func (w *registerWorld) end(t *testing.T, runID string, to domain.RunStateName) 
 	t.Helper()
 	results, err := w.queries.MoveRuns(context.Background(), []store.RunMove{{
 		RunID: runID, From: domain.RunStateQueued, To: to,
-		Fields: map[string]any{"finished_at": time.Now(), "error": "run " + string(to)},
+		Fields: store.RunFields{FinishedAt: store.WriteTime(time.Now()), Error: store.WriteValue("run " + string(to))},
 	}})
 	require.NoError(t, err)
 	require.NoError(t, results[0])

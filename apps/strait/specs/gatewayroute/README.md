@@ -39,7 +39,7 @@ The engine is `Sender` in `internal/workers`, the gateway is `delivery` there, a
 | `Route` | `sendTask` of `Sender`: the choice of `LiveWorkers`, `CreateWorkerTasks`, then the notification on `GatewayChannel` |
 | `NoWorker` | `ErrNoWorkerForQueue`: the executor requeues the run |
 | `Unreachable` | `maxReroutes` in `Send`, which returns `ErrCallNotSent`: the executor lets the run wait and keeps its attempt |
-| `Apply` | `answered` in `settle`, then the executor's move of the run and `CompleteWorkerTask` |
+| `Apply` | `answered` in `settle`, then the executor's move of the run, which closes the task in the same statement when it ends the run (`RunMove.Task`) and is followed by `CompleteWorkerTask` when it does not |
 | `Reroute` | `declined` in `settle` |
 | `Withdraw` | `settle`: `WithdrawWorkerTask` |
 | `GiveUp`, `EndLost` | `lost` in `settle`: `CloseLostWorkerTask` |

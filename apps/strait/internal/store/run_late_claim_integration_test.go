@@ -122,7 +122,7 @@ func TestDUR361_MoveWithoutAClaimFreesTheClaimTakenWhileItWaited(t *testing.T) {
 		{"batch that ends runs past their timeout", domain.RunStateTimedOut, anyAttempt, func(f lateClaimRun) error {
 			return moveAll(ctx, f.q, store.RunMove{
 				RunID: f.run.ID, From: domain.RunStateRunning, To: domain.RunStateTimedOut,
-				Fields: map[string]any{"error": "run timeout exceeded"},
+				Fields: store.RunFields{Error: store.WriteValue("run timeout exceeded")},
 			})()
 		}},
 	} {

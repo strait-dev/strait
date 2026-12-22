@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // eligibleBest is the answer a dispatch must give: the most free slots among the active workers
@@ -27,11 +29,30 @@ func eligibleBest(r *ConnectionRegistry, projectID, queue, environmentID string)
 	return best, found
 }
 
+// openByReading is the answer to a poll, made by reading every worker: the queues that an active worker with
+// a free slot serves, and how many slots are free.
+func openByReading(r *ConnectionRegistry) (refs map[domain.WorkerQueueRef]int, slots int) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	refs = map[domain.WorkerQueueRef]int{}
+	for _, w := range r.workers {
+		if w.Status != "active" || w.SlotsAvailable <= 0 {
+			continue
+		}
+		slots += int(w.SlotsAvailable)
+		for _, q := range w.Queues {
+			refs[domain.WorkerQueueRef{ProjectID: w.ProjectID, QueueName: q, EnvironmentID: w.EnvironmentID}] += int(w.SlotsAvailable)
+		}
+	}
+	return refs, slots
+}
+
 // TestRegistry_ReserveTakesTheLeastLoadedWorker holds the registry to the brute-force answer through
 // a long random run of the operations that change which worker a dispatch should take: streams
 // joining and leaving, slots taken and given back, workers draining, and reconnects under the same
 // worker ID. After every operation a reservation must succeed exactly when an eligible worker
-// exists, and must take one that has as many free slots as any eligible worker.
+// exists, and must take one that has as many free slots as any eligible worker. What a poll is told must
+// be what reading every worker says, each queue once.
 func TestRegistry_ReserveTakesTheLeastLoadedWorker(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(7, 11))
@@ -80,6 +101,17 @@ func TestRegistry_ReserveTakesTheLeastLoadedWorker(t *testing.T) {
 		case op < 7:
 			s := live[rng.IntN(len(live))]
 			r.IncrementProjectSlots(s.project, s.id)
+		}
+
+		open, slots := openByReading(r)
+		told := r.SnapshotWorkerQueueAvailability()
+		require.Len(t, told.Queues, len(open), "step %d", step)
+		for _, ref := range told.Queues {
+			require.Contains(t, open, ref, "step %d", step)
+		}
+		if len(open) > 0 {
+			require.Equal(t, slots, told.SlotsAvailable, "step %d", step)
+			require.Equal(t, open, told.Free, "step %d", step)
 		}
 
 		project, queue, environment := projects[rng.IntN(len(projects))], queues[rng.IntN(len(queues))], environments[rng.IntN(len(environments))]
@@ -131,6 +163,25 @@ func BenchmarkRegistryReserve(b *testing.B) {
 					r.IncrementProjectSlots("proj", reserved.workerID)
 				}
 			})
+		})
+	}
+}
+
+// BenchmarkRegistryPoll is what one poll asks the registry, with the workers of many projects connected.
+func BenchmarkRegistryPoll(b *testing.B) {
+	for _, workers := range []int{10, 1_000, 10_000} {
+		b.Run(fmt.Sprintf("workers=%d", workers), func(b *testing.B) {
+			r := NewConnectionRegistry()
+			for i := range workers {
+				w := makeWorker(fmt.Sprintf("w%d", i), fmt.Sprintf("proj-%d", i%100), "key", []string{"default", "mail"}, 4)
+				require.NoError(b, r.Register(w))
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if r.SnapshotWorkerQueueAvailability().SlotsAvailable != 4*workers {
+					b.Fatal("not every slot is counted")
+				}
+			}
 		})
 	}
 }

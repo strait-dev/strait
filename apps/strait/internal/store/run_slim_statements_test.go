@@ -48,6 +48,7 @@ func TestDB161_RunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
 	circuit := runMoveRow{move: &RunMove{To: domain.RunStateFailed, ClosedCircuit: "https://e.example", Claim: 1}}
 	requeue := runMoveRow{move: &RunMove{To: domain.RunStateQueued, Silence: &RunSilence{}}}
 	unfenced := runMoveRow{move: &RunMove{To: domain.RunStateTimedOut}}
+	answered := runMoveRow{move: &RunMove{To: domain.RunStateCompleted, Claim: 1, Task: &AnsweredTask{}}}
 
 	for _, tc := range []struct {
 		name string
@@ -58,10 +59,11 @@ func TestDB161_RunBatchShapeNamesTheEffectsSomeMoveHas(t *testing.T) {
 		{"into running", []runMoveRow{plain, into}, runBatchIntoRunning},
 		{"circuit", []runMoveRow{circuit}, runBatchCircuits | runBatchEndings},
 		{"ends a run", []runMoveRow{plain, ends}, runBatchEndings},
+		{"answered task", []runMoveRow{answered}, runBatchEndings | runBatchTasks},
 		{"names no claim", []runMoveRow{plain, unfenced}, runBatchEndings | runBatchUnfenced},
 		{
 			"all",
-			[]runMoveRow{into, circuit, ends, unfenced},
+			[]runMoveRow{into, circuit, ends, unfenced, answered},
 			runBatchShapes - 1,
 		},
 	} {
@@ -79,6 +81,7 @@ func TestDB161_RunBatchStatementsWriteOnlyTheEffectsOfTheirShape(t *testing.T) {
 		runBatchEndings:     "run_charged AS",
 		runBatchIntoRunning: "run_slot_take AS",
 		runBatchUnfenced:    "late_claims AS",
+		runBatchTasks:       "closed_tasks AS",
 	}
 	for shape, statement := range runBatchStatements {
 		for bit, marker := range markers {

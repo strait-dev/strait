@@ -8,6 +8,7 @@ import (
 
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 type failurePoisonPillDetection struct {
@@ -17,11 +18,13 @@ type failurePoisonPillDetection struct {
 }
 
 type failureRunTransition struct {
-	retry      bool
-	retryAt    time.Time
-	errMsg     string
-	reason     domain.FailureReason
-	fields     map[string]any
+	retry   bool
+	retryAt time.Time
+	errMsg  string
+	reason  domain.FailureReason
+	// requeue is what a retry writes and fields what the end of the run writes: one of the two is used.
+	requeue    map[string]any
+	fields     store.RunFields
 	poisonPill *failurePoisonPillDetection
 	// expected marks the end the customer's code declared as one that needs no retry and no
 	// review: the run ends failed and not as a dead letter.
@@ -69,16 +72,17 @@ func newFailureRunTransition(
 	}
 	if shouldRetry {
 		transition.retryAt = finishedAt.Add(next.Wait)
-		transition.fields = retryStatusFields(run, job, errMsg, finishedAt)
+		transition.requeue = retryStatusFields(run, job, errMsg, finishedAt)
 		if job.PoisonPillThreshold != nil && *job.PoisonPillThreshold > 0 {
 			// The count matters to the next attempt only. A final move writes no metadata.
-			transition.fields[fieldMetadata] = run.Metadata
+			transition.requeue[fieldMetadata] = run.Metadata
+		}
+		if declared != nil {
+			transition.requeue[fieldDeclaredError] = declared
 		}
 	} else {
 		transition.fields = terminalStatusFields(finishedAt, errMsg, reason)
-	}
-	if declared != nil {
-		transition.fields[fieldDeclaredError] = declared
+		transition.fields.DeclaredError = declared
 	}
 	return transition
 }

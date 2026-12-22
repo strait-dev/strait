@@ -650,12 +650,12 @@ func TestCompleteRunWithWebhook_CancelledContext(t *testing.T) {
 
 	// Should not panic with cancelled context. The store mock will still succeed.
 	err := exec.completeRunWithWebhook(ctx, run, job,
-		domain.RunStateCompleted, map[string]any{})
+		domain.RunStateCompleted, &orcstore.RunFields{})
 	require.NoError(
 		t, err)
 }
 
-func TestCompleteRunWithWebhook_NilFields(t *testing.T) {
+func TestCompleteRunWithWebhook_NoFields(t *testing.T) {
 	t.Parallel()
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0)
@@ -663,9 +663,8 @@ func TestCompleteRunWithWebhook_NilFields(t *testing.T) {
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: ""}
 
-	// nil fields map should not panic.
 	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.RunStateCompleted, nil)
+		domain.RunStateCompleted, &orcstore.RunFields{})
 	require.NoError(
 		t, err)
 }

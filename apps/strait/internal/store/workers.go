@@ -96,7 +96,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		           AND NOT EXISTS (
 		               SELECT 1 FROM worker_tasks t
 		               WHERE t.worker_id = w.id AND t.project_id = w.project_id
-		                 AND t.status NOT IN ('completed', 'failed')
+		                 AND t.finished_at IS NULL AND t.status NOT IN ('completed', 'failed')
 		                 AND t.environment_id IS DISTINCT FROM EXCLUDED.environment_id)))
 		  AND (EXCLUDED.api_key_id IS NULL
 		       OR w.api_key_id IS NULL
@@ -105,7 +105,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		           AND NOT EXISTS (
 		               SELECT 1 FROM worker_tasks t
 		               WHERE t.worker_id = w.id AND t.project_id = w.project_id
-		                 AND t.status NOT IN ('completed', 'failed'))))`
+		                 AND t.finished_at IS NULL AND t.status NOT IN ('completed', 'failed'))))`
 
 	tag, err := q.db.Exec(ctx, query,
 		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID, w.ProtocolVersion,
@@ -380,7 +380,7 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, silent 
 	SELECT wt.id, wt.run_id, wt.attempt, `+openTaskClaim+`
 	FROM worker_tasks wt
 	JOIN workers w ON w.id = wt.worker_id AND w.project_id = wt.project_id
-	WHERE wt.status IN ('assigned', 'accepted')
+	WHERE wt.finished_at IS NULL AND wt.status IN ('assigned', 'accepted')
 	  AND ((
 	    wt.engine_id IS NULL
 	    AND w.last_seen_at < now() - $1::bigint * interval '1 millisecond'
@@ -425,6 +425,7 @@ func (q *Queries) DeleteStaleOfflineWorkers(ctx context.Context, unseen time.Dur
 			FROM worker_tasks wt
 			WHERE wt.worker_id = w.id
 			  AND wt.project_id = w.project_id
+			  AND wt.finished_at IS NULL
 			  AND wt.status IN ('assigned', 'accepted', 'result_received', 'finalizing')
 		   )`,
 		unseen.Milliseconds(),
@@ -479,6 +480,22 @@ func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) er
 	return nil
 }
 
+// isOpenTaskStatus is true for the statuses of a task that is not closed. finished_at is null for exactly
+// these, in every row: it is the column the indexes of worker_tasks name, because it changes once in the
+// life of a task and status three times. So each statement that closes a task sets it, each that opens one
+// again clears it, and each that looks for open tasks without an id asks for finished_at IS NULL.
+func isOpenTaskStatus(status domain.WorkerTaskStatus) bool {
+	switch status {
+	case domain.WorkerTaskStatusAssigned, domain.WorkerTaskStatusAccepted,
+		domain.WorkerTaskStatusResultReceived, domain.WorkerTaskStatusFinalizing:
+		return true
+	case domain.WorkerTaskStatusCompleted, domain.WorkerTaskStatusFailed:
+		return false
+	default:
+		return false
+	}
+}
+
 // UpdateWorkerTaskStatus transitions a worker task to a new status.
 func (q *Queries) UpdateWorkerTaskStatus(ctx context.Context, taskID string, status domain.WorkerTaskStatus) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateWorkerTaskStatus")
@@ -487,13 +504,13 @@ func (q *Queries) UpdateWorkerTaskStatus(ctx context.Context, taskID string, sta
 	var query string
 	switch status {
 	case domain.WorkerTaskStatusAccepted:
-		query = `UPDATE worker_tasks SET status = $1, accepted_at = NOW() WHERE id = $2 AND status IS DISTINCT FROM $1`
+		query = `UPDATE worker_tasks SET status = $1, accepted_at = NOW(), finished_at = NULL WHERE id = $2 AND status IS DISTINCT FROM $1`
 	case domain.WorkerTaskStatusResultReceived:
-		query = `UPDATE worker_tasks SET status = $1 WHERE id = $2 AND status IS DISTINCT FROM $1`
+		query = `UPDATE worker_tasks SET status = $1, finished_at = NULL WHERE id = $2 AND status IS DISTINCT FROM $1`
 	case domain.WorkerTaskStatusCompleted, domain.WorkerTaskStatusFailed:
 		query = `UPDATE worker_tasks SET status = $1, finished_at = NOW() WHERE id = $2 AND status IS DISTINCT FROM $1`
 	default:
-		query = `UPDATE worker_tasks SET status = $1 WHERE id = $2 AND status IS DISTINCT FROM $1`
+		query = `UPDATE worker_tasks SET status = $1, finished_at = NULL WHERE id = $2 AND status IS DISTINCT FROM $1`
 	}
 
 	_, err := q.db.Exec(ctx, query, string(status), taskID)
@@ -517,35 +534,6 @@ func (q *Queries) CloseUnansweredWorkerTask(ctx context.Context, scope ProjectSc
 		UPDATE worker_tasks SET status = 'failed', finished_at = now()
 		WHERE id = $1 AND project_id = $2 AND status IN ('assigned', 'accepted')`, taskID, projectID); err != nil {
 		return fmt.Errorf("close unanswered worker task: %w", err)
-	}
-	return nil
-}
-
-// AcknowledgeWorkerTask records that a worker took the task it was assigned for a
-// run. It is one conditional update, so a task that moved on while the
-// acknowledgement was on its way (its result arrived, or the dispatch gave up on
-// it) is left as it is.
-func (q *Queries) AcknowledgeWorkerTask(ctx context.Context, scope ProjectScope, workerID, runID, taskID string) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.AcknowledgeWorkerTask")
-	defer span.End()
-
-	q, projectID, _, err := q.forWrite(ctx, scope)
-	if err != nil {
-		return fmt.Errorf("acknowledge worker task: %w", err)
-	}
-	_, err = q.db.Exec(ctx,
-		`UPDATE worker_tasks SET status = 'accepted', accepted_at = NOW()
-		 WHERE id = (SELECT id FROM worker_tasks
-		             WHERE worker_id = $1 AND project_id = $2 AND run_id = $3
-		               AND status IN ('assigned', 'accepted')
-		               AND ($4::text = '' OR id::text = $4::text)
-		             ORDER BY assigned_at DESC
-		             LIMIT 1)
-		   AND status = 'assigned'`,
-		workerID, projectID, runID, taskID,
-	)
-	if err != nil {
-		return fmt.Errorf("acknowledge worker task: %w", err)
 	}
 	return nil
 }
@@ -577,6 +565,9 @@ type WorkerAnswer struct {
 	Error      string
 	Output     json.RawMessage
 	DurationMS int64
+	// AckedFor is how long ago the worker acknowledged the task when no row says so yet, 0 for no such
+	// acknowledgement.
+	AckedFor time.Duration
 }
 
 // storedOutput is the output as the column takes it: null for none and for one that is not JSON.
@@ -606,7 +597,8 @@ func (q *Queries) RecordWorkerAnswer(ctx context.Context, answer WorkerAnswer) (
 		     result_error = NULLIF($3, ''),
 		     result_output = $4,
 		     result_duration_ms = $5,
-		     result_received_at = NOW()
+		     result_received_at = NOW(),
+		     accepted_at = COALESCE(accepted_at, NOW() - NULLIF($13::bigint, 0) * interval '1 microsecond')
 		 WHERE id = $6
 		   AND worker_id = $7
 		   AND project_id = $8
@@ -629,6 +621,7 @@ func (q *Queries) RecordWorkerAnswer(ctx context.Context, answer WorkerAnswer) (
 		answer.Attempt,
 		answer.GatewayID,
 		answer.Claim,
+		answer.AckedFor.Microseconds(),
 	).Scan(&receipt.EngineID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WorkerTaskReceipt{}, nil
@@ -664,7 +657,8 @@ func (q *Queries) RecordLateWorkerAnswer(ctx context.Context, answer WorkerAnswe
 		     result_error = NULLIF($2, ''),
 		     result_output = $3,
 		     result_duration_ms = $4,
-		     result_received_at = NOW()
+		     result_received_at = NOW(),
+		     finished_at = NULL
 		 WHERE t.id = $5
 		   AND t.worker_id = $6
 		   AND t.project_id = $7
@@ -727,7 +721,8 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, waited 
 		`WITH picked AS MATERIALIZED (
 			SELECT wt.id
 			FROM worker_tasks wt
-			WHERE wt.result_status IS NOT NULL
+			WHERE wt.finished_at IS NULL
+			  AND wt.result_status IS NOT NULL
 			  AND wt.result_received_at IS NOT NULL
 			  AND wt.result_received_at < now() - $2::bigint * interval '1 millisecond'
 			  AND (wt.status = $1 OR (wt.status = $4 AND COALESCE(wt.finalizing_at, wt.result_received_at) < now() - $5::bigint * interval '1 millisecond'))
@@ -827,7 +822,7 @@ func (q *Queries) MarkOpenWorkerTaskResultReceivedByRunID(ctx context.Context, w
 			WHERE worker_id = $1
 			  AND project_id = $2
 			  AND run_id = $3
-			  AND status IN ('assigned', 'accepted')
+			  AND finished_at IS NULL AND status IN ('assigned', 'accepted')
 			ORDER BY assigned_at DESC
 			LIMIT 1
 		)
@@ -922,7 +917,7 @@ func (q *Queries) GetOpenWorkerTaskByRunID(ctx context.Context, workerID, projec
 		 WHERE worker_id = $1
 		   AND project_id = $2
 		   AND run_id = $3
-		   AND status IN ('assigned', 'accepted')
+		   AND finished_at IS NULL AND status IN ('assigned', 'accepted')
 		 ORDER BY assigned_at DESC
 		 LIMIT 1`,
 		workerID, projectID, runID,
@@ -977,6 +972,9 @@ func (q *Queries) listWorkerTasks(ctx context.Context, workerID, projectID, envi
 	if status != "" {
 		query += " AND status = " + args.add(string(status))
 	}
+	if isOpenTaskStatus(status) {
+		query += " AND finished_at IS NULL"
+	}
 	query += page(&args)
 
 	rows, err := q.db.Query(ctx, query, args...)
@@ -1030,7 +1028,7 @@ func (q *Queries) requeueOpenWorkerTasks(ctx context.Context, workerID, projectI
 	FROM worker_tasks wt
 	WHERE worker_id = $1
 	  AND project_id = $2
-	  AND status IN ('assigned', 'accepted')
+	  AND finished_at IS NULL AND status IN ('assigned', 'accepted')
 	  AND engine_id IS NULL
 	  AND ($4::text = '' OR id = NULLIF($4::text, '')::uuid)
 	  AND (COALESCE(cardinality($5::uuid[]), 0) = 0 OR NOT EXISTS (

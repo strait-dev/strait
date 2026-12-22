@@ -69,9 +69,8 @@ func validateRunStatusFields(fields map[string]any) error {
 	return nil
 }
 
-// checkRunStatusMove checks a move against the move table together with the
-// failure reason the caller records on it.
-func checkRunStatusMove(from, to domain.RunStateName, fields map[string]any) error {
+// checkRunStatusFields is checkRunStatusMove with the failure reason among fields.
+func checkRunStatusFields(from, to domain.RunStateName, fields map[string]any) error {
 	reason := domain.FailureReasonNone
 	if value, present := fields[fieldFailureReason]; present {
 		typed, ok := value.(domain.FailureReason)
@@ -80,6 +79,12 @@ func checkRunStatusMove(from, to domain.RunStateName, fields map[string]any) err
 		}
 		reason = typed
 	}
+	return checkRunStatusMove(from, to, reason)
+}
+
+// checkRunStatusMove checks a move against the move table together with the
+// failure reason the caller records on it.
+func checkRunStatusMove(from, to domain.RunStateName, reason domain.FailureReason) error {
 	if _, err := domain.TransitionRun(from, to, reason); err != nil {
 		return fmt.Errorf("invalid status transition: %w", err)
 	}
@@ -312,7 +317,7 @@ func (q *Queries) currentRunMutableState(ctx context.Context, id string) (state 
 // holder only repeats its own move: its generation is current, or its move released the claim,
 // which leaves the next generation and the attempt it wrote. A run taken from the holder by a
 // pause, a wait or a resume is two generations ahead, or carries another attempt.
-func runAlreadyMoved(held int64, current, to domain.RunStateName, fields map[string]any, attempt int, generation int64) bool {
+func runAlreadyMoved(held int64, current, to domain.RunStateName, wrote FieldWrite[int], attempt int, generation int64) bool {
 	if current != to {
 		return false
 	}
@@ -322,15 +327,23 @@ func runAlreadyMoved(held int64, current, to domain.RunStateName, fields map[str
 	if !releasesRunClaim(to) || generation != held+1 {
 		return false
 	}
-	written, wrote := fields[fieldAttempt].(int)
-	return !wrote || written == attempt
+	written, ok := wrote.Get()
+	return !ok || written == attempt
+}
+
+// attemptWrite is the attempt a move of one run writes.
+func attemptWrite(fields map[string]any) FieldWrite[int] {
+	if attempt, ok := fields[fieldAttempt].(int); ok {
+		return WriteValue(attempt)
+	}
+	return FieldWrite[int]{}
 }
 
 func (q *Queries) updateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any, within *runTenant) error {
 	if err := validateRunStatusFields(fields); err != nil {
 		return err
 	}
-	if err := checkRunStatusMove(from, to, fields); err != nil {
+	if err := checkRunStatusFields(from, to, fields); err != nil {
 		return err
 	}
 
@@ -349,7 +362,7 @@ func (q *Queries) updateRunStatus(ctx context.Context, id string, from, to domai
 	if err != nil {
 		return fmt.Errorf("checking current status: %w", err)
 	}
-	if runAlreadyMoved(RunClaim(ctx, id), current, to, fields, attempt, generation) {
+	if runAlreadyMoved(RunClaim(ctx, id), current, to, attemptWrite(fields), attempt, generation) {
 		return nil
 	}
 	return fmt.Errorf("%w: id %s from %s", ErrRunConflict, id, from)
@@ -408,7 +421,7 @@ func (q *Queries) updateRunStatusForAttempt(ctx context.Context, id string, from
 	if err := validateRunStatusFields(fields); err != nil {
 		return err
 	}
-	if err := checkRunStatusMove(from, to, fields); err != nil {
+	if err := checkRunStatusFields(from, to, fields); err != nil {
 		return err
 	}
 
@@ -431,7 +444,7 @@ func (q *Queries) updateRunStatusForAttempt(ctx context.Context, id string, from
 	if currentAttempt != attempt {
 		return fmt.Errorf("%w: run %s active attempt %d, requested %d", ErrRunConflict, id, currentAttempt, attempt)
 	}
-	if runAlreadyMoved(RunClaim(ctx, id), current, to, fields, currentAttempt, generation) {
+	if runAlreadyMoved(RunClaim(ctx, id), current, to, attemptWrite(fields), currentAttempt, generation) {
 		return nil
 	}
 	return fmt.Errorf("%w: id %s from %s", ErrRunConflict, id, from)

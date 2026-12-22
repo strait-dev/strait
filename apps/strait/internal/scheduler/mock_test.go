@@ -371,7 +371,7 @@ func (m *mockReaperStore) MoveRuns(ctx context.Context, moves []store.RunMove) (
 		if move.Silence != nil {
 			moveCtx = store.WithRunSilentSince(moveCtx, move.RunID, move.Silence.LastBeat)
 		}
-		results[i] = m.UpdateRunStatus(moveCtx, move.RunID, move.From, move.To, move.Fields)
+		results[i] = m.UpdateRunStatus(moveCtx, move.RunID, move.From, move.To, move.Fields.Map())
 	}
 	return results, nil
 }

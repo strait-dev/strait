@@ -468,7 +468,7 @@ func (q *Queries) queueWorkflowRuns(ctx context.Context, states map[string]domai
 		if states[runID] == domain.RunStateWaiting {
 			moves = append(moves, RunMove{
 				RunID: runID, From: domain.RunStateWaiting, To: domain.RunStateQueued,
-				Fields: map[string]any{fieldNextRetryAt: now},
+				Fields: RunFields{NextRetryAt: WriteTime(now)},
 			})
 		}
 	}

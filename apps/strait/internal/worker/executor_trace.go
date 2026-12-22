@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 type executionTraceMode string
@@ -40,9 +41,9 @@ func (e *Executor) shouldPersistExecutionTrace(status domain.RunStateName, execT
 	}
 }
 
-func (e *Executor) addExecutionTraceField(fields map[string]any, status domain.RunStateName, execTrace *domain.ExecutionTrace) {
+func (e *Executor) addExecutionTrace(fields *store.RunFields, status domain.RunStateName, execTrace *domain.ExecutionTrace) {
 	if e.shouldPersistExecutionTrace(status, execTrace) {
-		fields["dispatch_trace"] = execTrace
+		fields.DispatchTrace = execTrace
 	}
 }
 

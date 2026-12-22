@@ -285,7 +285,7 @@ func TestDrainFinishesStreams(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, srv.streamIdle(stream.ConnectedWorker), "a dispatch took a slot")
 		srv.registry.IncrementProjectSlots(taskProject, "w1")
-		_, ok := srv.resultChannels.TryRegister("run", taskProject, "w1", "a", 1)
+		_, ok := srv.resultChannels.tryRegister("run", taskProject, "w1", "a", 1)
 		require.True(t, ok)
 		assert.False(t, srv.streamIdle(stream.ConnectedWorker), "a dispatch waits for an answer")
 		srv.resultChannels.DeregisterAssignment("run", "a")
