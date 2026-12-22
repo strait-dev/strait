@@ -78,8 +78,8 @@ func exactPercentile(values []uint64, p float64) float64 {
 }
 
 // TestAnalytics_PercentilesMatchRuns is INS-093: over more runs than ClickHouse's quantile keeps as a
-// sample (8,192), the dashboard's duration p95 is within the tolerance of the exact p95 of the run rows.
-// The p99 half is skipped: no analytics route answers a run duration p99.
+// sample (8,192), the dashboard's duration p95 and p99 are within the tolerance of the exact values of the
+// run rows.
 func TestAnalytics_PercentilesMatchRuns(t *testing.T) {
 	runs := envInt("LOADTEST_INS093_RUNS", 50_000)
 	tolerance := envFloat("LOADTEST_INS093_TOLERANCE", 0.02)
@@ -117,13 +117,13 @@ func TestAnalytics_PercentilesMatchRuns(t *testing.T) {
 		assert.LessOrEqualf(t, diff, tolerance, "INS-093: the dashboard p95 is %.2f%% from the exact value", diff*100)
 	})
 	t.Run("p99", func(t *testing.T) {
-		if _, ok := summary["p99_duration_ms"]; !ok {
-			t.Skipf("INS-093: GET /v2/analytics/run-summary answers no p99_duration_ms (it has avg and p95 only), and no other analytics route answers a run duration p99; exact p99 of the rows is %.1fms",
-				exactPercentile(durations, 0.99))
-		}
-		got, _ := summary["p99_duration_ms"].(float64)
+		got, ok := summary["p99_duration_ms"].(float64)
+		require.True(t, ok, "run summary has no p99_duration_ms: %v", summary)
 		want := exactPercentile(durations, 0.99)
-		assert.LessOrEqual(t, math.Abs(got-want)/want, tolerance)
+		diff := math.Abs(got-want) / want
+		t.Logf("INS-093 %d runs: dashboard p99=%.1fms exact p99=%.1fms difference=%.4f (bound %.2f)",
+			runs, got, want, diff, tolerance)
+		assert.LessOrEqualf(t, diff, tolerance, "INS-093: the dashboard p99 is %.2f%% from the exact value", diff*100)
 	})
 }
 
