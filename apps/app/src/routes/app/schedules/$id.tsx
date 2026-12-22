@@ -19,6 +19,7 @@ import { ConfirmDelete } from "@/components/common/confirm-delete";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
+import { PageHeading } from "@/components/common/page-heading";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import { RunLink, RunTargetLink } from "@/components/runs/run-target";
 import { PauseScheduleDialog } from "@/components/schedules/pause-schedule-dialog";
@@ -110,70 +111,59 @@ function ScheduleDetailPage() {
 
   return (
     <Shell>
-      <div className="flex flex-wrap items-start justify-between gap-3 pt-4 pb-6">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-3">
-            <h1 className="text-balance text-h4">{schedule.name}</h1>
-            <ScheduleStatus schedule={schedule} />
-          </div>
-          {schedule.paused_at && schedule.pause_reason ? (
-            <p className="text-muted-foreground text-sm">
-              Paused: {schedule.pause_reason}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex gap-2">
-          {mayStart ? (
-            <Button
-              disabled={!isHydrated}
-              onClick={() => setDialog("edit")}
-              variant="outline"
-            >
-              <HugeiconsIcon
-                className="mr-1.5 size-3.5"
-                icon={PencilEditIcon}
-              />
-              Edit
-            </Button>
-          ) : null}
-          {canStop && !schedule.paused_at ? (
-            <Button
-              disabled={!isHydrated}
-              onClick={() => setDialog("pause")}
-              variant="outline"
-            >
-              <HugeiconsIcon
-                className="mr-1.5 size-3.5"
-                icon={PauseActionIcon}
-              />
-              Pause
-            </Button>
-          ) : null}
-          {mayStart && schedule.paused_at ? (
-            <Button
-              disabled={!isHydrated || resumeSchedule.isPending}
-              onClick={() => resumeSchedule.mutate({ id })}
-              variant="outline"
-            >
-              <HugeiconsIcon
-                className="mr-1.5 size-3.5"
-                icon={PlayActionIcon}
-              />
-              Resume
-            </Button>
-          ) : null}
-          {canStop ? (
-            <Button
-              disabled={!isHydrated || deleteSchedule.isPending}
-              onClick={() => setDialog("delete")}
-              variant="destructive"
-            >
-              <HugeiconsIcon className="mr-1.5 size-3.5" icon={TrashIcon} />
-              Delete
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      <PageHeading
+        actions={
+          <>
+            {mayStart ? (
+              <Button
+                disabled={!isHydrated}
+                onClick={() => setDialog("edit")}
+                variant="outline"
+              >
+                <HugeiconsIcon className="size-4" icon={PencilEditIcon} />
+                Edit
+              </Button>
+            ) : null}
+            {canStop && !schedule.paused_at ? (
+              <Button
+                disabled={!isHydrated}
+                onClick={() => setDialog("pause")}
+                variant="outline"
+              >
+                <HugeiconsIcon className="size-4" icon={PauseActionIcon} />
+                Pause
+              </Button>
+            ) : null}
+            {mayStart && schedule.paused_at ? (
+              <Button
+                disabled={!isHydrated || resumeSchedule.isPending}
+                onClick={() => resumeSchedule.mutate({ id })}
+                variant="outline"
+              >
+                <HugeiconsIcon className="size-4" icon={PlayActionIcon} />
+                Resume
+              </Button>
+            ) : null}
+            {canStop ? (
+              <Button
+                disabled={!isHydrated || deleteSchedule.isPending}
+                onClick={() => setDialog("delete")}
+                variant="destructive"
+              >
+                <HugeiconsIcon className="size-4" icon={TrashIcon} />
+                Delete
+              </Button>
+            ) : null}
+          </>
+        }
+        badge={<ScheduleStatus schedule={schedule} />}
+        description={
+          schedule.paused_at && schedule.pause_reason
+            ? `Paused: ${schedule.pause_reason}`
+            : undefined
+        }
+        title={schedule.name}
+      />
 
       <div className="flex flex-col gap-6">
         <Card>
@@ -195,7 +185,7 @@ function ScheduleDetailPage() {
               <DescriptionDetails>
                 {schedule.timezone || "That of the project"}
               </DescriptionDetails>
-              <DescriptionTerm>When the run before still runs</DescriptionTerm>
+              <DescriptionTerm>Overlap</DescriptionTerm>
               <DescriptionDetails>
                 {OVERLAP_LABELS[schedule.overlap_policy]}
               </DescriptionDetails>
@@ -233,7 +223,7 @@ function ScheduleDetailPage() {
         />
 
         <div>
-          <h2 className="pb-2.5 font-normal text-lg">Runs it started</h2>
+          <h2 className="pb-3 text-section-title">Runs it started</h2>
           <ResourceGrid
             columns={createRunColumns().filter(
               (column) => column.id !== "select" && column.id !== "actions"

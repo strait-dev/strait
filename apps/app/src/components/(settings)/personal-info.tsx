@@ -64,7 +64,7 @@ const PersonalInfo = ({ user }: Props) => {
               }
             }),
             {
-              loading: "Updating data...",
+              loading: "Updating data…",
               success: emailChanged
                 ? "Data updated! Check your new email for a verification link."
                 : "Data updated",

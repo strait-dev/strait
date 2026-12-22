@@ -94,12 +94,11 @@ export function LogDrainFormDialog() {
   return (
     <>
       <Button
-        className="ml-auto"
         disabled={!isHydrated}
         onClick={() => setOpen(true)}
         variant="brand-solid"
       >
-        <HugeiconsIcon className="mr-1.5" icon={PlusIcon} size={14} />
+        <HugeiconsIcon className="size-4" icon={PlusIcon} />
         Create log drain
       </Button>
       <Dialog onOpenChange={handleOpenChange} open={open}>
@@ -171,7 +170,7 @@ export function LogDrainFormDialog() {
                 Cancel
               </DialogClose>
               <Button disabled={createDrain.isPending} type="submit">
-                {createDrain.isPending ? "Saving..." : "Create log drain"}
+                {createDrain.isPending ? "Saving…" : "Create log drain"}
               </Button>
             </DialogFooter>
           </form>

@@ -15,25 +15,15 @@ const ThemeToggle = () => {
   return (
     <Button
       aria-label="Toggle theme"
-      className="text-muted-foreground group-data-[active=true]/menu-button:text-primary"
       onClick={toggleTheme}
       size="icon"
-      variant="outline"
+      variant="ghost"
     >
       {isHydrated && theme === "dark" ? (
-        <HugeiconsIcon
-          aria-hidden="true"
-          className="size-4 transition-transform"
-          icon={SunIcon}
-        />
+        <HugeiconsIcon aria-hidden="true" className="size-4" icon={SunIcon} />
       ) : (
-        <HugeiconsIcon
-          aria-hidden="true"
-          className="size-4 transition-transform"
-          icon={MoonIcon}
-        />
+        <HugeiconsIcon aria-hidden="true" className="size-4" icon={MoonIcon} />
       )}
-      <span className="sr-only">Toggle theme</span>
     </Button>
   );
 };

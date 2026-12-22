@@ -22,11 +22,12 @@ export const createDlqColumns = (
   createSelectColumn<RunSummary>(),
   {
     accessorKey: "id",
+    size: 130,
     header: "Run ID",
     cell: ({ row }) => (
       <Button
         aria-label={`View run ${row.original.id}`}
-        className="font-mono"
+        className="px-0 font-mono"
         disabled={actions.disabled}
         onClick={(event) => {
           event.stopPropagation();
@@ -42,16 +43,19 @@ export const createDlqColumns = (
   },
   {
     accessorKey: "kind",
+    size: 100,
     header: "Kind",
     cell: ({ row }) => <RunKindBadge kind={row.original.kind} />,
   },
   {
     id: "target",
+    size: 180,
     header: "Target",
     cell: ({ row }) => <RunTargetLink run={row.original} />,
   },
   {
     accessorKey: "error",
+    size: 280,
     header: "Error",
     cell: ({ row }) => (
       <span className="line-clamp-1 text-sm">{row.original.error || "-"}</span>
@@ -59,6 +63,7 @@ export const createDlqColumns = (
   },
   {
     accessorKey: "attempt",
+    size: 90,
     header: "Attempts",
     cell: ({ row }) => (
       <span className="text-sm">
@@ -70,6 +75,7 @@ export const createDlqColumns = (
   },
   {
     id: "failed_at",
+    size: 120,
     header: "Failed at",
     cell: ({ row }) => (
       <RelativeTime

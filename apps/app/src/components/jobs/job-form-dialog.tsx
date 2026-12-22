@@ -127,7 +127,7 @@ export default function JobFormDialog({
               ...updateBody(payload.data, formUpdates),
             } satisfies UpdateJobInput),
             {
-              loading: "Saving changes...",
+              loading: "Saving changes…",
               success: "Changes saved.",
               error: "Failed to save changes.",
             }
@@ -135,7 +135,7 @@ export default function JobFormDialog({
         : await toast.promise(
             createJob.mutateAsync(payload.data as CreateJobInput),
             {
-              loading: "Creating job...",
+              loading: "Creating job…",
               success: "Job created.",
               error: "Failed to create job.",
             }
@@ -321,7 +321,7 @@ export default function JobFormDialog({
             </DialogClose>
             <Button disabled={isPending} type="submit">
               {isPending ? <Spinner /> : null}
-              {isPending ? "Saving..." : labels.submit}
+              {isPending ? "Saving…" : labels.submit}
             </Button>
           </DialogFooter>
         </form>

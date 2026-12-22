@@ -12,6 +12,7 @@ import { lazy, Suspense } from "react";
 import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
 import InlineError from "@/components/common/inline-error";
 import NotFound from "@/components/common/not-found";
+import { PageHeading } from "@/components/common/page-heading";
 import { QueryErrorBoundary } from "@/components/common/query-error-boundary";
 import { ProjectLimits } from "@/components/usage/project-limits";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
@@ -62,15 +63,11 @@ function RouteComponent() {
 
   return (
     <Shell>
+      <PageHeading
+        description="The limits of your project, what each project costs, and unusual costs."
+        title="Usage"
+      />
       <div className="flex w-full flex-col gap-6">
-        <div>
-          <h1 className="text-balance text-h4">Usage</h1>
-          <p className="text-muted-foreground text-sm">
-            See the limits of your project, what each project costs, and cost
-            anomalies.
-          </p>
-        </div>
-
         {hasProject && permissions.canReadUsage ? <ProjectLimits /> : null}
 
         {canReadUsage ? (

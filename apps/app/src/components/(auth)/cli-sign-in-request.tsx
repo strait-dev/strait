@@ -56,9 +56,7 @@ const CliSignInRequest = ({
           </dl>
         </FramePanel>
         <FramePanel>
-          <p className="mb-3 font-medium text-foreground text-sm">
-            What the key may do
-          </p>
+          <p className="mb-3 text-section-title">What the key may do</p>
           <PermissionGroups compact permissions={CLI_KEY_PERMISSIONS} />
         </FramePanel>
         <FramePanel>
@@ -95,7 +93,7 @@ const CliSignInRequest = ({
           {approving ? (
             <>
               <Spinner />
-              Authorizing...
+              Authorizing…
             </>
           ) : (
             "Authorize"

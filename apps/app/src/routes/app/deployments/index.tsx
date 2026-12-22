@@ -10,6 +10,7 @@ import { z } from "zod/v4";
 import ErrorComponent from "@/components/common/error-component";
 import { ListFooter } from "@/components/common/list-footer";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
@@ -89,7 +90,10 @@ function DeploymentsPage() {
   if (!hasProject) {
     return (
       <Shell>
-        <h1 className="sr-only">Deployments</h1>
+        <PageHeading
+          description="One deployment is active in each environment. Promote a newer one, or roll back to an older one."
+          title="Deployments"
+        />
         <NoProjectState user={session.user} />
       </Shell>
     );
@@ -173,11 +177,10 @@ function DeploymentsPage() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Deployments</h1>
-      <p className="pb-2.5 text-muted-foreground text-sm">
-        One deployment is active in each environment. Promote a newer one, or
-        roll back to an older one.
-      </p>
+      <PageHeading
+        description="One deployment is active in each environment. Promote a newer one, or roll back to an older one."
+        title="Deployments"
+      />
       <ResourceGrid
         columns={columns}
         empty={{

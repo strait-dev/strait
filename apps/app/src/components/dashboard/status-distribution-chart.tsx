@@ -1,23 +1,14 @@
-import { BarList } from "@setluca/ui/components/bar-list";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
 } from "@setluca/ui/components/card";
-import type { ChartConfig } from "@setluca/ui/components/chart";
 import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
-import { DonutChart } from "@setluca/ui/components/charts";
 import { useQuery } from "@tanstack/react-query";
+import { StatusDonut } from "@/components/common/status-donut";
 import { analyticsQueryOptions } from "@/hooks/api/use-dashboard";
 import { CheckCircleIcon } from "@/lib/icons";
-
-const CHART_CONFIG = {
-  Completed: { label: "Completed", color: "chart-positive" },
-  Failed: { label: "Failed", color: "chart-negative" },
-  "Timed out": { label: "Timed out", color: "chart-caution" },
-  Canceled: { label: "Canceled", color: "chart-neutral" },
-} satisfies ChartConfig;
 
 const StatusDistributionChart = ({
   hasProject = true,
@@ -32,22 +23,10 @@ const StatusDistributionChart = ({
   const throughput = analytics?.throughput;
   const chartData = throughput
     ? [
-        {
-          name: "Completed",
-          value: throughput.completed,
-        },
-        {
-          name: "Failed",
-          value: throughput.failed,
-        },
-        {
-          name: "Timed out",
-          value: throughput.timed_out,
-        },
-        {
-          name: "Canceled",
-          value: throughput.canceled,
-        },
+        { name: "Completed" as const, value: throughput.completed },
+        { name: "Failed" as const, value: throughput.failed },
+        { name: "Timed out" as const, value: throughput.timed_out },
+        { name: "Canceled" as const, value: throughput.canceled },
       ]
     : [];
 
@@ -66,34 +45,13 @@ const StatusDistributionChart = ({
               icon={CheckCircleIcon}
               message={
                 hasProject
-                  ? "No runs recorded yet. Data will appear after your first job execution."
+                  ? "No runs recorded yet. Data will appear after your first run."
                   : "Create a project to see status distribution."
               }
             />
           </div>
         ) : (
-          <div className="flex items-center gap-6">
-            <div className="h-[180px] flex-1">
-              <DonutChart
-                config={CHART_CONFIG}
-                containerHeight={180}
-                data={chartData}
-                dataKey="value"
-                nameKey="name"
-                valueFormatter={(value) => value.toLocaleString()}
-              />
-            </div>
-            <BarList
-              className="w-56"
-              data={chartData}
-              sortOrder="none"
-              valueFormatter={(value) => {
-                const pct =
-                  total > 0 ? ((value / total) * 100).toFixed(1) : "0.0";
-                return `${value.toLocaleString()} (${pct}%)`;
-              }}
-            />
-          </div>
+          <StatusDonut data={chartData} />
         )}
       </CardContent>
     </Card>

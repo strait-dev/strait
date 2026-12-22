@@ -14,7 +14,7 @@ import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
 import { authClient } from "@/lib/auth-client";
 import { authSearchSchema } from "@/lib/auth-search-schema";
-import { formatFieldErrors } from "@/lib/form-errors";
+import { formatFieldErrors, submitForm } from "@/lib/form-errors";
 import { CheckCircleIcon } from "@/lib/icons";
 import { captureSentryAuthError } from "@/lib/sentry";
 import { seo } from "@/lib/seo";
@@ -107,9 +107,7 @@ function ResetPasswordPage() {
               <EmptyMedia media="icon" size="lg" variant="success">
                 <HugeiconsIcon className="size-6" icon={CheckCircleIcon} />
               </EmptyMedia>
-              <p className="font-medium text-foreground text-sm">
-                Password reset successfully
-              </p>
+              <p className="text-section-title">Password changed</p>
               <p className="text-muted-foreground text-sm">
                 You can now sign in with your new password.
               </p>
@@ -123,11 +121,8 @@ function ResetPasswordPage() {
           ) : (
             <>
               <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  form.handleSubmit().catch(() => undefined);
-                }}
+                noValidate
+                onSubmit={(event) => submitForm(event, form.handleSubmit)}
               >
                 <div className="flex flex-col gap-4">
                   <form.Field name="password">
@@ -204,16 +199,11 @@ function ResetPasswordPage() {
                     )}
                   </form.Field>
 
-                  <form.Subscribe
-                    selector={(state) => ({
-                      canSubmit: state.canSubmit,
-                      isSubmitting: state.isSubmitting,
-                    })}
-                  >
-                    {({ canSubmit, isSubmitting }) => (
+                  <form.Subscribe selector={(state) => state.isSubmitting}>
+                    {(isSubmitting) => (
                       <Button
                         className="w-full"
-                        disabled={!canSubmit || isSubmitting}
+                        disabled={isSubmitting}
                         type="submit"
                         variant="brand-solid"
                       >

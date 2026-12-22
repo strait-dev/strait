@@ -17,13 +17,6 @@ import {
   DataGridSelectionBar,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
 import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -34,6 +27,7 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import JobDetailSheet from "@/components/dashboard/job-detail-sheet";
@@ -42,8 +36,8 @@ import { createJobColumns } from "@/components/tables/jobs-columns";
 import {
   getResourceTableInitialState,
   RESOURCE_TABLE_CLASS_NAMES,
-  RESOURCE_TABLE_EMPTY_CLASS_NAME,
 } from "@/components/tables/resource-table";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { Job, PaginatedResponse } from "@/hooks/api/types";
 import {
@@ -262,27 +256,45 @@ function JobsPage() {
   }
 
   const emptyState = hasProject ? (
-    <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-      <EmptyHeader>
-        <EmptyMedia media="icon" size="lg">
-          <HugeiconsIcon
-            className="size-6 text-foreground"
-            icon={BriefcaseIcon}
-          />
-        </EmptyMedia>
-        <EmptyTitle>No jobs found</EmptyTitle>
-        <EmptyDescription>
-          No jobs yet. Deploy your first job using the Strait SDK.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
+    <TableEmpty
+      description="Create a job here, or deploy one with the Strait SDK."
+      icon={BriefcaseIcon}
+      onClearFilters={
+        search.query || selectedStatuses.length > 0
+          ? () =>
+              navigate({
+                search: (prev) => ({
+                  ...prev,
+                  query: undefined,
+                  status: undefined,
+                  cursor: undefined,
+                }),
+              })
+          : undefined
+      }
+      title="No jobs yet"
+    />
   ) : (
     <NoProjectState user={session.user} />
   );
 
   return (
     <Shell>
-      <h1 className="sr-only">Jobs</h1>
+      <PageHeading
+        actions={
+          actionPermissions.canCreate ? (
+            <Button
+              render={<Link search={{ create: "1" }} to="/app/jobs" />}
+              variant="brand-solid"
+            >
+              <HugeiconsIcon className="size-4" icon={PlusIcon} />
+              Create job
+            </Button>
+          ) : null
+        }
+        description="A job is a unit of work in your code. Strait starts it, tries it again when it fails, and keeps its result."
+        title="Jobs"
+      />
       <div className="flex items-center gap-3 pb-2.5">
         <SearchField
           onQueryChange={(query) =>
@@ -302,17 +314,6 @@ function JobsPage() {
           }))}
           values={selectedStatuses}
         />
-
-        {actionPermissions.canCreate && (
-          <Button
-            className="ml-auto shrink-0"
-            render={<Link search={{ create: "1" }} to="/app/jobs" />}
-            variant="brand-solid"
-          >
-            <HugeiconsIcon className="size-4" icon={PlusIcon} />
-            Create job
-          </Button>
-        )}
       </div>
 
       <section aria-label="Jobs">
@@ -446,6 +447,7 @@ function JobsPage() {
                   });
                 }
               }}
+              variant="destructive"
             >
               <HugeiconsIcon className="size-4" icon={TrashIcon} />
               Delete job

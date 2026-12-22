@@ -37,6 +37,7 @@ export const createScheduleColumns = ({
 }: ScheduleColumnActions): AppColumnDef<Schedule>[] => [
   {
     accessorKey: "name",
+    size: 200,
     header: "Name",
     cell: ({ row }) => (
       <Link
@@ -50,35 +51,41 @@ export const createScheduleColumns = ({
   },
   {
     id: "kind",
+    size: 90,
     header: "Starts a",
     cell: ({ row }) => RUN_KIND_LABELS[row.original.target.kind],
   },
   {
     id: "target",
+    size: 180,
     header: "Target",
     cell: ({ row }) => <RunTargetLink run={row.original} />,
   },
   {
     accessorKey: "cron",
+    size: 120,
     header: "Cron",
     cell: ({ row }) => (
-      <Badge mono size="xs" variant="secondary-light">
+      <Badge className="font-mono" variant="secondary-light">
         {row.original.cron}
       </Badge>
     ),
   },
   {
     id: "status",
+    size: 100,
     header: "Status",
     cell: ({ row }) => <ScheduleStatus schedule={row.original} />,
   },
   {
     accessorKey: "next_fire_at",
+    size: 120,
     header: "Next fire",
     cell: ({ row }) => <NextFire schedule={row.original} />,
   },
   {
     id: "last_refusal",
+    size: 140,
     header: "Last refusal",
     cell: ({ row }) => (
       <span className="text-muted-foreground text-xs">

@@ -7,6 +7,7 @@ import { ConfirmDelete } from "@/components/common/confirm-delete";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
+import { PageHeading } from "@/components/common/page-heading";
 import { EnvironmentSecrets } from "@/components/environments/environment-secrets";
 import { EnvironmentStatus } from "@/components/environments/environment-status";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
@@ -127,20 +128,16 @@ function EnvironmentPage() {
 
   return (
     <Shell>
-      <div className="flex flex-col gap-3 pt-4 pb-6 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-3">
-            <h1 className="text-balance text-h4">{environment.name}</h1>
-            <EnvironmentStatus environment={environment} />
-          </div>
-          <p className="font-mono text-muted-foreground text-sm">
-            {environment.slug}
-          </p>
-        </div>
-        {permissions.canWriteEnvironments ? (
-          <EnvironmentActions environment={environment} />
-        ) : null}
-      </div>
+      <PageHeading
+        actions={
+          permissions.canWriteEnvironments ? (
+            <EnvironmentActions environment={environment} />
+          ) : null
+        }
+        badge={<EnvironmentStatus environment={environment} />}
+        description={<span className="font-mono">{environment.slug}</span>}
+        title={environment.name}
+      />
 
       {environment.archived_at ? (
         <p className="pb-4 text-muted-foreground text-sm">

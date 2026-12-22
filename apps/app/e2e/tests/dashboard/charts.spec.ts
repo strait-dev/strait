@@ -5,8 +5,10 @@ test.describe("Dashboard Charts", () => {
     await page.goto("/app/dashboard");
   });
 
-  test("run activity chart renders", async ({ page }) => {
-    await expect(page.getByText("Run activity", { exact: true })).toBeVisible();
+  test("run duration chart renders", async ({ page }) => {
+    await expect(
+      page.getByText("Run duration by job", { exact: true })
+    ).toBeVisible();
   });
 
   test("status distribution chart renders", async ({ page }) => {
@@ -21,8 +23,8 @@ test.describe("Dashboard Charts", () => {
     ).toBeVisible();
   });
 
-  test("throughput chart renders", async ({ page }) => {
-    await expect(page.getByText("Throughput (24h)")).toBeVisible();
+  test("top jobs chart renders", async ({ page }) => {
+    await expect(page.getByText("Top jobs by number of runs")).toBeVisible();
   });
 
   test("dashboard charts render without Recharts zero-size warnings", async ({
@@ -42,9 +44,11 @@ test.describe("Dashboard Charts", () => {
     });
 
     await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("Run activity", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Run duration by job", { exact: true })
+    ).toBeVisible();
     await expect(page.getByText("Status distribution")).toBeVisible();
-    await expect(page.getByText("Throughput (24h)")).toBeVisible();
+    await expect(page.getByText("Top jobs by number of runs")).toBeVisible();
 
     expect(rechartsWarnings).toEqual([]);
   });

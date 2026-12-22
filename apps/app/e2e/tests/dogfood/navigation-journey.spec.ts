@@ -161,4 +161,8 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
 async function navigateViaSidebar(page: Page, label: string, path: string) {
   await page.locator(`a[href="${path}"]`, { hasText: label }).click();
   await expect(page).toHaveURL(new RegExp(`${path}$`));
+  // The address changes before the page does, and the page before it has a search field too.
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: label })
+  ).toBeVisible();
 }

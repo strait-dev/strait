@@ -34,6 +34,7 @@ import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Fragment } from "react";
+import { RelativeTime } from "@/components/common/relative-time";
 import { RunValue } from "@/components/dashboard/run-value";
 import { RunTargetLink } from "@/components/runs/run-target";
 import type {
@@ -101,7 +102,9 @@ const RunDetailSheet = ({
         data-testid="run-detail-sheet"
       >
         <SheetHeader>
-          <SheetTitle className="font-mono text-sm">{run.id}</SheetTitle>
+          <SheetTitle className="break-all font-mono text-sm">
+            {run.id}
+          </SheetTitle>
         </SheetHeader>
 
         <div className="mt-4 flex-1 space-y-6 overflow-y-auto px-6">
@@ -130,34 +133,38 @@ const RunDetailSheet = ({
 
           {/* Execution details */}
           <div>
-            <h4 className="eyebrow mb-3">Execution details</h4>
+            <h3 className="mb-3 text-section-title">Execution details</h3>
             <DescriptionList orientation="horizontal" size="sm">
               {run.attempt === undefined ? null : (
                 <>
                   <DescriptionTerm>Attempt</DescriptionTerm>
-                  <DescriptionDetails className="font-mono">
+                  <DescriptionDetails className="tabular-nums">
                     {run.attempt}
                   </DescriptionDetails>
                 </>
               )}
               <DescriptionTerm>Triggered by</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
+              <DescriptionDetails className="tabular-nums">
                 {run.triggered_by}
               </DescriptionDetails>
               <DescriptionTerm icon={ClockIcon}>Duration</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
+              <DescriptionDetails className="tabular-nums">
                 {formatDuration(
                   run.started_at ?? null,
                   run.finished_at ?? null
                 )}
               </DescriptionDetails>
               <DescriptionTerm>Started</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
-                {run.started_at ?? "-"}
+              <DescriptionDetails className="tabular-nums">
+                {run.started_at ? <RelativeTime value={run.started_at} /> : "-"}
               </DescriptionDetails>
               <DescriptionTerm>Finished</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
-                {run.finished_at ?? "-"}
+              <DescriptionDetails className="tabular-nums">
+                {run.finished_at ? (
+                  <RelativeTime value={run.finished_at} />
+                ) : (
+                  "-"
+                )}
               </DescriptionDetails>
             </DescriptionList>
           </div>
@@ -165,7 +172,7 @@ const RunDetailSheet = ({
           {/* Dispatch trace */}
           {detail?.dispatch_trace && (
             <div>
-              <h4 className="eyebrow mb-3">Dispatch trace</h4>
+              <h3 className="mb-3 text-section-title">Dispatch trace</h3>
               <DescriptionList orientation="horizontal" size="sm">
                 {(
                   [
@@ -179,7 +186,7 @@ const RunDetailSheet = ({
                 ).map(([label, ms]) => (
                   <Fragment key={label}>
                     <DescriptionTerm>{label}</DescriptionTerm>
-                    <DescriptionDetails className="font-mono">
+                    <DescriptionDetails className="tabular-nums">
                       {ms}ms
                     </DescriptionDetails>
                   </Fragment>
@@ -213,6 +220,7 @@ const RunDetailSheet = ({
                           `[${new Date(e.created_at).toISOString()}] [${e.level?.toUpperCase() ?? "INFO"}] ${e.message}`
                       )
                       .join("\n")}
+                    language="log"
                     maxHeight={200}
                     wrap
                   />
@@ -264,7 +272,7 @@ const RunDetailSheet = ({
               onClick={() => replayRun.mutate({ run_id: run.id })}
               variant="outline"
             >
-              <HugeiconsIcon className="mr-1.5 size-3.5" icon={RefreshIcon} />
+              <HugeiconsIcon className="size-4" icon={RefreshIcon} />
               Replay
             </Button>
           )}
@@ -275,7 +283,7 @@ const RunDetailSheet = ({
               onClick={() => cancelRun.mutate({ run_id: run.id })}
               variant="outline"
             >
-              <HugeiconsIcon className="mr-1.5 size-3.5" icon={XCircleIcon} />
+              <HugeiconsIcon className="size-4" icon={XCircleIcon} />
               Cancel
             </Button>
           )}

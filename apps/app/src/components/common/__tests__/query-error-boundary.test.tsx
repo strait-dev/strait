@@ -120,7 +120,7 @@ describe("QueryErrorBoundary", () => {
 describe("InlineError", () => {
   it("renders default message", () => {
     render(<InlineError />);
-    expect(screen.getByText("Failed to load")).toBeDefined();
+    expect(screen.getByText("Unable to load this. Try again.")).toBeDefined();
   });
 
   it("renders custom message", () => {

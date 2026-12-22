@@ -26,13 +26,6 @@ import {
   DataGridScrollArea,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
 import { Shell } from "@setluca/ui/components/shell";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
@@ -42,17 +35,20 @@ import {
   TabsTrigger,
 } from "@setluca/ui/components/tabs";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { formatDistanceToNow } from "date-fns";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
-import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
+import { PageHeading } from "@/components/common/page-heading";
+import { PlainValue } from "@/components/common/plain-value";
+import { RelativeTime } from "@/components/common/relative-time";
+import { RESOURCE_TABLE_CLASS_NAMES } from "@/components/tables/resource-table";
 import { createActionsColumn } from "@/components/tables/shared-columns";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { WebhookRunsCard } from "@/components/webhooks/webhook-runs";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { WebhookDelivery } from "@/hooks/api/types";
+import type { WebhookDelivery, WebhookSubscription } from "@/hooks/api/types";
 import {
   useDeleteWebhook,
   useReplayDelivery,
@@ -69,7 +65,6 @@ import {
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import {
-  ChevronLeftIcon,
   ClockIcon,
   GlobeIcon,
   PlayActionIcon,
@@ -125,7 +120,7 @@ const deliveryColumns: AppColumnDef<WebhookDelivery>[] = [
     accessorKey: "last_status_code",
     header: "HTTP status",
     cell: ({ row }: { row: { original: WebhookDelivery } }) => (
-      <Badge mono size="xs" variant="secondary-light">
+      <Badge className="font-mono" variant="secondary-light">
         {row.original.last_status_code ?? "-"}
       </Badge>
     ),
@@ -134,7 +129,7 @@ const deliveryColumns: AppColumnDef<WebhookDelivery>[] = [
     accessorKey: "attempts",
     header: "Attempts",
     cell: ({ row }: { row: { original: WebhookDelivery } }) => (
-      <Badge mono size="xs" variant="secondary-light">
+      <Badge className="font-mono" variant="secondary-light">
         {row.original.attempts}/{row.original.max_attempts}
       </Badge>
     ),
@@ -151,22 +146,86 @@ const deliveryColumns: AppColumnDef<WebhookDelivery>[] = [
   {
     accessorKey: "created_at",
     header: "Created",
-    cell: ({ row }: { row: { original: WebhookDelivery } }) =>
-      formatDistanceToNow(new Date(row.original.created_at), {
-        addSuffix: true,
-      }),
+    cell: ({ row }: { row: { original: WebhookDelivery } }) => (
+      <RelativeTime value={row.original.created_at} />
+    ),
   },
 ];
+
+function WebhookActions({ webhook }: { webhook: WebhookSubscription }) {
+  const navigate = useNavigate();
+  const isHydrated = useIsHydrated();
+  const deleteWebhook = useDeleteWebhook();
+  const testWebhook = useTestWebhook();
+  const updateWebhook = useUpdateWebhook();
+  const { id } = webhook;
+
+  return (
+    <>
+      <Button
+        disabled={!isHydrated || updateWebhook.isPending}
+        onClick={() => updateWebhook.mutate({ id, enabled: !webhook.enabled })}
+        variant="outline"
+      >
+        {webhook.enabled ? "Turn off" : "Turn on"}
+      </Button>
+      <Button
+        disabled={!isHydrated || testWebhook.isPending}
+        onClick={() => testWebhook.mutate(webhook.id)}
+        variant="outline"
+      >
+        <HugeiconsIcon className="size-4" icon={PlayActionIcon} />
+        Send test
+      </Button>
+      <AlertDialog>
+        <AlertDialogTrigger
+          render={
+            <Button
+              disabled={!isHydrated || deleteWebhook.isPending}
+              variant="destructive"
+            />
+          }
+        >
+          <HugeiconsIcon className="size-4" icon={TrashIcon} />
+          Delete
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete webhook?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will permanently delete this webhook subscription. Deliveries
+              in progress will not be affected.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleteWebhook.isPending}
+              onClick={() => {
+                deleteWebhook.mutate(webhook.id, {
+                  onSuccess: () => {
+                    navigate({ to: "/app/webhooks" });
+                  },
+                });
+              }}
+              variant="destructive"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
 
 function WebhookDetailPage() {
   const { id } = Route.useParams();
   const { session } = Route.useLoaderData();
-  const navigate = useNavigate();
   usePageEvent("webhook_detail_viewed", { webhook_id: id });
 
   const { data: webhook } = useSuspenseQuery(webhookQueryOptions(id));
   const [activeTab, setActiveTab] = useState("settings");
-  const isHydrated = useIsHydrated();
   const {
     data: deliveriesData,
     isError: deliveriesError,
@@ -177,9 +236,6 @@ function WebhookDetailPage() {
     throwOnError: false,
   });
 
-  const deleteWebhook = useDeleteWebhook();
-  const testWebhook = useTestWebhook();
-  const updateWebhook = useUpdateWebhook();
   const replayDelivery = useReplayDelivery();
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
 
@@ -211,93 +267,23 @@ function WebhookDetailPage() {
 
   return (
     <Shell>
-      <div className="mb-4 flex items-center gap-3">
-        <Button render={<Link to="/app/webhooks" />} variant="ghost">
-          <HugeiconsIcon icon={ChevronLeftIcon} size={14} />
-        </Button>
-        <div className="flex-1">
-          <h1 className="flex items-center gap-2 text-balance text-h4">
-            <HugeiconsIcon
-              className="text-muted-foreground"
-              icon={WebhookIcon}
-              size={18}
-            />
-            Webhook
-          </h1>
-          <p className="font-mono text-muted-foreground text-xs">
-            {webhook.webhook_url}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {permissions.canWriteWebhooks && (
-            <>
-              <Button
-                disabled={!isHydrated || updateWebhook.isPending}
-                onClick={() =>
-                  updateWebhook.mutate({ id, enabled: !webhook.enabled })
-                }
-                variant="outline"
-              >
-                {webhook.enabled ? "Turn off" : "Turn on"}
-              </Button>
-              <Button
-                disabled={!isHydrated || testWebhook.isPending}
-                onClick={() => testWebhook.mutate(webhook.id)}
-                variant="outline"
-              >
-                <HugeiconsIcon
-                  className="mr-1.5"
-                  icon={PlayActionIcon}
-                  size={14}
-                />
-                Send test
-              </Button>
-              <AlertDialog>
-                <AlertDialogTrigger
-                  render={
-                    <Button
-                      disabled={!isHydrated || deleteWebhook.isPending}
-                      variant="destructive"
-                    />
-                  }
-                >
-                  <HugeiconsIcon
-                    className="mr-1.5"
-                    icon={TrashIcon}
-                    size={14}
-                  />
-                  Delete
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Delete webhook?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      This will permanently delete this webhook subscription.
-                      Deliveries in progress will not be affected.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                      disabled={deleteWebhook.isPending}
-                      onClick={() => {
-                        deleteWebhook.mutate(webhook.id, {
-                          onSuccess: () => {
-                            navigate({ to: "/app/webhooks" });
-                          },
-                        });
-                      }}
-                      variant="destructive"
-                    >
-                      Delete
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            </>
-          )}
-        </div>
-      </div>
+      <PageHeading
+        actions={
+          permissions.canWriteWebhooks ? (
+            <WebhookActions webhook={webhook} />
+          ) : null
+        }
+        badge={
+          <StatusBadge
+            showDot
+            status={webhook.enabled ? "enabled" : "disabled"}
+          />
+        }
+        description={
+          <span className="break-all font-mono">{webhook.webhook_url}</span>
+        }
+        title="Webhook"
+      />
 
       <Tabs onValueChange={setActiveTab} value={activeTab}>
         <TabsList>
@@ -305,52 +291,32 @@ function WebhookDetailPage() {
           <TabsTrigger value="settings">Settings</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="deliveries">
+        <TabsContent className="mt-6" value="deliveries">
           {deliveriesError ? (
-            <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-              <EmptyHeader>
-                <EmptyMedia media="icon" size="lg">
-                  <HugeiconsIcon
-                    className="text-muted-foreground"
-                    icon={WebhookIcon}
-                    size={24}
-                  />
-                </EmptyMedia>
-                <EmptyTitle>Deliveries unavailable</EmptyTitle>
-                <EmptyDescription>
-                  Webhook deliveries are unavailable right now.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
+            <TableEmpty
+              description="Webhook deliveries are unavailable right now."
+              icon={WebhookIcon}
+              title="Deliveries unavailable"
+            />
           ) : (
             <DataGrid
               emptyMessage={
-                <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-                  <EmptyHeader>
-                    <EmptyMedia media="icon" size="lg">
-                      <HugeiconsIcon
-                        className="text-muted-foreground"
-                        icon={WebhookIcon}
-                        size={24}
-                      />
-                    </EmptyMedia>
-                    <EmptyTitle>
-                      {deliveriesLoading
-                        ? "Loading deliveries"
-                        : "No deliveries"}
-                    </EmptyTitle>
-                    <EmptyDescription>
-                      {deliveriesLoading
-                        ? "Loading deliveries..."
-                        : "No deliveries have been sent to this webhook yet."}
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
+                <TableEmpty
+                  description={
+                    deliveriesLoading
+                      ? "Loading deliveries…"
+                      : "No deliveries have been sent to this webhook yet."
+                  }
+                  icon={WebhookIcon}
+                  title={
+                    deliveriesLoading ? "Loading deliveries" : "No deliveries"
+                  }
+                />
               }
               loading={deliveriesLoading || tableData.isLoading}
               recordCount={tableData.isHydrated ? deliveries.length : 0}
               table={table}
-              tableClassNames={{ base: "min-w-[1200px]" }}
+              tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
             >
               <DataGridContainer>
                 <DataGridScrollArea>
@@ -362,7 +328,7 @@ function WebhookDetailPage() {
           )}
         </TabsContent>
 
-        <TabsContent value="settings">
+        <TabsContent className="mt-6" value="settings">
           <div className="grid gap-4 md:grid-cols-2">
             <Card>
               <CardHeader>
@@ -377,9 +343,11 @@ function WebhookDetailPage() {
                 <ConfigRow
                   icon={ClockIcon}
                   label="Created"
-                  value={formatDistanceToNow(new Date(webhook.created_at), {
-                    addSuffix: true,
-                  })}
+                  value={
+                    <PlainValue>
+                      <RelativeTime value={webhook.created_at} />
+                    </PlainValue>
+                  }
                 />
                 <ConfigRow
                   action={

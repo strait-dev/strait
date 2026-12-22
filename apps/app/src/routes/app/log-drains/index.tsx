@@ -7,6 +7,7 @@ import { ConfirmDelete } from "@/components/common/confirm-delete";
 import ErrorComponent from "@/components/common/error-component";
 import InlineError from "@/components/common/inline-error";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
@@ -102,7 +103,15 @@ function LogDrainsPage() {
   );
   return (
     <Shell>
-      <h1 className="sr-only">Log drains</h1>
+      <PageHeading
+        actions={
+          hasProject && permissions.canWriteLogDrains ? (
+            <LogDrainFormDialog />
+          ) : null
+        }
+        description="Send the logs of your runs to another service."
+        title="Log drains"
+      />
       {hasProject ? null : <NoProjectState user={session.user} />}
       {hasProject && permissions.canWriteLogDrains ? <LogDrains /> : null}
       {hasProject && isSuccess && !permissions.canWriteLogDrains ? (
@@ -126,12 +135,6 @@ function LogDrains() {
 
   return (
     <>
-      <div className="flex items-center gap-3 pb-2.5">
-        <p className="text-muted-foreground text-sm">
-          A log drain sends the log events of your runs to an address of yours.
-        </p>
-        <LogDrainFormDialog />
-      </div>
       {isError ? (
         <InlineError
           message="The log drains could not be read"

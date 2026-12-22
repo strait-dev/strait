@@ -107,9 +107,9 @@ const HeaderBreadcrumb = () => {
         {crumbs.map((crumb, i) => (
           <Fragment key={crumb.href}>
             {i > 0 && <BreadcrumbSeparator />}
-            <BreadcrumbItem>
+            <BreadcrumbItem className={crumb.isPage ? "min-w-0" : "shrink-0"}>
               {crumb.isPage ? (
-                <BreadcrumbPage className="font-medium text-sm">
+                <BreadcrumbPage className="truncate" title={crumb.label}>
                   {crumb.label}
                 </BreadcrumbPage>
               ) : (

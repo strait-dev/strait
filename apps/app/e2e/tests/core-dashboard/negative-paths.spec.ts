@@ -51,7 +51,9 @@ test.describe("Core dashboard negative paths", () => {
 
       await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
 
-      await expect(page.getByText("Overview", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Dashboard" })
+      ).toBeVisible();
       await expect(page.getByText("Analytics could not be loaded")).toBeVisible(
         { timeout: 15_000 }
       );
@@ -130,7 +132,11 @@ test.describe("Core dashboard negative paths", () => {
 
     await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
     await expect(page.locator("body")).toBeVisible();
-    await expect(page.getByText("Overview", { exact: true })).toBeVisible();
-    await expect(page.getByText("Run activity", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Dashboard" })
+    ).toBeVisible();
+    await expect(
+      page.getByText("Run duration by job", { exact: true })
+    ).toBeVisible();
   });
 });

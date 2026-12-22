@@ -171,7 +171,7 @@ const BudgetForm = ({
         )}
         <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
         <Button disabled={mutation.isPending} onClick={handleSave}>
-          {mutation.isPending ? "Saving..." : "Save"}
+          {mutation.isPending ? "Saving…" : "Save"}
         </Button>
       </DialogFooter>
     </>

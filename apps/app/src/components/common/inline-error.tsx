@@ -9,7 +9,7 @@ type InlineErrorProps = {
 };
 
 const InlineError = ({
-  message = "Failed to load",
+  message = "Unable to load this. Try again.",
   onRetry,
 }: InlineErrorProps) => (
   <Alert variant="destructive">

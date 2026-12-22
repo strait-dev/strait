@@ -26,17 +26,18 @@ const ApprovalList = ({ approvals }: { approvals: Approval[] }) => (
               {approval.summary || "No summary"}
             </ItemTitle>
             <ItemDescription>
-              Asked <RelativeTime value={approval.requested_at} />
+              Asked{" "}
+              <RelativeTime focusable={false} value={approval.requested_at} />
               {isWaiting(approval) && approval.expires_at ? (
                 <>
                   {" · expires "}
-                  <RelativeTime value={approval.expires_at} />
+                  <RelativeTime focusable={false} value={approval.expires_at} />
                 </>
               ) : null}
               {approval.decided_at ? (
                 <>
                   {" · ended "}
-                  <RelativeTime value={approval.decided_at} />
+                  <RelativeTime focusable={false} value={approval.decided_at} />
                 </>
               ) : null}
             </ItemDescription>

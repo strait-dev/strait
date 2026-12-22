@@ -499,7 +499,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
           {isLoading && (
             <div className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner />
-              Loading API keys...
+              Loading API keys…
             </div>
           )}
           {!isLoading && keys.length === 0 && (

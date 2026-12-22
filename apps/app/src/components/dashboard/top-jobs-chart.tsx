@@ -9,10 +9,11 @@ import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
 import { BarChart } from "@setluca/ui/components/charts";
 import { useQuery } from "@tanstack/react-query";
 import { analyticsQueryOptions } from "@/hooks/api/use-dashboard";
+import { BAR_SIZE, shortLabel } from "@/lib/charts";
 import { TrendingUpIcon } from "@/lib/icons";
 
 const CHART_CONFIG = {
-  runs: { label: "Executions", color: "chart-1" },
+  runs: { label: "Runs", color: "chart-1" },
 } satisfies ChartConfig;
 
 const TopJobsChart = ({ hasProject = true }: { hasProject?: boolean }) => {
@@ -33,7 +34,7 @@ const TopJobsChart = ({ hasProject = true }: { hasProject?: boolean }) => {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle>Top jobs by execution count</CardTitle>
+        <CardTitle>Top jobs by number of runs</CardTitle>
       </CardHeader>
       <CardContent>
         <div className="h-[240px]">
@@ -42,19 +43,21 @@ const TopJobsChart = ({ hasProject = true }: { hasProject?: boolean }) => {
               icon={TrendingUpIcon}
               message={
                 hasProject
-                  ? "No job executions yet. Your top jobs will appear here."
+                  ? "No runs yet. Your top jobs will appear here."
                   : "Create a project to see top jobs."
               }
             />
           ) : (
             <BarChart
+              barSize={BAR_SIZE}
               config={CHART_CONFIG}
               containerHeight={240}
               data={chartData}
               dataKey="job"
               layout="vertical"
               legend={false}
-              yAxisProps={{ width: 100 }}
+              xAxisProps={{ allowDecimals: false }}
+              yAxisProps={{ tickFormatter: shortLabel, width: 160 }}
             />
           )}
         </div>

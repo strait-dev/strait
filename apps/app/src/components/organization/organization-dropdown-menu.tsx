@@ -93,7 +93,7 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
     })();
 
     toast.promise(switchPromise, {
-      loading: "Switching organization...",
+      loading: "Switching organization…",
       success: "Organization switched",
       error: "Error switching organization",
     });

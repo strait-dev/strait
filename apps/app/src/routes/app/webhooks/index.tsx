@@ -17,13 +17,6 @@ import {
   DataGridSelectionBar,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
 import { Shell } from "@setluca/ui/components/shell";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
@@ -35,13 +28,14 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import {
   getResourceTableInitialState,
   RESOURCE_TABLE_CLASS_NAMES,
-  RESOURCE_TABLE_EMPTY_CLASS_NAME,
 } from "@/components/tables/resource-table";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { createWebhookColumns } from "@/components/tables/webhooks-columns";
 import { ProjectWebhookSecret } from "@/components/webhooks/project-webhook-secret";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
@@ -201,28 +195,46 @@ function WebhooksPage() {
   }
 
   const emptyState = hasProject ? (
-    <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-      <EmptyHeader>
-        <EmptyMedia media="icon" size="lg">
-          <HugeiconsIcon
-            className="text-muted-foreground"
-            icon={WebhookIcon}
-            size={24}
-          />
-        </EmptyMedia>
-        <EmptyTitle>No webhooks yet</EmptyTitle>
-        <EmptyDescription>
-          Create a webhook to receive notifications about run events.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
+    <TableEmpty
+      description="Create a webhook to receive notifications about run events."
+      icon={WebhookIcon}
+      onClearFilters={
+        search.query || selectedStatuses.length > 0
+          ? () =>
+              navigate({
+                search: (prev) => ({
+                  ...prev,
+                  query: undefined,
+                  status: undefined,
+                  cursor: undefined,
+                }),
+              })
+          : undefined
+      }
+      title="No webhooks yet"
+    />
   ) : (
     <NoProjectState user={session.user} />
   );
 
   return (
     <Shell>
-      <h1 className="sr-only">Webhooks</h1>
+      <PageHeading
+        actions={
+          actionPermissions.canCreate ? (
+            <Button
+              disabled={!hasProject}
+              render={<Link to="/app/webhooks/new" />}
+              variant="brand-solid"
+            >
+              <HugeiconsIcon className="size-4" icon={PlusIcon} />
+              Create webhook
+            </Button>
+          ) : null
+        }
+        description="Strait calls these addresses when something happens to your runs."
+        title="Webhooks"
+      />
       {filteredData.length > 0 && (
         <div className="flex flex-wrap items-center gap-4 pb-3 text-sm">
           <span className="text-muted-foreground">
@@ -261,18 +273,6 @@ function WebhooksPage() {
           }))}
           values={selectedStatuses}
         />
-
-        {actionPermissions.canCreate && (
-          <Button
-            className="ml-auto"
-            disabled={!hasProject}
-            render={<Link to="/app/webhooks/new" />}
-            variant="brand-solid"
-          >
-            <HugeiconsIcon className="mr-1.5" icon={PlusIcon} size={14} />
-            Create webhook
-          </Button>
-        )}
       </div>
 
       <div>
@@ -378,6 +378,7 @@ function WebhooksPage() {
                 setDeleteTarget(null);
                 setRowSelection({});
               }}
+              variant="destructive"
             >
               Delete
             </AlertDialogAction>

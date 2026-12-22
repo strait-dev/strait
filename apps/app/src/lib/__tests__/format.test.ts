@@ -4,6 +4,7 @@ import {
   formatBytes,
   formatLimit,
   formatMicroUsd,
+  formatRelativeTime,
 } from "../format";
 
 describe("formatMicroUsd", () => {
@@ -21,6 +22,10 @@ describe("formatMicroUsd", () => {
 
   it("formats sub-cent precision", () => {
     expect(formatMicroUsd(123_456)).toBe("$0.12");
+  });
+
+  it("shows an amount below a cent", () => {
+    expect(formatMicroUsd(100)).toBe("$0.0001");
   });
 
   it("formats large values", () => {
@@ -65,5 +70,30 @@ describe("formatLimit", () => {
 
   it.each([undefined, 0])("shows %s as no limit", (value) => {
     expect(formatLimit(value, "s")).toBe("No limit");
+  });
+});
+
+describe("formatRelativeTime", () => {
+  const now = Date.parse("2026-06-15T12:00:00Z");
+  const from = (seconds: number) =>
+    formatRelativeTime(new Date(now + seconds * 1000).toISOString(), now);
+
+  it.each([
+    [-5, "just now"],
+    [-60, "1m ago"],
+    [-59 * 60, "59m ago"],
+    [-60 * 60, "1h ago"],
+    [-23 * 3600, "23h ago"],
+    [-24 * 3600, "1d ago"],
+    [5, "in a moment"],
+    [3 * 3600, "in 3h"],
+  ])("says %s seconds from now as %s", (seconds, text) => {
+    expect(from(seconds)).toBe(text);
+  });
+
+  it("gives the date past a week, with the year when it is another one", () => {
+    expect(from(-8 * 24 * 3600)).not.toContain("ago");
+    expect(from(-8 * 24 * 3600)).not.toContain("2026");
+    expect(from(-400 * 24 * 3600)).toContain("2025");
   });
 });

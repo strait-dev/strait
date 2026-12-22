@@ -83,7 +83,7 @@ function EventFacts({ event }: { event: EventDetail }) {
       </DescriptionList>
 
       <section aria-label="What it did" className="space-y-2">
-        <h3 className="font-medium text-sm">What it did</h3>
+        <h3 className="text-section-title">What it did</h3>
         {outcomes.length === 0 && endedWaits.length === 0 ? (
           <p className="text-muted-foreground text-sm">
             {event.key && !event.delivered_at
@@ -123,7 +123,7 @@ function EventFacts({ event }: { event: EventDetail }) {
       </section>
 
       <section aria-label="Payload" className="space-y-2">
-        <h3 className="font-medium text-sm">Payload</h3>
+        <h3 className="text-section-title">Payload</h3>
         <CodeBlock
           code={
             event.payload == null

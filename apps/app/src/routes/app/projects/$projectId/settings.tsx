@@ -21,6 +21,7 @@ import { useState } from "react";
 import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
 import EntityNotFound from "@/components/common/entity-not-found";
 import NotFound from "@/components/common/not-found";
+import { PageHeading } from "@/components/common/page-heading";
 import type { Project } from "@/hooks/api/types";
 import {
   projectsQueryOptions,
@@ -64,12 +65,18 @@ function RouteComponent() {
   return (
     <Shell>
       {project ? (
-        <GeneralSettings
-          canRename={isActive && permissions.canManageProject}
-          isReady={isReady}
-          key={project.id}
-          project={project}
-        />
+        <>
+          <PageHeading
+            description="The name of the project, and the ID that your code uses."
+            title="Project settings"
+          />
+          <GeneralSettings
+            canRename={isActive && permissions.canManageProject}
+            isReady={isReady}
+            key={project.id}
+            project={project}
+          />
+        </>
       ) : (
         <EntityNotFound backLabel="Back to the start" entity="Project" />
       )}
@@ -96,9 +103,9 @@ function GeneralSettings({
   const unchanged = trimmed === project.name;
 
   return (
-    <Card>
+    <Card className="max-w-3xl">
       <CardHeader>
-        <CardTitle>Project settings</CardTitle>
+        <CardTitle>General</CardTitle>
         <CardDescription>
           {canRename || !isReady
             ? "The name is shown to everyone in the project."
@@ -145,7 +152,7 @@ function GeneralSettings({
                 type="submit"
                 variant="brand-solid"
               >
-                {rename.isPending ? "Saving..." : "Save name"}
+                {rename.isPending ? "Saving…" : "Save name"}
               </Button>
             </div>
           ) : null}

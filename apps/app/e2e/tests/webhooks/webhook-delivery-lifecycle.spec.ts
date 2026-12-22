@@ -1,5 +1,6 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 import { gotoAndExpect, selectTab } from "../../support/navigation";
+import { chooseRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
 import { webhookRow } from "../../support/webhooks";
 
@@ -101,10 +102,10 @@ test.describe("Webhook delivery lifecycle", () => {
       deliveriesTable.getByRole("row", { name: /Failed\s+500\s+3\/3/ })
     ).toBeVisible();
 
-    await deliveriesTable
-      .getByRole("button", { name: "Send again" })
-      .first()
-      .click();
+    await chooseRowAction(
+      deliveriesTable.getByRole("row", { name: /Failed/ }).first(),
+      "Send again"
+    );
     await expect(page.getByText("Sending it again.")).toBeVisible();
   });
 

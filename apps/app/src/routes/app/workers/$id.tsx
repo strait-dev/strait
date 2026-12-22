@@ -21,6 +21,7 @@ import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import { ListFooter } from "@/components/common/list-footer";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import { RunLink } from "@/components/runs/run-target";
@@ -108,7 +109,7 @@ const columns: AppColumnDef<WorkerTask>[] = [
     id: "took",
     header: "Took",
     cell: ({ row }) => (
-      <span className="font-mono text-xs">
+      <span className="tabular-nums">
         {row.original.finished_at
           ? formatDuration(row.original.assigned_at, row.original.finished_at)
           : "-"}
@@ -139,29 +140,22 @@ function WorkerDetailPage() {
 
   return (
     <Shell>
-      <div className="flex flex-col gap-3 pt-4 pb-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <div className="flex items-center gap-3">
-            <h1 className="break-all text-h4">
-              {worker.hostname || worker.id}
-            </h1>
-            <WorkerStatus worker={worker} />
-          </div>
-          <p className="break-all font-mono text-muted-foreground text-sm">
-            {worker.id}
-          </p>
-        </div>
-        {permissions.canWriteWorkers && worker.status !== "offline" ? (
-          <Button
-            className="self-start"
-            disabled={!isHydrated}
-            onClick={() => setTarget(worker)}
-            variant="outline"
-          >
-            Disconnect
-          </Button>
-        ) : null}
-      </div>
+      <PageHeading
+        actions={
+          permissions.canWriteWorkers && worker.status !== "offline" ? (
+            <Button
+              disabled={!isHydrated}
+              onClick={() => setTarget(worker)}
+              variant="outline"
+            >
+              Disconnect
+            </Button>
+          ) : null
+        }
+        badge={<WorkerStatus worker={worker} />}
+        description={<span className="font-mono">{worker.id}</span>}
+        title={worker.hostname || worker.id}
+      />
 
       <div className="space-y-6">
         <Card>
@@ -195,7 +189,7 @@ function WorkerDetailPage() {
         </Card>
 
         <div>
-          <h2 className="pb-3 font-medium">Runs it was sent</h2>
+          <h2 className="pb-3 text-section-title">Runs it was sent</h2>
           <ResourceGrid
             columns={columns}
             empty={{

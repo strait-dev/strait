@@ -12,7 +12,6 @@ import {
   CardTitle,
 } from "@setluca/ui/components/card";
 import { CodeBlock } from "@setluca/ui/components/code-block";
-import { CopyButton } from "@setluca/ui/components/copy-button";
 import {
   DescriptionDetails,
   DescriptionList,
@@ -52,6 +51,7 @@ import { Fragment, useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
+import { PageHeading } from "@/components/common/page-heading";
 import { RunValue } from "@/components/dashboard/run-value";
 import { ReplayRun } from "@/components/runs/replay-run";
 import { RunKindBlock } from "@/components/runs/run-kind-block";
@@ -72,14 +72,14 @@ import {
 } from "@/hooks/api/use-runs";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import { formatDuration } from "@/lib/format";
+import { capitalize, formatDuration } from "@/lib/format";
 import { AlertCircleIcon, XCircleIcon } from "@/lib/icons";
 import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { idParams } from "@/lib/public-id";
 import { canReplayRun } from "@/lib/resource-permissions";
 import { runEnded, runFailed } from "@/lib/run-status";
 import { seo } from "@/lib/seo";
-import { RUN_KIND_LABELS } from "@/lib/status";
+import { FAILURE_REASON_LABELS, RUN_KIND_LABELS } from "@/lib/status";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/runs/$id")({
@@ -190,75 +190,73 @@ function RunDetailPage() {
 
   return (
     <Shell>
-      {/* Header */}
-      <div className="flex flex-col gap-3 pt-4 pb-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex flex-col gap-2 overflow-hidden">
-          <div className="flex items-center gap-3">
-            <h1 className="truncate text-balance font-mono text-h4">
-              {run.id}
-            </h1>
-            <StatusBadge showDot status={run.status} />
-          </div>
-          <p className="text-pretty text-muted-foreground text-sm">
+      <PageHeading
+        actions={
+          <>
+            {hasEnded && canReplayRun(permissions, run) && (
+              <ReplayRun run={run} steps={steps} />
+            )}
+            {canCancel && cancelDialogOpen && (
+              <>
+                <Button
+                  disabled={!isHydrated || cancelRun.isPending}
+                  onClick={() => setCancelDialogOpen(false)}
+                  variant="outline"
+                >
+                  Keep running
+                </Button>
+                <Button
+                  disabled={!isHydrated || cancelRun.isPending}
+                  onClick={() =>
+                    cancelRun.mutate(
+                      { run_id: run.id },
+                      {
+                        onSettled: () => setCancelDialogOpen(false),
+                      }
+                    )
+                  }
+                  variant="destructive"
+                >
+                  {cancelRun.isPending ? "Canceling…" : "Cancel run"}
+                </Button>
+              </>
+            )}
+            {canCancel && !cancelDialogOpen && (
+              <Button
+                disabled={!isHydrated || cancelRun.isPending}
+                onClick={() => setCancelDialogOpen(true)}
+                variant="outline"
+              >
+                <HugeiconsIcon className="size-4" icon={XCircleIcon} />
+                {cancelRun.isPending ? "Canceling…" : "Cancel"}
+              </Button>
+            )}
+          </>
+        }
+        badge={<StatusBadge showDot status={run.status} />}
+        description={
+          <>
             {RUN_KIND_LABELS[run.kind]}: <RunTargetLink full run={run} />
             {run.target.version ? (
               <>
-                <span className="mx-2 text-muted-foreground">·</span>v
-                {run.target.version}
+                <span className="mx-2">·</span>v{run.target.version}
               </>
             ) : null}
-            <span className="mx-2 text-muted-foreground">·</span>
+            <span className="mx-2">·</span>
             triggered by {run.triggered_by}
-          </p>
-        </div>
-        <div className="flex shrink-0 gap-2">
-          {hasEnded && canReplayRun(permissions, run) && (
-            <ReplayRun run={run} steps={steps} />
-          )}
-          {canCancel && cancelDialogOpen && (
-            <>
-              <Button
-                disabled={!isHydrated || cancelRun.isPending}
-                onClick={() => setCancelDialogOpen(false)}
-                variant="outline"
-              >
-                Keep running
-              </Button>
-              <Button
-                disabled={!isHydrated || cancelRun.isPending}
-                onClick={() =>
-                  cancelRun.mutate(
-                    { run_id: run.id },
-                    {
-                      onSettled: () => setCancelDialogOpen(false),
-                    }
-                  )
-                }
-                variant="destructive"
-              >
-                {cancelRun.isPending ? "Canceling..." : "Cancel run"}
-              </Button>
-            </>
-          )}
-          {canCancel && !cancelDialogOpen && (
-            <Button
-              disabled={!isHydrated || cancelRun.isPending}
-              onClick={() => setCancelDialogOpen(true)}
-              variant="outline"
-            >
-              <HugeiconsIcon className="mr-1.5" icon={XCircleIcon} size={14} />
-              {cancelRun.isPending ? "Canceling..." : "Cancel"}
-            </Button>
-          )}
-        </div>
-      </div>
+          </>
+        }
+        title={<span className="break-all font-mono text-h4">{run.id}</span>}
+      />
 
       {/* Dominant error banner */}
       {isFailed && run.error && (
-        <Alert className="mb-6" variant="destructive">
+        <Alert variant="destructive">
           <HugeiconsIcon icon={AlertCircleIcon} size={20} />
-          <AlertTitle className="text-base">
-            {run.failure_reason ?? "Run failed"}
+          <AlertTitle>
+            {run.failure_reason
+              ? FAILURE_REASON_LABELS[run.failure_reason]
+              : "Run failed"}
           </AlertTitle>
           <AlertDescription className="mt-1 font-mono text-sm">
             {run.error}
@@ -274,7 +272,7 @@ function RunDetailPage() {
 
       {/* Dispatch trace, above the fold */}
       {run.dispatch_trace && (
-        <Card className="mb-6">
+        <Card>
           <CardHeader>
             <CardTitle>Dispatch trace</CardTitle>
           </CardHeader>
@@ -293,7 +291,7 @@ function RunDetailPage() {
       )}
 
       {/* What happened: horizontal timeline */}
-      <Card className="mb-6">
+      <Card>
         <CardHeader>
           <CardTitle>What happened</CardTitle>
         </CardHeader>
@@ -331,18 +329,10 @@ function RunDetailPage() {
                     key={lvl}
                     value={lvl}
                   >
-                    {lvl === "all" ? "All" : lvl}
+                    {capitalize(lvl)}
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
-              <CopyButton
-                className="ml-2"
-                size="sm"
-                text={logText}
-                variant="outline"
-              >
-                Copy
-              </CopyButton>
             </div>
           )}
         </div>
@@ -428,7 +418,7 @@ function RunTimeline({ run }: { run: Run }) {
 
       <DescriptionList orientation="horizontal" size="sm">
         <DescriptionTerm>Duration</DescriptionTerm>
-        <DescriptionDetails className="font-mono">
+        <DescriptionDetails className="tabular-nums">
           {duration}
         </DescriptionDetails>
         {run.parent_run_id ? (
@@ -507,5 +497,5 @@ function LogViewer({
     );
   }
 
-  return <CodeBlock code={logText} maxHeight={500} wrap />;
+  return <CodeBlock code={logText} language="log" maxHeight={500} wrap />;
 }

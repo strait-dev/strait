@@ -58,7 +58,7 @@ export function CreateEnvironment({
         onClick={() => setOpen(true)}
         variant="brand-solid"
       >
-        <HugeiconsIcon className="mr-1.5" icon={PlusIcon} size={14} />
+        <HugeiconsIcon className="size-4" icon={PlusIcon} />
         Create environment
       </Button>
       <Dialog onOpenChange={handleOpenChange} open={open}>
@@ -140,7 +140,7 @@ export function CreateEnvironment({
                 disabled={!(name && slug) || create.isPending}
                 type="submit"
               >
-                {create.isPending ? "Creating..." : "Create environment"}
+                {create.isPending ? "Creating…" : "Create environment"}
               </Button>
             </DialogFooter>
           </form>

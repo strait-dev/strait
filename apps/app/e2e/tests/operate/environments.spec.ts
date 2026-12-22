@@ -1,4 +1,5 @@
 import { ApiHelper, expect, test } from "../../fixtures";
+import { chooseRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
 
 test("creates an environment with a secret, and never shows the value", async ({
@@ -26,12 +27,12 @@ test("creates an environment with a secret, and never shows the value", async ({
   await expect(secret).toContainText("The environment");
   expect(await page.content()).not.toContain(value);
 
-  await secret.getByRole("button", { name: "Replace value" }).click();
+  await chooseRowAction(secret, "Replace value");
   await form.getByLabel("New value").fill(`${value}/v2`);
   await form.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("The new value is saved.")).toBeVisible();
 
-  await secret.getByRole("button", { name: "Delete" }).click();
+  await chooseRowAction(secret, "Delete");
   const confirm = page.getByRole("alertdialog");
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No secrets")).toBeVisible();

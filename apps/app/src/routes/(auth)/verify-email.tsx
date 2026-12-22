@@ -56,9 +56,7 @@ function VerifyEmailPage() {
           <EmptyMedia media="icon" size="lg" variant="success">
             <HugeiconsIcon className="size-6" icon={CheckCircleIcon} />
           </EmptyMedia>
-          <p className="font-medium text-foreground text-sm">
-            Email verified successfully
-          </p>
+          <p className="text-section-title">Email verified successfully</p>
           <p className="text-muted-foreground text-sm">
             Your email has been verified. You can now sign in.
           </p>
@@ -73,9 +71,7 @@ function VerifyEmailPage() {
           <EmptyMedia media="icon" size="lg" variant="destructive">
             <HugeiconsIcon className="size-6" icon={XCircleIcon} />
           </EmptyMedia>
-          <p className="font-medium text-foreground text-sm">
-            Verification failed
-          </p>
+          <p className="text-section-title">Verification failed</p>
           <p className="text-muted-foreground text-sm">
             {ERROR_MESSAGES[error] ??
               "The link did not work. Sign in to get a new one."}

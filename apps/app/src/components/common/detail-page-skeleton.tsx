@@ -8,10 +8,12 @@ const ROW_KEYS = ["row-0", "row-1", "row-2", "row-3", "row-4", "row-5"];
 
 const DetailPageSkeleton = () => (
   <Shell>
-    <div className="flex items-center gap-3">
-      <Skeleton className="size-5" />
-      <Skeleton className="h-8 w-64" />
-      <Skeleton className="ml-auto h-9 w-24" />
+    <div className="flex items-start justify-between pb-4">
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-7 w-64 max-w-full" />
+        <Skeleton className="h-4 w-40" />
+      </div>
+      <Skeleton className="h-9 w-24" />
     </div>
     <div className="grid gap-4 md:grid-cols-4">
       {METRIC_KEYS.map((key) => (

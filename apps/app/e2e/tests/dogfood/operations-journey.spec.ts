@@ -1,6 +1,7 @@
 import type { ApiHelper } from "../../fixtures";
 import { expect, test } from "../../fixtures";
 import { gotoAndExpect } from "../../support/navigation";
+import { chooseRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
 import { webhookRow } from "../../support/webhooks";
 
@@ -63,9 +64,7 @@ test.describe("Dogfood operations journeys", () => {
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
       await page.getByLabel("Search").fill(api.shownURL(webhookUrl));
       const deleteRow = webhookRow(page, createdId);
-      const deleteButton = deleteRow.getByRole("button", { name: "Delete" });
-      await expect(deleteButton).toBeEnabled();
-      await deleteButton.click();
+      await chooseRowAction(deleteRow, "Delete");
       await page
         .getByRole("alertdialog")
         .getByRole("button", { name: "Delete" })
@@ -142,9 +141,7 @@ test.describe("Dogfood operations journeys", () => {
       });
       await expect(row).toBeVisible({ timeout: 15_000 });
 
-      const replayButton = row.getByRole("button", { name: "Replay" });
-      await expect(replayButton).toBeEnabled();
-      await replayButton.click();
+      await chooseRowAction(row, "Replay");
 
       await expect
         .poll(

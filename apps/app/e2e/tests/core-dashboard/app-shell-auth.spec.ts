@@ -52,7 +52,7 @@ test.describe("Authenticated app shell", () => {
       waitUntil: "domcontentloaded",
     });
     await expect(page.getByRole("region", { name: "Jobs" })).toBeVisible();
-    await expect(page.getByText("No jobs found")).toBeVisible();
+    await expect(page.getByText("Nothing matches")).toBeVisible();
 
     await page.goto("/app/pipelines", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("region", { name: "Pipelines" })).toBeVisible();

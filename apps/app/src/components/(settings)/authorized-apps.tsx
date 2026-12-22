@@ -157,7 +157,7 @@ function ConsentRow({
           <AlertDialogTrigger
             render={
               <Button disabled={revoking} variant="destructive">
-                {revoking ? "Revoking..." : "Revoke"}
+                {revoking ? "Revoking…" : "Revoke"}
               </Button>
             }
           />

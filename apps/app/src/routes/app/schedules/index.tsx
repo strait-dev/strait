@@ -14,6 +14,7 @@ import { ConfirmDelete } from "@/components/common/confirm-delete";
 import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
@@ -123,7 +124,10 @@ function SchedulesPage() {
   if (!hasProject) {
     return (
       <Shell>
-        <h1 className="sr-only">Schedules</h1>
+        <PageHeading
+          description="Start a job, a pipeline or a workflow at fixed times."
+          title="Schedules"
+        />
         <NoProjectState user={session.user} />
       </Shell>
     );
@@ -142,7 +146,26 @@ function SchedulesPage() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Schedules</h1>
+      <PageHeading
+        actions={
+          canCreate ? (
+            <Button
+              render={
+                <Link
+                  search={(prev) => ({ ...prev, create: "1" })}
+                  to="/app/schedules"
+                />
+              }
+              variant="brand-solid"
+            >
+              <HugeiconsIcon className="size-4" icon={PlusIcon} />
+              Create schedule
+            </Button>
+          ) : null
+        }
+        description="Start a job, a pipeline or a workflow at fixed times."
+        title="Schedules"
+      />
       <div className="flex flex-wrap items-center gap-3 pb-2.5">
         <SearchField
           onQueryChange={(query) =>
@@ -190,21 +213,6 @@ function SchedulesPage() {
             Show every target
           </Button>
         ) : null}
-        {canCreate ? (
-          <Button
-            className="ml-auto shrink-0"
-            render={
-              <Link
-                search={(prev) => ({ ...prev, create: "1" })}
-                to="/app/schedules"
-              />
-            }
-            variant="brand-solid"
-          >
-            <HugeiconsIcon className="size-4" icon={PlusIcon} />
-            Create schedule
-          </Button>
-        ) : null}
       </div>
 
       <ResourceGrid
@@ -218,7 +226,20 @@ function SchedulesPage() {
         })}
         empty={{
           icon: CalendarIcon,
-          title: "No schedules found",
+          onClearFilters:
+            query || search.kind || search.target
+              ? () =>
+                  navigate({
+                    search: (prev) => ({
+                      ...prev,
+                      query: undefined,
+                      kind: undefined,
+                      target: undefined,
+                      cursor: undefined,
+                    }),
+                  })
+              : undefined,
+          title: "No schedules yet",
           description:
             "Create one to start a job, a pipeline or a workflow at set times. One target can have several.",
         }}

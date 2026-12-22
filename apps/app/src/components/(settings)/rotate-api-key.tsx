@@ -121,7 +121,7 @@ export function RotateApiKey({ apiKey, onClose }: RotateApiKeyProps) {
                 Cancel
               </DialogClose>
               <Button disabled={rotate.isPending} type="submit">
-                {rotate.isPending ? "Rotating..." : "Rotate key"}
+                {rotate.isPending ? "Rotating…" : "Rotate key"}
               </Button>
             </DialogFooter>
           </form>

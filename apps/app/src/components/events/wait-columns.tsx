@@ -1,13 +1,23 @@
-import { HugeiconsIcon } from "@hugeicons/react";
 import { Badge } from "@setluca/ui/components/badge";
-import { DropdownMenuItem } from "@setluca/ui/components/dropdown-menu";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
-import { formatDistanceToNow } from "date-fns";
-
+import { toast } from "@setluca/ui/components/toast";
+import { RelativeTime } from "@/components/common/relative-time";
 import { createActionsColumn } from "@/components/tables/shared-columns";
 import type { Wait } from "@/hooks/api/types";
 import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { FileTextIcon, LinkSquareIcon } from "@/lib/icons";
+
+const runId = (wait: Wait) =>
+  wait.job_run_id || wait.pipeline_run_id || undefined;
+
+async function copy(text: string, done: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success(done);
+  } catch {
+    toast.error("Unable to copy. Your browser blocked the clipboard.");
+  }
+}
 
 export const waitColumns: AppColumnDef<Wait>[] = [
   {
@@ -45,39 +55,19 @@ export const waitColumns: AppColumnDef<Wait>[] = [
   {
     accessorKey: "requested_at",
     header: "Waiting since",
-    cell: ({ row }) =>
-      formatDistanceToNow(new Date(row.original.requested_at), {
-        addSuffix: true,
-      }),
+    cell: ({ row }) => <RelativeTime value={row.original.requested_at} />,
   },
   createActionsColumn<Wait>([
     {
       label: "Copy event key",
       icon: FileTextIcon,
-      render: (row) => (
-        <DropdownMenuItem
-          onClick={() => navigator.clipboard.writeText(row.original.event_key)}
-        >
-          <HugeiconsIcon className="mr-2 size-3.5" icon={FileTextIcon} />
-          Copy event key
-        </DropdownMenuItem>
-      ),
+      onClick: (row) => copy(row.original.event_key, "Event key copied"),
     },
     {
       label: "Copy run ID",
       icon: LinkSquareIcon,
-      render: (row) => (
-        <DropdownMenuItem
-          onClick={() =>
-            navigator.clipboard.writeText(
-              row.original.job_run_id ?? row.original.pipeline_run_id ?? ""
-            )
-          }
-        >
-          <HugeiconsIcon className="mr-2 size-3.5" icon={LinkSquareIcon} />
-          Copy run ID
-        </DropdownMenuItem>
-      ),
+      isAvailable: (wait) => runId(wait) !== undefined,
+      onClick: (row) => copy(runId(row.original) ?? "", "Run ID copied"),
     },
   ]),
 ];

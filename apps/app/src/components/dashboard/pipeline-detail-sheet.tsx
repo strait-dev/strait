@@ -131,30 +131,30 @@ const PipelineDetailSheet = ({
 
           {/* Steps */}
           <div>
-            <h4 className="eyebrow mb-3">Steps</h4>
+            <h3 className="mb-3 text-section-title">Steps</h3>
             <PipelineSteps pipelineId={pipeline.id} />
           </div>
 
           {/* Recent runs */}
           <div>
-            <h4 className="eyebrow mb-3">Recent runs</h4>
+            <h3 className="mb-3 text-section-title">Recent runs</h3>
             <RecentRuns targetId={pipeline.id} />
           </div>
 
           {/* Configuration */}
           <div>
-            <h4 className="eyebrow mb-3">Configuration</h4>
+            <h3 className="mb-3 text-section-title">Configuration</h3>
             <DescriptionList orientation="horizontal" size="sm">
               <DescriptionTerm icon={ClockIcon}>Timeout</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
+              <DescriptionDetails className="tabular-nums">
                 {formatLimit(pipeline.timeout_secs, "s")}
               </DescriptionDetails>
               <DescriptionTerm>Max concurrent</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
+              <DescriptionDetails className="tabular-nums">
                 {formatLimit(pipeline.max_concurrent_runs)}
               </DescriptionDetails>
               <DescriptionTerm>Max parallel steps</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
+              <DescriptionDetails className="tabular-nums">
                 {formatLimit(pipeline.max_parallel_steps)}
               </DescriptionDetails>
             </DescriptionList>
@@ -163,10 +163,10 @@ const PipelineDetailSheet = ({
           {/* Tags */}
           {pipeline.tags && Object.keys(pipeline.tags).length > 0 && (
             <div>
-              <h4 className="eyebrow mb-2 flex items-center gap-1.5">
-                <HugeiconsIcon className="size-3" icon={TagIcon} />
+              <h3 className="mb-3 flex items-center gap-1.5 text-section-title">
+                <HugeiconsIcon className="size-4" icon={TagIcon} />
                 Tags
-              </h4>
+              </h3>
               <div className="flex flex-wrap gap-1.5">
                 {Object.entries(pipeline.tags).map(([key, val]) => (
                   <Badge key={key} variant="secondary">
@@ -193,7 +193,7 @@ const PipelineDetailSheet = ({
             disabled={triggerPipeline.isPending}
             onClick={() => triggerPipeline.mutate({ pipelineId: pipeline.id })}
           >
-            <HugeiconsIcon className="mr-1.5 size-3.5" icon={PlayActionIcon} />
+            <HugeiconsIcon className="size-4" icon={PlayActionIcon} />
             Trigger
           </Button>
         </SheetFooter>

@@ -9,12 +9,12 @@ import { useForm } from "@tanstack/react-form";
 import { z } from "zod";
 import { getPostHog } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
-import { formatFieldErrors } from "@/lib/form-errors";
+import { formatFieldErrors, submitForm } from "@/lib/form-errors";
 import { MailIcon } from "@/lib/icons";
 import { captureSentryAuthError } from "@/lib/sentry";
 
 const magicLinkSchema = z.object({
-  email: z.email("Invalid email address"),
+  email: z.email("Enter an email address, such as name@example.com"),
 });
 
 type MagicLinkFormProps = {
@@ -58,9 +58,7 @@ const MagicLinkForm = ({ redirectTo, disabled }: MagicLinkFormProps) => {
             <EmptyMedia media="icon" size="lg" variant="info">
               <HugeiconsIcon className="size-6" icon={MailIcon} />
             </EmptyMedia>
-            <p className="font-medium text-foreground text-sm">
-              Check your email
-            </p>
+            <p className="text-section-title">Check your email</p>
             <p className="text-muted-foreground text-sm">
               We sent a sign-in link to your email address. Click the link to
               sign in.
@@ -68,11 +66,8 @@ const MagicLinkForm = ({ redirectTo, disabled }: MagicLinkFormProps) => {
           </div>
         ) : (
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              form.handleSubmit().catch(() => undefined);
-            }}
+            noValidate
+            onSubmit={(event) => submitForm(event, form.handleSubmit)}
           >
             <div className="flex flex-col gap-4">
               <form.Field name="email">
@@ -110,16 +105,11 @@ const MagicLinkForm = ({ redirectTo, disabled }: MagicLinkFormProps) => {
                 )}
               </form.Field>
 
-              <form.Subscribe
-                selector={(state) => ({
-                  canSubmit: state.canSubmit,
-                  isSubmitting: state.isSubmitting,
-                })}
-              >
-                {({ canSubmit, isSubmitting }) => (
+              <form.Subscribe selector={(state) => state.isSubmitting}>
+                {(isSubmitting) => (
                   <Button
                     className="w-full"
-                    disabled={disabled || !canSubmit || isSubmitting}
+                    disabled={disabled || isSubmitting}
                     type="submit"
                     variant="brand-solid"
                   >

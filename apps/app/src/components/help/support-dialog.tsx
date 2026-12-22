@@ -23,19 +23,12 @@ const SupportDialog = () => (
   >
     <CredenzaTrigger
       render={
-        <Button
-          aria-label="Get help"
-          className="text-muted-foreground group-data-[active=true]/menu-button:text-primary"
-          size="icon"
-          type="button"
-          variant="outline"
-        >
+        <Button aria-label="Get help" size="icon" type="button" variant="ghost">
           <HugeiconsIcon
             aria-hidden="true"
             className="size-4"
             icon={HelpCircleIcon}
           />
-          <span className="sr-only">Get help</span>
         </Button>
       }
     />

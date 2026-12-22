@@ -64,7 +64,7 @@ const SocialProviders = ({
           className="w-full"
           disabled={disabled || isLoading}
           onClick={() => handleSocialSignIn("google")}
-          variant="secondary-outline"
+          variant="outline"
         >
           {loadingProvider === "google" ? (
             <Spinner />
@@ -82,7 +82,7 @@ const SocialProviders = ({
           className="w-full"
           disabled={disabled || isLoading}
           onClick={() => handleSocialSignIn("github")}
-          variant="secondary-outline"
+          variant="outline"
         >
           {loadingProvider === "github" ? (
             <Spinner />

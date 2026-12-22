@@ -9,6 +9,7 @@ import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
 import { BarChart } from "@setluca/ui/components/charts";
 import { useQuery } from "@tanstack/react-query";
 import { analyticsQueryOptions } from "@/hooks/api/use-dashboard";
+import { BAR_SIZE } from "@/lib/charts";
 import { ClockIcon } from "@/lib/icons";
 
 const formatSeconds = (v: number) => `${v.toFixed(1)}s`;
@@ -62,6 +63,7 @@ const RunDurationTrendsChart = ({
             />
           ) : (
             <BarChart
+              barSize={BAR_SIZE}
               config={CHART_CONFIG}
               containerHeight={240}
               data={chartData}

@@ -15,6 +15,7 @@ import { AuditCheckResult } from "@/components/audit/check-audit-log";
 import ErrorComponent from "@/components/common/error-component";
 import { ListFooter } from "@/components/common/list-footer";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
@@ -156,7 +157,10 @@ function AuditLogPage() {
   if (!hasProject) {
     return (
       <Shell>
-        <h1 className="sr-only">Audit log</h1>
+        <PageHeading
+          description="Who changed what in this project, and when."
+          title="Audit log"
+        />
         <NoProjectState user={session.user} />
       </Shell>
     );
@@ -171,8 +175,36 @@ function AuditLogPage() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Audit log</h1>
-      <div className="flex flex-wrap items-center gap-2 pb-2.5">
+      <PageHeading
+        actions={
+          <>
+            <Button
+              disabled={!isHydrated || check.isPending}
+              onClick={() => check.mutate()}
+              variant="outline"
+            >
+              {check.isPending ? "Checking…" : "Check the log"}
+            </Button>
+            <Button
+              disabled={!isHydrated || exportLog.isPending}
+              onClick={() =>
+                exportLog.mutate({
+                  days,
+                  person: search.person,
+                  resource: search.resource,
+                })
+              }
+              variant="outline"
+            >
+              <HugeiconsIcon className="size-4" icon={DownloadIcon} />
+              {exportLog.isPending ? "Exporting…" : "Export CSV"}
+            </Button>
+          </>
+        }
+        description="Who changed what in this project, and when."
+        title="Audit log"
+      />
+      <div className="flex flex-wrap items-center gap-3 pb-2.5">
         <NativeSelect
           aria-label="Period"
           disabled={!isHydrated}
@@ -215,29 +247,6 @@ function AuditLogPage() {
             </NativeSelectOption>
           ))}
         </NativeSelect>
-        <div className="flex gap-2 sm:ml-auto">
-          <Button
-            disabled={!isHydrated || check.isPending}
-            onClick={() => check.mutate()}
-            variant="outline"
-          >
-            {check.isPending ? "Checking..." : "Check the log"}
-          </Button>
-          <Button
-            disabled={!isHydrated || exportLog.isPending}
-            onClick={() =>
-              exportLog.mutate({
-                days,
-                person: search.person,
-                resource: search.resource,
-              })
-            }
-            variant="outline"
-          >
-            <HugeiconsIcon className="mr-1.5" icon={DownloadIcon} size={14} />
-            {exportLog.isPending ? "Exporting..." : "Export CSV"}
-          </Button>
-        </div>
       </div>
       {check.data ? (
         <div className="pb-3">

@@ -59,4 +59,12 @@ export const DLQ_ERROR_TYPES = [
 ] as const satisfies readonly FailureReason[];
 listsEveryValue<Exclude<FailureReason, (typeof DLQ_ERROR_TYPES)[number]>>();
 
-// Run status badge configuration (used by StatusBadge component)
+/** Why a run failed, in words. The error of the run says the details. */
+export const FAILURE_REASON_LABELS = {
+  job_error: "The run returned an error",
+  unreachable: "The endpoint could not be reached",
+  crash: "The run crashed",
+  system_error: "Strait could not finish the run",
+  non_retryable: "The run failed and was not retried",
+  code_changed: "The code changed while the run was waiting",
+} as const satisfies Record<FailureReason, string>;

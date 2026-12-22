@@ -1,6 +1,8 @@
 /** Format a micro-USD integer (1 USD = 1,000,000) as a dollar string. */
 export function formatMicroUsd(microUsd: number): string {
-  return `$${(microUsd / 1_000_000).toFixed(2)}`;
+  const usd = microUsd / 1_000_000;
+  // With two decimals, less than a cent reads as nothing.
+  return `$${usd.toFixed(usd > 0 && usd < 0.01 ? 4 : 2)}`;
 }
 
 /** Capitalize the first letter of a string. */
@@ -38,6 +40,38 @@ export function formatMillis(ms: number): string {
   return hours < 24
     ? `${hours}h ${mins % 60}m`
     : `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
+
+const MINUTE = 60;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const WEEK = 7 * DAY;
+
+/** A distance from now short enough for a table: `just now`, `2m ago`, `in 3h`, and a date past a week. */
+export function formatRelativeTime(value: string, now = Date.now()): string {
+  const date = new Date(value);
+  const distance = Math.round((now - date.getTime()) / 1000);
+  const seconds = Math.abs(distance);
+  if (seconds >= WEEK) {
+    return new Intl.DateTimeFormat(undefined, {
+      day: "numeric",
+      month: "short",
+      year:
+        date.getFullYear() === new Date(now).getFullYear()
+          ? undefined
+          : "numeric",
+    }).format(date);
+  }
+  if (seconds < MINUTE) {
+    return distance < 0 ? "in a moment" : "just now";
+  }
+  let amount = `${Math.floor(seconds / DAY)}d`;
+  if (seconds < HOUR) {
+    amount = `${Math.floor(seconds / MINUTE)}m`;
+  } else if (seconds < DAY) {
+    amount = `${Math.floor(seconds / HOUR)}h`;
+  }
+  return distance < 0 ? `in ${amount}` : `${amount} ago`;
 }
 
 const KIB = 1024;

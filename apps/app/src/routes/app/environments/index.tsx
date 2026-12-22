@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import ErrorComponent from "@/components/common/error-component";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
@@ -48,7 +49,10 @@ function EnvironmentsPage() {
   if (!hasProject) {
     return (
       <Shell>
-        <h1 className="sr-only">Environments</h1>
+        <PageHeading
+          description="Run the same job against staging and production, each with its own endpoint and secrets."
+          title="Environments"
+        />
         <NoProjectState user={session.user} />
       </Shell>
     );
@@ -88,16 +92,15 @@ function EnvironmentsPage() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Environments</h1>
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5">
-        <p className="text-muted-foreground text-sm">
-          Run the same job against staging and production, each with its own
-          endpoint and secrets.
-        </p>
-        {permissions.canWriteEnvironments ? (
-          <CreateEnvironment environments={rows} />
-        ) : null}
-      </div>
+      <PageHeading
+        actions={
+          permissions.canWriteEnvironments ? (
+            <CreateEnvironment environments={rows} />
+          ) : null
+        }
+        description="Run the same job against staging and production, each with its own endpoint and secrets."
+        title="Environments"
+      />
       <ResourceGrid
         columns={columns}
         empty={{

@@ -12,6 +12,7 @@ import {
   analyticsQueryOptions,
   statsQueryOptions,
 } from "@/hooks/api/use-dashboard";
+import { BAR_SIZE } from "@/lib/charts";
 import { ClockIcon } from "@/lib/icons";
 
 const CHART_CONFIG = {
@@ -68,12 +69,14 @@ const QueueHealthChart = ({ hasProject = true }: { hasProject?: boolean }) => {
             />
           ) : (
             <BarChart
+              barSize={BAR_SIZE}
               config={CHART_CONFIG}
               containerHeight={240}
               data={chartData}
               dataKey="metric"
               legend={false}
               valueFormatter={formatItems}
+              yAxisProps={{ allowDecimals: false }}
             />
           )}
         </div>

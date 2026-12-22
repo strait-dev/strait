@@ -24,6 +24,7 @@ export const createPipelineColumns = (
   createSelectColumn<Pipeline>(),
   {
     accessorKey: "name",
+    size: 320,
     header: "Name",
     cell: ({ row }) => (
       <div className="flex flex-col gap-0.5">
@@ -38,6 +39,7 @@ export const createPipelineColumns = (
   },
   {
     accessorKey: "enabled",
+    size: 110,
     header: "Status",
     cell: ({ row }) => (
       <StatusBadge
@@ -48,15 +50,17 @@ export const createPipelineColumns = (
   },
   {
     accessorKey: "version",
+    size: 90,
     header: "Version",
     cell: ({ row }) => (
-      <Badge mono size="xs" variant="secondary-light">
+      <Badge className="font-mono" variant="secondary-light">
         v{row.original.version}
       </Badge>
     ),
   },
   {
     accessorKey: "updated_at",
+    size: 120,
     header: "Last updated",
     cell: ({ row }) => <RelativeTime value={row.original.updated_at} />,
   },
@@ -73,9 +77,17 @@ export const createPipelineColumns = (
       onClick: (row) => actions.onTrigger?.(row.original),
     },
     {
-      label: "Pause / Resume",
+      label: "Pause",
       hidden: !actions.onPauseResume,
       icon: PauseActionIcon,
+      isAvailable: (pipeline) => pipeline.enabled,
+      onClick: (row) => actions.onPauseResume?.(row.original),
+    },
+    {
+      label: "Resume",
+      hidden: !actions.onPauseResume,
+      icon: PlayActionIcon,
+      isAvailable: (pipeline) => !pipeline.enabled,
       onClick: (row) => actions.onPauseResume?.(row.original),
     },
     {

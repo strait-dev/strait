@@ -41,7 +41,7 @@ export function RunValue({ run, name, empty, maxHeight }: RunValueProps) {
           onClick={() => download.mutate({ runId: run.id, name })}
           variant="outline"
         >
-          <HugeiconsIcon className="mr-1.5" icon={DownloadIcon} size={14} />
+          <HugeiconsIcon className="size-4" icon={DownloadIcon} />
           {download.isPending ? "Downloading…" : `Download ${name}`}
         </Button>
       </Empty>

@@ -108,7 +108,7 @@ function LoginPage() {
       <Button
         className="w-full"
         render={<Link search={{ redirect: redirectTo }} to="/magic-link" />}
-        variant="secondary-outline"
+        variant="outline"
       >
         <HugeiconsIcon className="size-4" icon={MailIcon} />
         Sign in with magic link

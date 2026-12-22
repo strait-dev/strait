@@ -1,5 +1,4 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert, AlertDescription } from "@setluca/ui/components/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,13 +17,6 @@ import {
   DataGridScrollArea,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
 import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -35,6 +27,7 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
@@ -42,8 +35,8 @@ import { createDlqColumns } from "@/components/tables/dlq-columns";
 import {
   getResourceTableInitialState,
   RESOURCE_TABLE_CLASS_NAMES,
-  RESOURCE_TABLE_EMPTY_CLASS_NAME,
 } from "@/components/tables/resource-table";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import {
@@ -221,36 +214,36 @@ function DlqPage() {
   const totalCount = filteredData.length;
 
   const emptyState = hasProject ? (
-    <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-      <EmptyHeader>
-        <EmptyMedia media="icon" size="lg">
-          <HugeiconsIcon className="size-6 text-foreground" icon={AlertIcon} />
-        </EmptyMedia>
-        <EmptyTitle>No dead letters</EmptyTitle>
-        <EmptyDescription>
-          A run that failed for good shows up here, to replay or to purge.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
+    <TableEmpty
+      description="A run that failed for good shows up here, to replay or to purge."
+      icon={AlertIcon}
+      onClearFilters={
+        search.query || selectedErrorTypes.length > 0
+          ? () =>
+              navigate({
+                search: (prev) => ({
+                  ...prev,
+                  query: undefined,
+                  errorType: undefined,
+                  cursor: undefined,
+                }),
+              })
+          : undefined
+      }
+      title="No dead letters"
+    />
   ) : (
     <NoProjectState user={session.user} />
   );
 
   return (
     <Shell>
-      <h1 className="sr-only">Dead letters</h1>
-      {/* Alert banner */}
-      {totalCount > 0 && (
-        <Alert variant="destructive">
-          <HugeiconsIcon className="shrink-0" icon={AlertIcon} size={16} />
-          <AlertDescription className="font-medium">
-            {totalCount} run{totalCount === 1 ? "" : "s"} failed for good
-          </AlertDescription>
-        </Alert>
-      )}
-
+      <PageHeading
+        description="Runs that failed for good. Replay them, or purge them."
+        title="Dead letters"
+      />
       {/* Toolbar */}
-      <div className="flex items-center gap-2 pb-2.5">
+      <div className="flex flex-wrap items-center gap-3 pb-2.5">
         <SearchField
           onQueryChange={(query) =>
             navigate({
@@ -280,11 +273,7 @@ function DlqPage() {
                 onClick={handleBulkReplay}
                 variant="outline"
               >
-                <HugeiconsIcon
-                  className="mr-1.5"
-                  icon={RefreshIcon}
-                  size={14}
-                />
+                <HugeiconsIcon className="size-4" icon={RefreshIcon} />
                 Replay selected ({selectedIds.length})
               </Button>
             ) : null}
@@ -294,7 +283,7 @@ function DlqPage() {
                 onClick={() => setPurgeTarget(selectedIds)}
                 variant="destructive"
               >
-                <HugeiconsIcon className="mr-1.5" icon={TrashIcon} size={14} />
+                <HugeiconsIcon className="size-4" icon={TrashIcon} />
                 Purge selected ({selectedIds.length})
               </Button>
             ) : null}
@@ -310,11 +299,7 @@ function DlqPage() {
                     disabled={bulkReplay.isPending}
                     variant="outline"
                   >
-                    <HugeiconsIcon
-                      className="mr-1.5"
-                      icon={RefreshIcon}
-                      size={14}
-                    />
+                    <HugeiconsIcon className="size-4" icon={RefreshIcon} />
                     Replay all ({totalCount})
                   </Button>
                 }
@@ -344,7 +329,7 @@ function DlqPage() {
 
       {/* Table */}
       <section aria-label="Dead letters">
-        <div className="pt-2">
+        <div>
           <DataGrid
             emptyMessage={emptyState}
             loading={tableData.isLoading}

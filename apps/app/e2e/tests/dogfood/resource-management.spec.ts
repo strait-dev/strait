@@ -5,6 +5,7 @@ import type { Page } from "@playwright/test";
 import type { ApiHelper } from "../../fixtures";
 import { expect, test } from "../../fixtures";
 import { selectTab } from "../../support/navigation";
+import { chooseRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Dogfood resource management", () => {
@@ -665,29 +666,7 @@ async function searchAndExpect(page: Page, label: string, value: string) {
 
 async function openRowAction(page: Page, rowName: string, actionName: string) {
   const row = page.getByRole("row", { name: new RegExp(rowName) });
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await row.scrollIntoViewIfNeeded();
-    const directAction = row.getByRole("button", { name: actionName });
-    if (await appearsWithin(directAction, 1000)) {
-      await directAction.click();
-      if (await rowActionResultVisible(page, actionName)) {
-        return;
-      }
-    }
-
-    const rowActions = row.getByRole("button", { name: "Row actions" });
-    if (await rowActionResultVisible(page, actionName)) {
-      return;
-    }
-    if (await appearsWithin(rowActions, 1000)) {
-      await rowActions.click();
-      await page.getByRole("menuitem", { name: actionName }).click();
-      if (await rowActionResultVisible(page, actionName)) {
-        return;
-      }
-    }
-  }
-  throw new Error(`Could not open ${actionName} action for row ${rowName}`);
+  await chooseRowAction(row, actionName);
 }
 
 async function appearsWithin(
@@ -698,22 +677,6 @@ async function appearsWithin(
     .waitFor({ state: "visible", timeout })
     .then(() => true)
     .catch(() => false);
-}
-
-async function rowActionResultVisible(page: Page, actionName: string) {
-  if (actionName === "Edit") {
-    return await appearsWithin(page.getByLabel("Name", { exact: true }), 5000);
-  }
-  if (actionName === "Delete") {
-    return (
-      (await appearsWithin(page.getByRole("alertdialog"), 5000)) ||
-      (await appearsWithin(
-        page.getByRole("button", { name: /^Delete (job|pipeline)$/ }),
-        1000
-      ))
-    );
-  }
-  return true;
 }
 
 async function selectCommand(page: Page, commandName: string) {

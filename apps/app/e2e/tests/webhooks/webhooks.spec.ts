@@ -1,6 +1,10 @@
 import type { Page } from "@playwright/test";
 import { ApiHelper, expect, test } from "../../fixtures";
-import { checkUntilChecked, clickUntilVisible } from "../../support/navigation";
+import {
+  checkUntilChecked,
+  clickUntilVisible,
+  fillUntil,
+} from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
 import { webhookRow as webhookRowById } from "../../support/webhooks";
 
@@ -47,8 +51,9 @@ test.describe("Webhooks", () => {
     const search = page.getByLabel("Search");
     await expect(search).toHaveAttribute("placeholder", "Search webhooks");
 
-    await search.fill("no-such-webhook-endpoint");
-    await expect(webhookRow(page)).toHaveCount(0);
+    await fillUntil(search, "no-such-webhook-endpoint", () =>
+      expect(webhookRow(page)).toHaveCount(0, { timeout: 2000 })
+    );
 
     await search.fill(api.shownURL(api.fakeEndpoint()));
     await expect(webhookRow(page)).toBeVisible();

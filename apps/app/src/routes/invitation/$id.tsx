@@ -233,7 +233,7 @@ function RouteComponent() {
               />
             </EmptyMedia>
             <div>
-              <h2 className="text-balance font-normal text-lg">
+              <h2 className="text-balance text-title">
                 You have been invited to join{" "}
                 {invitation.organization?.name || "an organization"}
               </h2>
@@ -256,7 +256,7 @@ function RouteComponent() {
             {isGooglePending ? (
               <>
                 <Spinner className="shrink-0" />
-                <span>Signing in...</span>
+                <span>Signing in…</span>
               </>
             ) : (
               <>
@@ -286,7 +286,7 @@ function RouteComponent() {
             />
           </EmptyMedia>
           <div>
-            <h2 className="text-balance font-normal text-lg">
+            <h2 className="text-balance text-title">
               You have been invited to join{" "}
               {invitation.organization?.name || "an organization"}
             </h2>
@@ -318,7 +318,7 @@ function RouteComponent() {
             {isAccepting ? (
               <>
                 <Spinner />
-                Accepting invitation...
+                Accepting invitation…
               </>
             ) : (
               "Accept invitation"
@@ -369,7 +369,7 @@ function RouteComponent() {
             >
               {isSigningOut ? <Spinner size="xs" /> : null}
               {isSigningOut
-                ? "Signing out..."
+                ? "Signing out…"
                 : "Sign out and use another account"}
             </Button>
           </p>

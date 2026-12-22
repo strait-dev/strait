@@ -9,6 +9,7 @@ import { ConfirmDelete } from "@/components/common/confirm-delete";
 import ErrorComponent from "@/components/common/error-component";
 import { ListFooter } from "@/components/common/list-footer";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
@@ -186,7 +187,10 @@ function NotificationsPage() {
   if (!hasProject) {
     return (
       <Shell>
-        <h1 className="sr-only">Notifications</h1>
+        <PageHeading
+          description="Each channel gets every notification of this project: how runs ended, approvals and budgets."
+          title="Notifications"
+        />
         <NoProjectState user={session.user} />
       </Shell>
     );
@@ -195,14 +199,11 @@ function NotificationsPage() {
   const rows = channels?.data ?? [];
   return (
     <Shell>
-      <h1 className="sr-only">Notifications</h1>
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5">
-        <p className="text-muted-foreground text-sm">
-          Each channel gets every notification of this project: how runs ended,
-          approvals and budgets.
-        </p>
-        {permissions.canWriteNotifications ? <CreateChannel /> : null}
-      </div>
+      <PageHeading
+        actions={permissions.canWriteNotifications ? <CreateChannel /> : null}
+        description="Each channel gets every notification of this project: how runs ended, approvals and budgets."
+        title="Notifications"
+      />
       <ResourceGrid
         columns={
           permissions.canWriteNotifications
@@ -246,7 +247,7 @@ function NotificationsPage() {
         rows={rows}
       />
 
-      <h2 className="pt-8 pb-3 font-medium">Recent notifications</h2>
+      <h2 className="pt-8 pb-3 text-section-title">Recent notifications</h2>
       <ResourceGrid
         columns={deliveryColumns(
           new Map(rows.map(({ id, name }) => [id, name]))

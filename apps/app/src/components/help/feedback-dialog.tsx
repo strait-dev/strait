@@ -25,17 +25,15 @@ const FeedbackDialog = () => (
       render={
         <Button
           aria-label="Send feedback"
-          className="text-muted-foreground group-data-[active=true]/menu-button:text-primary"
           size="icon"
           type="button"
-          variant="outline"
+          variant="ghost"
         >
           <HugeiconsIcon
             aria-hidden="true"
             className="size-4"
             icon={ChatIcon}
           />
-          <span className="sr-only">Send feedback</span>
         </Button>
       }
     />

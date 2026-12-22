@@ -7,6 +7,7 @@ import { z } from "zod/v4";
 import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import { SearchField } from "@/components/common/search-field";
@@ -122,7 +123,10 @@ function EventsPage() {
   if (!hasProject) {
     return (
       <Shell>
-        <h1 className="sr-only">Events</h1>
+        <PageHeading
+          description="What your systems sent to Strait, and the runs that each event started."
+          title="Events"
+        />
         <NoProjectState user={session.user} />
       </Shell>
     );
@@ -140,7 +144,11 @@ function EventsPage() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Events</h1>
+      <PageHeading
+        actions={permissions.canSendEvents ? <SendEventDialog /> : null}
+        description="What your systems sent to Strait, and the runs that each event started."
+        title="Events"
+      />
       <div className="flex items-center gap-3 pb-2.5">
         <SearchField
           onQueryChange={(query) =>
@@ -149,7 +157,6 @@ function EventsPage() {
           placeholder="Search events"
           query={search.query}
         />
-        {permissions.canSendEvents ? <SendEventDialog /> : null}
       </div>
 
       <div className="pb-2.5">
@@ -160,6 +167,10 @@ function EventsPage() {
         columns={columns}
         empty={{
           icon: LayersIcon,
+          onClearFilters: query
+            ? () =>
+                navigate({ search: (prev) => ({ ...prev, query: undefined }) })
+            : undefined,
           title: "No events",
           description:
             "An event that you send shows up here, with the runs it started and the waits it ended.",
