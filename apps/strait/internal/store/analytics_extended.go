@@ -35,6 +35,7 @@ type RunSummary struct {
 	SuccessRate   float64 `json:"success_rate"`
 	AvgDurationMs float64 `json:"avg_duration_ms"`
 	P95DurationMs float64 `json:"p95_duration_ms"`
+	P99DurationMs float64 `json:"p99_duration_ms"`
 }
 
 // RunsByTrigger groups run stats by trigger type.
