@@ -1,3 +1,5 @@
+import type { FormEvent } from "react";
+
 /**
  * Extracts human-readable error messages from TanStack Form validation errors.
  *
@@ -19,4 +21,19 @@ export function formatFieldErrors(
       return String(e);
     })
     .join(", ");
+}
+
+/** Sends a form that is valid. In one that is not, moves the focus to the first field to correct. */
+export async function submitForm(
+  event: FormEvent<HTMLFormElement>,
+  submit: () => Promise<void>
+) {
+  event.preventDefault();
+  event.stopPropagation();
+  const form = event.currentTarget;
+  // The form shows what the server refused itself.
+  await submit().catch(() => undefined);
+  requestAnimationFrame(() => {
+    form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  });
 }

@@ -1,7 +1,7 @@
 const ACTIONS_COLUMN_ID = "actions";
 
 export const RESOURCE_TABLE_CLASS_NAMES = {
-  base: "min-w-full lg:min-w-[1200px]",
+  base: "min-w-full lg:min-w-[960px]",
 } as const;
 
 export const RESOURCE_TABLE_EMPTY_CLASS_NAME =

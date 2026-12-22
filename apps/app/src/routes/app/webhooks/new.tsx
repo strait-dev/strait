@@ -22,6 +22,7 @@ import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod/v4";
 import ErrorComponent from "@/components/common/error-component";
+import { PageHeading } from "@/components/common/page-heading";
 import {
   EVERY_RUN,
   RunChoiceFields,
@@ -32,7 +33,7 @@ import {
   useCreateWebhook,
 } from "@/hooks/api/use-webhooks";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import { CheckIcon, ChevronLeftIcon, PlusIcon } from "@/lib/icons";
+import { CheckIcon, PlusIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
 import { RUN_KINDS } from "@/lib/status";
 
@@ -164,7 +165,7 @@ function CreateWebhookPage() {
         setRunChoice(EVERY_RUN);
       })(),
       {
-        loading: "Creating webhook...",
+        loading: "Creating webhook…",
         success: "Webhook created. Copy the signing secret now.",
         error: "Failed to create webhook. Please try again.",
       }
@@ -184,15 +185,13 @@ function CreateWebhookPage() {
 
   return (
     <Shell>
-      <div className="mb-6 flex items-center gap-3">
-        <Button render={<Link to="/app/webhooks" />} variant="ghost">
-          <HugeiconsIcon icon={ChevronLeftIcon} size={14} />
-        </Button>
-        <h1 className="text-balance text-h4">Create webhook</h1>
-      </div>
+      <PageHeading
+        description="Strait sends a signed POST request to this address for each event that you choose."
+        title="Create webhook"
+      />
 
       {createdWebhook && (
-        <Alert className="mx-auto mb-6 max-w-2xl" variant="success">
+        <Alert className="mb-6 max-w-3xl" variant="success">
           <HugeiconsIcon className="size-4" icon={CheckIcon} />
           <AlertTitle>Webhook created</AlertTitle>
           <AlertDescription>
@@ -220,7 +219,7 @@ function CreateWebhookPage() {
       )}
 
       <form
-        className="mx-auto max-w-2xl space-y-6"
+        className="max-w-3xl space-y-6"
         onSubmit={(e) => {
           e.preventDefault();
           handleSubmit();
@@ -230,8 +229,7 @@ function CreateWebhookPage() {
           <CardHeader>
             <CardTitle>Endpoint</CardTitle>
             <CardDescription>
-              The URL that will receive HTTP POST notifications for subscribed
-              events.
+              The address that receives the events.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -254,7 +252,7 @@ function CreateWebhookPage() {
           <CardHeader>
             <CardTitle>Event types</CardTitle>
             <CardDescription>
-              Choose which events should trigger a delivery to your endpoint.
+              Strait calls the address for each of these.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -264,7 +262,7 @@ function CreateWebhookPage() {
                   const checked = eventTypes.includes(event.value);
                   return (
                     <label
-                      className="relative flex w-full cursor-pointer items-start gap-2 rounded-md border border-input p-4 shadow-black/5 shadow-sm has-[:checked]:border-ring"
+                      className="relative flex w-full cursor-pointer items-start gap-2 rounded-md border border-input p-4 hover:bg-muted/50 has-[:checked]:border-ring"
                       htmlFor={`event-type-${event.value}`}
                       key={event.value}
                     >
@@ -278,11 +276,11 @@ function CreateWebhookPage() {
                         }
                         type="checkbox"
                       />
-                      <span className="grid grow gap-2">
-                        <span className="font-medium text-sm leading-none">
+                      <span className="grid grow gap-1">
+                        <span className="text-section-title">
                           {event.label}
                         </span>
-                        <span className="text-muted-foreground text-sm">
+                        <span className="text-description text-muted-foreground">
                           {event.description}
                         </span>
                       </span>

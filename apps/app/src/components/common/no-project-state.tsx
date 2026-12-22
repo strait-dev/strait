@@ -27,7 +27,7 @@ const NoProjectState = ({ user }: Props) => {
   const mustAsk = role !== null && !isAdmin;
 
   return (
-    <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
+    <Empty border={false} className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
       <EmptyHeader>
         <EmptyMedia media="icon" size="lg">
           <HugeiconsIcon

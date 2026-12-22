@@ -60,7 +60,7 @@ const CreateProjectDialog = ({
             description: parsed.description,
           }),
           {
-            loading: "Creating project...",
+            loading: "Creating project…",
             success: "Project created",
             error: "Failed to create project. Please try again.",
           }
@@ -178,7 +178,7 @@ const CreateProjectDialog = ({
                     <HugeiconsIcon className="size-4" icon={PlusIcon} />
                   )}
                   {isSubmitting || isPending
-                    ? "Creating project..."
+                    ? "Creating project…"
                     : "Create project"}
                 </Button>
               )}

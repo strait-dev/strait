@@ -117,7 +117,7 @@ export function RunKindBlock({
     ({ value }) => value !== undefined && value !== ""
   );
   return (
-    <Card className="mb-6">
+    <Card>
       <CardHeader>
         <CardTitle>{RUN_KIND_LABELS[run.kind]}</CardTitle>
       </CardHeader>
@@ -130,7 +130,7 @@ export function RunKindBlock({
           {facts.map(({ label, value }) => (
             <Fragment key={label}>
               <DescriptionTerm>{label}</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
+              <DescriptionDetails className="tabular-nums">
                 {value}
               </DescriptionDetails>
             </Fragment>
@@ -158,7 +158,7 @@ function ChildRuns({ runId }: { runId: string }) {
   }
   return (
     <section aria-label="Runs it started" className="flex flex-col gap-2">
-      <h2 className="font-medium text-sm">Runs it started</h2>
+      <h2 className="text-section-title">Runs it started</h2>
       <Table>
         <TableHeader>
           <TableRow>

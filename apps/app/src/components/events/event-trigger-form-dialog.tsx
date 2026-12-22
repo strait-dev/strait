@@ -75,12 +75,11 @@ export function EventTriggerFormDialog({ kinds, sources }: Props) {
   return (
     <>
       <Button
-        className="ml-auto"
         disabled={!isHydrated}
         onClick={() => setOpen(true)}
         variant="brand-solid"
       >
-        <HugeiconsIcon className="mr-1.5" icon={PlusIcon} size={14} />
+        <HugeiconsIcon className="size-4" icon={PlusIcon} />
         Create event trigger
       </Button>
       <Dialog onOpenChange={setOpen} open={open}>
@@ -142,7 +141,7 @@ export function EventTriggerFormDialog({ kinds, sources }: Props) {
                 Cancel
               </DialogClose>
               <Button disabled={createTrigger.isPending} type="submit">
-                {createTrigger.isPending ? "Saving..." : "Create event trigger"}
+                {createTrigger.isPending ? "Saving…" : "Create event trigger"}
               </Button>
             </DialogFooter>
           </form>

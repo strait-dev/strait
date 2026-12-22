@@ -25,6 +25,7 @@ export const createRunColumns = (
   createSelectColumn<RunSummary>(),
   {
     accessorKey: "id",
+    size: 130,
     header: "Run ID",
     cell: ({ row }) => (
       <Link
@@ -39,21 +40,25 @@ export const createRunColumns = (
   },
   {
     accessorKey: "kind",
+    size: 100,
     header: "Kind",
     cell: ({ row }) => <RunKindBadge kind={row.original.kind} />,
   },
   {
     id: "target",
+    size: 190,
     header: "Target",
     cell: ({ row }) => <RunTargetLink run={row.original} />,
   },
   {
     accessorKey: "status",
+    size: 120,
     header: "Status",
     cell: ({ row }) => <StatusBadge status={row.original.status} />,
   },
   {
     id: "duration",
+    size: 90,
     header: "Duration",
     cell: ({ row }) =>
       row.original.started_at && row.original.finished_at
@@ -62,11 +67,13 @@ export const createRunColumns = (
   },
   {
     accessorKey: "attempt",
+    size: 80,
     header: "Attempt",
     cell: ({ row }) => row.original.attempt ?? "-",
   },
   {
     accessorKey: "triggered_by",
+    size: 110,
     header: "Trigger",
     cell: ({ row }) => (
       <Badge className="capitalize" variant="outline">
@@ -76,6 +83,7 @@ export const createRunColumns = (
   },
   {
     accessorKey: "created_at",
+    size: 120,
     header: "Started",
     cell: ({ row }) => <RelativeTime value={row.original.created_at} />,
   },

@@ -109,7 +109,11 @@ top of its tokens in `src/styles.css`, and `public/` holds the logo and the icon
   running now.
 - Charts color an outcome with `chart-positive`, `chart-negative`, `chart-caution` or `chart-neutral`, and everything
   else with the ink ramp `chart-1` to `chart-5`.
-- IDs, code and the small labels over a group (`eyebrow`) are in the mono font.
+- Text is Inter, with the sizes and weights of the library (`text-h1`, `text-title`, `text-section-title`, `text-description`).
+  Geist Mono is only for code, IDs, addresses and cron. A plain value next to a label is in Inter.
+- A page starts with `PageHeading`: its name, one sentence, and its buttons with the main one last.
+- A row of a table has one menu, from `createActionsColumn`. A table with no rows shows `TableEmpty`, which offers to
+  clear the filters when they are the reason.
 - A page belongs to a group of the menu in `src/components/common/sidebar-commands.ts`, which also feeds the command
   palette.
 - Tables use `useAppReactTable`. A table that gets its pages from the API sets `manualPagination`, or only the first ten

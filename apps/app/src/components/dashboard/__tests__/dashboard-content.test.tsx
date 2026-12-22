@@ -34,13 +34,7 @@ vi.mock("@/components/dashboard/queue-health-chart", () => ({
 vi.mock("@/components/dashboard/run-duration-trends-chart", () => ({
   default: () => <p>chart</p>,
 }));
-vi.mock("@/components/dashboard/runs-chart", () => ({
-  default: () => <p>chart</p>,
-}));
 vi.mock("@/components/dashboard/status-distribution-chart", () => ({
-  default: () => <p>chart</p>,
-}));
-vi.mock("@/components/dashboard/throughput-chart", () => ({
   default: () => <p>chart</p>,
 }));
 vi.mock("@/components/dashboard/top-jobs-chart", () => ({
@@ -111,6 +105,6 @@ describe("DashboardContent", () => {
     show();
     expect(await screen.findByText("90.0%")).toBeTruthy();
     expect(screen.queryByText("n/a")).toBeNull();
-    expect(screen.getAllByText("chart")).toHaveLength(7);
+    expect(screen.getAllByText("chart")).toHaveLength(5);
   });
 });

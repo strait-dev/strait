@@ -9,16 +9,16 @@ type AuthLayoutProps = {
 };
 
 const AuthLayout = ({ children, title, description }: AuthLayoutProps) => (
-  <div className="flex min-h-dvh w-full items-center justify-center">
+  <main className="flex min-h-dvh w-full items-center justify-center p-4">
     <Card className="w-full max-w-[450px] overflow-hidden">
-      <CardContent className="flex flex-col gap-4 p-8">
+      <CardContent className="flex flex-col gap-4 p-6 sm:p-8">
         <div className="flex flex-col items-center gap-2">
           <div className="mb-1">
             <BrandLogo className="h-8" />
           </div>
-          <h1 className="text-balance text-h4">{title}</h1>
+          <h1 className="text-balance text-center text-h4">{title}</h1>
           {description ? (
-            <p className="text-pretty text-center text-muted-foreground text-sm">
+            <p className="text-pretty text-center text-description text-muted-foreground">
               {description}
             </p>
           ) : null}
@@ -26,7 +26,7 @@ const AuthLayout = ({ children, title, description }: AuthLayoutProps) => (
         {children}
       </CardContent>
     </Card>
-  </div>
+  </main>
 );
 
 export default AuthLayout;

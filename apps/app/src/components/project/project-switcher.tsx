@@ -77,7 +77,7 @@ const ProjectSwitcher = ({ user }: Props) => {
     const switchPromise = setActiveProject.mutateAsync({ projectId });
 
     toast.promise(switchPromise, {
-      loading: "Switching project...",
+      loading: "Switching project…",
       success: "Project switched",
       error: "Failed to switch project",
     });

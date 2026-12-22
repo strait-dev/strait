@@ -30,18 +30,13 @@ const EntityNotFound = ({ entity, backTo, backLabel }: EntityNotFoundProps) => {
         <EmptyTitle>{entity} not found</EmptyTitle>
         <EmptyDescription>
           This {entity.toLowerCase()} doesn't exist or was removed. Check the
-          URL or try searching.
+          address.
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button
-          onClick={() => window.history.back()}
-          type="button"
-          variant="outline"
-        >
-          Go back
+        <Button render={<Link to={back} />} variant="outline">
+          {label}
         </Button>
-        <Button render={<Link to={back} />}>{label}</Button>
       </EmptyContent>
     </Empty>
   );

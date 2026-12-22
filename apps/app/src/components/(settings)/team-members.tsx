@@ -440,7 +440,7 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
           {membersLoading && (
             <div className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner />
-              Loading members...
+              Loading members…
             </div>
           )}
           {!membersLoading && (!members || members.length === 0) && (
@@ -482,7 +482,7 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
             {invitationsLoading && (
               <div className="flex items-center gap-2 text-muted-foreground text-sm">
                 <Spinner />
-                Loading invitations...
+                Loading invitations…
               </div>
             )}
             {!invitationsLoading && pendingInvitations.length === 0 && (

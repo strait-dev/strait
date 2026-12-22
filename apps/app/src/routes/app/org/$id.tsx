@@ -15,6 +15,7 @@ import PendingInvitations from "@/components/(settings)/pending-invitations";
 import TeamMembers from "@/components/(settings)/team-members";
 import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
 import NotFound from "@/components/common/not-found";
+import { PageHeading } from "@/components/common/page-heading";
 import { organizationQueryOptions } from "@/hooks/auth/use-organization";
 import { useOrganizationRole } from "@/hooks/auth/use-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
@@ -54,7 +55,10 @@ function RouteComponent() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Organization</h1>
+      <PageHeading
+        description="Its name, its API keys and the people in it."
+        title="Organization"
+      />
       <div className="flex w-full flex-col gap-6">
         <Tabs className="w-full" defaultValue="organization">
           <TabsList>
@@ -84,7 +88,10 @@ function RouteComponent() {
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent className="mt-6 space-y-6" value="organization">
+          <TabsContent
+            className="mt-6 max-w-3xl space-y-6"
+            value="organization"
+          >
             <OrganizationInfo
               canEdit={isAdmin}
               organizationId={organizationId}

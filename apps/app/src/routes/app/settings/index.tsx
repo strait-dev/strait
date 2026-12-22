@@ -12,6 +12,7 @@ import Account from "@/components/(settings)/account";
 import { AuthorizedApps } from "@/components/(settings)/authorized-apps";
 import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
 import NotFound from "@/components/common/not-found";
+import { PageHeading } from "@/components/common/page-heading";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import {
   oauthConsentsQueryOptions,
@@ -42,33 +43,34 @@ function RouteComponent() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Settings</h1>
-      <div className="flex w-full flex-col gap-6">
-        <Tabs className="w-full" defaultValue="account">
-          <TabsList>
-            <TabsTrigger className="flex items-center gap-2" value="account">
-              <HugeiconsIcon className="size-4" icon={UserIcon} />
-              Account
-            </TabsTrigger>
-            {showApps ? (
-              <TabsTrigger className="flex items-center gap-2" value="apps">
-                <HugeiconsIcon className="size-4" icon={LinkSquareIcon} />
-                Authorized apps
-              </TabsTrigger>
-            ) : null}
-          </TabsList>
-
-          <TabsContent className="mt-6 space-y-6" value="account">
-            <Account user={session.user} />
-          </TabsContent>
-
+      <PageHeading
+        description="Your name, your password and how you sign in."
+        title="Settings"
+      />
+      <Tabs className="w-full" defaultValue="account">
+        <TabsList>
+          <TabsTrigger className="flex items-center gap-2" value="account">
+            <HugeiconsIcon className="size-4" icon={UserIcon} />
+            Account
+          </TabsTrigger>
           {showApps ? (
-            <TabsContent className="mt-6 space-y-6" value="apps">
-              <AuthorizedApps />
-            </TabsContent>
+            <TabsTrigger className="flex items-center gap-2" value="apps">
+              <HugeiconsIcon className="size-4" icon={LinkSquareIcon} />
+              Authorized apps
+            </TabsTrigger>
           ) : null}
-        </Tabs>
-      </div>
+        </TabsList>
+
+        <TabsContent className="mt-6 max-w-3xl space-y-6" value="account">
+          <Account user={session.user} />
+        </TabsContent>
+
+        {showApps ? (
+          <TabsContent className="mt-6 max-w-3xl space-y-6" value="apps">
+            <AuthorizedApps />
+          </TabsContent>
+        ) : null}
+      </Tabs>
     </Shell>
   );
 }

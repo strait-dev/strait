@@ -7,6 +7,7 @@ import { z } from "zod/v4";
 import ErrorComponent from "@/components/common/error-component";
 import { ListFooter } from "@/components/common/list-footer";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
@@ -124,7 +125,10 @@ function WorkersPage() {
   if (!hasProject) {
     return (
       <Shell>
-        <h1 className="sr-only">Workers</h1>
+        <PageHeading
+          description="A worker is a process of yours that connects to Strait and takes the runs of its queues."
+          title="Workers"
+        />
         <NoProjectState user={session.user} />
       </Shell>
     );
@@ -132,11 +136,10 @@ function WorkersPage() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Workers</h1>
-      <p className="pb-2.5 text-muted-foreground text-sm">
-        A worker is a process of yours that connects to Strait and takes the
-        runs of its queues.
-      </p>
+      <PageHeading
+        description="A worker is a process of yours that connects to Strait and takes the runs of its queues."
+        title="Workers"
+      />
       <ResourceGrid
         columns={
           permissions.canWriteWorkers

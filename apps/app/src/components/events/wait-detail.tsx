@@ -38,13 +38,13 @@ const WaitDetail = ({
         <div className="flex items-center gap-4 text-muted-foreground text-xs">
           <span>
             Source:{" "}
-            <Badge mono size="xs" variant="secondary-light">
+            <Badge className="font-mono" variant="secondary-light">
               {wait.source_type}
             </Badge>
           </span>
           <span>
             Type:{" "}
-            <Badge mono size="xs" variant="secondary-light">
+            <Badge className="font-mono" variant="secondary-light">
               {wait.trigger_type}
             </Badge>
           </span>

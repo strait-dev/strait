@@ -34,13 +34,13 @@ function LimitRow({ limit }: { limit: UsageLimit }) {
   return (
     <li className="flex flex-col gap-2 py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="flex items-center gap-2 font-medium text-sm">
+        <span className="flex items-center gap-2 text-section-title">
           {name}
           {limit.remaining <= 0 ? (
             <StatusBadge label="Limit reached" status="failed" />
           ) : null}
         </span>
-        <span className="font-mono text-sm tabular-nums">
+        <span className="text-sm tabular-nums">
           {amount(limit.meter, limit.used)} of{" "}
           {amount(limit.meter, limit.limit)}
         </span>

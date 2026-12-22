@@ -6,6 +6,7 @@ import { useState } from "react";
 import { ConfirmDelete } from "@/components/common/confirm-delete";
 import ErrorComponent from "@/components/common/error-component";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
@@ -74,7 +75,10 @@ function EventTriggersPage() {
   if (!hasProject) {
     return (
       <Shell>
-        <h1 className="sr-only">Event triggers</h1>
+        <PageHeading
+          description="An event trigger starts a run for each event of a source."
+          title="Event triggers"
+        />
         <NoProjectState user={session.user} />
       </Shell>
     );
@@ -162,15 +166,15 @@ function EventTriggersPage() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Event triggers</h1>
-      <div className="flex items-center gap-3 pb-2.5">
-        <p className="text-muted-foreground text-sm">
-          An event trigger starts a run for each event of a source.
-        </p>
-        {canWrite && kinds.length > 0 ? (
-          <EventTriggerFormDialog kinds={kinds} sources={sources} />
-        ) : null}
-      </div>
+      <PageHeading
+        actions={
+          canWrite && kinds.length > 0 ? (
+            <EventTriggerFormDialog kinds={kinds} sources={sources} />
+          ) : null
+        }
+        description="An event trigger starts a run for each event of a source."
+        title="Event triggers"
+      />
       <ResourceGrid
         columns={columns}
         empty={{

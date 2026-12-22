@@ -229,7 +229,7 @@ export function ScheduleFormDialog({
             </Field>
             <Field className="sm:col-span-2">
               <FieldLabel htmlFor="schedule-overlap">
-                When the run before it still runs
+                Overlap: when the run before it still runs
               </FieldLabel>
               <NativeSelect
                 className="w-full"
@@ -267,7 +267,7 @@ export function ScheduleFormDialog({
               Cancel
             </DialogClose>
             <Button disabled={isPending} type="submit">
-              {isPending ? "Saving..." : submitLabel}
+              {isPending ? "Saving…" : submitLabel}
             </Button>
           </DialogFooter>
         </form>

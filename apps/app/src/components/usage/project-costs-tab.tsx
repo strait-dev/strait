@@ -20,6 +20,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { projectCostsQueryOptions } from "@/hooks/usage/use-project-costs";
+import { BAR_SIZE, shortLabel } from "@/lib/charts";
 import { formatMicroUsd } from "@/lib/format";
 import ProjectBudgetDialog from "./project-budget-dialog";
 
@@ -87,7 +88,7 @@ const ProjectCostsTab = () => {
         </CardHeader>
         <CardContent>
           <BarChart
-            barSize={24}
+            barSize={BAR_SIZE}
             config={COST_BY_PROJECT_CONFIG}
             containerHeight={Math.max(200, costs.length * 36)}
             data={sortedCosts}
@@ -95,7 +96,7 @@ const ProjectCostsTab = () => {
             layout="vertical"
             legend={false}
             valueFormatter={formatMicroUsd}
-            yAxisProps={{ width: 100 }}
+            yAxisProps={{ tickFormatter: shortLabel, width: 160 }}
           />
         </CardContent>
       </Card>

@@ -109,7 +109,7 @@ export function EnvironmentSecrets({
   return (
     <section aria-label="Secrets">
       <div className="flex items-center justify-between gap-3 pb-3">
-        <h2 className="font-medium">Secrets</h2>
+        <h2 className="text-section-title">Secrets</h2>
         {canWriteSecrets && (canWriteEnvironments || jobsHere.length > 0) ? (
           <Button
             disabled={!isHydrated}

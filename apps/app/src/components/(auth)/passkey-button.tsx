@@ -51,7 +51,7 @@ const PasskeyButton = ({ disabled }: PasskeyButtonProps) => {
       className="w-full"
       disabled={disabled || isLoading}
       onClick={handlePasskeySignIn}
-      variant="secondary-outline"
+      variant="outline"
     >
       {isLoading ? (
         <Spinner />

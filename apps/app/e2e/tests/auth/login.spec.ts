@@ -38,12 +38,14 @@ test.describe("Login", () => {
     await expect(page).toHaveURL(/login/);
   });
 
-  test("empty form stays on login page", async ({ page }) => {
+  test("an empty form says what to fill in and moves the focus there", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await waitForClientRouter(page);
-    await expect(
-      page.getByRole("button", { name: "Sign in", exact: true })
-    ).toBeDisabled();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByText(/^Enter an email address/)).toBeVisible();
+    await expect(page.locator("#email")).toBeFocused();
     await expect(page).toHaveURL(/login/);
   });
 

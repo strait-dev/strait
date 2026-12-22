@@ -140,7 +140,7 @@ export function WebhookRunsCard({
               }
               variant="outline"
             >
-              {updateWebhook.isPending ? "Saving..." : "Save"}
+              {updateWebhook.isPending ? "Saving…" : "Save"}
             </Button>
           </div>
         ) : null}

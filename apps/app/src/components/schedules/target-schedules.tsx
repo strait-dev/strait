@@ -91,7 +91,7 @@ export function TargetSchedules({
               >
                 {schedule.name}
               </Link>
-              <Badge mono size="xs" variant="secondary-light">
+              <Badge className="font-mono" variant="secondary-light">
                 {schedule.cron}
               </Badge>
               <ScheduleStatus schedule={schedule} />

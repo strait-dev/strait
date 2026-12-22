@@ -393,7 +393,7 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
             {step === "deleting" && (
               <>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Deleting organization...</AlertDialogTitle>
+                  <AlertDialogTitle>Deleting organization…</AlertDialogTitle>
                   <AlertDialogDescription>
                     Please wait while we delete your organization.
                   </AlertDialogDescription>

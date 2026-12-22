@@ -78,7 +78,7 @@ export function CreateChannel() {
         onClick={() => setOpen(true)}
         variant="brand-solid"
       >
-        <HugeiconsIcon className="mr-1.5" icon={PlusIcon} size={14} />
+        <HugeiconsIcon className="size-4" icon={PlusIcon} />
         Create channel
       </Button>
       <Dialog onOpenChange={handleOpenChange} open={open}>
@@ -160,7 +160,7 @@ export function CreateChannel() {
                 Cancel
               </DialogClose>
               <Button disabled={create.isPending} type="submit">
-                {create.isPending ? "Creating..." : "Create channel"}
+                {create.isPending ? "Creating…" : "Create channel"}
               </Button>
             </DialogFooter>
           </form>

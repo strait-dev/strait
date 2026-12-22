@@ -171,14 +171,19 @@ function StepDetails({ step }: { step: RunStep }) {
           </>
         ) : null}
         <DescriptionTerm>Try</DescriptionTerm>
-        <DescriptionDetails className="font-mono">
+        <DescriptionDetails className="tabular-nums">
           {step.attempt}
         </DescriptionDetails>
       </DescriptionList>
       {error ? (
         <div className="flex flex-col gap-1.5">
-          <h3 className="font-medium text-sm">Error</h3>
-          <CodeBlock code={asText(error)} maxHeight={240} wrap />
+          <h3 className="text-section-title">Error</h3>
+          <CodeBlock
+            code={asText(error)}
+            language="text"
+            maxHeight={240}
+            wrap
+          />
         </div>
       ) : null}
       {step.output_ref ? (
@@ -189,7 +194,7 @@ function StepDetails({ step }: { step: RunStep }) {
       ) : null}
       {hasResult ? (
         <div className="flex flex-col gap-1.5">
-          <h3 className="font-medium text-sm">Saved result</h3>
+          <h3 className="text-section-title">Saved result</h3>
           <CodeBlock
             code={JSON.stringify(step.output, null, 2)}
             language="json"
@@ -256,7 +261,7 @@ function StepRow({
           <StatusBadge status={status} />
         </span>
         <Bar bar={bar} status={status} />
-        <span className="text-right font-mono text-muted-foreground text-xs tabular-nums">
+        <span className="text-right text-muted-foreground text-xs tabular-nums">
           {durationText(step, now)}
         </span>
       </CollapsibleTrigger>
@@ -280,7 +285,7 @@ export function RunSteps({ run, steps, hasMore = false }: RunStepsProps) {
   const { rows, totalMs } = stepTimeline(steps, run, now);
   return (
     <section aria-label="Steps" className="flex flex-col gap-2">
-      <h2 className="font-medium text-sm">Steps</h2>
+      <h2 className="text-section-title">Steps</h2>
       {rows.length === 0 ? (
         <p className="text-muted-foreground text-sm">
           No step of this run has started yet.
@@ -296,7 +301,7 @@ export function RunSteps({ run, steps, hasMore = false }: RunStepsProps) {
           >
             <span>Step</span>
             <span>Status</span>
-            <span className="flex justify-between font-mono tabular-nums">
+            <span className="flex justify-between tabular-nums">
               <span>0</span>
               <span>{formatMillis(totalMs / 2)}</span>
               <span>{formatMillis(totalMs)}</span>

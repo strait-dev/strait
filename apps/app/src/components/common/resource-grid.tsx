@@ -1,23 +1,15 @@
-import { HugeiconsIcon } from "@hugeicons/react";
 import {
   DataGrid,
   DataGridContainer,
   DataGridScrollArea,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
 import type { ReactNode } from "react";
 import {
   getResourceTableInitialState,
   RESOURCE_TABLE_CLASS_NAMES,
-  RESOURCE_TABLE_EMPTY_CLASS_NAME,
 } from "@/components/tables/resource-table";
+import { TableEmpty } from "@/components/tables/table-empty";
 import {
   type AppColumnDef,
   useAppReactTable,
@@ -28,7 +20,13 @@ import { useInteractiveRowClickGuard } from "@/lib/table-interactions";
 
 type ResourceGridProps<Row extends { id: string }> = {
   columns: AppColumnDef<Row>[];
-  empty: { icon: typeof SearchIcon; title: string; description: string };
+  empty: {
+    icon: typeof SearchIcon;
+    title: string;
+    description: string;
+    /** Set while a search or a filter is on. */
+    onClearFilters?: () => void;
+  };
   /** The paging under the table. */
   footer?: ReactNode;
   label: string;
@@ -58,20 +56,7 @@ export function ResourceGrid<Row extends { id: string }>({
   return (
     <section aria-label={label} onClickCapture={rowClickGuard.onClickCapture}>
       <DataGrid
-        emptyMessage={
-          <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-            <EmptyHeader>
-              <EmptyMedia media="icon" size="lg">
-                <HugeiconsIcon
-                  className="size-6 text-foreground"
-                  icon={empty.icon}
-                />
-              </EmptyMedia>
-              <EmptyTitle>{empty.title}</EmptyTitle>
-              <EmptyDescription>{empty.description}</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        }
+        emptyMessage={<TableEmpty {...empty} />}
         loading={tableData.isLoading}
         onRowClick={
           onRowClick ? rowClickGuard.guardRowClick(onRowClick) : undefined

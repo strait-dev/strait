@@ -88,7 +88,7 @@ const PasskeyManagement = () => {
         {isLoading && (
           <div className="flex items-center gap-2 text-muted-foreground text-sm">
             <Spinner />
-            Loading passkeys...
+            Loading passkeys…
           </div>
         )}
         {!isLoading && passkeys.length === 0 && (

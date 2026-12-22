@@ -1,11 +1,3 @@
-import { HugeiconsIcon } from "@hugeicons/react";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
 import { Label } from "@setluca/ui/components/label";
 import {
   NativeSelect,
@@ -21,8 +13,9 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import InlineError from "@/components/common/inline-error";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
-import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import { approvalsQueryOptions } from "@/hooks/api/use-approvals";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
@@ -76,7 +69,10 @@ function ApprovalsPage() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Approvals</h1>
+      <PageHeading
+        description="Runs that wait for a person to approve or reject them."
+        title="Approvals"
+      />
       {hasProject ? (
         <>
           <div className="flex items-center gap-2 pb-2.5">
@@ -163,23 +159,14 @@ function ApprovalResults({ view }: { view: ApprovalView }) {
 
 function NoApprovals({ view }: { view: ApprovalView }) {
   return (
-    <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-      <EmptyHeader>
-        <EmptyMedia media="icon" size="lg">
-          <HugeiconsIcon
-            className="size-6 text-foreground"
-            icon={CheckCircleIcon}
-          />
-        </EmptyMedia>
-        <EmptyTitle>
-          {view === "waiting" ? "Nothing waits for you" : "No approvals here"}
-        </EmptyTitle>
-        <EmptyDescription>
-          {view === "waiting"
-            ? "When a run needs your answer before it goes on, it shows up here."
-            : "You see the approvals you can answer, asked for or answered. Admins of the project see all of them."}
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
+    <TableEmpty
+      description={
+        view === "waiting"
+          ? "When a run needs your answer before it goes on, it shows up here."
+          : "You see the approvals you can answer, asked for or answered. Admins of the project see all of them."
+      }
+      icon={CheckCircleIcon}
+      title={view === "waiting" ? "Nothing waits for you" : "No approvals here"}
+    />
   );
 }

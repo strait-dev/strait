@@ -111,7 +111,7 @@ const OrganizationInfo = ({
                 });
               }),
             {
-              loading: "Updating organization...",
+              loading: "Updating organization…",
               success: "Organization updated",
               error: (err: unknown) => {
                 captureException(err);
@@ -148,7 +148,7 @@ const OrganizationInfo = ({
         <CardContent className="py-8">
           <div className="flex items-center justify-center gap-2 text-muted-foreground text-sm">
             <Spinner />
-            Loading organization...
+            Loading organization…
           </div>
         </CardContent>
       </Card>
@@ -183,7 +183,7 @@ const OrganizationInfo = ({
                 </AvatarFallback>
               </Avatar>
               <div className="flex flex-col gap-1">
-                <span className="font-medium text-sm">{organization.name}</span>
+                <span className="text-section-title">{organization.name}</span>
                 <span className="text-muted-foreground text-sm">
                   Logo uploads are not available yet.
                 </span>

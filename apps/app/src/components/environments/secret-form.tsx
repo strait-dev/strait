@@ -156,7 +156,7 @@ export function SecretForm({
               Cancel
             </DialogClose>
             <Button disabled={!isComplete || isPending} type="submit">
-              {isPending ? "Saving..." : "Save"}
+              {isPending ? "Saving…" : "Save"}
             </Button>
           </DialogFooter>
         </form>

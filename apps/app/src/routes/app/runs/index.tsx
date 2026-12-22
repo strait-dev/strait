@@ -1,4 +1,3 @@
-import { HugeiconsIcon } from "@hugeicons/react";
 import { Checkbox } from "@setluca/ui/components/checkbox";
 import {
   DataGrid,
@@ -7,13 +6,6 @@ import {
   DataGridSelectionBar,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
 import {
   NativeSelect,
   NativeSelectOption,
@@ -29,15 +21,16 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
 import {
   getResourceTableInitialState,
   RESOURCE_TABLE_CLASS_NAMES,
-  RESOURCE_TABLE_EMPTY_CLASS_NAME,
 } from "@/components/tables/resource-table";
 import { createRunColumns } from "@/components/tables/runs-columns";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type {
   PaginatedResponse,
@@ -236,27 +229,39 @@ function RunsPage() {
   }
 
   const emptyState = hasProject ? (
-    <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-      <EmptyHeader>
-        <EmptyMedia media="icon" size="lg">
-          <HugeiconsIcon
-            className="size-6 text-foreground"
-            icon={ActivityIcon}
-          />
-        </EmptyMedia>
-        <EmptyTitle>No runs found</EmptyTitle>
-        <EmptyDescription>
-          No run matches. Trigger a job, a pipeline or a workflow to start one.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
+    <TableEmpty
+      description="Trigger a job, a pipeline or a workflow to start one."
+      icon={ActivityIcon}
+      onClearFilters={
+        search.query ||
+        selectedStatuses.length > 0 ||
+        search.kind ||
+        search.target
+          ? () =>
+              navigate({
+                search: (prev) => ({
+                  ...prev,
+                  query: undefined,
+                  status: undefined,
+                  kind: undefined,
+                  target: undefined,
+                  cursor: undefined,
+                }),
+              })
+          : undefined
+      }
+      title="No runs yet"
+    />
   ) : (
     <NoProjectState user={session.user} />
   );
 
   return (
     <Shell>
-      <h1 className="sr-only">Runs</h1>
+      <PageHeading
+        description="Every time a job, a pipeline or a workflow started."
+        title="Runs"
+      />
       {filteredData.length > 0 && (
         <div className="flex flex-wrap items-center gap-4 pb-3 text-sm">
           <span className="text-muted-foreground">

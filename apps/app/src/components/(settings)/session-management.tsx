@@ -151,7 +151,7 @@ const SessionManagement = () => {
         {isLoading && (
           <div className="flex items-center gap-2 text-muted-foreground text-sm">
             <Spinner />
-            Loading sessions...
+            Loading sessions…
           </div>
         )}
         {!isLoading && sessions.length === 0 && (

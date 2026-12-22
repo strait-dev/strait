@@ -54,18 +54,18 @@ const JobDetailSheet = ({ job, open, onOpenChange }: JobDetailSheetProps) => {
 
           {/* Configuration */}
           <div>
-            <h4 className="eyebrow mb-3">Configuration</h4>
+            <h3 className="mb-3 text-section-title">Configuration</h3>
             <DescriptionList orientation="horizontal" size="sm">
               <DescriptionTerm icon={GlobeIcon}>Endpoint</DescriptionTerm>
               <DescriptionDetails className="truncate font-mono">
                 {job.endpoint_url || "-"}
               </DescriptionDetails>
               <DescriptionTerm icon={RefreshIcon}>Max attempts</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
+              <DescriptionDetails className="tabular-nums">
                 {job.max_attempts}
               </DescriptionDetails>
               <DescriptionTerm icon={ClockIcon}>Timeout</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
+              <DescriptionDetails className="tabular-nums">
                 {job.timeout_secs}s
               </DescriptionDetails>
             </DescriptionList>
@@ -74,10 +74,10 @@ const JobDetailSheet = ({ job, open, onOpenChange }: JobDetailSheetProps) => {
           {/* Tags */}
           {job.tags && Object.keys(job.tags).length > 0 && (
             <div>
-              <h4 className="eyebrow mb-2 flex items-center gap-1.5">
-                <HugeiconsIcon className="size-3" icon={TagIcon} />
+              <h3 className="mb-3 flex items-center gap-1.5 text-section-title">
+                <HugeiconsIcon className="size-4" icon={TagIcon} />
                 Tags
-              </h4>
+              </h3>
               <div className="flex flex-wrap gap-1.5">
                 {Object.entries(job.tags).map(([key, val]) => (
                   <Badge key={key} variant="secondary">
@@ -90,7 +90,7 @@ const JobDetailSheet = ({ job, open, onOpenChange }: JobDetailSheetProps) => {
 
           {/* Recent runs */}
           <div>
-            <h4 className="eyebrow mb-2">Recent runs</h4>
+            <h3 className="mb-3 text-section-title">Recent runs</h3>
             <RecentRuns targetId={job.id} />
           </div>
         </div>
@@ -108,7 +108,7 @@ const JobDetailSheet = ({ job, open, onOpenChange }: JobDetailSheetProps) => {
             disabled={triggerJob.isPending}
             onClick={() => triggerJob.mutate({ id: job.id })}
           >
-            <HugeiconsIcon className="mr-1.5 size-3.5" icon={PlayActionIcon} />
+            <HugeiconsIcon className="size-4" icon={PlayActionIcon} />
             Trigger
           </Button>
         </SheetFooter>

@@ -1,4 +1,3 @@
-import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
@@ -17,6 +16,8 @@ import { z } from "zod";
 import AnalyticsNotice from "@/components/common/analytics-notice";
 import ErrorComponent from "@/components/common/error-component";
 import InlineError from "@/components/common/inline-error";
+import { PageHeading } from "@/components/common/page-heading";
+import { PeriodPicker } from "@/components/common/period-picker";
 import {
   costTrendsQueryOptions,
   performanceQueryOptions,
@@ -26,6 +27,7 @@ import {
   analyticsProblem,
   isAnalyticsNotConfigured,
 } from "@/lib/analytics-problem";
+import { BAR_SIZE, shortLabel } from "@/lib/charts";
 import { seo } from "@/lib/seo";
 
 type AnalyticsWindow = "7d" | "30d" | "90d";
@@ -53,7 +55,9 @@ const SUCCESS_RATE_CONFIG = {
 } satisfies ChartConfig;
 
 const formatDollars = (value: number) => `$${(value / 100).toFixed(2)}`;
-const formatDollarsAxis = (value: number) => `$${(value / 100).toFixed(0)}`;
+/** The API counts cents. A whole dollar needs no decimals. */
+const formatDollarsAxis = (value: number) =>
+  `$${(value / 100).toFixed(value % 100 === 0 ? 0 : 2)}`;
 
 /** The day of a point on a time axis. The API counts days in UTC. */
 const formatDay = (value: string) =>
@@ -125,32 +129,24 @@ function AnalyticsPage() {
 
   return (
     <Shell>
-      <div className="flex flex-col gap-3 pt-4 pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-balance text-h4">Analytics</h1>
-          <p className="text-muted-foreground text-sm">
-            Overview of cost, performance, and orchestration-run volume.
-          </p>
-        </div>
-        <div className="flex items-center gap-1">
-          {WINDOWS.map((w) => (
-            <Button
-              key={w.value}
-              onClick={() =>
-                navigate({
-                  search: (prev) => ({
-                    ...prev,
-                    window: w.value === "30d" ? undefined : w.value,
-                  }),
-                })
-              }
-              variant={selectedWindow === w.value ? "default" : "outline"}
-            >
-              {w.label}
-            </Button>
-          ))}
-        </div>
-      </div>
+      <PageHeading
+        actions={
+          <PeriodPicker
+            onChange={(window) =>
+              navigate({
+                search: (prev) => ({
+                  ...prev,
+                  window: window === "30d" ? undefined : window,
+                }),
+              })
+            }
+            options={WINDOWS}
+            value={selectedWindow}
+          />
+        }
+        description="Cost, success rate and number of runs over time."
+        title="Analytics"
+      />
 
       {notConfigured ? (
         <AnalyticsNotice
@@ -177,6 +173,7 @@ function AnalyticsPage() {
                       valueFormatter={formatDollars}
                       xAxisProps={{ tickFormatter: formatDay }}
                       yAxisProps={{
+                        allowDecimals: false,
                         domain: [0, "auto"],
                         tickFormatter: formatDollarsAxis,
                       }}
@@ -199,7 +196,7 @@ function AnalyticsPage() {
                 {topCostData.length > 0 ? (
                   <div className="h-[240px]">
                     <BarChart
-                      barSize={24}
+                      barSize={BAR_SIZE}
                       config={TOP_COSTS_CONFIG}
                       containerHeight={240}
                       data={topCostData}
@@ -207,8 +204,11 @@ function AnalyticsPage() {
                       layout="vertical"
                       legend={false}
                       valueFormatter={formatDollars}
-                      xAxisProps={{ tickFormatter: formatDollarsAxis }}
-                      yAxisProps={{ width: 120 }}
+                      xAxisProps={{
+                        allowDecimals: false,
+                        tickFormatter: formatDollarsAxis,
+                      }}
+                      yAxisProps={{ tickFormatter: shortLabel, width: 160 }}
                     />
                   </div>
                 ) : (
@@ -228,6 +228,7 @@ function AnalyticsPage() {
                 {costData.length > 0 ? (
                   <div className="h-[240px]">
                     <BarChart
+                      barSize={BAR_SIZE}
                       config={RUN_VOLUME_CONFIG}
                       containerHeight={240}
                       data={costData}

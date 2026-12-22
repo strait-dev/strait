@@ -16,7 +16,7 @@ import {
 } from "@setluca/ui/components/table";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { formatDistanceToNow } from "date-fns";
+import { RelativeTime } from "@/components/common/relative-time";
 import { RunTargetLink } from "@/components/runs/run-target";
 import type {
   PaginatedResponse,
@@ -24,24 +24,9 @@ import type {
   RunSummary,
 } from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
+import { formatDuration } from "@/lib/format";
 import { ActivityIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
-
-function formatDuration(
-  startedAt: string | null,
-  finishedAt: string | null
-): string {
-  if (!startedAt) {
-    return "-";
-  }
-  const start = new Date(startedAt).getTime();
-  const end = finishedAt ? new Date(finishedAt).getTime() : Date.now();
-  const ms = end - start;
-  if (ms < 1000) {
-    return `${ms}ms`;
-  }
-  return `${(ms / 1000).toFixed(1)}s`;
-}
 
 const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
   const { data } = useQuery({
@@ -72,7 +57,7 @@ const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
               <TableRow key={run.id}>
                 <TableCell className="pl-6">
                   <Link
-                    className="font-mono text-sm hover:underline"
+                    className="font-mono text-xs hover:underline"
                     params={{ id: run.id }}
                     title={run.id}
                     to="/app/runs/$id"
@@ -80,24 +65,20 @@ const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
                     {shortRunId(run.id)}
                   </Link>
                 </TableCell>
-                <TableCell className="font-mono text-sm">
+                <TableCell>
                   <RunTargetLink run={run} />
                 </TableCell>
                 <TableCell>
                   <StatusBadge status={run.status as RunStatus} />
                 </TableCell>
-                <TableCell className="font-mono text-sm tabular-nums">
+                <TableCell className="tabular-nums">
                   {formatDuration(
                     run.started_at ?? null,
                     run.finished_at ?? null
                   )}
                 </TableCell>
-                <TableCell className="text-muted-foreground text-sm">
-                  {run.created_at
-                    ? formatDistanceToNow(new Date(run.created_at), {
-                        addSuffix: true,
-                      })
-                    : "-"}
+                <TableCell className="text-muted-foreground">
+                  <RelativeTime value={run.created_at} />
                 </TableCell>
               </TableRow>
             ))}

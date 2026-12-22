@@ -1,17 +1,9 @@
-import { HugeiconsIcon } from "@hugeicons/react";
 import {
   DataGrid,
   DataGridContainer,
   DataGridScrollArea,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
 import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -22,11 +14,13 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import { waitColumns } from "@/components/events/wait-columns";
 import WaitDetail from "@/components/events/wait-detail";
-import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
+import { RESOURCE_TABLE_CLASS_NAMES } from "@/components/tables/resource-table";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { PaginatedResponse, Wait } from "@/hooks/api/types";
 import { waitsQueryOptions } from "@/hooks/api/use-waits";
@@ -136,28 +130,34 @@ function WaitsPage() {
   }
 
   const emptyState = hasProject ? (
-    <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-      <EmptyHeader>
-        <EmptyMedia media="icon" size="lg">
-          <HugeiconsIcon
-            className="size-6 text-muted-foreground"
-            icon={ClockIcon}
-          />
-        </EmptyMedia>
-        <EmptyTitle>No waits</EmptyTitle>
-        <EmptyDescription>
-          A run that waits for an event shows up here, with the key it waits
-          for.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
+    <TableEmpty
+      description="A run that waits for an event shows up here, with the key it waits for."
+      icon={ClockIcon}
+      onClearFilters={
+        search.query || selectedStatuses.length > 0
+          ? () =>
+              navigate({
+                search: (prev) => ({
+                  ...prev,
+                  query: undefined,
+                  statuses: undefined,
+                  cursor: undefined,
+                }),
+              })
+          : undefined
+      }
+      title="No waits"
+    />
   ) : (
     <NoProjectState user={session.user} />
   );
 
   return (
     <Shell>
-      <h1 className="sr-only">Waits</h1>
+      <PageHeading
+        description="Runs that wait for an event, and the key that each one waits for."
+        title="Waits"
+      />
       <div className="flex items-center gap-3 pb-2.5">
         <SearchField
           onQueryChange={(query) =>
@@ -188,7 +188,7 @@ function WaitsPage() {
             tableData.isHydrated ? table.getRowModel().rows.length : 0
           }
           table={table}
-          tableClassNames={{ base: "min-w-[1200px]" }}
+          tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
         >
           <DataGridContainer>
             <DataGridScrollArea>

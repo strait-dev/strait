@@ -146,15 +146,15 @@ function RouteComponent() {
     <SidebarProvider>
       <Sidebar session={session} />
       <SidebarInset>
-        <div className="sticky top-0 z-30 shrink-0">
-          <header className="flex h-16 items-center">
+        <div className="sticky top-0 z-30 shrink-0 rounded-t-[inherit] bg-background">
+          <header className="flex h-14 items-center">
             <div className="w-full px-2">
-              <div className="flex w-full items-center justify-between">
-                <div className="flex items-center gap-3">
+              <div className="flex w-full items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-3">
                   <SidebarTrigger className="-ml-1 text-muted-foreground group-data-[active=true]/menu-button:text-primary" />
                   <HeaderBreadcrumb />
                 </div>
-                <div className="flex items-center gap-1 sm:gap-2">
+                <div className="flex shrink-0 items-center gap-1 sm:gap-2">
                   <ThemeToggle />
                   <span className="hidden sm:inline-flex">
                     <FeedbackDialog />

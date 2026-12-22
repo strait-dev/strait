@@ -8,6 +8,7 @@ import { z } from "zod/v4";
 import ErrorComponent from "@/components/common/error-component";
 import { ListFooter } from "@/components/common/list-footer";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
@@ -62,6 +63,7 @@ export const Route = createFileRoute("/app/workflows/")({
 const columns: AppColumnDef<Workflow>[] = [
   {
     accessorKey: "slug",
+    size: 300,
     header: "Name",
     cell: ({ row }) => {
       const { current_version: version, slug } = row.original;
@@ -77,26 +79,30 @@ const columns: AppColumnDef<Workflow>[] = [
   },
   {
     id: "status",
+    size: 110,
     header: "Status",
     cell: ({ row }) => <WorkflowStatus workflow={row.original} />,
   },
   {
     id: "version",
+    size: 140,
     header: "Code version",
     cell: ({ row }) => (
-      <Badge mono size="xs" variant="secondary-light">
+      <Badge className="font-mono" variant="secondary-light">
         {row.original.current_version?.code_version ?? "-"}
       </Badge>
     ),
   },
   {
     id: "mode",
+    size: 100,
     header: "Runs on",
     cell: ({ row }) =>
       row.original.current_version?.mode === "worker" ? "Worker" : "HTTP",
   },
   {
     accessorKey: "updated_at",
+    size: 120,
     header: "Last updated",
     cell: ({ row }) => <RelativeTime value={row.original.updated_at} />,
   },
@@ -121,7 +127,10 @@ function WorkflowsPage() {
   if (!hasProject) {
     return (
       <Shell>
-        <h1 className="sr-only">Workflows</h1>
+        <PageHeading
+          description="A workflow is a function in your code. It shows up here when you deploy it."
+          title="Workflows"
+        />
         <NoProjectState user={session.user} />
       </Shell>
     );
@@ -130,12 +139,11 @@ function WorkflowsPage() {
   const rows = data?.data ?? [];
   return (
     <Shell>
-      <h1 className="sr-only">Workflows</h1>
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5">
-        <p className="text-muted-foreground text-sm">
-          A workflow is a function in your code. It shows up here when you
-          deploy it.
-        </p>
+      <PageHeading
+        description="A workflow is a function in your code. It shows up here when you deploy it."
+        title="Workflows"
+      />
+      <div className="flex flex-wrap items-center gap-3 pb-2.5">
         <label className="flex items-center gap-2 text-sm" htmlFor="archived">
           <Checkbox
             checked={archived}

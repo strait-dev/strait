@@ -3,6 +3,7 @@ import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import AnalyticsNotice from "@/components/common/analytics-notice";
 import InlineError from "@/components/common/inline-error";
+import { PageHeading } from "@/components/common/page-heading";
 import { QueryErrorBoundary } from "@/components/common/query-error-boundary";
 import FailedRunsByJobChart from "@/components/dashboard/failed-runs-by-job-chart";
 import LiveActivityFeed from "@/components/dashboard/live-activity-feed";
@@ -10,9 +11,7 @@ import ProjectCostCard from "@/components/dashboard/project-cost-card";
 import QueueHealthChart from "@/components/dashboard/queue-health-chart";
 import RecentRunsTable from "@/components/dashboard/recent-runs-table";
 import RunDurationTrendsChart from "@/components/dashboard/run-duration-trends-chart";
-import RunsChart from "@/components/dashboard/runs-chart";
 import StatusDistributionChart from "@/components/dashboard/status-distribution-chart";
-import ThroughputChart from "@/components/dashboard/throughput-chart";
 import TopJobsChart from "@/components/dashboard/top-jobs-chart";
 import {
   analyticsQueryOptions as analyticsQueryOptionsFn,
@@ -56,7 +55,7 @@ const DashboardContent = ({
     if (hasAnalytics) {
       return value;
     }
-    return analyticsError ? "n/a" : "...";
+    return analyticsError ? "n/a" : "…";
   };
 
   const queued = stats?.queued ?? 0;
@@ -77,8 +76,10 @@ const DashboardContent = ({
 
   return (
     <Shell>
-      <h1 className="sr-only">Dashboard</h1>
-      <h2 className="eyebrow">Overview</h2>
+      <PageHeading
+        description="The last 24 hours of this project."
+        title="Dashboard"
+      />
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <MetricCard
           icon={ActivityIcon}
@@ -102,15 +103,6 @@ const DashboardContent = ({
         />
       </div>
 
-      {/* Row 2: Run activity + Status distribution */}
-      {hasAnalytics && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <div className="lg:col-span-2">
-            <RunsChart hasProject={hasProject} />
-          </div>
-          <StatusDistributionChart hasProject={hasProject} />
-        </div>
-      )}
       {!hasAnalytics && analyticsError && (
         <AnalyticsNotice
           error={analyticsError}
@@ -118,7 +110,6 @@ const DashboardContent = ({
         />
       )}
 
-      {/* Project Cost Card */}
       {activeProjectId && canReadUsage && (
         <QueryErrorBoundary
           fallback={({ resetErrorBoundary }) => (
@@ -132,37 +123,23 @@ const DashboardContent = ({
         </QueryErrorBoundary>
       )}
 
-      {/* Row 3: Failed runs by Job + Duration Trends */}
       {hasAnalytics && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <StatusDistributionChart hasProject={hasProject} />
           <FailedRunsByJobChart hasProject={hasProject} />
           <RunDurationTrendsChart hasProject={hasProject} />
+          <TopJobsChart hasProject={hasProject} />
         </div>
       )}
 
-      {/* Row 4: Top Jobs + Throughput + Queue health */}
-      <div
-        className={
-          hasAnalytics
-            ? "grid grid-cols-1 gap-4 lg:grid-cols-3"
-            : "grid grid-cols-1 gap-4"
-        }
-      >
-        {hasAnalytics && (
-          <>
-            <TopJobsChart hasProject={hasProject} />
-            <ThroughputChart hasProject={hasProject} />
-          </>
-        )}
-        <QueueHealthChart hasProject={hasProject} />
-      </div>
-
-      {/* Row 5: Recent runs + Activity Feed */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <RecentRunsTable hasProject={hasProject} />
         </div>
-        <LiveActivityFeed hasProject={hasProject} />
+        <div className="flex flex-col gap-4">
+          <QueueHealthChart hasProject={hasProject} />
+          <LiveActivityFeed hasProject={hasProject} />
+        </div>
       </div>
     </Shell>
   );

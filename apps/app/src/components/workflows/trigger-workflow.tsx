@@ -46,7 +46,7 @@ export function TriggerWorkflow({
       <DialogTrigger
         render={<Button disabled={!isHydrated} variant="brand-solid" />}
       >
-        <HugeiconsIcon className="mr-1.5" icon={PlayActionIcon} size={14} />
+        <HugeiconsIcon className="size-4" icon={PlayActionIcon} />
         Trigger
       </DialogTrigger>
       <DialogContent>
@@ -92,7 +92,7 @@ export function TriggerWorkflow({
               Cancel
             </DialogClose>
             <Button disabled={invalid || trigger.isPending} type="submit">
-              {trigger.isPending ? "Starting..." : "Start run"}
+              {trigger.isPending ? "Starting…" : "Start run"}
             </Button>
           </DialogFooter>
         </form>

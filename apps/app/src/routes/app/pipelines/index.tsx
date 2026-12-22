@@ -17,13 +17,6 @@ import {
   DataGridSelectionBar,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
 import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -34,6 +27,7 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import PipelineDetailSheet from "@/components/dashboard/pipeline-detail-sheet";
@@ -42,8 +36,8 @@ import { createPipelineColumns } from "@/components/tables/pipelines-columns";
 import {
   getResourceTableInitialState,
   RESOURCE_TABLE_CLASS_NAMES,
-  RESOURCE_TABLE_EMPTY_CLASS_NAME,
 } from "@/components/tables/resource-table";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { PaginatedResponse, Pipeline } from "@/hooks/api/types";
 import {
@@ -248,27 +242,45 @@ function PipelinesPage() {
   }
 
   const emptyState = hasProject ? (
-    <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-      <EmptyHeader>
-        <EmptyMedia media="icon" size="lg">
-          <HugeiconsIcon
-            className="size-6 text-foreground"
-            icon={PipelineIcon}
-          />
-        </EmptyMedia>
-        <EmptyTitle>No pipelines found</EmptyTitle>
-        <EmptyDescription>
-          No pipelines yet. Create a pipeline to orchestrate multiple jobs.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
+    <TableEmpty
+      description="Create a pipeline to run several jobs in order."
+      icon={PipelineIcon}
+      onClearFilters={
+        search.query || selectedStatuses.length > 0
+          ? () =>
+              navigate({
+                search: (prev) => ({
+                  ...prev,
+                  query: undefined,
+                  status: undefined,
+                  cursor: undefined,
+                }),
+              })
+          : undefined
+      }
+      title="No pipelines yet"
+    />
   ) : (
     <NoProjectState user={session.user} />
   );
 
   return (
     <Shell>
-      <h1 className="sr-only">Pipelines</h1>
+      <PageHeading
+        actions={
+          actionPermissions.canCreate ? (
+            <Button
+              render={<Link search={{ create: "1" }} to="/app/pipelines" />}
+              variant="brand-solid"
+            >
+              <HugeiconsIcon className="size-4" icon={PlusIcon} />
+              Create pipeline
+            </Button>
+          ) : null
+        }
+        description="A pipeline is a fixed graph of steps. A step starts when the steps before it are done."
+        title="Pipelines"
+      />
       <div className="flex items-center gap-3 pb-2.5">
         <SearchField
           onQueryChange={(query) =>
@@ -288,17 +300,6 @@ function PipelinesPage() {
           }))}
           values={selectedStatuses}
         />
-
-        {actionPermissions.canCreate && (
-          <Button
-            className="ml-auto shrink-0"
-            render={<Link search={{ create: "1" }} to="/app/pipelines" />}
-            variant="brand-solid"
-          >
-            <HugeiconsIcon className="size-4" icon={PlusIcon} />
-            Create pipeline
-          </Button>
-        )}
       </div>
 
       <section aria-label="Pipelines">
@@ -429,6 +430,7 @@ function PipelinesPage() {
                   });
                 }
               }}
+              variant="destructive"
             >
               <HugeiconsIcon className="size-4" icon={TrashIcon} />
               Delete pipeline

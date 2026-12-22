@@ -1,6 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Badge } from "@setluca/ui/components/badge";
-import { BarList } from "@setluca/ui/components/bar-list";
 import { Button } from "@setluca/ui/components/button";
 import {
   Card,
@@ -8,9 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@setluca/ui/components/card";
-import type { ChartConfig } from "@setluca/ui/components/chart";
 import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
-import { DonutChart } from "@setluca/ui/components/charts";
 import { ConfigRow } from "@setluca/ui/components/config-row";
 import {
   DataGrid,
@@ -20,13 +17,6 @@ import {
   DataGridSelectionBar,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
 import { MetricCard } from "@setluca/ui/components/metric-card";
 import { Shell } from "@setluca/ui/components/shell";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
@@ -42,10 +32,15 @@ import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
+import { PageHeading } from "@/components/common/page-heading";
+import { PeriodPicker } from "@/components/common/period-picker";
+import { PlainValue } from "@/components/common/plain-value";
+import { StatusDonut } from "@/components/common/status-donut";
 import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
 import { TargetSchedules } from "@/components/schedules/target-schedules";
-import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
+import { RESOURCE_TABLE_CLASS_NAMES } from "@/components/tables/resource-table";
 import { createRunColumns } from "@/components/tables/runs-columns";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { Job, PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import {
@@ -128,13 +123,6 @@ const HEALTH_WINDOWS: { value: HealthWindow; label: string }[] = [
   { value: "30d", label: "30 days" },
 ];
 
-const STATUS_DISTRIBUTION_CONFIG = {
-  Completed: { label: "Completed", color: "chart-positive" },
-  Failed: { label: "Failed", color: "chart-negative" },
-  "Timed out": { label: "Timed out", color: "chart-caution" },
-  Canceled: { label: "Canceled", color: "chart-neutral" },
-} satisfies ChartConfig;
-
 type JobHeaderActionsProps = {
   isHydrated: boolean;
   isPaused: boolean;
@@ -164,16 +152,6 @@ function JobHeaderActions({
 }: JobHeaderActionsProps) {
   return (
     <div className="flex gap-2">
-      {permissions.canTriggerJobs && (
-        <Button
-          disabled={!isHydrated || triggerJob.isPending}
-          onClick={() => triggerJob.mutate({ id: job.id })}
-          variant="brand-solid"
-        >
-          <HugeiconsIcon className="mr-1.5" icon={PlayActionIcon} size={14} />
-          {triggerJob.isPending ? "Triggering..." : "Trigger"}
-        </Button>
-      )}
       {permissions.canWriteJobs && (
         <Button
           disabled={!isHydrated || pauseJob.isPending || resumeJob.isPending}
@@ -185,11 +163,20 @@ function JobHeaderActions({
           variant="outline"
         >
           <HugeiconsIcon
-            className="mr-1.5"
+            className="size-4"
             icon={isPaused ? PlayActionIcon : PauseActionIcon}
-            size={14}
           />
           {isPaused ? "Resume" : "Pause"}
+        </Button>
+      )}
+      {permissions.canTriggerJobs && (
+        <Button
+          disabled={!isHydrated || triggerJob.isPending}
+          onClick={() => triggerJob.mutate({ id: job.id })}
+          variant="brand-solid"
+        >
+          <HugeiconsIcon className="size-4" icon={PlayActionIcon} />
+          {triggerJob.isPending ? "Triggering…" : "Trigger"}
         </Button>
       )}
     </div>
@@ -276,19 +263,19 @@ function JobDetailPage() {
     }
     return [
       {
-        name: "Completed",
+        name: "Completed" as const,
         value: health.completed_runs,
       },
       {
-        name: "Failed",
+        name: "Failed" as const,
         value: health.failed_runs,
       },
       {
-        name: "Timed out",
+        name: "Timed out" as const,
         value: health.timed_out_runs,
       },
       {
-        name: "Canceled",
+        name: "Canceled" as const,
         value: health.canceled_runs,
       },
     ].filter((d) => d.value > 0);
@@ -311,29 +298,22 @@ function JobDetailPage() {
 
   return (
     <Shell>
-      {/* Header */}
-      <div className="flex flex-col gap-3 pt-4 pb-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-3">
-            <h1 className="text-balance text-h4">{job.name}</h1>
-            <StatusBadge showDot status={isPaused ? "paused" : "enabled"} />
-          </div>
-          {job.description && (
-            <p className="text-pretty text-muted-foreground text-sm">
-              {job.description}
-            </p>
-          )}
-        </div>
-        <JobHeaderActions
-          isHydrated={isHydrated}
-          isPaused={isPaused}
-          job={job}
-          pauseJob={pauseJob}
-          permissions={permissions}
-          resumeJob={resumeJob}
-          triggerJob={triggerJob}
-        />
-      </div>
+      <PageHeading
+        actions={
+          <JobHeaderActions
+            isHydrated={isHydrated}
+            isPaused={isPaused}
+            job={job}
+            pauseJob={pauseJob}
+            permissions={permissions}
+            resumeJob={resumeJob}
+            triggerJob={triggerJob}
+          />
+        }
+        badge={<StatusBadge showDot status={isPaused ? "paused" : "enabled"} />}
+        description={job.description}
+        title={job.name}
+      />
 
       {/* Tabs */}
       <Tabs className="w-full" onValueChange={setActiveTab} value={activeTab}>
@@ -344,20 +324,14 @@ function JobDetailPage() {
 
         <TabsContent className="mt-6 space-y-6" value="overview">
           {/* Time window selector */}
-          <div className="flex items-center gap-1">
-            {HEALTH_WINDOWS.map((w) => (
-              <Button
-                key={w.value}
-                onClick={() => setHealthWindow(w.value)}
-                variant={healthWindow === w.value ? "default" : "outline"}
-              >
-                {w.label}
-              </Button>
-            ))}
-          </div>
+          <PeriodPicker
+            onChange={setHealthWindow}
+            options={HEALTH_WINDOWS}
+            value={healthWindow}
+          />
 
           {/* Stats row */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <MetricCard
               size="sm"
               title="Success rate"
@@ -383,24 +357,7 @@ function JobDetailPage() {
             </CardHeader>
             <CardContent>
               {chartData.length > 0 ? (
-                <div className="flex items-center gap-6">
-                  <div className="h-[220px] flex-1">
-                    <DonutChart
-                      config={STATUS_DISTRIBUTION_CONFIG}
-                      containerHeight={220}
-                      data={chartData}
-                      dataKey="value"
-                      nameKey="name"
-                      valueFormatter={(value) => value.toLocaleString()}
-                    />
-                  </div>
-                  <BarList
-                    className="w-56"
-                    data={chartData}
-                    sortOrder="none"
-                    valueFormatter={(value) => value.toLocaleString()}
-                  />
-                </div>
+                <StatusDonut data={chartData} />
               ) : (
                 <ChartEmptyState message="No run data available for this time window." />
               )}
@@ -421,12 +378,12 @@ function JobDetailPage() {
               <ConfigRow
                 icon={RefreshIcon}
                 label="Retry"
-                value={retrySummary(job)}
+                value={<PlainValue>{retrySummary(job)}</PlainValue>}
               />
               <ConfigRow
                 icon={ClockIcon}
                 label="Timeout"
-                value={`${job.timeout_secs}s`}
+                value={<PlainValue>{job.timeout_secs}s</PlainValue>}
               />
             </CardContent>
           </Card>
@@ -464,26 +421,17 @@ function JobDetailPage() {
           <div onClickCapture={rowClickGuard.onClickCapture}>
             <DataGrid
               emptyMessage={
-                <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-                  <EmptyHeader>
-                    <EmptyMedia media="icon" size="lg">
-                      <HugeiconsIcon
-                        className="size-6 text-foreground"
-                        icon={ActivityIcon}
-                      />
-                    </EmptyMedia>
-                    <EmptyTitle>No runs found</EmptyTitle>
-                    <EmptyDescription>
-                      No runs yet. Trigger this job to start an execution.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
+                <TableEmpty
+                  description="No runs yet. Trigger this job to start an execution."
+                  icon={ActivityIcon}
+                  title="No runs found"
+                />
               }
               loading={tableData.isLoading}
               onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
               recordCount={tableData.isHydrated ? jobRuns.length : 0}
               table={table}
-              tableClassNames={{ base: "min-w-[1200px]" }}
+              tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
             >
               <DataGridContainer>
                 <DataGridScrollArea>

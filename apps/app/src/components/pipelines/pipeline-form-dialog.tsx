@@ -100,7 +100,7 @@ export default function PipelineFormDialog({
           enabled: form.enabled,
         }),
         {
-          loading: "Creating pipeline...",
+          loading: "Creating pipeline…",
           success: "Pipeline created.",
           error: "Failed to create pipeline.",
         }
@@ -207,7 +207,7 @@ export default function PipelineFormDialog({
               type="button"
             >
               {createPipeline.isPending ? <Spinner /> : null}
-              {createPipeline.isPending ? "Creating..." : "Create pipeline"}
+              {createPipeline.isPending ? "Creating…" : "Create pipeline"}
             </Button>
           </DialogFooter>
         </form>

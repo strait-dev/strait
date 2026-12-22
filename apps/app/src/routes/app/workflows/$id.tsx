@@ -25,6 +25,7 @@ import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import InlineError from "@/components/common/inline-error";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { RecentRuns } from "@/components/runs/recent-runs";
 import { TargetSchedules } from "@/components/schedules/target-schedules";
@@ -94,9 +95,6 @@ function WorkflowActions({
 
   return (
     <div className="flex flex-wrap gap-2">
-      {permissions.canTriggerWorkflows && enabled && !isArchived ? (
-        <TriggerWorkflow workflow={workflow} />
-      ) : null}
       {permissions.canWriteWorkflows && !isArchived ? (
         <Button
           disabled={disabled}
@@ -115,6 +113,9 @@ function WorkflowActions({
           {isArchived ? "Unarchive" : "Archive"}
         </Button>
       ) : null}
+      {permissions.canTriggerWorkflows && enabled && !isArchived ? (
+        <TriggerWorkflow workflow={workflow} />
+      ) : null}
     </div>
   );
 }
@@ -132,22 +133,18 @@ function WorkflowDetailPage() {
 
   return (
     <Shell>
-      <div className="flex flex-col gap-3 pt-4 pb-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-3">
-            <h1 className="text-balance text-h4">
-              {version?.name || workflow.slug}
-            </h1>
-            <WorkflowStatus workflow={workflow} />
-          </div>
-          <p className="text-pretty text-muted-foreground text-sm">
-            {version?.description || (
-              <span className="font-mono">{workflow.slug}</span>
-            )}
-          </p>
-        </div>
-        <WorkflowActions permissions={permissions} workflow={workflow} />
-      </div>
+      <PageHeading
+        actions={
+          <WorkflowActions permissions={permissions} workflow={workflow} />
+        }
+        badge={<WorkflowStatus workflow={workflow} />}
+        description={
+          version?.description || (
+            <span className="font-mono">{workflow.slug}</span>
+          )
+        }
+        title={version?.name || workflow.slug}
+      />
 
       {isArchived || !workflow.enabled ? (
         <p className="pb-4 text-muted-foreground text-sm">

@@ -1,4 +1,5 @@
 import { ApiHelper, expect, test } from "../../fixtures";
+import { chooseRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
 
 test("creates a channel, turns it off and on, and deletes it", async ({
@@ -19,12 +20,12 @@ test("creates a channel, turns it off and on, and deletes it", async ({
 
   const row = page.getByRole("row", { name });
   await expect(row.getByText("On", { exact: true })).toBeVisible();
-  await row.getByRole("button", { name: "Turn off" }).click();
+  await chooseRowAction(row, "Turn off");
   await expect(row.getByText("Off", { exact: true })).toBeVisible();
-  await row.getByRole("button", { name: "Turn on" }).click();
+  await chooseRowAction(row, "Turn on");
   await expect(row.getByText("On", { exact: true })).toBeVisible();
 
-  await row.getByRole("button", { name: "Delete" }).click();
+  await chooseRowAction(row, "Delete");
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "Delete" })

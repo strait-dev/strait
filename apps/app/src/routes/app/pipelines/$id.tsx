@@ -16,13 +16,6 @@ import {
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
 import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@setluca/ui/components/empty";
-import {
   Item,
   ItemActions,
   ItemContent,
@@ -40,17 +33,17 @@ import {
 } from "@setluca/ui/components/tabs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { formatDistanceToNow } from "date-fns";
 import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
+import { PageHeading } from "@/components/common/page-heading";
+import { PlainValue } from "@/components/common/plain-value";
+import { RelativeTime } from "@/components/common/relative-time";
 import PipelineDAGFlow from "@/components/dashboard/pipeline-dag-flow";
 import { TargetSchedules } from "@/components/schedules/target-schedules";
-import {
-  RESOURCE_TABLE_CLASS_NAMES,
-  RESOURCE_TABLE_EMPTY_CLASS_NAME,
-} from "@/components/tables/resource-table";
+import { RESOURCE_TABLE_CLASS_NAMES } from "@/components/tables/resource-table";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type {
   PaginatedResponse,
@@ -76,7 +69,7 @@ import {
 } from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import { formatLimit } from "@/lib/format";
+import { formatLimit, formatMillis } from "@/lib/format";
 import {
   ActivityIcon,
   CheckCircleIcon,
@@ -125,28 +118,12 @@ export const Route = createFileRoute("/app/pipelines/$id")({
   component: PipelineDetailPage,
 });
 
-function formatDurationMs(ms: number) {
-  if (!Number.isFinite(ms) || ms < 0) {
-    return "--";
-  }
-  if (ms < 1000) {
-    return `${ms}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
-}
-
 function formatPipelineRunDuration(run: RunSummary) {
   if (!(run.started_at && run.finished_at)) {
-    return "--";
+    return "-";
   }
 
-  return formatDurationMs(
+  return formatMillis(
     new Date(run.finished_at).getTime() - new Date(run.started_at).getTime()
   );
 }
@@ -165,12 +142,12 @@ function averagePipelineRunDuration(runs: RunSummary[]) {
     .filter((duration): duration is number => duration !== null);
 
   if (durations.length === 0) {
-    return "--";
+    return "-";
   }
 
   const avg =
     durations.reduce((sum, duration) => sum + duration, 0) / durations.length;
-  return formatDurationMs(avg);
+  return formatMillis(avg);
 }
 
 const pipelineRunColumns: AppColumnDef<RunSummary>[] = [
@@ -212,7 +189,7 @@ const pipelineRunColumns: AppColumnDef<RunSummary>[] = [
     header: "Error",
     cell: ({ row }) => (
       <span className="line-clamp-1 text-muted-foreground text-xs">
-        {row.original.error || "--"}
+        {row.original.error || "-"}
       </span>
     ),
   },
@@ -220,7 +197,7 @@ const pipelineRunColumns: AppColumnDef<RunSummary>[] = [
     id: "version",
     header: "Version",
     cell: ({ row }) => (
-      <Badge mono size="xs" variant="secondary-light">
+      <Badge className="font-mono" variant="secondary-light">
         v{row.original.target.version}
       </Badge>
     ),
@@ -228,10 +205,7 @@ const pipelineRunColumns: AppColumnDef<RunSummary>[] = [
   {
     accessorKey: "created_at",
     header: "Started",
-    cell: ({ row }) =>
-      formatDistanceToNow(new Date(row.original.created_at), {
-        addSuffix: true,
-      }),
+    cell: ({ row }) => <RelativeTime value={row.original.created_at} />,
   },
 ];
 
@@ -260,7 +234,7 @@ function PipelineStepsCard({ steps }: { steps: PipelineDagStep[] }) {
               const dependencies = step.dependencies.filter(Boolean);
               return (
                 <Item key={step.id} size="xs" variant="ghost">
-                  <Badge mono size="xs" variant="secondary-light">
+                  <Badge className="font-mono" variant="secondary-light">
                     {index + 1}
                   </Badge>
                   <ItemContent>
@@ -275,9 +249,7 @@ function PipelineStepsCard({ steps }: { steps: PipelineDagStep[] }) {
                   <ItemActions>
                     <Badge size="xs" variant="outline">
                       {dependencies.length > 0
-                        ? `${dependencies.length} dependency${
-                            dependencies.length === 1 ? "" : "ies"
-                          }`
+                        ? `${dependencies.length} ${dependencies.length === 1 ? "dependency" : "dependencies"}`
                         : "root step"}
                     </Badge>
                   </ItemActions>
@@ -326,16 +298,6 @@ function PipelineActions({
 
   return (
     <div className="flex gap-2">
-      {permissions.canTriggerPipelines && (
-        <Button
-          disabled={!isHydrated || triggerPipeline.isPending}
-          onClick={() => triggerPipeline.mutate({ pipelineId: pipeline.id })}
-          variant="brand-solid"
-        >
-          <HugeiconsIcon className="mr-1.5 size-3.5" icon={PlayActionIcon} />
-          Trigger
-        </Button>
-      )}
       {permissions.canWritePipelines && (
         <Button
           disabled={
@@ -349,10 +311,20 @@ function PipelineActions({
           variant="outline"
         >
           <HugeiconsIcon
-            className="mr-1.5 size-3.5"
+            className="size-4"
             icon={pipeline.enabled ? PauseActionIcon : PlayActionIcon}
           />
           {pipeline.enabled ? "Pause" : "Resume"}
+        </Button>
+      )}
+      {permissions.canTriggerPipelines && (
+        <Button
+          disabled={!isHydrated || triggerPipeline.isPending}
+          onClick={() => triggerPipeline.mutate({ pipelineId: pipeline.id })}
+          variant="brand-solid"
+        >
+          <HugeiconsIcon className="size-4" icon={PlayActionIcon} />
+          Trigger
         </Button>
       )}
     </div>
@@ -415,24 +387,19 @@ function PipelineDetailPage() {
 
   return (
     <Shell>
-      {/* Header */}
-      <div className="flex items-start justify-between pt-4 pb-6">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-3">
-            <h1 className="text-balance text-h4">{pipeline.name}</h1>
-            <StatusBadge
-              showDot
-              status={pipeline.enabled ? "enabled" : "paused"}
-            />
-          </div>
-          {pipeline.description && (
-            <p className="text-pretty text-muted-foreground text-sm">
-              {pipeline.description}
-            </p>
-          )}
-        </div>
-        <PipelineActions permissions={permissions} pipeline={pipeline} />
-      </div>
+      <PageHeading
+        actions={
+          <PipelineActions permissions={permissions} pipeline={pipeline} />
+        }
+        badge={
+          <StatusBadge
+            showDot
+            status={pipeline.enabled ? "enabled" : "paused"}
+          />
+        }
+        description={pipeline.description}
+        title={pipeline.name}
+      />
 
       {/* Tabs */}
       <Tabs className="w-full" onValueChange={setActiveTab} value={activeTab}>
@@ -507,11 +474,7 @@ function PipelineDetailPage() {
                         <span className="text-muted-foreground">
                           {formatPipelineRunDuration(run)}
                         </span>
-                        <span>
-                          {formatDistanceToNow(new Date(run.created_at), {
-                            addSuffix: true,
-                          })}
-                        </span>
+                        <RelativeTime value={run.created_at} />
                       </ItemActions>
                     </Item>
                   ))}
@@ -535,20 +498,11 @@ function PipelineDetailPage() {
         <TabsContent className="mt-6" value="runs">
           <DataGrid
             emptyMessage={
-              <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-                <EmptyHeader>
-                  <EmptyMedia media="icon" size="lg">
-                    <HugeiconsIcon
-                      className="size-6 text-foreground"
-                      icon={ActivityIcon}
-                    />
-                  </EmptyMedia>
-                  <EmptyTitle>No runs found</EmptyTitle>
-                  <EmptyDescription>
-                    No runs yet. Trigger this pipeline to start an execution.
-                  </EmptyDescription>
-                </EmptyHeader>
-              </Empty>
+              <TableEmpty
+                description="No runs yet. Trigger this pipeline to start an execution."
+                icon={ActivityIcon}
+                title="No runs found"
+              />
             }
             loading={tableData.isLoading}
             recordCount={tableData.isHydrated ? runs.length : 0}
@@ -575,22 +529,34 @@ function PipelineDetailPage() {
               <ConfigRow
                 icon={ClockIcon}
                 label="Timeout"
-                value={formatLimit(pipeline.timeout_secs, "s")}
+                value={
+                  <PlainValue>
+                    {formatLimit(pipeline.timeout_secs, "s")}
+                  </PlainValue>
+                }
               />
               <ConfigRow
                 icon={RefreshIcon}
                 label="Max concurrent runs"
-                value={formatLimit(pipeline.max_concurrent_runs)}
+                value={
+                  <PlainValue>
+                    {formatLimit(pipeline.max_concurrent_runs)}
+                  </PlainValue>
+                }
               />
               <ConfigRow
                 icon={RefreshIcon}
                 label="Max parallel steps"
-                value={formatLimit(pipeline.max_parallel_steps)}
+                value={
+                  <PlainValue>
+                    {formatLimit(pipeline.max_parallel_steps)}
+                  </PlainValue>
+                }
               />
               <ConfigRow
                 icon={RefreshIcon}
                 label="Version policy"
-                value={pipeline.version_policy}
+                value={<PlainValue>{pipeline.version_policy}</PlainValue>}
               />
             </CardContent>
           </Card>

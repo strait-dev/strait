@@ -186,7 +186,7 @@ export function ProjectWebhookSecret({ canRotate }: { canRotate: boolean }) {
                 Cancel
               </DialogClose>
               <Button disabled={rotate.isPending} type="submit">
-                {rotate.isPending ? "Rotating..." : "Rotate secret"}
+                {rotate.isPending ? "Rotating…" : "Rotate secret"}
               </Button>
             </DialogFooter>
           </form>

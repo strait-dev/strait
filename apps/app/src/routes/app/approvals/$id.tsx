@@ -26,6 +26,7 @@ import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import InlineError from "@/components/common/inline-error";
+import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { Approval } from "@/hooks/api/types";
@@ -137,27 +138,22 @@ function ApprovalPage() {
 
   return (
     <Shell>
-      <div className="flex flex-col gap-2 pt-4 pb-4">
-        <div className="flex items-start justify-between gap-3">
-          <h1 className="min-w-0 break-words text-h4">
-            {approval.summary || "Approval"}
-          </h1>
-          <StatusBadge
-            className="shrink-0"
-            showDot
-            {...approvalBadge(approval)}
-          />
-        </div>
-        <p className="text-muted-foreground text-sm">
-          Asked <RelativeTime value={approval.requested_at} />
-          {waiting && approval.expires_at ? (
-            <>
-              {" · expires "}
-              <RelativeTime value={approval.expires_at} />
-            </>
-          ) : null}
-        </p>
-      </div>
+      <PageHeading
+        badge={<StatusBadge showDot {...approvalBadge(approval)} />}
+        description={
+          <>
+            {" "}
+            Asked <RelativeTime value={approval.requested_at} />
+            {waiting && approval.expires_at ? (
+              <>
+                {" · expires "}
+                <RelativeTime value={approval.expires_at} />
+              </>
+            ) : null}
+          </>
+        }
+        title={approval.summary || "Approval"}
+      />
 
       {loadError ? (
         <InlineError
@@ -288,7 +284,11 @@ function ApprovalDetails({
             </>
           ) : null}
           <DescriptionTerm>Can answer</DescriptionTerm>
-          <DescriptionDetails>{people(approval.approvers)}</DescriptionDetails>
+          <DescriptionDetails>
+            {approval.approvers?.length
+              ? people(approval.approvers)
+              : "Admins of the project"}
+          </DescriptionDetails>
           {approval.escalate_to?.length ? (
             <>
               <DescriptionTerm>

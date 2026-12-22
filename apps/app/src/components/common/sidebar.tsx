@@ -83,7 +83,7 @@ const AppSidebar = ({ session }: Props) => {
 
   return (
     <Sidebar collapsible="offcanvas">
-      <SidebarHeader className="h-16">
+      <SidebarHeader className="h-14">
         <div className="flex h-full w-full items-center px-2">
           <Link to="/app">
             <BrandLogo />
@@ -104,7 +104,7 @@ const AppSidebar = ({ session }: Props) => {
         <SidebarGroup>
           <SidebarSearchButton
             onTrigger={() => setCommandOpen(true)}
-            placeholder="Search..."
+            placeholder="Search…"
           />
           <Dialog onOpenChange={setCommandOpen} open={commandOpen}>
             <DialogContent
@@ -114,14 +114,14 @@ const AppSidebar = ({ session }: Props) => {
               <DialogHeader className="sr-only">
                 <DialogTitle>Command palette</DialogTitle>
                 <DialogDescription>
-                  Search for a command to run...
+                  Search for a command to run…
                 </DialogDescription>
               </DialogHeader>
               <Command>
                 <CommandInput
                   aria-label="Command search"
                   cmdk-input=""
-                  placeholder="Search..."
+                  placeholder="Search…"
                 />
                 <CommandList>
                   <CommandEmpty>No results found.</CommandEmpty>
@@ -161,7 +161,7 @@ const AppSidebar = ({ session }: Props) => {
                 <SidebarMenuItem key={item.url}>
                   <SidebarMenuButton
                     active={isActive(item)}
-                    render={<Link reloadDocument to={item.url} />}
+                    render={<Link to={item.url} />}
                     tooltip={item.title}
                   >
                     <HugeiconsIcon icon={item.icon} />
@@ -200,7 +200,7 @@ const AppSidebar = ({ session }: Props) => {
           fallback={
             <SidebarMenuButton className="w-full" size="lg">
               <div className="grid flex-1 text-left text-sm leading-tight">
-                <span className="truncate font-normal">Loading...</span>
+                <span className="truncate font-normal">Loading…</span>
               </div>
             </SidebarMenuButton>
           }

@@ -63,12 +63,11 @@ export function SendEventDialog() {
   return (
     <>
       <Button
-        className="ml-auto"
         disabled={!isHydrated}
         onClick={() => setOpen(true)}
         variant="brand-solid"
       >
-        <HugeiconsIcon className="mr-1.5" icon={PlusIcon} size={14} />
+        <HugeiconsIcon className="size-4" icon={PlusIcon} />
         Send event
       </Button>
       <Dialog onOpenChange={setOpen} open={open}>
@@ -141,7 +140,7 @@ export function SendEventDialog() {
                 Cancel
               </DialogClose>
               <Button disabled={sendEvent.isPending} type="submit">
-                {sendEvent.isPending ? "Sending..." : "Send event"}
+                {sendEvent.isPending ? "Sending…" : "Send event"}
               </Button>
             </DialogFooter>
           </form>

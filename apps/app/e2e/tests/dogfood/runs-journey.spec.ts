@@ -1,4 +1,5 @@
 import { expect, test } from "../../fixtures";
+import { chooseRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Dogfood runs journey", () => {
@@ -33,7 +34,7 @@ test.describe("Dogfood runs journey", () => {
       await expect(failedRow).toBeVisible({ timeout: 15_000 });
       await expect(page.getByText(/failed|dead letter/i).first()).toBeVisible();
 
-      await failedRow.getByRole("button", { name: "Replay" }).click();
+      await chooseRowAction(failedRow, "Replay");
       await expect
         .poll(async () => (await api.getRun(failed.run.id)).status, {
           timeout: 15_000,

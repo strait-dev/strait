@@ -70,7 +70,7 @@ export function PauseScheduleDialog({
               Cancel
             </DialogClose>
             <Button disabled={pauseSchedule.isPending} type="submit">
-              {pauseSchedule.isPending ? "Pausing..." : "Pause schedule"}
+              {pauseSchedule.isPending ? "Pausing…" : "Pause schedule"}
             </Button>
           </DialogFooter>
         </form>

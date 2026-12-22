@@ -5,6 +5,7 @@ import {
   createIsolatedOrgProject,
   type IsolatedOrgProject,
 } from "../../support/auth-db";
+import { expectNoRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
 import { webhookRow } from "../../support/webhooks";
 
@@ -220,13 +221,9 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await page.goto("/app/runs", { waitUntil: "domcontentloaded" });
     await page.getByLabel("Search").fill(readableFailedRun.id);
     const row = page.getByRole("row", {
-      name: new RegExp(readableFailedRun.id),
+      name: new RegExp(readableFailedRun.id.slice(-8)),
     });
-    await expect(row.getByRole("button", { name: "Replay" })).toBeHidden();
-    await expect(row.getByRole("button", { name: "Cancel" })).toBeHidden();
-    await expect(
-      row.first().getByRole("button", { name: "Row actions" })
-    ).toHaveCount(0);
+    await expectNoRowAction(row, ["Replay", "Cancel", "Purge"]);
     await expect
       .poll(async () => (await api.getRun(readableFailedRun.id)).status, {
         timeout: 10_000,
@@ -255,9 +252,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       name: new RegExp(readableSchedule.name),
     });
     await expect(row).toBeVisible();
-    for (const name of actions) {
-      await expect(row.getByRole("button", { name, exact: true })).toBeHidden();
-    }
+    await expectNoRowAction(row, actions);
     expect((await api.getSchedule(readableSchedule.id)).paused_at).toBeNull();
   });
 
@@ -271,8 +266,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     });
     await expect(row).toBeVisible({ timeout: 15_000 });
 
-    await expect(row.getByRole("button", { name: "Replay" })).toBeHidden();
-    await expect(row.getByRole("button", { name: "Purge" })).toBeHidden();
+    await expectNoRowAction(row, ["Replay", "Cancel", "Purge"]);
     await expect
       .poll(
         async () =>
@@ -365,7 +359,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
     await page.getByLabel("Search").fill(api.shownURL(api.fakeEndpoint()));
     const row = webhookRow(page, readableWebhook.id);
-    await expect(row.getByRole("button", { name: "Delete" })).toBeHidden();
+    await expectNoRowAction(row, ["Delete"]);
     await expect
       .poll(
         async () =>
@@ -387,7 +381,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     });
     await page.getByRole("tab", { name: "API keys" }).click();
     await expect(page.getByText("Manage API keys")).toBeVisible();
-    await expect(page.getByText("Loading API keys...")).toBeHidden({
+    await expect(page.getByText("Loading API keys…")).toBeHidden({
       timeout: 15_000,
     });
     await expect(

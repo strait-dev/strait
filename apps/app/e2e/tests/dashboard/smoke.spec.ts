@@ -17,10 +17,12 @@ test.describe("Dashboard Smoke", () => {
     await expect(page.getByText("Queued")).toBeVisible();
   });
 
-  test("run activity chart section renders", async ({ page }) => {
+  test("run duration chart section renders", async ({ page }) => {
     await page.goto("/app/dashboard");
 
-    await expect(page.getByText("Run activity", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Run duration by job", { exact: true })
+    ).toBeVisible();
   });
 
   test("status distribution chart section renders", async ({ page }) => {

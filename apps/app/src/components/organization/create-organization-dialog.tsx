@@ -84,7 +84,7 @@ const CreateOrganizationDialog = ({
       })();
 
       toast.promise(createPromise, {
-        loading: "Creating organization...",
+        loading: "Creating organization…",
         success: () => {
           form.reset();
           onClose();

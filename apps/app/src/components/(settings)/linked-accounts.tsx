@@ -94,7 +94,7 @@ const LinkedAccounts = () => {
         {isLoading && (
           <div className="flex items-center gap-2 text-muted-foreground text-sm">
             <Spinner />
-            Loading accounts...
+            Loading accounts…
           </div>
         )}
         {!isLoading && (

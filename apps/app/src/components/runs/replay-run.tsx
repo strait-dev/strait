@@ -80,8 +80,8 @@ export function ReplayRun({ run, steps }: ReplayRunProps) {
       onClick={() => (asksWhere ? setOpen(true) : replay({ from: "start" }))}
       variant="outline"
     >
-      <HugeiconsIcon className="mr-1.5" icon={RefreshIcon} size={14} />
-      {replayRun.isPending ? "Starting..." : "Replay"}
+      <HugeiconsIcon className="size-4" icon={RefreshIcon} />
+      {replayRun.isPending ? "Starting…" : "Replay"}
     </Button>
   );
   if (!asksWhere) {
@@ -161,7 +161,7 @@ export function ReplayRun({ run, steps }: ReplayRunProps) {
                 Cancel
               </DialogClose>
               <Button disabled={replayRun.isPending} type="submit">
-                {replayRun.isPending ? "Starting..." : "Start replay"}
+                {replayRun.isPending ? "Starting…" : "Start replay"}
               </Button>
             </DialogFooter>
           </form>

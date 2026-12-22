@@ -29,9 +29,7 @@ const ConsentRequest = ({
     <div className="flex flex-col gap-4">
       <Frame stacked>
         <FramePanel>
-          <p className="mb-3 font-medium text-foreground text-sm">
-            Permissions requested
-          </p>
+          <p className="mb-3 text-section-title">Permissions requested</p>
           <PermissionGroups permissions={request.scopes} />
         </FramePanel>
         <FramePanel>
@@ -76,7 +74,7 @@ const ConsentRequest = ({
           type="button"
           variant="secondary-outline"
         >
-          {status === "denying" ? "Denying..." : "Deny"}
+          {status === "denying" ? "Denying…" : "Deny"}
         </Button>
         <Button
           className="flex-1"
@@ -88,7 +86,7 @@ const ConsentRequest = ({
           {status === "authorizing" ? (
             <>
               <Spinner />
-              Authorizing...
+              Authorizing…
             </>
           ) : (
             "Authorize"

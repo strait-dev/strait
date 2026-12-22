@@ -64,7 +64,7 @@ export function AuditEventSheet({
           </DescriptionList>
           {event?.details ? (
             <div>
-              <h3 className="eyebrow mb-3">Details</h3>
+              <h3 className="mb-3 text-section-title">Details</h3>
               <JsonViewer
                 copyable
                 data={event.details}
