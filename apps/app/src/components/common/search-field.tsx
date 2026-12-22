@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { InputWithStartIcon } from "@strait/ui/components/input-with-start-icon";
+import { InputWithStartIcon } from "@setluca/ui/components/input-with-start-icon";
 import { useState } from "react";
 import { SearchIcon } from "@/lib/icons";
 

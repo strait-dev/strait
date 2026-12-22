@@ -4,33 +4,33 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
-} from "@strait/ui/components/accordion";
+} from "@setluca/ui/components/accordion";
 import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
-import { CodeBlock } from "@strait/ui/components/code-block";
+} from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
+import { CodeBlock } from "@setluca/ui/components/code-block";
 import {
   DescriptionDetails,
   DescriptionList,
   DescriptionTerm,
-} from "@strait/ui/components/description-list";
+} from "@setluca/ui/components/description-list";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
-} from "@strait/ui/components/empty";
+} from "@setluca/ui/components/empty";
 import {
   Sheet,
   SheetContent,
   SheetFooter,
   SheetHeader,
   SheetTitle,
-} from "@strait/ui/components/sheet";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/sheet";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Fragment } from "react";
@@ -111,8 +111,7 @@ const RunDetailSheet = ({
           </div>
 
           <DescriptionList orientation="horizontal" size="sm">
-            <DescriptionTerm>
-              <HugeiconsIcon className="size-3.5" icon={BriefcaseIcon} />
+            <DescriptionTerm icon={BriefcaseIcon}>
               {RUN_KIND_LABELS[run.kind]}
             </DescriptionTerm>
             <DescriptionDetails>
@@ -131,9 +130,7 @@ const RunDetailSheet = ({
 
           {/* Execution details */}
           <div>
-            <h4 className="mb-3 font-medium text-muted-foreground text-xs uppercase">
-              Execution details
-            </h4>
+            <h4 className="eyebrow mb-3">Execution details</h4>
             <DescriptionList orientation="horizontal" size="sm">
               {run.attempt === undefined ? null : (
                 <>
@@ -147,10 +144,7 @@ const RunDetailSheet = ({
               <DescriptionDetails className="font-mono">
                 {run.triggered_by}
               </DescriptionDetails>
-              <DescriptionTerm>
-                <HugeiconsIcon className="size-3" icon={ClockIcon} />
-                Duration
-              </DescriptionTerm>
+              <DescriptionTerm icon={ClockIcon}>Duration</DescriptionTerm>
               <DescriptionDetails className="font-mono">
                 {formatDuration(
                   run.started_at ?? null,
@@ -171,9 +165,7 @@ const RunDetailSheet = ({
           {/* Dispatch trace */}
           {detail?.dispatch_trace && (
             <div>
-              <h4 className="mb-3 font-medium text-muted-foreground text-xs uppercase">
-                Dispatch trace
-              </h4>
+              <h4 className="eyebrow mb-3">Dispatch trace</h4>
               <DescriptionList orientation="horizontal" size="sm">
                 {(
                   [
@@ -259,7 +251,7 @@ const RunDetailSheet = ({
         </div>
         <SheetFooter>
           <Button
-            className="w-full"
+            className="flex-1"
             render={<Link params={{ id: run.id }} to="/app/runs/$id" />}
             variant="outline"
           >
@@ -267,7 +259,7 @@ const RunDetailSheet = ({
           </Button>
           {canReplay && runEnded(run.status) && (
             <Button
-              className="w-full"
+              className="flex-1"
               disabled={replayRun.isPending}
               onClick={() => replayRun.mutate({ run_id: run.id })}
               variant="outline"
@@ -278,7 +270,7 @@ const RunDetailSheet = ({
           )}
           {permissions.canWriteRuns && !runEnded(run.status) && (
             <Button
-              className="w-full"
+              className="flex-1"
               disabled={cancelRun.isPending}
               onClick={() => cancelRun.mutate({ run_id: run.id })}
               variant="outline"

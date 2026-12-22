@@ -119,7 +119,7 @@ and a timer that fails on every retry becomes a dead letter that the API lists a
 | `.github/workflows/` | CI |
 | `lefthook.yml` | Git hooks |
 
-The `@strait/ui` component library is an external npm package, not a workspace. The marketing
+The `@setluca/ui` component library is an external npm package, not a workspace. The marketing
 site lives in its own repo, <https://github.com/strait-dev/website>, and the user-facing CLI
 in <https://github.com/strait-dev/cli>.
 

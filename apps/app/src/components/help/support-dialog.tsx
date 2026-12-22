@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Credenza,
   CredenzaContent,
@@ -7,7 +7,7 @@ import {
   CredenzaHeader,
   CredenzaTitle,
   CredenzaTrigger,
-} from "@strait/ui/components/credenza";
+} from "@setluca/ui/components/credenza";
 import { getPostHog } from "@/lib/analytics";
 import { HelpCircleIcon } from "@/lib/icons";
 import { DISCUSSIONS_URL, DOCS_URL, ISSUES_URL } from "@/lib/project-links";

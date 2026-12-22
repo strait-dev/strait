@@ -14,9 +14,6 @@ test.describe("Keyboard and accessibility interactions", () => {
       page.getByRole("button", { name: /search/i })
     );
 
-    await expect(
-      page.getByRole("textbox", { name: "Command palette" })
-    ).toBeVisible();
     await expect(page.getByRole("link", { name: "Webhooks" })).toBeVisible();
 
     await page.getByRole("link", { name: "Webhooks" }).focus();

@@ -1,10 +1,10 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import {
   analyticsProblem,
   isAnalyticsNotConfigured,
@@ -22,7 +22,7 @@ const AnalyticsNotice = ({
   return (
     <Card role="status">
       <CardHeader>
-        <CardTitle className="font-medium text-sm">{title}</CardTitle>
+        <CardTitle>{title}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col items-start gap-3">
         <p className="max-w-prose text-muted-foreground text-sm">{message}</p>

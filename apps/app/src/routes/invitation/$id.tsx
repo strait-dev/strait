@@ -1,9 +1,9 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
-import { EmptyMedia } from "@strait/ui/components/empty";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
+import { EmptyMedia } from "@setluca/ui/components/empty";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
@@ -128,7 +128,7 @@ function RouteComponent() {
         },
         {
           onSuccess: () => {
-            toast.success("Invitation accepted successfully!");
+            toast.success("Invitation accepted");
             navigate({
               to: "/app",
               search: {
@@ -313,6 +313,7 @@ function RouteComponent() {
             disabled={isAccepting}
             onClick={handleAcceptInvitation}
             type="button"
+            variant="brand-solid"
           >
             {isAccepting ? (
               <>

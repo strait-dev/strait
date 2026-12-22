@@ -3,8 +3,8 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Shell } from "@strait/ui/components/shell";
+} from "@setluca/ui/components/card";
+import { Shell } from "@setluca/ui/components/shell";
 import { createFileRoute } from "@tanstack/react-router";
 import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
 import NotFound from "@/components/common/not-found";
@@ -22,7 +22,7 @@ function RouteComponent() {
     <Shell>
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm">Project settings</CardTitle>
+          <CardTitle>Project settings</CardTitle>
         </CardHeader>
         <CardContent>
           <p className="text-muted-foreground text-sm">

@@ -2,15 +2,15 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import {
   Dialog,
   DialogClose,
@@ -19,13 +19,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@strait/ui/components/dialog";
-import { Field, FieldLabel } from "@strait/ui/components/field";
+} from "@setluca/ui/components/dialog";
+import { Field, FieldLabel } from "@setluca/ui/components/field";
 import {
   NativeSelect,
   NativeSelectOption,
-} from "@strait/ui/components/native-select";
-import { SecretInput } from "@strait/ui/components/secret-input";
+} from "@setluca/ui/components/native-select";
+import { SecretInput } from "@setluca/ui/components/secret-input";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import InlineError from "@/components/common/inline-error";

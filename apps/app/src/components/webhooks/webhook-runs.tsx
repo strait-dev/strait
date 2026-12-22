@@ -1,12 +1,12 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Checkbox } from "@strait/ui/components/checkbox";
+} from "@setluca/ui/components/card";
+import { Checkbox } from "@setluca/ui/components/checkbox";
 import { useState } from "react";
 import type { RunKind, WebhookDetail } from "@/hooks/api/types";
 import { useUpdateWebhook } from "@/hooks/api/use-webhooks";

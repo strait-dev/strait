@@ -1,28 +1,21 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   DescriptionDetails,
   DescriptionList,
   DescriptionTerm,
-} from "@strait/ui/components/description-list";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemGroup,
-  ItemTitle,
-} from "@strait/ui/components/item";
-import { MetricCard } from "@strait/ui/components/metric-card";
+} from "@setluca/ui/components/description-list";
 import {
   Sheet,
   SheetContent,
   SheetFooter,
   SheetHeader,
   SheetTitle,
-} from "@strait/ui/components/sheet";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/sheet";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { Link } from "@tanstack/react-router";
+import { RecentRuns } from "@/components/runs/recent-runs";
 import type { Job } from "@/hooks/api/types";
 import { useTriggerJob } from "@/hooks/api/use-jobs";
 import {
@@ -54,51 +47,24 @@ const JobDetailSheet = ({ job, open, onOpenChange }: JobDetailSheetProps) => {
         </SheetHeader>
 
         <div className="mt-4 flex-1 space-y-6 overflow-y-auto px-6">
-          {/* Status */}
-          <div className="flex items-center gap-2">
-            <StatusBadge
-              showDot
-              status={job.enabled ? "completed" : "paused"}
-            />
-            <span className="text-muted-foreground text-sm">
-              {job.enabled ? "Enabled" : "Disabled"}
-            </span>
-          </div>
-
-          {/* Stats Grid */}
-          <div className="grid grid-cols-3 gap-2">
-            <MetricCard size="sm" title="Success %" value="98.2%" />
-            <MetricCard size="sm" title="Runs" value="1,247" />
-            <MetricCard size="sm" title="Last run" value="2m ago" />
-          </div>
+          <StatusBadge
+            showDot
+            status={job.paused_at || !job.enabled ? "paused" : "enabled"}
+          />
 
           {/* Configuration */}
           <div>
-            <h4 className="mb-3 font-medium text-muted-foreground text-xs uppercase">
-              Configuration
-            </h4>
+            <h4 className="eyebrow mb-3">Configuration</h4>
             <DescriptionList orientation="horizontal" size="sm">
-              <DescriptionTerm>
-                <HugeiconsIcon className="size-3.5 shrink-0" icon={GlobeIcon} />
-                Endpoint
-              </DescriptionTerm>
+              <DescriptionTerm icon={GlobeIcon}>Endpoint</DescriptionTerm>
               <DescriptionDetails className="truncate font-mono">
                 {job.endpoint_url || "-"}
               </DescriptionDetails>
-              <DescriptionTerm>
-                <HugeiconsIcon
-                  className="size-3.5 shrink-0"
-                  icon={RefreshIcon}
-                />
-                Retry
-              </DescriptionTerm>
+              <DescriptionTerm icon={RefreshIcon}>Max attempts</DescriptionTerm>
               <DescriptionDetails className="font-mono">
-                {job.max_attempts} attempts
+                {job.max_attempts}
               </DescriptionDetails>
-              <DescriptionTerm>
-                <HugeiconsIcon className="size-3.5 shrink-0" icon={ClockIcon} />
-                Timeout
-              </DescriptionTerm>
+              <DescriptionTerm icon={ClockIcon}>Timeout</DescriptionTerm>
               <DescriptionDetails className="font-mono">
                 {job.timeout_secs}s
               </DescriptionDetails>
@@ -108,7 +74,7 @@ const JobDetailSheet = ({ job, open, onOpenChange }: JobDetailSheetProps) => {
           {/* Tags */}
           {job.tags && Object.keys(job.tags).length > 0 && (
             <div>
-              <h4 className="mb-2 flex items-center gap-1.5 font-medium text-muted-foreground text-xs uppercase">
+              <h4 className="eyebrow mb-2 flex items-center gap-1.5">
                 <HugeiconsIcon className="size-3" icon={TagIcon} />
                 Tags
               </h4>
@@ -122,43 +88,23 @@ const JobDetailSheet = ({ job, open, onOpenChange }: JobDetailSheetProps) => {
             </div>
           )}
 
-          {/* Recent runs Preview */}
+          {/* Recent runs */}
           <div>
-            <h4 className="mb-2 font-medium text-muted-foreground text-xs uppercase">
-              Recent runs
-            </h4>
-            <ItemGroup className="gap-2">
-              {[
-                { id: "run_1", status: "completed" as const, time: "2m ago" },
-                { id: "run_2", status: "completed" as const, time: "1h ago" },
-                { id: "run_3", status: "failed" as const, time: "3h ago" },
-              ].map((run) => (
-                <Item key={run.id} size="xs" variant="outline">
-                  <ItemContent>
-                    <ItemTitle className="font-mono">{run.id}</ItemTitle>
-                  </ItemContent>
-                  <ItemActions>
-                    <StatusBadge status={run.status} />
-                    <span className="text-muted-foreground text-sm">
-                      {run.time}
-                    </span>
-                  </ItemActions>
-                </Item>
-              ))}
-            </ItemGroup>
+            <h4 className="eyebrow mb-2">Recent runs</h4>
+            <RecentRuns targetId={job.id} />
           </div>
         </div>
 
         <SheetFooter>
           <Button
-            className="w-full"
+            className="flex-1"
             render={<Link params={{ id: job.id }} to="/app/jobs/$id" />}
             variant="outline"
           >
             View details
           </Button>
           <Button
-            className="w-full"
+            className="flex-1"
             disabled={triggerJob.isPending}
             onClick={() => triggerJob.mutate({ id: job.id })}
           >

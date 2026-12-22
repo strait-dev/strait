@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -9,8 +9,8 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@strait/ui/components/alert-dialog";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert-dialog";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
@@ -18,11 +18,11 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Field, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/card";
+import { Field, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useReducer } from "react";

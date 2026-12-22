@@ -1,14 +1,14 @@
-import { Button } from "@strait/ui/components/button";
-import { Checkbox } from "@strait/ui/components/checkbox";
-import { Field, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
+import { Button } from "@setluca/ui/components/button";
+import { Checkbox } from "@setluca/ui/components/checkbox";
+import { Field, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
 import {
   InputOTP,
   InputOTPGroup,
   InputOTPSlot,
-} from "@strait/ui/components/input-otp";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/input-otp";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { safeRedirectPath } from "@/lib/auth-search-schema";

@@ -1,6 +1,5 @@
-import { Badge } from "@strait/ui/components/badge";
+import { Badge } from "@setluca/ui/components/badge";
 import { Link } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
 import { RunTargetLink } from "@/components/runs/run-target";
 import {
   LastRefusal,
@@ -8,6 +7,7 @@ import {
   ScheduleStatus,
 } from "@/components/schedules/schedule-status";
 import type { Schedule } from "@/hooks/api/types";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import {
   PauseActionIcon,
   PencilEditIcon,
@@ -34,7 +34,7 @@ export const createScheduleColumns = ({
   onEdit,
   onPause,
   onResume,
-}: ScheduleColumnActions): ColumnDef<Schedule>[] => [
+}: ScheduleColumnActions): AppColumnDef<Schedule>[] => [
   {
     accessorKey: "name",
     header: "Name",

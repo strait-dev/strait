@@ -1,22 +1,22 @@
-import { BarList } from "@strait/ui/components/bar-list";
+import { BarList } from "@setluca/ui/components/bar-list";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import type { ChartConfig } from "@strait/ui/components/chart";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { DonutChart } from "@strait/ui/components/charts";
+} from "@setluca/ui/components/card";
+import type { ChartConfig } from "@setluca/ui/components/chart";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
+import { DonutChart } from "@setluca/ui/components/charts";
 import { useQuery } from "@tanstack/react-query";
 import { analyticsQueryOptions } from "@/hooks/api/use-dashboard";
 import { CheckCircleIcon } from "@/lib/icons";
 
 const CHART_CONFIG = {
-  Completed: { label: "Completed", color: "chart-1" },
-  Failed: { label: "Failed", color: "chart-2" },
-  "Timed out": { label: "Timed out", color: "chart-5" },
-  Canceled: { label: "Canceled", color: "chart-5" },
+  Completed: { label: "Completed", color: "chart-positive" },
+  Failed: { label: "Failed", color: "chart-negative" },
+  "Timed out": { label: "Timed out", color: "chart-caution" },
+  Canceled: { label: "Canceled", color: "chart-neutral" },
 } satisfies ChartConfig;
 
 const StatusDistributionChart = ({
@@ -57,9 +57,7 @@ const StatusDistributionChart = ({
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="font-medium text-sm">
-          Status distribution
-        </CardTitle>
+        <CardTitle>Status distribution</CardTitle>
       </CardHeader>
       <CardContent>
         {isEmpty ? (

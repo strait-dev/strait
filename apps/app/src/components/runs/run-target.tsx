@@ -1,4 +1,4 @@
-import { Badge } from "@strait/ui/components/badge";
+import { Badge } from "@setluca/ui/components/badge";
 import { Link } from "@tanstack/react-router";
 import type { RunKind, RunSummary } from "@/hooks/api/types";
 import { shortRunId } from "@/lib/run-id";

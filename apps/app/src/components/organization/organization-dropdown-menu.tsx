@@ -3,7 +3,7 @@ import {
   Avatar,
   AvatarFallback,
   AvatarImage,
-} from "@strait/ui/components/avatar";
+} from "@setluca/ui/components/avatar";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -13,9 +13,9 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@strait/ui/components/dropdown-menu";
-import { SidebarMenuButton } from "@strait/ui/components/sidebar";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/dropdown-menu";
+import { SidebarMenuButton } from "@setluca/ui/components/sidebar";
+import { toast } from "@setluca/ui/components/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
@@ -94,7 +94,7 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
 
     toast.promise(switchPromise, {
       loading: "Switching organization...",
-      success: "Organization switched successfully!",
+      success: "Organization switched",
       error: "Error switching organization",
     });
 
@@ -177,7 +177,7 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
-          className="w-[--radix-dropdown-menu-trigger-width] min-w-56"
+          className="min-w-56"
           side="bottom"
           sideOffset={4}
         >
@@ -211,8 +211,7 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
               checked={organization.id === activeOrganization?.id}
               disabled={setActiveOrganization.isPending}
               key={organization.id}
-              onSelect={(e) => {
-                e.preventDefault();
+              onClick={() => {
                 onSetActiveOrganization(organization);
               }}
             >
@@ -231,8 +230,7 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            onSelect={(e) => {
-              e.preventDefault();
+            onClick={() => {
               setDropdownOpen(false);
               setCreateDialogOpen(true);
             }}

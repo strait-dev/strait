@@ -1,14 +1,14 @@
 import {
   ActivityFeed,
   type ActivityItem,
-} from "@strait/ui/components/activity-feed";
+} from "@setluca/ui/components/activity-feed";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
+} from "@setluca/ui/components/card";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
 import { useQuery } from "@tanstack/react-query";
 import type { PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
@@ -55,7 +55,7 @@ const LiveActivityFeed = ({ hasProject = true }: { hasProject?: boolean }) => {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="font-medium text-sm">Live activity</CardTitle>
+        <CardTitle>Live activity</CardTitle>
       </CardHeader>
       <CardContent className="p-0">
         <ActivityFeed

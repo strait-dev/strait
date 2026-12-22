@@ -1,10 +1,10 @@
-import { Badge } from "@strait/ui/components/badge";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+import { Badge } from "@setluca/ui/components/badge";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { Link } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
 import { RelativeTime } from "@/components/common/relative-time";
 import { RunKindBadge, RunTargetLink } from "@/components/runs/run-target";
 import type { RunSummary } from "@/hooks/api/types";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { formatDuration } from "@/lib/format";
 import { EyeIcon, RefreshIcon, XCircleIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
@@ -21,7 +21,7 @@ type RunColumnActions = {
 
 export const createRunColumns = (
   actions: RunColumnActions = {}
-): ColumnDef<RunSummary>[] => [
+): AppColumnDef<RunSummary>[] => [
   createSelectColumn<RunSummary>(),
   {
     accessorKey: "id",

@@ -152,7 +152,7 @@ Key directories:
 - `apps/strait/`: Go API server, worker, scheduler.
 - `apps/app/`: TanStack Start dashboard (React).
 - `apps/docs/`: Documentation site.
-- `packages/`: Shared TS workspaces (`config`) plus repo config and ops helpers (`configs`, `monitoring`, `scripts`). The `@strait/ui` component library is an external npm package.
+- `packages/`: Shared TS workspaces (`config`) plus repo config and ops helpers (`configs`, `monitoring`, `scripts`). The `@setluca/ui` component library is an external npm package.
 
 The marketing website lives in its own repo: <https://github.com/strait-dev/website>
 

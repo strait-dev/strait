@@ -1,4 +1,4 @@
-import { StatusBadge } from "@strait/ui/components/status-badge";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { RelativeTime } from "@/components/common/relative-time";
 import type { Schedule } from "@/hooks/api/types";
 
@@ -24,7 +24,7 @@ export function ScheduleStatus({ schedule }: { schedule: Schedule }) {
     return <StatusBadge showDot status="paused" />;
   }
   return schedule.next_fire_at ? (
-    <StatusBadge showDot status="active" />
+    <StatusBadge label="Active" showDot status="enabled" />
   ) : (
     <StatusBadge label="No next time" showDot status="inactive" />
   );

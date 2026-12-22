@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Empty,
   EmptyContent,
@@ -7,7 +7,7 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
+} from "@setluca/ui/components/empty";
 import { Link } from "@tanstack/react-router";
 import { SearchIcon } from "@/lib/icons";
 

@@ -1,9 +1,9 @@
-import { Separator } from "@strait/ui/components/separator";
+import { Separator } from "@setluca/ui/components/separator";
 import {
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
-} from "@strait/ui/components/sidebar";
+} from "@setluca/ui/components/sidebar";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
@@ -168,7 +168,7 @@ function RouteComponent() {
           <Separator />
         </div>
         <div
-          className="flex flex-1 flex-col gap-4 pt-0"
+          className="flex flex-1 flex-col gap-4 pt-2"
           {...{ "vaul-drawer-wrapper": "" }}
         >
           <Outlet />

@@ -1,6 +1,6 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { useEffect } from "react";

@@ -2,21 +2,21 @@ import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from "@strait/ui/components/alert";
+} from "@setluca/ui/components/alert";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { CopyButton } from "@strait/ui/components/copy-button";
+} from "@setluca/ui/components/card";
+import { CopyButton } from "@setluca/ui/components/copy-button";
 import {
   DescriptionDetails,
   DescriptionList,
   DescriptionTerm,
-} from "@strait/ui/components/description-list";
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/description-list";
+import { Shell } from "@setluca/ui/components/shell";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
@@ -139,7 +139,7 @@ function ApprovalPage() {
     <Shell>
       <div className="flex flex-col gap-2 pt-4 pb-4">
         <div className="flex items-start justify-between gap-3">
-          <h1 className="min-w-0 break-words font-normal text-xl tracking-tight">
+          <h1 className="min-w-0 break-words text-h4">
             {approval.summary || "Approval"}
           </h1>
           <StatusBadge

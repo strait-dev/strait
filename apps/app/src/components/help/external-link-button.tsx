@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import type { ReactNode } from "react";
 import { ArrowUpRightIcon } from "@/lib/icons";
 

@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Dialog,
   DialogClose,
@@ -8,14 +8,14 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@strait/ui/components/dialog";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
+} from "@setluca/ui/components/dialog";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
 import {
   NativeSelect,
   NativeSelectOption,
-} from "@strait/ui/components/native-select";
-import { PasswordInput } from "@strait/ui/components/password-input";
+} from "@setluca/ui/components/native-select";
+import { PasswordInput } from "@setluca/ui/components/password-input";
 import { useState } from "react";
 import {
   type CreateLogDrainInput,
@@ -97,6 +97,7 @@ export function LogDrainFormDialog() {
         className="ml-auto"
         disabled={!isHydrated}
         onClick={() => setOpen(true)}
+        variant="brand-solid"
       >
         <HugeiconsIcon className="mr-1.5" icon={PlusIcon} size={14} />
         Create log drain

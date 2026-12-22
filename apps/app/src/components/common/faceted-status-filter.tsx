@@ -1,4 +1,4 @@
-import { type Filter, Filters } from "@strait/ui/components/filters";
+import { type Filter, Filters } from "@setluca/ui/components/filters";
 
 type FacetedStatusFilterOption = {
   label: string;

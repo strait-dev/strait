@@ -1,32 +1,27 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Checkbox } from "@strait/ui/components/checkbox";
+import { Checkbox } from "@setluca/ui/components/checkbox";
 import {
   DataGrid,
   DataGridContainer,
   DataGridScrollArea,
   DataGridSelectionBar,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
+} from "@setluca/ui/components/empty";
 import {
   NativeSelect,
   NativeSelectOption,
-} from "@strait/ui/components/native-select";
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/native-select";
+import { Shell } from "@setluca/ui/components/shell";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { useState } from "react";
 import { z } from "zod/v4";
@@ -168,7 +163,7 @@ function RunsPage() {
   const cancelRun = useCancelRun();
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
 
-  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
+  const [rowSelection, setRowSelection] = useState<Record<string, true>>({});
   const selectedStatuses = search.status ?? EMPTY_ARRAY;
 
   const typed = data as PaginatedResponse<RunSummary> | undefined;
@@ -201,9 +196,6 @@ function RunsPage() {
         ? (run) => cancelRun.mutate({ run_id: run.id })
         : undefined,
     }),
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     manualPagination: true,
     enableRowSelection: true,
     initialState: getResourceTableInitialState(),

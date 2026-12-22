@@ -10,7 +10,8 @@ export const RESOURCE_TABLE_EMPTY_CLASS_NAME =
 export function getResourceTableInitialState() {
   return {
     columnPinning: {
-      right: [ACTIONS_COLUMN_ID],
+      start: [],
+      end: [ACTIONS_COLUMN_ID],
     },
   };
 }

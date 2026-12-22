@@ -1,4 +1,4 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
@@ -6,11 +6,11 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { PasswordInput } from "@strait/ui/components/password-input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/card";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { PasswordInput } from "@setluca/ui/components/password-input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useForm } from "@tanstack/react-form";
 import { z } from "zod";
 import { authClient } from "@/lib/auth-client";

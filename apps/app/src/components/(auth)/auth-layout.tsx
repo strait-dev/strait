@@ -1,5 +1,6 @@
-import { Card, CardContent } from "@strait/ui/components/card";
+import { Card, CardContent } from "@setluca/ui/components/card";
 import type { ReactNode } from "react";
+import { BrandLogo } from "@/components/common/brand-logo";
 
 type AuthLayoutProps = {
   children: ReactNode;
@@ -13,18 +14,9 @@ const AuthLayout = ({ children, title, description }: AuthLayoutProps) => (
       <CardContent className="flex flex-col gap-4 p-8">
         <div className="flex flex-col items-center gap-2">
           <div className="mb-1">
-            <img
-              alt="Strait"
-              className="h-8 w-auto"
-              height={32}
-              loading="eager"
-              src="/strait-logo-wordmark.svg"
-              width={74}
-            />
+            <BrandLogo className="h-8" />
           </div>
-          <h1 className="text-balance font-normal text-secondary-foreground text-xl tracking-tight">
-            {title}
-          </h1>
+          <h1 className="text-balance text-h4">{title}</h1>
           {description ? (
             <p className="text-pretty text-center text-muted-foreground text-sm">
               {description}

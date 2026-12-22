@@ -1,8 +1,7 @@
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+import { Shell } from "@setluca/ui/components/shell";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
 import { useState } from "react";
 import { ConfirmDelete } from "@/components/common/confirm-delete";
 import ErrorComponent from "@/components/common/error-component";
@@ -26,6 +25,7 @@ import {
   useSetEventTriggerEnabled,
 } from "@/hooks/api/use-event-triggers";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import {
   PauseActionIcon,
   PlayActionIcon,
@@ -86,7 +86,7 @@ function EventTriggersPage() {
   const mayStart = (trigger: EventTrigger) =>
     kinds.includes(trigger.target.kind);
 
-  const columns: ColumnDef<EventTrigger>[] = [
+  const columns: AppColumnDef<EventTrigger>[] = [
     {
       id: "source",
       header: "Event source",
@@ -125,7 +125,7 @@ function EventTriggersPage() {
       accessorKey: "enabled",
       header: "Status",
       cell: ({ row }) => (
-        <StatusBadge status={row.original.enabled ? "active" : "inactive"} />
+        <StatusBadge status={row.original.enabled ? "enabled" : "disabled"} />
       ),
     },
     {

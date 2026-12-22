@@ -1,8 +1,8 @@
-import { Badge } from "@strait/ui/components/badge";
-import { StatusBadge } from "@strait/ui/components/status-badge";
-import type { ColumnDef } from "@tanstack/react-table";
+import { Badge } from "@setluca/ui/components/badge";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { RelativeTime } from "@/components/common/relative-time";
 import type { Pipeline } from "@/hooks/api/types";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import {
   EyeIcon,
   PauseActionIcon,
@@ -20,7 +20,7 @@ type PipelineColumnActions = {
 
 export const createPipelineColumns = (
   actions: PipelineColumnActions = {}
-): ColumnDef<Pipeline>[] => [
+): AppColumnDef<Pipeline>[] => [
   createSelectColumn<Pipeline>(),
   {
     accessorKey: "name",
@@ -42,17 +42,8 @@ export const createPipelineColumns = (
     cell: ({ row }) => (
       <StatusBadge
         showDot
-        status={row.original.enabled ? "completed" : "paused"}
+        status={row.original.enabled ? "enabled" : "paused"}
       />
-    ),
-  },
-  {
-    id: "steps",
-    header: "Steps",
-    cell: () => (
-      <div className="flex items-center gap-1">
-        <span className="text-muted-foreground text-xs">{"\u2014"}</span>
-      </div>
     ),
   },
   {

@@ -1,4 +1,4 @@
-import { toast } from "@strait/ui/components/toast";
+import { toast } from "@setluca/ui/components/toast";
 import {
   queryOptions,
   useMutation,

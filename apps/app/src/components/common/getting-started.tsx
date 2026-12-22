@@ -1,19 +1,19 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { CodeBlock } from "@strait/ui/components/code-block";
+} from "@setluca/ui/components/card";
+import { CodeBlock } from "@setluca/ui/components/code-block";
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
-} from "@strait/ui/components/tabs";
+} from "@setluca/ui/components/tabs";
 import { useState } from "react";
 import { useOrganizationRole } from "@/hooks/auth/use-permissions";
 import { ArrowUpRightIcon, CheckCircleIcon, PlusIcon } from "@/lib/icons";
@@ -116,11 +116,9 @@ export const GettingStarted = ({ user }: Props) => {
   );
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="mx-auto w-full min-w-0 max-w-3xl space-y-6">
       <div>
-        <h1 className="text-balance font-normal text-xl tracking-tight">
-          Get started
-        </h1>
+        <h1 className="text-balance text-h4">Get started</h1>
         <p className="mt-1 text-muted-foreground">
           Follow these steps to set up your first job.
         </p>
@@ -131,7 +129,7 @@ export const GettingStarted = ({ user }: Props) => {
         <Card>
           <CardHeader className="flex-row items-center gap-3 space-y-0 pb-2">
             <StepIndicator completed={hasProject} step={1} />
-            <CardTitle className="text-base">Create a project</CardTitle>
+            <CardTitle>Create a project</CardTitle>
           </CardHeader>
           <CardContent className="pl-6 sm:pl-14">
             <p className="text-muted-foreground text-sm">
@@ -141,7 +139,10 @@ export const GettingStarted = ({ user }: Props) => {
             </p>
             {canCreateProject && !hasProject ? (
               <div className="mt-3">
-                <Button onClick={() => setCreateOpen(true)}>
+                <Button
+                  onClick={() => setCreateOpen(true)}
+                  variant="brand-solid"
+                >
                   <HugeiconsIcon className="size-4" icon={PlusIcon} />
                   Create project
                 </Button>
@@ -154,7 +155,7 @@ export const GettingStarted = ({ user }: Props) => {
         <Card>
           <CardHeader className="flex-row items-center gap-3 space-y-0 pb-2">
             <StepIndicator step={2} />
-            <CardTitle className="text-base">Install the SDK</CardTitle>
+            <CardTitle>Install the SDK</CardTitle>
           </CardHeader>
           <CardContent className="pl-6 sm:pl-14">
             <p className="text-muted-foreground text-sm">
@@ -185,7 +186,7 @@ export const GettingStarted = ({ user }: Props) => {
         <Card>
           <CardHeader className="flex-row items-center gap-3 space-y-0 pb-2">
             <StepIndicator step={3} />
-            <CardTitle className="text-base">Deploy your first job</CardTitle>
+            <CardTitle>Deploy your first job</CardTitle>
           </CardHeader>
           <CardContent className="pl-6 sm:pl-14">
             <p className="text-muted-foreground text-sm">

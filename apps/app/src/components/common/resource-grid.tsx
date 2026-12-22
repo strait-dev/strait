@@ -4,32 +4,30 @@ import {
   DataGridContainer,
   DataGridScrollArea,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import {
-  type ColumnDef,
-  getCoreRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
+} from "@setluca/ui/components/empty";
 import type { ReactNode } from "react";
 import {
   getResourceTableInitialState,
   RESOURCE_TABLE_CLASS_NAMES,
   RESOURCE_TABLE_EMPTY_CLASS_NAME,
 } from "@/components/tables/resource-table";
-import { useAppReactTable } from "@/hooks/use-app-react-table";
+import {
+  type AppColumnDef,
+  useAppReactTable,
+} from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import type { SearchIcon } from "@/lib/icons";
 import { useInteractiveRowClickGuard } from "@/lib/table-interactions";
 
 type ResourceGridProps<Row extends { id: string }> = {
-  columns: ColumnDef<Row>[];
+  columns: AppColumnDef<Row>[];
   empty: { icon: typeof SearchIcon; title: string; description: string };
   /** The paging under the table. */
   footer?: ReactNode;
@@ -52,8 +50,6 @@ export function ResourceGrid<Row extends { id: string }>({
   const table = useAppReactTable({
     data: tableData.data,
     columns,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     manualPagination: true,
     initialState: getResourceTableInitialState(),
     getRowId: (row) => row.id,

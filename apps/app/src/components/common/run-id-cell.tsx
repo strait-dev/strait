@@ -1,6 +1,6 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
-import { toast } from "@strait/ui/components/toast";
+import { Button } from "@setluca/ui/components/button";
+import { toast } from "@setluca/ui/components/toast";
 import { CopyIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
 

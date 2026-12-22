@@ -1,8 +1,8 @@
-import { Badge } from "@strait/ui/components/badge";
-import { StatusBadge } from "@strait/ui/components/status-badge";
-import type { ColumnDef } from "@tanstack/react-table";
+import { Badge } from "@setluca/ui/components/badge";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { RelativeTime } from "@/components/common/relative-time";
 import type { Job } from "@/hooks/api/types";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import {
   EyeIcon,
   PauseActionIcon,
@@ -22,7 +22,7 @@ type JobColumnActions = {
 
 export const createJobColumns = (
   actions: JobColumnActions = {}
-): ColumnDef<Job>[] => [
+): AppColumnDef<Job>[] => [
   createSelectColumn<Job>(),
   {
     accessorKey: "name",
@@ -45,9 +45,7 @@ export const createJobColumns = (
       <StatusBadge
         showDot
         status={
-          row.original.paused_at || !row.original.enabled
-            ? "paused"
-            : "completed"
+          row.original.paused_at || !row.original.enabled ? "paused" : "enabled"
         }
       />
     ),

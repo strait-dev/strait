@@ -1,20 +1,23 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button, buttonVariants } from "@strait/ui/components/button";
-import { Checkbox } from "@strait/ui/components/checkbox";
+import { Button, buttonVariants } from "@setluca/ui/components/button";
+import { Checkbox } from "@setluca/ui/components/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@strait/ui/components/dropdown-menu";
-import type { ColumnDef, Row } from "@tanstack/react-table";
+} from "@setluca/ui/components/dropdown-menu";
+import type { RowData } from "@tanstack/react-table";
 import type { ReactNode } from "react";
 import { Fragment } from "react";
+import type { AppColumnDef, AppRow } from "@/hooks/use-app-react-table";
 import { MoreVerticalIcon } from "@/lib/icons";
 
-export function createSelectColumn<T>(): ColumnDef<T> {
+export function createSelectColumn<T extends RowData>(): AppColumnDef<T> {
   return {
     id: "select",
+    size: 44,
+    maxSize: 44,
     header: ({ table }) => (
       <Checkbox
         aria-label="Select all"
@@ -40,31 +43,37 @@ export function createSelectColumn<T>(): ColumnDef<T> {
   };
 }
 
-type ActionItem<T> = {
+type ActionItem<T extends RowData> = {
   label: string;
   icon?: any;
   hidden?: boolean;
   /** Whether the row has the action. Every row has it when left out. */
   isAvailable?: (row: T) => boolean;
-  onClick?: (row: Row<T>) => void;
-  render?: (row: Row<T>) => ReactNode;
+  onClick?: (row: AppRow<T>) => void;
+  render?: (row: AppRow<T>) => ReactNode;
   variant?: "default" | "destructive";
 };
 
-export function createActionsColumn<T>(actions: ActionItem<T>[]): ColumnDef<T> {
+export function createActionsColumn<T extends RowData>(
+  actions: ActionItem<T>[]
+): AppColumnDef<T> {
   const shownActions = actions.filter((action) => !action.hidden);
+  // Room for the menu, for each button with its gap, and for the padding of the cell. The column is pinned, so a
+  // button that does not fit lies over the column next to it.
+  const buttons = shownActions.filter((action) => !action.render).length;
+  const width = 64 + buttons * 36;
 
   return {
     id: "actions",
     header: "",
-    maxSize: 128,
+    maxSize: width,
     meta: {
       cellClassName:
         "bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80",
       headerClassName:
         "bg-muted/95 backdrop-blur supports-[backdrop-filter]:bg-muted/80",
     },
-    size: 112,
+    size: width,
     cell: ({ row }) => {
       const visibleActions = shownActions.filter(
         (action) => action.isAvailable?.(row.original) ?? true
@@ -83,11 +92,12 @@ export function createActionsColumn<T>(actions: ActionItem<T>[]): ColumnDef<T> {
                   <button
                     aria-label={action.label}
                     className={buttonVariants({
-                      size: "icon-sm",
-                      variant:
+                      className:
                         action.variant === "destructive"
-                          ? "destructive"
-                          : "ghost",
+                          ? "text-destructive-accent"
+                          : undefined,
+                      size: "icon-sm",
+                      variant: "ghost",
                     })}
                     key={action.label}
                     onClick={(event) => {

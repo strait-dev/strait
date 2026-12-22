@@ -43,8 +43,8 @@ const NO_STORE_CONTENT_TYPES = [
 /**
  * Builds the dashboard CSP. Scripts stay limited to the app bundle, Google
  * Identity Services for One Tap, and inline hydration scripts emitted by
- * TanStack Start. Inline styles are required by React and the Google Fonts
- * stylesheet. In development Vite HMR also needs WebSocket connections.
+ * TanStack Start. Inline styles are required by React. In development Vite HMR
+ * also needs WebSocket connections.
  */
 export function dashboardContentSecurityPolicy(
   development = process.env.NODE_ENV !== "production"
@@ -57,9 +57,9 @@ export function dashboardContentSecurityPolicy(
   return [
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline' https://accounts.google.com",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
-    "font-src 'self' data: https://fonts.gstatic.com",
+    "font-src 'self' data:",
     `connect-src ${connectSources.join(" ")}`,
     "frame-src https://accounts.google.com",
     "worker-src 'self' blob:",

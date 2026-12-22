@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSidebarCommandGroups,
-  observabilityNav,
+  navGroups,
   visibleNav,
 } from "@/components/common/sidebar-commands";
 import { flagsFromPermissions } from "@/hooks/auth/project-permissions";
@@ -65,9 +65,10 @@ describe("what a person may do with a schedule", () => {
 
 describe("log drains in the navigation", () => {
   const titles = (...permissions: string[]) =>
-    visibleNav(observabilityNav, holding(...permissions)).map(
-      ({ title }) => title
-    );
+    visibleNav(
+      navGroups.flatMap(({ items }) => items),
+      holding(...permissions)
+    ).map(({ title }) => title);
 
   it("are only there for who may write them", () => {
     expect(titles("webhooks:write", "runs:read")).not.toContain("Log drains");

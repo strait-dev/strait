@@ -1,7 +1,7 @@
-import { Badge } from "@strait/ui/components/badge";
-import { Card, CardContent } from "@strait/ui/components/card";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+import { Badge } from "@setluca/ui/components/badge";
+import { Card, CardContent } from "@setluca/ui/components/card";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
   Background,
   Controls,

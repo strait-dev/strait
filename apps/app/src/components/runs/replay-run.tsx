@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Dialog,
   DialogClose,
@@ -8,13 +8,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@strait/ui/components/dialog";
-import { Field, FieldLabel } from "@strait/ui/components/field";
+} from "@setluca/ui/components/dialog";
+import { Field, FieldLabel } from "@setluca/ui/components/field";
 import {
   NativeSelect,
   NativeSelectOption,
-} from "@strait/ui/components/native-select";
-import { RadioGroup, RadioGroupItem } from "@strait/ui/components/radio-group";
+} from "@setluca/ui/components/native-select";
+import { RadioGroup, RadioGroupItem } from "@setluca/ui/components/radio-group";
 import { useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import type { ReplayFrom, RunStep, RunSummary } from "@/hooks/api/types";

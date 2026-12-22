@@ -7,26 +7,26 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@strait/ui/components/alert-dialog";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert-dialog";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Frame, FramePanel } from "@strait/ui/components/frame";
-import { IdCell } from "@strait/ui/components/id-cell";
-import { Skeleton } from "@strait/ui/components/skeleton";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/empty";
+import { Frame, FramePanel } from "@setluca/ui/components/frame";
+import { IdCell } from "@setluca/ui/components/id-cell";
+import { Skeleton } from "@setluca/ui/components/skeleton";
+import { toast } from "@setluca/ui/components/toast";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { OAuthConsentItem } from "@/hooks/api/use-oauth-consents";

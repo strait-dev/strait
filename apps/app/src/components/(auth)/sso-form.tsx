@@ -1,6 +1,6 @@
-import { Button } from "@strait/ui/components/button";
-import { Field, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
+import { Button } from "@setluca/ui/components/button";
+import { Field, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
 
 type SsoFormProps = {
   redirectTo?: string;

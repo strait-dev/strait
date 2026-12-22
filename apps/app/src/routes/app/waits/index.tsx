@@ -4,22 +4,17 @@ import {
   DataGridContainer,
   DataGridScrollArea,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Shell } from "@strait/ui/components/shell";
+} from "@setluca/ui/components/empty";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { useState } from "react";
 import { z } from "zod/v4";
@@ -113,9 +108,6 @@ function WaitsPage() {
   const table = useAppReactTable({
     data: tableData.data,
     columns: waitColumns,
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     manualPagination: true,
     state: { globalFilter: search.query ?? "" },
     onGlobalFilterChange: (query) =>

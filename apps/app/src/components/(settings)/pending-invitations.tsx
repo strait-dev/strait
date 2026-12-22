@@ -1,13 +1,13 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import {
   Item,
   ItemActions,
@@ -15,9 +15,9 @@ import {
   ItemDescription,
   ItemGroup,
   ItemTitle,
-} from "@strait/ui/components/item";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/item";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useQuery } from "@tanstack/react-query";
 import {
   useAcceptInvitation,
@@ -36,7 +36,7 @@ const PendingInvitations = () => {
   const handleAccept = async (invitationId: string) => {
     try {
       await acceptInvitation.mutateAsync(invitationId);
-      toast.success("Invitation accepted!");
+      toast.success("Invitation accepted");
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Failed to accept invitation."

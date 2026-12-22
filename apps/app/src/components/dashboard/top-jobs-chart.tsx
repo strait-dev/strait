@@ -3,16 +3,16 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import type { ChartConfig } from "@strait/ui/components/chart";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { BarChart } from "@strait/ui/components/charts";
+} from "@setluca/ui/components/card";
+import type { ChartConfig } from "@setluca/ui/components/chart";
+import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
+import { BarChart } from "@setluca/ui/components/charts";
 import { useQuery } from "@tanstack/react-query";
 import { analyticsQueryOptions } from "@/hooks/api/use-dashboard";
 import { TrendingUpIcon } from "@/lib/icons";
 
 const CHART_CONFIG = {
-  runs: { label: "Executions", color: "chart-3" },
+  runs: { label: "Executions", color: "chart-1" },
 } satisfies ChartConfig;
 
 const TopJobsChart = ({ hasProject = true }: { hasProject?: boolean }) => {
@@ -33,9 +33,7 @@ const TopJobsChart = ({ hasProject = true }: { hasProject?: boolean }) => {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="font-medium text-sm">
-          Top jobs by execution count
-        </CardTitle>
+        <CardTitle>Top jobs by execution count</CardTitle>
       </CardHeader>
       <CardContent>
         <div className="h-[240px]">

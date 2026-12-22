@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Dialog,
   DialogClose,
@@ -8,13 +8,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@strait/ui/components/dialog";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
+} from "@setluca/ui/components/dialog";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
 import {
   NativeSelect,
   NativeSelectOption,
-} from "@strait/ui/components/native-select";
-import { Textarea } from "@strait/ui/components/textarea";
+} from "@setluca/ui/components/native-select";
+import { Textarea } from "@setluca/ui/components/textarea";
 import { useState } from "react";
 import {
   type TargetChoice,
@@ -78,6 +78,7 @@ export function EventTriggerFormDialog({ kinds, sources }: Props) {
         className="ml-auto"
         disabled={!isHydrated}
         onClick={() => setOpen(true)}
+        variant="brand-solid"
       >
         <HugeiconsIcon className="mr-1.5" icon={PlusIcon} size={14} />
         Create event trigger

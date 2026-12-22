@@ -19,7 +19,9 @@ test.describe("Login", () => {
     await waitForClientRouter(page);
     await fillAndSubmitSignInForm(page, email, password);
     await expect(page).toHaveURL(/\/app/, { timeout: 30_000 });
-    await expect(page.getByText("Project", { exact: true })).toBeVisible({
+    await expect(
+      page.getByRole("link", { name: "Runs", exact: true })
+    ).toBeVisible({
       timeout: 30_000,
     });
     routeCrashes.assertNoCrashes();

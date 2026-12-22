@@ -4,19 +4,19 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
-} from "@strait/ui/components/accordion";
+} from "@setluca/ui/components/accordion";
 import {
   Alert,
   AlertDescription,
   AlertTitle,
-} from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
-import { CodeBlock } from "@strait/ui/components/code-block";
+} from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
+import { CodeBlock } from "@setluca/ui/components/code-block";
 import {
   DescriptionDetails,
   DescriptionList,
   DescriptionTerm,
-} from "@strait/ui/components/description-list";
+} from "@setluca/ui/components/description-list";
 import { useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";

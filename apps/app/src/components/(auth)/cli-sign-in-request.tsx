@@ -1,8 +1,8 @@
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
-import { Frame, FramePanel } from "@strait/ui/components/frame";
-import { Kbd } from "@strait/ui/components/kbd";
-import { Spinner } from "@strait/ui/components/spinner";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
+import { Frame, FramePanel } from "@setluca/ui/components/frame";
+import { Kbd } from "@setluca/ui/components/kbd";
+import { Spinner } from "@setluca/ui/components/spinner";
 import AuthLayout from "@/components/(auth)/auth-layout";
 import PermissionGroups from "@/components/(auth)/permission-groups";
 import {

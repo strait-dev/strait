@@ -9,45 +9,40 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@strait/ui/components/alert-dialog";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert-dialog";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { ConfigRow } from "@strait/ui/components/config-row";
+} from "@setluca/ui/components/card";
+import { ConfigRow } from "@setluca/ui/components/config-row";
 import {
   DataGrid,
   DataGridContainer,
   DataGridPagination,
   DataGridScrollArea,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/empty";
+import { Shell } from "@setluca/ui/components/shell";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
-} from "@strait/ui/components/tabs";
+} from "@setluca/ui/components/tabs";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import {
-  getCoreRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { formatDistanceToNow } from "date-fns";
 import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
@@ -187,9 +182,6 @@ function WebhookDetailPage() {
   const table = useAppReactTable({
     data: tableData.data,
     columns: deliveryColumns,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
     getRowId: (row) => row.id,
   });
 
@@ -204,7 +196,7 @@ function WebhookDetailPage() {
           <HugeiconsIcon icon={ChevronLeftIcon} size={14} />
         </Button>
         <div className="flex-1">
-          <h1 className="flex items-center gap-2 text-balance font-normal text-xl tracking-tight">
+          <h1 className="flex items-center gap-2 text-balance text-h4">
             <HugeiconsIcon
               className="text-muted-foreground"
               icon={WebhookIcon}
@@ -373,7 +365,7 @@ function WebhookDetailPage() {
                   action={
                     <StatusBadge
                       label={webhook.enabled ? "Enabled" : "Disabled"}
-                      status={webhook.enabled ? "active" : "inactive"}
+                      status={webhook.enabled ? "enabled" : "disabled"}
                     />
                   }
                   label="Status"

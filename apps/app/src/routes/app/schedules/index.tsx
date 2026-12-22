@@ -1,10 +1,10 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   NativeSelect,
   NativeSelectOption,
-} from "@strait/ui/components/native-select";
-import { Shell } from "@strait/ui/components/shell";
+} from "@setluca/ui/components/native-select";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
@@ -199,6 +199,7 @@ function SchedulesPage() {
                 to="/app/schedules"
               />
             }
+            variant="brand-solid"
           >
             <HugeiconsIcon className="size-4" icon={PlusIcon} />
             Create schedule

@@ -8,30 +8,25 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@strait/ui/components/alert-dialog";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert-dialog";
+import { Button } from "@setluca/ui/components/button";
 import {
   DataGrid,
   DataGridContainer,
   DataGridScrollArea,
   DataGridSelectionBar,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Shell } from "@strait/ui/components/shell";
+} from "@setluca/ui/components/empty";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { useState } from "react";
 import { z } from "zod/v4";
@@ -166,7 +161,7 @@ function PipelinesPage() {
 
   const selectedStatuses = search.status ?? EMPTY_ARRAY;
 
-  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
+  const [rowSelection, setRowSelection] = useState<Record<string, true>>({});
   const typed = data as PaginatedResponse<Pipeline> | undefined;
 
   const filteredData = (() => {
@@ -217,9 +212,6 @@ function PipelinesPage() {
         ? (pipeline) => setDeleteTarget(pipeline)
         : undefined,
     }),
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     manualPagination: true,
     enableRowSelection: true,
     initialState: getResourceTableInitialState(),
@@ -299,8 +291,9 @@ function PipelinesPage() {
 
         {actionPermissions.canCreate && (
           <Button
-            className="shrink-0"
+            className="ml-auto shrink-0"
             render={<Link search={{ create: "1" }} to="/app/pipelines" />}
+            variant="brand-solid"
           >
             <HugeiconsIcon className="size-4" icon={PlusIcon} />
             Create pipeline

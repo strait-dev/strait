@@ -1,9 +1,9 @@
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
-import { Card, CardContent } from "@strait/ui/components/card";
-import { CodeBlock } from "@strait/ui/components/code-block";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
+import { Card, CardContent } from "@setluca/ui/components/card";
+import { CodeBlock } from "@setluca/ui/components/code-block";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 
 import { RunLink } from "@/components/runs/run-target";
 import type { Wait } from "@/hooks/api/types";

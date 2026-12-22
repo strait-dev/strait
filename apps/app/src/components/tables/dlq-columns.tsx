@@ -1,8 +1,8 @@
-import { Button } from "@strait/ui/components/button";
-import type { ColumnDef } from "@tanstack/react-table";
+import { Button } from "@setluca/ui/components/button";
 import { RelativeTime } from "@/components/common/relative-time";
 import { RunKindBadge, RunTargetLink } from "@/components/runs/run-target";
 import type { RunSummary } from "@/hooks/api/types";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { EyeIcon, RefreshIcon, TrashIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
@@ -18,7 +18,7 @@ type DlqColumnActions = {
 
 export const createDlqColumns = (
   actions: DlqColumnActions = {}
-): ColumnDef<RunSummary>[] => [
+): AppColumnDef<RunSummary>[] => [
   createSelectColumn<RunSummary>(),
   {
     accessorKey: "id",

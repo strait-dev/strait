@@ -1,6 +1,6 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { EmptyMedia } from "@strait/ui/components/empty";
-import { Kbd } from "@strait/ui/components/kbd";
+import { EmptyMedia } from "@setluca/ui/components/empty";
+import { Kbd } from "@setluca/ui/components/kbd";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { useState } from "react";

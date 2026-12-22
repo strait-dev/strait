@@ -1,12 +1,12 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
-import { CodeBlock } from "@strait/ui/components/code-block";
+import { Button } from "@setluca/ui/components/button";
+import { CodeBlock } from "@setluca/ui/components/code-block";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
-} from "@strait/ui/components/empty";
+} from "@setluca/ui/components/empty";
 import type { Run } from "@/hooks/api/types";
 import { type RunValueName, useDownloadRunValue } from "@/hooks/api/use-runs";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";

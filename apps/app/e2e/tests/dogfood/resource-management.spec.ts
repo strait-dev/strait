@@ -717,22 +717,6 @@ async function rowActionResultVisible(page: Page, actionName: string) {
 }
 
 async function selectCommand(page: Page, commandName: string) {
-  const fallbackLink = page.getByRole("link", {
-    exact: true,
-    name: commandName,
-  });
-  const firstFallbackLink = fallbackLink.first();
-  if (
-    await firstFallbackLink
-      .waitFor({ state: "visible", timeout: 15_000 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    await page.getByLabel("Command palette").fill(commandName);
-    await firstFallbackLink.click();
-    return;
-  }
-
   for (let attempt = 0; attempt < 3; attempt++) {
     await page.getByRole("button", { name: /search/i }).click();
     if (
