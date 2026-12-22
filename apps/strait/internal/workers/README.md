@@ -339,11 +339,15 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   a gateway that finds no secret for such a job refuses the task rather than send it unsigned.
 - A stream's disconnect cleanup waits for the message handler that is running, so a result sent
   just before a close is not requeued over.
-- Results of one stream are stored beside its receive loop while the node has one of its 4 extra result
-  writes free (`maxExtraResultWrites`), and by the loop itself when not, so a node holds at most one
-  connection of the dispatch pool for each stream and 4 more. Everything else a worker sends for a run
-  waits for that run's result, and the stream's cleanup waits for all of them. A result waits for the
+- Results are handled beside the receive loop of their stream, up to 1,024 of a node (`maxResultsBeside`) that
+  hold 64 MiB (`maxResultBytesBeside`), and by the loop itself over that. Everything else a worker sends for a
+  run waits for that run's result, and the stream's cleanup waits for all of them. A result waits for the
   queued log lines of its own run only.
+- Results that a dispatch waits for are a group commit (`answerRecorder`): those that arrive while a statement
+  runs share the next one, a statement for each project on the scope of that project, and a dispatch gets its
+  answer only after the commit. The statement waits for no lock. A result whose task is locked, or whose value the
+  database refuses, is found by dividing the batch and stored alone. At most 4 results of a node
+  (`maxSoloResultWrites`) are stored alone at a time, and so are those no dispatch waits for.
 - A dispatch that waits for room in a full send queue ends with the stream, as one that waits for an answer
   does. Its run was sent to no worker, so it ends with `ErrCallNotSent` and spends no attempt, unless the cleanup
   of the stream requeued the run first (`ErrWorkerTaskRequeued`).

@@ -44,6 +44,8 @@ func newIntegrationService(q *store.Queries, pub pubsub.Publisher) *workerServic
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(),
 		acks:            newTaskAcks(q),
+		answers:         newAnswerRecorder(q),
+		besideLoop:      &resultPlaces{},
 		tokenSigningKey: testTokenSigningKey,
 	}
 }

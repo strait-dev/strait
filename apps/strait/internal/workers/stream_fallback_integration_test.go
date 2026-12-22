@@ -138,6 +138,7 @@ func fallbackService(q *store.Queries) *workerService {
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(), // never registered for the runID
 		acks:            newTaskAcks(q),
+		answers:         newAnswerRecorder(q),
 		tokenSigningKey: testTokenSigningKey,
 	}, &storeRunFinalizer{q: q})
 }

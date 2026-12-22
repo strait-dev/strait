@@ -8,28 +8,62 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
-// maxExtraResultWrites bounds the results of this node that are stored beside the
-// receive loop of their stream. Each holds at most one connection of the dispatch
-// pool. A result that finds none free is stored by the receive loop itself, so a
-// node never holds more than one connection for each stream and these.
-const maxExtraResultWrites = 4
+const (
+	// maxResultsBeside and maxResultBytesBeside bound the results of this node that are handled beside the
+	// receive loop of their stream, and so the memory they hold. Those that a dispatch waits for share their
+	// statements (answerRecorder), so they are many and hold few connections.
+	maxResultsBeside     = 1024
+	maxResultBytesBeside = 64 << 20
+)
 
-// takeResultWrite takes one of the node's extra result writes if one is free.
-func (s *workerService) takeResultWrite() bool {
-	select {
-	case s.resultWrites <- struct{}{}:
-		return true
-	default:
-		return false
-	}
+// resultPlaces counts the results handled beside their loop. The receive loop handles a result itself when
+// there is no place for it, which is always so with a nil resultPlaces.
+type resultPlaces struct {
+	mu      sync.Mutex
+	results int
+	bytes   int
 }
 
-func (s *workerService) endResultWrite() { <-s.resultWrites }
+// take reserves a place for a result of size bytes, if one is free, until it is given back.
+func (p *resultPlaces) take(size int) (giveBack func(), ok bool) {
+	if p == nil {
+		return nil, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.results >= maxResultsBeside || p.bytes+size > maxResultBytesBeside {
+		return nil, false
+	}
+	p.results++
+	p.bytes += size
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.results--
+		p.bytes -= size
+	}, true
+}
+
+func (p *resultPlaces) taken() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.results
+}
+
+// placeBeside is take for a message of the stream. One that is no result has no place.
+func (s *workerService) placeBeside(result *workerv1.TaskResult) (giveBack func(), ok bool) {
+	if result == nil {
+		return nil, false
+	}
+	return s.besideLoop.take(proto.Size(result))
+}
 
 // storingResults knows the results of one stream that are being stored beside its
 // receive loop, so that nothing else of the same run overtakes them.
@@ -235,6 +269,12 @@ func (s *workerService) storeTaskResult(ctx context.Context, workerID, projectID
 		return err
 	}
 
+	// The statements of a result no dispatch waits for are its own, so few run at a time.
+	done, err := s.answers.alone(ctx)
+	if err != nil {
+		return fmt.Errorf("result with no dispatch: %w", err)
+	}
+	defer done()
 	if err := s.storeUnawaitedResult(ctx, workerID, projectID, answer); err != nil {
 		return err
 	}
@@ -290,7 +330,7 @@ func (s *workerService) handOffResult(ctx context.Context, workerID, projectID s
 		return false, nil
 	}
 	sent, err := s.resultChannels.SendAfterHandoff(answer.runID, projectID, workerID, answer, func() (bool, error) {
-		receipt, err := s.queries.RecordWorkerAnswer(ctx, answer.row(workerID, projectID, ""))
+		receipt, err := s.recordAnswer(ctx, answer.row(workerID, projectID, ""))
 		return receipt.Stored, err
 	})
 	if err != nil {

@@ -47,7 +47,7 @@ One claim of the run makes one worker task here, so both have the same number.
 | `StopWaiting` | the engine's `Send` returns because its call was ended |
 | `Finish` | the worker sends `TaskResult` |
 | `Break`, `Connect` | a new stream, whose registration reports the answers: `reconcileInFlightTasks` |
-| `Record` | `RecordWorkerAnswer`, which takes an answer only while its task is open, and refuses one that names another claim. After it `RecordLateWorkerAnswer`, which takes the first answer to a task that was closed without one, once the run has ended. `finalizeStored` is the mover of a process with an executor |
+| `Record` | `RecordWorkerAnswer` or, for the answers of a project that arrive together, `RecordWorkerAnswers`, each of which takes an answer only while its task is open, and refuses one that names another claim. After it `RecordLateWorkerAnswer`, which takes the first answer to a task that was closed without one, once the run has ended. `finalizeStored` is the mover of a process with an executor |
 | `SweepTask` | `RecoverLateResults`, over `ClaimRecoverableWorkerTaskResults` |
 | `Read` | `FinalizeWorkerRunResult` loads the run and asks `SettleIgnoredWorkerAnswer` whether the claim still holds it |
 | `Move` | the move `handleSuccess` or `handleFailure` makes, with the claim of the task in `WithRunClaim` |

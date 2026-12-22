@@ -145,10 +145,11 @@ type workerService struct {
 	// resultRetryWindow bounds the tries to store one worker result. Zero uses
 	// the default.
 	resultRetryWindow time.Duration
-	// resultWrites holds a token for each result of this node being stored beside
-	// its stream's receive loop. With a nil channel every result is stored by the
-	// loop itself.
-	resultWrites chan struct{}
+	// answers stores the results of this node that a dispatch waits for, many to a statement. With a nil one each
+	// has its own.
+	answers *answerRecorder
+	// besideLoop holds a place for each result of this node being handled beside its stream's receive loop.
+	besideLoop *resultPlaces
 	// stepSaveWrites holds a token for each step save of this node being written. With a nil channel the
 	// saves of a stream are bounded only by maxStreamStepSaves.
 	stepSaveWrites chan struct{}
@@ -194,8 +195,9 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	defer stopListeners()
 	watchesKey := cfg.apiKeyHasExpiry || cfg.expireKeySub != nil || cfg.registered.worker.token != nil
 	// One extra slot: the send stall watchdog reports from a timer callback in
-	// addition to the loop goroutines, and no sender may ever block.
-	streamErr := make(chan error, workerStreamGoroutineCount(cfg.revokeKeySub, watchesKey)+1+maxExtraResultWrites)
+	// addition to the loop goroutines, and none of them may ever block. A result handled beside
+	// the loop reports without waiting for room: a full channel ends the stream as well.
+	streamErr := make(chan error, workerStreamGoroutineCount(cfg.revokeKeySub, watchesKey)+1)
 
 	var disconnects <-chan []byte
 	if disconnectSub != nil {
@@ -372,10 +374,10 @@ func (s *workerService) startWorkerRecvLoop(
 				defer gate.leave()
 				return s.handleStreamMessage(ctx, gate, guard.worker, workerID, projectID, msg)
 			}
-			if msg.GetTaskResult() != nil && s.takeResultWrite() {
+			if giveBack, ok := s.placeBeside(msg.GetTaskResult()); ok {
 				stored := results.begin(runIDOf(msg))
 				goStreamLoop(loops, loopResult, reportStreamEnd(streamErr), func() {
-					defer s.endResultWrite()
+					defer giveBack()
 					defer stored()
 					// The result is parked until the last save of its run ends: a worker sends no outcome
 					// while a save is in flight, and one that does must not overtake it.
@@ -387,7 +389,7 @@ func (s *workerService) startWorkerRecvLoop(
 				continue
 			}
 			if msg.GetTaskResult() != nil {
-				// No result write is free: the loop holds the result itself, as it stores it below.
+				// There is no place beside the loop: it holds the result itself, as it stores it below.
 				saves.wait(runIDOf(msg))
 			}
 			if !handleNext() {

@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
@@ -430,12 +431,17 @@ func (s *workerService) takeGatewayAnswer(ctx context.Context, workerID, project
 // waits for it moves the run. It gives no slot back: a task the worker reports as finished when it
 // registers takes none of the new stream's.
 func (s *workerService) storeGatewayResult(ctx context.Context, workerID, projectID string, answer *taskAnswer) error {
-	receipt, err := s.queries.RecordWorkerAnswer(ctx, answer.row(workerID, projectID, s.gatewayID()))
+	receipt, err := s.recordAnswer(ctx, answer.row(workerID, projectID, s.gatewayID()))
 	if err != nil {
 		return err
 	}
 	s.registry.runsOf(projectID, workerID).closed(answer.runID)
 	if !receipt.Stored {
+		done, err := s.answers.alone(ctx)
+		if err != nil {
+			return fmt.Errorf("late result: %w", err)
+		}
+		defer done()
 		return s.keepLateAnswer(ctx, workerID, projectID, answer)
 	}
 	crashpoint.Hit(crashpoint.WorkersAfterResultRow)

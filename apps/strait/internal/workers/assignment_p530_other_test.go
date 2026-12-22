@@ -83,7 +83,7 @@ func TestResultHandledAfterTheLastSaveEnds_WRK278(t *testing.T) {
 	saver := &blockingSaver{started: make(chan int64, 4), release: make(chan struct{})}
 	svc := &workerService{
 		registry: registry, stepSaver: saver,
-		stepSaveWrites: make(chan struct{}, 4), resultWrites: make(chan struct{}, 1),
+		stepSaveWrites: make(chan struct{}, 4), besideLoop: &resultPlaces{},
 	}
 	ctx := t.Context()
 	stream := newUnitWorkerStream(ctx)
@@ -96,12 +96,12 @@ func TestResultHandledAfterTheLastSaveEnds_WRK278(t *testing.T) {
 	assert.Equal(t, int64(1), <-saver.started)
 	stream.recvCh <- &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{RunId: run, AssignmentId: "a1", Attempt: 1, Status: string(workertask.StatusSuccess)}}}
 
-	require.Eventually(t, func() bool { return len(svc.resultWrites) == 1 }, 5*time.Second, time.Millisecond, "the result is taken and parked")
-	assert.Never(t, func() bool { return len(svc.resultWrites) == 0 }, 100*time.Millisecond, time.Millisecond,
+	require.Eventually(t, func() bool { return svc.besideLoop.taken() == 1 }, 5*time.Second, time.Millisecond, "the result is taken and parked")
+	assert.Never(t, func() bool { return svc.besideLoop.taken() == 0 }, 100*time.Millisecond, time.Millisecond,
 		"the result is not handled while the save of its run is in flight")
 
 	close(saver.release)
-	require.Eventually(t, func() bool { return len(svc.resultWrites) == 0 }, 5*time.Second, time.Millisecond,
+	require.Eventually(t, func() bool { return svc.besideLoop.taken() == 0 }, 5*time.Second, time.Millisecond,
 		"the result is handled once the last save of its run has ended")
 	close(stream.recvCh)
 }
