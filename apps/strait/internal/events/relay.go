@@ -479,8 +479,8 @@ func (r *Relay) outcomes(ctx context.Context, done handled) []store.OutboxOutcom
 
 // deliver writes the rows of the settled events, announces the events and marks
 // them, and notes what a sink did not get. The rows go in together, under one
-// savepoint, with one statement per table and in one round trip as far as the
-// Record. Only when that fails is each sink tried on its own, so a sink that cannot
+// savepoint, with one statement per table: those of the Record last, the others in one
+// round trip before the events are announced. Only when that fails is each sink tried on its own, so a sink that cannot
 // take its rows costs the others nothing.
 func (r *Relay) deliver(ctx context.Context, tx Store, sinks *sinkStates, started time.Time, out *publishedBatch) error {
 	delivered := out.done.delivered
@@ -536,14 +536,18 @@ func (r *Relay) deliver(ctx context.Context, tx Store, sinks *sinkStates, starte
 // head of each chain it adds to until the transaction ends, so beforeRecord does
 // everything else before it.
 //
-// The writes before the append wait for its first statement, so its error does not
-// say whose it is: it can come out of a later write, and the driver gives the error
-// of a statement it cannot prepare to the first one of the round trip.
+// The rows of the other sinks go out in one round trip, so its error does not say
+// whose it is: the driver gives the error of a statement it cannot prepare to the
+// first one. They reach the database before beforeRecord announces the events, so a
+// refused row, or a relay that dies on one, announces nothing.
 func deliverTogether(ctx context.Context, tx Store, work *[len(rowSinks)]sinkWork, beforeRecord func(kept Store) error) error {
 	kept := tx.KeepWrites()
 	for k := range rowSinks {
 		writer := kept
 		if k == recordSink {
+			if err := tx.FlushKept(ctx); err != nil {
+				return err
+			}
 			if err := beforeRecord(kept); err != nil {
 				return err
 			}

@@ -166,7 +166,8 @@ func TestRelayPassRoundTrips_EVT240(t *testing.T) {
 			assert.Zero(t, f.pending(t))
 			// The fence taken by Drain, the pass, the look for owed events and the pass that finds nothing.
 			assert.Equal(t, int64(4), counter.Commits())
-			assert.LessOrEqual(t, counter.Count(), int64(18))
+			// One of them sends the rows of the sinks before the live updates go out (EVT-039).
+			assert.LessOrEqual(t, counter.Count(), int64(19))
 		})
 	}
 }

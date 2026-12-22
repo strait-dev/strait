@@ -126,8 +126,9 @@ A live update names what changed in `table`: `runs` for a run of any kind, `wait
    and the log drain feed, one statement per table; publishes the
    invalidations and the live updates, one Redis round trip each; marks the events; and appends the Record entries last, so
    a chain's head is locked only for that append and the commit. Writes whose answer nobody reads wait for the next
-   statement that has one (`Store.KeepWrites`, `store.WithDeferringTx`), so a pass is 7 round trips to PostgreSQL, or 10
-   with webhooks, and they do not grow with the batch. The savepoint goes alone: the driver prepares every new statement of a
+   statement that has one (`Store.KeepWrites`, `store.WithDeferringTx`), so a pass is about 8 round trips to PostgreSQL, or 11
+   with webhooks, and they do not grow with the batch. The rows of the sinks before the Record are sent before the
+   live updates: a relay killed while it writes them has announced nothing. The savepoint goes alone: the driver prepares every new statement of a
    round trip before it runs the first, so a locked table would fail it before there is a savepoint to go back to. With an analytics store, the same mark also sets exported on an event that would write no
    row; with none configured, on every event. `Config.ExportConfigured` without `Analytics` is a process that
    could not make its client: it marks nothing that has a row, so the events wait for one that can export.
