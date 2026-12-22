@@ -101,7 +101,8 @@ vendored SQL installed by migration `000001_extensions_pgque`; Strait's own func
    `QUEUE_WAKE_POLL_GAP_MAX` while polls claim many runs and halves back as they claim few; the ceiling
    defaults to the base, so by default it does not grow. A poll claims at most the pool's free slots, so a
    wide ceiling lets a backlog feed itself when the gap exceeds slots over the arrival rate. The loop is
-   in `internal/worker` (`nextWakePollGap`).
+   in `internal/worker` (`nextWakePollGap`). A claim that ends with runs in hand before it read a tick begun after it
+   did says so once through `TakeUnseen`, because the wake of an event committed by then is spent.
 4. **Claim.** PgQue gives a consumer one batch at a time, so the claims of a process share it
    (`pgque_batch.go`): each takes a slice of as many events as it has room for, several run at once, and
    no event is in two slices. When the batch has more events than a claim asked for, one query puts them

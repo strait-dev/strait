@@ -26,24 +26,31 @@ type QueueSnapshotter interface {
 // dequeueRuns fetches up to capacity runs from the queue in two passes: the
 // HTTP-eligible runs first, then the worker-eligible ones. In fair-share mode
 // the HTTP pass round-robins across the partitions and both passes claim only
-// their projects' runs.
-func (e *Executor) dequeueRuns(ctx context.Context, capacity int) ([]domain.JobRun, int, error) {
+// their projects' runs. A pass that got all it asked for has probably left runs behind.
+func (e *Executor) dequeueRuns(ctx context.Context, capacity int) ([]domain.JobRun, claimMore, error) {
 	// Pass 1: HTTP-eligible runs (any replica can dispatch these).
 	claimed := newClaimedRunBatch(capacity)
 	runs, err := e.dequeueHTTPRuns(ctx, claimed.remaining())
 	if err != nil {
-		return nil, capacity, err
+		return nil, claimMore{}, err
 	}
 	claimed.append(runs)
-
-	// Pass 2: Worker-eligible runs - only attempt if this replica has
-	// connected workers and capacity remains after the HTTP pass.
-	workerRequested := e.appendWorkerRuns(ctx, &claimed)
-	requested := capacity
-	if workerRequested >= 0 {
-		requested = len(runs) + workerRequested
+	// Pass 2: Worker-eligible runs, for the workers this replica can reach and what
+	// capacity is left.
+	more := claimMore{backlog: true, refill: true}
+	if !claimed.full() {
+		more = e.appendWorkerRuns(ctx, &claimed)
 	}
-	return claimed.runs, requested, nil
+	if unseen, ok := e.queue.(unseenEventReporter); ok && unseen.TakeUnseen() {
+		more = claimMore{backlog: true, refill: true}
+	}
+	return claimed.runs, more, nil
+}
+
+// unseenEventReporter is a queue whose claim can end, with runs in hand, before it looked at the events
+// that were there when it began. No other wake comes for those.
+type unseenEventReporter interface {
+	TakeUnseen() bool
 }
 
 func (e *Executor) dequeueHTTPRuns(ctx context.Context, n int) ([]domain.JobRun, error) {
@@ -66,20 +73,18 @@ func (e *Executor) partitionWorkerQueues(queues []domain.WorkerQueueRef) []domai
 
 // appendWorkerRuns dequeues worker-mode runs and appends them to runs when
 // connected workers are available and remaining capacity allows it.
-func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatch) int {
+func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatch) claimMore {
 	if e.queueSnapshotter == nil {
-		return -1
+		return claimMore{}
 	}
 	availability := e.queueSnapshotter.SnapshotWorkerQueueAvailability()
 	workerLimit := min(claimed.remaining(), availability.SlotsAvailable)
 	workerQueues := e.partitionWorkerQueues(availability.Queues)
-	if len(workerQueues) == 0 {
-		return 0
-	}
 	wq, ok := e.queue.(workerQueueDequeuer)
-	if !ok || claimed.full() || workerLimit <= 0 {
-		return 0
+	if !ok || len(workerQueues) == 0 || workerLimit <= 0 {
+		return claimMore{}
 	}
+	room := claimed.remaining()
 	workerRuns, wErr := wq.DequeueNForWorkerQueues(ctx, workerLimit, workerQueues)
 	// A scan that fails on a later route still returns what it claimed before it.
 	claimed.append(workerRuns)
@@ -87,7 +92,9 @@ func (e *Executor) appendWorkerRuns(ctx context.Context, claimed *claimedRunBatc
 		// Log but don't block the HTTP pass result.
 		e.logger.Warn("worker dequeue failed", "claimed", len(workerRuns), "error", wErr)
 	}
-	return workerLimit
+	full := len(workerRuns) >= workerLimit
+	// Slots of the workers that are all taken open again only when a run ends.
+	return claimMore{backlog: full, refill: full && workerLimit == room && availability.SlotsAvailable > workerLimit}
 }
 
 func (e *Executor) dequeueAcrossPartitions(ctx context.Context, capacity int) ([]domain.JobRun, error) {

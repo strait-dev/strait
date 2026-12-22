@@ -135,12 +135,12 @@ func TestDequeueRuns_AppendsWorkerRunsWithRemainingCapacity(t *testing.T) {
 		logger:           slog.Default(),
 	}
 
-	runs, requested, err := exec.dequeueRuns(context.Background(), 3)
+	runs, more, err := exec.dequeueRuns(context.Background(), 3)
 	require.NoError(
 		t, err)
 	require.Len(t, runs,
 		3)
-	require.Equal(t, 3, requested)
+	require.Equal(t, claimMore{backlog: true, refill: true}, more, "both free slots of the worker pass were filled")
 	require.False(t,
 		runs[0].ID !=
 			"http-1" ||
@@ -169,12 +169,12 @@ func TestDequeueRuns_SkipsWorkerPassWhenHTTPClaimsFillCapacity(t *testing.T) {
 		},
 	}
 
-	runs, requested, err := exec.dequeueRuns(context.Background(), 2)
+	runs, more, err := exec.dequeueRuns(context.Background(), 2)
 	require.NoError(
 		t, err)
 	require.Len(t, runs,
 		2)
-	require.Equal(t, 2, requested)
+	require.Equal(t, claimMore{backlog: true, refill: true}, more)
 	require.EqualValues(t, 0, q.workerQueueCalled.
 		Load())
 }
@@ -194,14 +194,14 @@ func TestDequeueRuns_WorkerFailureKeepsHTTPClaims(t *testing.T) {
 		},
 	}
 
-	runs, requested, err := exec.dequeueRuns(context.Background(), 2)
+	runs, more, err := exec.dequeueRuns(context.Background(), 2)
 	require.NoError(
 		t, err)
 	require.False(t,
 		len(runs) !=
 			1 || runs[0].ID != "http-1",
 	)
-	require.Equal(t, 2, requested)
+	require.Equal(t, claimMore{}, more)
 	require.EqualValues(t, 1, q.workerQueueCalled.
 		Load())
 }
@@ -224,10 +224,10 @@ func TestDequeueRuns_CapsWorkerPassToAvailableWorkerSlots(t *testing.T) {
 		logger: slog.Default(),
 	}
 
-	runs, requested, err := exec.dequeueRuns(context.Background(), 10)
+	runs, more, err := exec.dequeueRuns(context.Background(), 10)
 	require.NoError(t, err)
 	require.Len(t, runs, 2)
-	require.Equal(t, 2, requested)
+	require.Equal(t, claimMore{backlog: true}, more, "the workers have no slot for another claim now")
 	require.EqualValues(t, 2, q.workerQueueN.Load())
 }
 

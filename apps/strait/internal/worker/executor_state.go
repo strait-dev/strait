@@ -98,12 +98,14 @@ type Executor struct {
 	pollInFlight                 atomic.Int64
 	runStarted                   atomic.Bool
 	drain                        *drainController
-	degradedPollInterval         time.Duration
-	degraded                     queue.DegradedNotifier
-	dbCircuit                    *queue.DBCircuit
-	eventChannelSize             int
-	saturationWarnMu             sync.Mutex
-	saturationLastWarn           map[eventChannelKind]time.Time
+	// claimEnded is when the last claim ended. Only the goroutine of Run uses it.
+	claimEnded           time.Time
+	degradedPollInterval time.Duration
+	degraded             queue.DegradedNotifier
+	dbCircuit            *queue.DBCircuit
+	eventChannelSize     int
+	saturationWarnMu     sync.Mutex
+	saturationLastWarn   map[eventChannelKind]time.Time
 	// queueSnapshotter returns the set of queue names with active workers on
 	// this replica. When non-nil, poll performs a second dequeue pass for
 	// worker-mode runs filtered to those queues. Injected through

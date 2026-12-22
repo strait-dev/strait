@@ -55,6 +55,11 @@ func (q *PgQueQueue) DequeueNForWorkerQueues(ctx context.Context, n int, queues 
 	})
 }
 
+// TakeUnseen reports whether a claim since the last call ended with runs in hand before it read a tick begun
+// after it did, so that events committed by then may wait for another claim. A claim that holds runs does not
+// wait for such a tick, and the wake of those events is spent.
+func (q *PgQueQueue) TakeUnseen() bool { return q.unseen.Swap(false) }
+
 func (q *PgQueQueue) scanWorkerRoutes(
 	routes []string,
 	n int,
