@@ -321,7 +321,7 @@ func TestAnalyticsStore_SuccessfulRowScans_INS027(t *testing.T) {
 				row("timeout waiting for worker", int64(3), later, "run-new"),
 				row("panic: boom", int64(1), period, "run-panic"),
 			),
-			q(int64(10), int64(8), int64(1), int64(1), 0.8, 12.5, 20.5),
+			q(int64(10), int64(8), int64(1), int64(1), 0.8, 12.5, 20.5, 28.5),
 			qRows(row("api", int64(5), int64(4), int64(1), 10.5)),
 			qRows(row(period, int64(3), int64(1), 11.0, 19.0)),
 			qRows(row("job-1", "email-digest", int64(7), 0.9, 13.0, int64(444))),
@@ -392,6 +392,8 @@ func TestAnalyticsStore_SuccessfulRowScans_INS027(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 10, summary.Total)
 	assert.InDelta(t, 0.8, summary.SuccessRate, 0.001)
+	assert.InDelta(t, 20.5, summary.P95DurationMs, 0.001)
+	assert.InDelta(t, 28.5, summary.P99DurationMs, 0.001)
 
 	byTrigger, err := s.GetRunsByTrigger(context.Background(), "proj-1", from, to)
 	require.NoError(t, err)
