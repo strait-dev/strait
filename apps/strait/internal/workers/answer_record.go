@@ -3,10 +3,12 @@ package workers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/leonardomso/tick"
+	"github.com/samber/lo"
 
 	"strait/internal/groupcommit"
 	"strait/internal/store"
@@ -107,17 +109,7 @@ func (r *answerRecorder) alone(ctx context.Context) (done func(), err error) {
 // write stores a batch, the answers of each project by a statement of their own.
 func (r *answerRecorder) write(ctx context.Context, answers []store.WorkerAnswer) ([]answerOutcome, error) {
 	outcomes := make([]answerOutcome, len(answers))
-	var projects [][]int
-	place := make(map[string]int)
-	for i := range answers {
-		at, seen := place[answers[i].ProjectID]
-		if !seen {
-			at = len(projects)
-			place[answers[i].ProjectID] = at
-			projects = append(projects, nil)
-		}
-		projects[at] = append(projects[at], i)
-	}
+	projects := lo.PartitionBy(lo.Range(len(answers)), func(i int) string { return answers[i].ProjectID })
 	err := tick.ForEach(ctx, maxAnswerStatements, "store worker answers", projects, func(ctx context.Context, members []int) error {
 		r.writeProject(ctx, answers, members, outcomes)
 		return nil
@@ -147,11 +139,16 @@ func (r *answerRecorder) writeProject(ctx context.Context, answers []store.Worke
 		}
 		err = errAnswerAlone
 	}
-	for i, at := range members {
-		if err != nil {
+	if err == nil && len(receipts) != len(members) {
+		err = fmt.Errorf("store worker answers: %d receipts for %d answers", len(receipts), len(members))
+	}
+	if err != nil {
+		for _, at := range members {
 			outcomes[at].err = err
-			continue
 		}
-		outcomes[at].receipt = receipts[i]
+		return
+	}
+	for i, receipt := range receipts {
+		outcomes[members[i]].receipt = receipt
 	}
 }
