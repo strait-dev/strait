@@ -75,7 +75,7 @@ func TestBackpressure_RefillsAheadOfTheEnqueues(t *testing.T) {
 		require.Eventually(t, func() bool { return b.leasedTokens("proj") == 10 }, 5*time.Second, time.Millisecond)
 	})
 
-	t.Run("RUNS-437 a bucket with no whole lease gets one background statement and no more", func(t *testing.T) {
+	t.Run("RUNS-437 a bucket with no whole lease gets at most one background statement for each lease before", func(t *testing.T) {
 		t.Parallel()
 		var mu sync.Mutex
 		statements, left := map[int]int{}, 25
@@ -103,9 +103,11 @@ func TestBackpressure_RefillsAheadOfTheEnqueues(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		assert.Zero(t, left)
-		// The two leases, one refused background refill, and what the enqueues ask themselves: a
-		// lease first and then one token, for the 5 admitted and the 35 refused.
-		assert.LessOrEqual(t, statements[10], 2+1+40)
+		// The two leases, the refused background refills, and what the enqueues ask themselves: a
+		// lease first and then one token, for the 5 admitted and the 35 refused. Each lease asks for
+		// one background refill. The first one is refused too when the enqueues spend the first lease
+		// and take the second themselves before a worker runs.
+		assert.LessOrEqual(t, statements[10], 2+2+40)
 		assert.Equal(t, 40, statements[1])
 	})
 

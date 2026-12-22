@@ -133,23 +133,6 @@ func (t *tap) StreamTasks(worker workerv1.WorkerService_StreamTasksServer) error
 	}
 }
 
-// drop ends the worker's newest stream as a break in the network does: the worker sees it end, and the gateway
-// does not until the worker's next stream is connected.
-func (t *tap) drop() {
-	t.mu.Lock()
-	s := t.live
-	t.mu.Unlock()
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.isDown {
-		s.isDown = true
-		close(s.down)
-	}
-}
-
 // stop returns the panic of a loop.
 func (t *tap) stop(ctx context.Context) error {
 	t.gs.Stop()
