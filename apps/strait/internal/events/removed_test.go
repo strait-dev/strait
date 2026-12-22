@@ -53,6 +53,12 @@ func TestNoChangeDataCaptureReferenceRemains(t *testing.T) {
 		content, err := os.ReadFile(path)
 		require.NoError(t, err)
 		checked++
+		// The regular expression reads the whole repository in minutes under the race detector, so it only
+		// finds the place in a file that has one of the words.
+		lower := bytes.ToLower(content)
+		if !bytes.Contains(lower, []byte("sequin")) && !bytes.Contains(lower, []byte("internal/cdc")) {
+			continue
+		}
 		if match := banned.Find(content); match != nil {
 			line := bytes.Count(content[:bytes.Index(content, match)], []byte("\n")) + 1 //nolint:gocritic // match was found in content
 			assert.Failf(t, "reference to the removed change feed", "%s:%d: %s", name, line, match)
