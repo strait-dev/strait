@@ -262,3 +262,20 @@ func reconnectCase(t *testing.T, app sdkApp) {
 	t.Logf("gaps between streams: %v", gaps(opened))
 	assert.NoError(t, CheckReconnects(opened))
 }
+
+// drop ends the worker's newest stream as a break in the network does: the worker sees it end, and the gateway
+// does not until the worker's next stream is connected.
+func (t *tap) drop() {
+	t.mu.Lock()
+	s := t.live
+	t.mu.Unlock()
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.isDown {
+		s.isDown = true
+		close(s.down)
+	}
+}
