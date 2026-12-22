@@ -75,6 +75,7 @@ type Executor struct {
 	jobHealthCache               *tierJobHealthCache
 	endpointGuardCache           *dispatch.GuardCache
 	dispatchSecretsCache         *executorMetadataCache[[]domain.JobSecret]
+	endpointOverrideCache        *executorMetadataCache[string]
 	memoryPressureThreshold      float64
 	maxSnoozeCount               int
 	jwtSigningKey                string

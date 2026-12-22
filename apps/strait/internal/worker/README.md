@@ -81,7 +81,7 @@ cost with the final move and `usage` settles what is left owed (`RunMove.Charge`
    reply being read. Every claimed run is submitted to the pool.
 3. **Execute.** Each status write is fenced on the run's claim generation (`store.WithRunClaim`), so an
    attempt that outlived its lease cannot end or requeue the attempt that replaced it. In order: resolve the
-   job and its policy; `admitRun`; for HTTP, `prepareHTTPDispatch` (environment endpoint override, circuit,
+   job and its policy; `admitRun`; for HTTP, `prepareHTTPDispatch` (environment endpoint override, read once a second for each environment, circuit,
    health score and gate guards, then the per-job bulkhead slot); move the run to `running`; register the
    heartbeat; call with an attempt timeout bounded by the run timeout; on success write the result, on error
    apply the retry policy or dead-letter, on timeout `handleTimeout`. A worker-mode run is dispatched to a

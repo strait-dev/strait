@@ -12,6 +12,17 @@ import (
 // endpointOverrideVariable is the one environment variable a dispatch reads.
 const endpointOverrideVariable = "ENDPOINT_URL"
 
+// environmentEndpointOverride returns the variable of the job's environment, empty when it is not set. Both
+// answers are kept for dispatchMetadataCacheTTL, by project as well as environment, so a run of one project never gets the
+// endpoint of another. A failed read is not kept.
+func (e *Executor) environmentEndpointOverride(ctx context.Context, scope store.TenantScope, job *domain.Job) (string, error) {
+	key := job.ProjectID + ":" + job.EnvironmentID
+	return e.endpointOverrideCache.Load(ctx, key, func(ctx context.Context) (string, error) {
+		override, _, err := e.store.LookupResolvedEnvironmentVariable(ctx, scope, job.EnvironmentID, endpointOverrideVariable)
+		return override, err
+	})
+}
+
 // applyEnvironmentEndpointOverride only swaps the URL when the deployment's
 // outbound guard accepts the override as written and the dispatch has no job
 // secrets to redirect. The guard resolves no name here: the dial judges the
@@ -33,7 +44,7 @@ func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *do
 	}
 	readCtx, cancel := runContext(ctx, run)
 	defer cancel()
-	override, _, err := e.store.LookupResolvedEnvironmentVariable(readCtx, scope, job.EnvironmentID, endpointOverrideVariable)
+	override, err := e.environmentEndpointOverride(readCtx, scope, job)
 	if errors.Is(err, store.ErrValueNotOpened) {
 		return newSetupError(false, "resolve environment %s variables: %w", job.EnvironmentID, err)
 	}

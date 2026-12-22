@@ -212,6 +212,7 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 			dispatchMetadataCacheTTL,
 			cloneJobSecrets,
 		),
+		endpointOverrideCache:   newExecutorMetadataCache[string](dispatchMetadataCacheTTL, nil),
 		memoryPressureThreshold: cfg.MemoryPressureThresholdPct,
 		maxSnoozeCount:          cfg.MaxSnoozeCount,
 		jwtSigningKey:           cfg.JWTSigningKey,
