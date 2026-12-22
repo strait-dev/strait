@@ -317,8 +317,11 @@ func (q *PgQueQueue) claimBatch(
 
 	results := sender.SendBatch(ctx, &batch)
 	claimed, queued, err := readClaimResults(results, limit)
-	// The claim commits when the batch closes, so a close error means no run
-	// was claimed.
+	// The claim commits when the batch closes. A close error the server sent means it rolled back. One of
+	// the connection leaves the claim unknown: it may have committed. It is reported as failed all the
+	// same, because the caller must not run what it cannot be sure to hold, and a run that was claimed is
+	// recovered when its lease ends. The events go back to the batch, where the compare-and-set drops those
+	// of a run that is running.
 	if closeErr := results.Close(); err == nil && closeErr != nil {
 		err = fmt.Errorf("commit: %w", closeErr)
 	}
