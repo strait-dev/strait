@@ -266,6 +266,9 @@ func (w *fleetWorker) receive(ctx context.Context, g *tick.Group, stream *fleetS
 		}
 		w.fleet.recorder.assigned(assignment, received)
 		w.fleet.recorder.holding(w.held.Add(1), w.fleet.cfg.Slots)
+		if err := stream.send(fleetAck(assignment)); err != nil {
+			return stream.endReason(err)
+		}
 		if w.fleet.cfg.Work <= 0 {
 			w.answer(stream, assignment)
 			continue
@@ -335,6 +338,14 @@ func (w *fleetWorker) beat(ctx context.Context, stream *fleetStream, tokens *pro
 func (w *fleetWorker) heartbeat(now time.Time) *workerv1.WorkerMessage {
 	return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Heartbeat{
 		Heartbeat: &workerv1.Heartbeat{SlotsAvailable: max(w.fleet.cfg.Slots-w.held.Load(), 0), TimestampUnix: now.Unix()},
+	}}
+}
+
+// fleetAck says that the worker took an assignment. An SDK sends it before it starts the handler, so the
+// gateway pays for it on every run.
+func fleetAck(a *workerv1.TaskAssignment) *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Ack{
+		Ack: &workerv1.Acknowledged{Id: a.GetRunId(), AssignmentId: a.GetAssignmentId()},
 	}}
 }
 
