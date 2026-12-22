@@ -105,7 +105,8 @@ func (s *Server) handleTriggerJob(ctx context.Context, input *TriggerJobInput) (
 		return output, err
 	}
 
-	return s.handleImmediateTrigger(ctx, input, state)
+	output, err := s.handleImmediateTrigger(ctx, input, state)
+	return output, replayOr(ctx, s, state, err)
 }
 
 // absorbTrigger answers a trigger that creates no run of its own now: a

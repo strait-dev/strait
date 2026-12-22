@@ -343,11 +343,11 @@ var wireCases = []struct {
 	postgres, redis int
 }{
 	{name: "no key", postgres: 1, redis: 1},
-	{name: "idempotency key", keyed: true, postgres: 5, redis: 1},
+	{name: "idempotency key", keyed: true, postgres: 4, redis: 1},
 	{name: "run quotas", quota: true, postgres: 3, redis: 1},
-	{name: "run quotas and idempotency key", quota: true, keyed: true, postgres: 6, redis: 1},
+	{name: "run quotas and idempotency key", quota: true, keyed: true, postgres: 5, redis: 1},
 	{name: "worker job", worker: true, postgres: 1, redis: 1},
-	{name: "worker job and idempotency key", worker: true, keyed: true, postgres: 5, redis: 1},
+	{name: "worker job and idempotency key", worker: true, keyed: true, postgres: 4, redis: 1},
 }
 
 // TestTriggerWireTrips fixes the round trips of a trigger whose caches are warm. Each is time the

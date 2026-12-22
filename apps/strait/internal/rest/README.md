@@ -142,6 +142,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    A single trigger with no key and no counted limit marks its enqueue as the last write of the request
    (`queue.WithFinalEnqueue`), and the insert then commits by itself (`store.CommitWith`). Nothing after it in the
    handler may fail: the run is stored, and an error would tell the caller that it is not.
+   A key that a run holds is answered with that run, whatever else is wrong with the trigger. The claim of the key
+   finds that run, so a single trigger looks the key up first only when it may end without a claim (`claimReadsTriggerKey`),
+   and otherwise before it refuses (`replayOr`). A new refusal on this path must go through `replayOr`.
 6. **Commit and reply**: the middleware commits a response below 400; a failure to commit is a 500,
    never a 2xx. A request that its last statement committed already is only answered (`store.RequestTxCommitted`). The commit is waited for up to 10 s, past the end of the request. One that was sent and
    got no answer is a 503 saying that the work may be stored, not the 429 of a request turned away. A response of 400 or more rolls the transaction back, so a refused request keeps none
