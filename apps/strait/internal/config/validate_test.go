@@ -103,9 +103,9 @@ func TestValidate_WorkerCompletionWindow(t *testing.T) {
 		valid  bool
 	}{
 		"zero writes each completion alone": {window: 0, valid: true},
-		"the upper bound":                   {window: 5 * time.Millisecond, valid: true},
+		"the upper bound":                   {window: 20 * time.Millisecond, valid: true},
 		"negative":                          {window: -time.Millisecond},
-		"longer than the upper bound":       {window: 6 * time.Millisecond},
+		"longer than the upper bound":       {window: 21 * time.Millisecond},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

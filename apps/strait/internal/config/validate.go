@@ -43,7 +43,9 @@ const (
 // accumulate and surface in one batch, which is much less frustrating
 // than fix-one-then-try-again loops on a cold start.
 
-const maxWorkerCompletionWindow = 5 * time.Millisecond
+// maxWorkerCompletionWindow bounds what a finished run waits while it still holds its slot. It adds about
+// its own length to each completion of a busy engine.
+const maxWorkerCompletionWindow = 20 * time.Millisecond
 
 // maxOutboxRelayBatchSize keeps a pass of the relay under half of what the audit
 // SIEM drain buffers.
