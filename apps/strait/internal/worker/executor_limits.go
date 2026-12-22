@@ -84,17 +84,16 @@ func (e *Executor) deferRun(ctx context.Context, run *domain.JobRun, reason stri
 
 	failures := admissionFailures(run) + 1
 	retryAt := time.Now().Add(admissionBackoff(failures))
+	requeue := uncalledRun{
+		reason:  reason,
+		retryAt: retryAt,
+		metadata: map[string]string{
+			admissionFailuresKey:         strconv.Itoa(failures),
+			admissionFailedGenerationKey: strconv.FormatInt(run.ClaimGeneration, 10),
+		},
+	}
 	if err := e.moveUnsent(writeCtx, func(ctx context.Context) error {
-		return e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
-			fieldError:       reason,
-			fieldStartedAt:   nil,
-			fieldFinishedAt:  nil,
-			fieldNextRetryAt: &retryAt,
-			"metadata": map[string]string{
-				admissionFailuresKey:         strconv.Itoa(failures),
-				admissionFailedGenerationKey: strconv.FormatInt(run.ClaimGeneration, 10),
-			},
-		})
+		return e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, requeue.columns())
 	}); err != nil {
 		e.logger.Error("failed to requeue a run that was not called",
 			"run_id", run.ID, "job_id", run.JobID, "error", err)
