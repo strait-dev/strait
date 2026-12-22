@@ -150,7 +150,7 @@ const (
 	// othersOpenTask is true for a task that holds a slot of its worker and that another engine than
 	// the one called $1 sent. A task without an engine is none: it came over a stream the worker had to
 	// an all process before, so while the worker still has it, its slot is one of slots_carried.
-	othersOpenTask = `t.status IN ('assigned', 'accepted') AND t.engine_id <> $1::text`
+	othersOpenTask = `t.finished_at IS NULL AND t.status IN ('assigned', 'accepted') AND t.engine_id <> $1::text`
 	// routableWorkerColumns are the fields of RoutableWorker but the last.
 	routableWorkerColumns = `w.id, w.project_id::text, COALESCE(w.environment_id::text, ''), w.gateway_id, w.queues, w.job_slugs,
 		COALESCE(w.code_version, ''), w.workflow_slugs, w.slots_total, w.slots_carried`
@@ -465,7 +465,7 @@ WITH picked AS MATERIALIZED (
 	SELECT t.id
 	FROM worker_tasks t
 	JOIN workers w ON w.id = t.worker_id AND w.project_id = t.project_id AND w.gateway_id = t.gateway_id
-	WHERE t.gateway_id = $1 AND t.engine_id IS NOT NULL AND t.status = 'assigned' AND t.delivered_at IS NULL
+	WHERE t.gateway_id = $1 AND t.engine_id IS NOT NULL AND t.status = 'assigned' AND t.delivered_at IS NULL AND t.finished_at IS NULL
 	ORDER BY t.id
 	LIMIT $2
 ),
@@ -559,7 +559,7 @@ func (q *Queries) DeclineUnclaimedGatewayTasks(ctx context.Context, system Syste
 			SELECT l.id
 			FROM (
 				SELECT id FROM worker_tasks
-				WHERE gateway_id = $1 AND engine_id IS NOT NULL AND status = 'assigned' AND delivered_at IS NULL
+				WHERE gateway_id = $1 AND engine_id IS NOT NULL AND status = 'assigned' AND delivered_at IS NULL AND finished_at IS NULL
 				ORDER BY id
 			) p
 			CROSS JOIN LATERAL (
@@ -659,7 +659,7 @@ func (q *Queries) ListClaimedGatewayTasks(ctx context.Context, system SystemScop
 	}
 	rows, err := q.db.Query(ctx, `
 		SELECT id::text, worker_id, project_id::text FROM worker_tasks
-		WHERE gateway_id = $1 AND engine_id IS NOT NULL AND status = 'assigned' AND delivered_at IS NOT NULL`, gatewayID)
+		WHERE gateway_id = $1 AND engine_id IS NOT NULL AND status = 'assigned' AND delivered_at IS NOT NULL AND finished_at IS NULL`, gatewayID)
 	if err != nil {
 		return nil, fmt.Errorf("list claimed gateway tasks: %w", err)
 	}

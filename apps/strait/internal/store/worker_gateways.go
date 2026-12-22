@@ -53,7 +53,7 @@ func (q *Queries) EndWorkerStream(ctx context.Context, end WorkerStreamEnd) ([]s
 			SELECT l.id
 			FROM (
 				SELECT t.id FROM worker_tasks t JOIN ended w ON w.id = t.worker_id AND w.project_id = t.project_id
-				WHERE $4::bigint = 0 AND t.engine_id IS NOT NULL AND t.status IN ('assigned', 'accepted')
+				WHERE $4::bigint = 0 AND t.engine_id IS NOT NULL AND t.finished_at IS NULL AND t.status IN ('assigned', 'accepted')
 				  AND t.delivered_at IS NOT NULL
 				ORDER BY t.id
 			) p
@@ -121,7 +121,7 @@ func (q *Queries) TakeOverWorkerTasks(ctx context.Context, h WorkerHandover) (Wo
 			FROM (
 				SELECT t.id FROM worker_tasks t
 				WHERE t.worker_id = $1 AND t.project_id = $2 AND t.engine_id IS NOT NULL
-				  AND t.status IN ('assigned', 'accepted') AND t.id::text <> ALL ($4::text[])
+				  AND t.finished_at IS NULL AND t.status IN ('assigned', 'accepted') AND t.id::text <> ALL ($4::text[])
 				  AND (t.delivered_at IS NOT NULL OR t.gateway_id IS DISTINCT FROM NULLIF($3::text, ''))
 				ORDER BY t.id
 			) p
@@ -142,7 +142,7 @@ func (q *Queries) TakeOverWorkerTasks(ctx context.Context, h WorkerHandover) (Wo
 		kept AS MATERIALIZED (
 			SELECT t.id::text AS id FROM worker_tasks t
 			WHERE t.worker_id = $1 AND t.project_id = $2 AND t.engine_id IS NOT NULL
-			  AND t.status IN ('assigned', 'accepted') AND t.id::text = ANY ($4::text[])
+			  AND t.finished_at IS NULL AND t.status IN ('assigned', 'accepted') AND t.id::text = ANY ($4::text[])
 		),
 		counted AS (
 			UPDATE workers w SET slots_carried = GREATEST(w.slots_carried - known.tasks, 0)
@@ -153,7 +153,7 @@ func (q *Queries) TakeOverWorkerTasks(ctx context.Context, h WorkerHandover) (Wo
 		SELECT ARRAY(SELECT DISTINCT engine_id FROM closed), ARRAY(SELECT id FROM kept),
 		       ARRAY(SELECT t.id::text FROM worker_tasks t
 		             WHERE t.worker_id = $1 AND t.project_id = $2 AND t.engine_id IS NULL
-		               AND t.status IN ('assigned', 'accepted') AND t.id::text = ANY ($4::text[]))`,
+		               AND t.finished_at IS NULL AND t.status IN ('assigned', 'accepted') AND t.id::text = ANY ($4::text[]))`,
 		h.WorkerID, h.ProjectID, h.GatewayID, keep, handed,
 	).Scan(&over.Engines, &over.Open, &over.OwnOpen); err != nil {
 		return WorkerTakeover{}, fmt.Errorf("take over worker tasks: %w", err)
