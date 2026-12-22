@@ -590,11 +590,12 @@ func seedJobGroup(t *testing.T, projectID string) string {
 	return resp["id"].(string)
 }
 
-// seedWebhookSubscription creates a webhook subscription and returns its ID.
+// seedWebhookSubscription creates a webhook subscription and returns its ID. It is off, because a project
+// may have only so many active ones.
 func seedWebhookSubscription(t *testing.T, projectID string) string {
 	t.Helper()
 	body := fmt.Sprintf(
-		`{"project_id":%q,"webhook_url":"https://example.com/webhook-%s","event_types":["run.completed","run.failed"]}`,
+		`{"project_id":%q,"webhook_url":"https://example.com/webhook-%s","event_types":["run.completed","run.failed"],"enabled":false}`,
 		projectID, newID(),
 	)
 	resp := httpDo(t, "POST", "/v2/webhook-subscriptions/", body, nil)

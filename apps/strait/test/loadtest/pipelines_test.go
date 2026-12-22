@@ -276,7 +276,7 @@ func TestPipelines_ListPipelineRuns(t *testing.T) {
 			fmt.Sprintf(`{"payload":{"id":%q}}`, newID()), nil)
 	}
 
-	tgt := newTargeter("GET", "/v2/pipelines/"+wfID+"/runs", nil)
+	tgt := newTargeter("GET", "/v2/runs?target_id="+wfID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-wf-runs", tgt)
