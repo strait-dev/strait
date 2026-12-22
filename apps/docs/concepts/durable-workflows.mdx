@@ -40,6 +40,19 @@ Rules that follow from this:
 - The first save of a step wins. A late save from a call that lost the run is refused with `claim_lost`, and the saved result stays.
 - A failed try with tries left is saved as `running`, and the next try waits for its retry delay. The tries of a step are counted on the step. Calls that fail and save nothing are counted on the run, up to its `max_attempts`, and then the run becomes a dead letter.
 
+### See when each step ran
+
+The page of a run in the dashboard lists its steps in the order they started, with a bar for when each one ran. Open a step to see its saved result or its error. `GET /v2/runs/{run_id}/steps` gives the same facts:
+
+| Field | Meaning |
+|---|---|
+| `started_at` | When the first try of the step began, or when its wait opened |
+| `finished_at` | When the step completed or failed for good, or when its wait closed. Absent for a step that goes on, and for one that waited for parallel branches |
+| `workflow.next_try_at` | When a failed step with tries left runs again |
+| `workflow.wait_until` | When an open sleep ends, or an open wait times out |
+
+The route pages the steps by key, not by time, so sort them by `started_at`. A step in its first try is not saved yet, so it is not in the list.
+
 ## Waits and Groups
 
 A step can wait: a sleep, an event, a child run, or the first of several waits. A wait is saved when it opens and resolves in Strait, so the run uses no compute while it waits. Steps can also run in parallel branches with `all` and `race`. See [Workflow Waits](/concepts/workflow-waits).

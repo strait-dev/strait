@@ -90,7 +90,9 @@ const fetchRunEvents = createServerFn({ method: "GET" })
     }
   );
 
-const RUN_STEPS_LIMIT = 200;
+// The most steps that one read of the API gives, and how many reads one page view makes.
+const RUN_STEPS_LIMIT = 100;
+const RUN_STEPS_READS = 5;
 
 const fetchRunSteps = createServerFn({ method: "GET" })
   .validator((data: { runId: string }) => data)
@@ -98,12 +100,23 @@ const fetchRunSteps = createServerFn({ method: "GET" })
   // @ts-expect-error tsgo cannot resolve createServerFn handler generics
   .handler(async ({ context, data }): Promise<PaginatedResponse<RunStep>> => {
     await requireActiveProjectAccess(context);
-    return await runWithSentryReport(
-      apiEffect("GET", "/v2/runs/{run_id}/steps", {
-        path: { run_id: data.runId },
-        query: { limit: RUN_STEPS_LIMIT },
-      })
-    );
+    const steps: RunStep[] = [];
+    let cursor: string | undefined;
+    // One at a time: each page names the next one.
+    for (let read = 0; read < RUN_STEPS_READS; read++) {
+      const page: PaginatedResponse<RunStep> = await runWithSentryReport(
+        apiEffect("GET", "/v2/runs/{run_id}/steps", {
+          path: { run_id: data.runId },
+          query: { limit: RUN_STEPS_LIMIT, cursor },
+        })
+      );
+      steps.push(...page.data);
+      cursor = page.next_cursor ?? undefined;
+      if (!(page.has_more && cursor)) {
+        return { data: steps, has_more: false };
+      }
+    }
+    return { data: steps, has_more: true, next_cursor: cursor };
   });
 
 /** The two values of a run that can be downloaded. */

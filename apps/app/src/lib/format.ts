@@ -18,16 +18,26 @@ export function formatDuration(
   }
   const s = new Date(start).getTime();
   const e = end ? new Date(end).getTime() : Date.now();
-  const ms = e - s;
+  return formatMillis(e - s);
+}
+
+/** Format a number of milliseconds, such as `42ms`, `1.5s`, `2m 3s` or `3h 5m`. */
+export function formatMillis(ms: number): string {
   if (ms < 1000) {
-    return `${ms}ms`;
+    return `${Math.round(ms)}ms`;
   }
   if (ms < 60_000) {
     return `${(ms / 1000).toFixed(1)}s`;
   }
-  const mins = Math.floor(ms / 60_000);
-  const secs = Math.round((ms % 60_000) / 1000);
-  return `${mins}m ${secs}s`;
+  const totalSecs = Math.round(ms / 1000);
+  const mins = Math.floor(totalSecs / 60);
+  if (mins < 60) {
+    return `${mins}m ${totalSecs % 60}s`;
+  }
+  const hours = Math.floor(mins / 60);
+  return hours < 24
+    ? `${hours}h ${mins % 60}m`
+    : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
 const KIB = 1024;

@@ -13609,7 +13609,7 @@
             "type": "integer"
           },
           "created_at": {
-            "description": "The steps of a workflow run have no times yet.",
+            "description": "Absent for a step of a workflow run, which is saved once it has started.",
             "format": "date-time",
             "type": "string"
           },
@@ -13617,6 +13617,7 @@
             "type": "string"
           },
           "finished_at": {
+            "description": "When the step completed or failed for good. Absent for a step that has not ended, and for one that waited for parallel branches.",
             "format": "date-time",
             "type": "string"
           },
@@ -13637,6 +13638,7 @@
             "type": "string"
           },
           "started_at": {
+            "description": "When the first try of the step began, or when its wait opened.",
             "format": "date-time",
             "type": "string"
           },
@@ -13876,8 +13878,18 @@
             "description": "What the step is, such as run, sleep or wait.",
             "type": "string"
           },
+          "next_try_at": {
+            "description": "When a failed step with tries left runs again.",
+            "format": "date-time",
+            "type": "string"
+          },
           "timed_out": {
             "type": "boolean"
+          },
+          "wait_until": {
+            "description": "When an open sleep ends, or an open wait times out.",
+            "format": "date-time",
+            "type": "string"
           }
         },
         "required": [

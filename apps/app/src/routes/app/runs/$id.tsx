@@ -266,7 +266,11 @@ function RunDetailPage() {
         </Alert>
       )}
 
-      <RunKindBlock run={run} steps={steps} />
+      <RunKindBlock
+        hasMoreSteps={stepsData?.has_more ?? false}
+        run={run}
+        steps={steps}
+      />
 
       {/* Dispatch trace, above the fold */}
       {run.dispatch_trace && (

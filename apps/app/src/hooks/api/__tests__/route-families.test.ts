@@ -212,4 +212,16 @@ describe("secrets", () => {
       "s3cret"
     );
   });
+
+  it("reads the steps of a run page by page, and stops after five", async () => {
+    body = { data: [{ id: ID }], has_more: true, next_cursor: "more" };
+
+    expect(await read(runStepsQueryOptions(ID))).toEqual({
+      data: Array.from({ length: 5 }, () => ({ id: ID })),
+      has_more: true,
+      next_cursor: "more",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain("cursor=more");
+  });
 });

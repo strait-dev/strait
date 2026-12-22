@@ -721,6 +721,79 @@ export class ApiHelper {
   }
 
   /**
+   * Insert a workflow run with its saved steps. Only the code of a customer saves steps, and no such
+   * code answers here. Times are in seconds after the run started.
+   */
+  insertWorkflowRun(run: {
+    state: "completed" | "waiting";
+    seconds: number;
+    steps: {
+      name: string;
+      kind?: string;
+      state?: string;
+      from: number;
+      to: number;
+      attempt?: number;
+      nextTry?: number;
+      result?: unknown;
+      error?: unknown;
+    }[];
+  }) {
+    return this.withDatabase(async (client) => {
+      const id = newUuid();
+      const [workflow, version] = [newUuid(), newUuid()];
+      const project = this.getProjectId();
+      await client.query(
+        "INSERT INTO workflows (id, project_id, slug) VALUES ($1, $2, $3)",
+        [workflow, project, `e2e-${workflow}`]
+      );
+      await client.query(
+        `INSERT INTO workflow_versions (id, project_id, workflow_id, code_version, definition_hash, name,
+           max_attempts, dispatch_mode, queue_name, protocol_version)
+         VALUES ($1, $2, $3, 'v1', sha256('v1'::bytea), 'checkout', 3, 'worker', 'default', '1.0')`,
+        [version, project, workflow]
+      );
+      await client.query(
+        "UPDATE workflows SET current_version_id = $2 WHERE id = $1",
+        [workflow, version]
+      );
+      await client.query(
+        `INSERT INTO runs (id, project_id, kind, definition_id, version_id, state, attempt, max_attempts,
+           ready_generation, dispatch_mode, started_at, finished_at)
+         VALUES ($1, $2, 'workflow', $3, $4, $5, 1, 3, 1, 'worker',
+           NOW() - make_interval(secs => $6::float),
+           CASE WHEN $5 = 'completed' THEN NOW() END)`,
+        [id, project, workflow, version, run.state, run.seconds]
+      );
+      for (const [counter, step] of run.steps.entries()) {
+        await client.query(
+          `INSERT INTO workflow_run_steps (run_id, step_key, project_id, counter, saved_claim, branch, name, kind,
+             state, attempt, started_at, saved_at, next_try_at, result, error)
+           SELECT id, $2, project_id, $3, 1, '', $4, $5, $6, $7,
+             started_at + make_interval(secs => $8::float), started_at + make_interval(secs => $9::float),
+             started_at + make_interval(secs => $10::float), $11::json, $12::json
+           FROM runs WHERE id = $1`,
+          [
+            id,
+            newUuid(),
+            counter,
+            step.name,
+            step.kind ?? "run",
+            step.state ?? "completed",
+            step.attempt ?? 1,
+            step.from,
+            step.to,
+            step.nextTry ?? null,
+            step.result === undefined ? null : JSON.stringify(step.result),
+            step.error === undefined ? null : JSON.stringify(step.error),
+          ]
+        );
+      }
+      return publicId("run", id);
+    });
+  }
+
+  /**
    * Insert an approval that waits. Only a run that reaches a step or an action
    * asks for one, so there is no route that creates it.
    */

@@ -26,9 +26,9 @@ type RunStep struct {
 	OutputRef  *domain.ValueRef `json:"output_ref,omitempty" doc:"In place of output for a value that is kept in object storage."`
 	Pipeline   *RunPipelineStep `json:"pipeline,omitempty" doc:"What only a step of a pipeline run has."`
 	Workflow   *RunWorkflowStep `json:"workflow,omitempty" doc:"What only a step of a workflow run has."`
-	CreatedAt  *time.Time       `json:"created_at,omitempty" doc:"The steps of a workflow run have no times yet."`
-	StartedAt  *time.Time       `json:"started_at,omitempty"`
-	FinishedAt *time.Time       `json:"finished_at,omitempty"`
+	CreatedAt  *time.Time       `json:"created_at,omitempty" doc:"Absent for a step of a workflow run, which is saved once it has started."`
+	StartedAt  *time.Time       `json:"started_at,omitempty" doc:"When the first try of the step began, or when its wait opened."`
+	FinishedAt *time.Time       `json:"finished_at,omitempty" doc:"When the step completed or failed for good. Absent for a step that has not ended, and for one that waited for parallel branches."`
 }
 
 // RunPipelineStep is what only a step of a pipeline run has.
@@ -48,6 +48,8 @@ type RunWorkflowStep struct {
 	TimedOut   bool            `json:"timed_out"`
 	ChildRunID *string         `json:"child_run_id" doc:"The run that the step started, or null."`
 	Error      json.RawMessage `json:"error,omitempty" doc:"The error the step was saved with."`
+	NextTryAt  *time.Time      `json:"next_try_at,omitempty" doc:"When a failed step with tries left runs again."`
+	WaitUntil  *time.Time      `json:"wait_until,omitempty" doc:"When an open sleep ends, or an open wait times out."`
 }
 
 func pipelineRunStep(step *domain.PipelineStepRun) RunStep {
@@ -62,12 +64,14 @@ func pipelineRunStep(step *domain.PipelineStepRun) RunStep {
 	}
 }
 
-func workflowRunStep(runID string, row *store.JournalRow) (RunStep, error) {
+func workflowRunStep(runID string, row *store.JournalRow, times store.WorkflowStepTimes) (RunStep, error) {
 	step := RunStep{
 		ID: hex.EncodeToString(row.Key[:]), RunID: runID, StepRef: row.Name, Status: row.State, Attempt: row.Attempt, Output: row.Result,
+		StartedAt: times.StartedAt, FinishedAt: times.FinishedAt,
 		Workflow: &RunWorkflowStep{
 			Kind: row.Type, Branch: row.Branch, Counter: row.Counter, DecidedBy: row.DecidedBy, TimedOut: row.TimedOut,
 			ChildRunID: lo.EmptyableToPtr(row.ChildRunID), Error: row.Error,
+			NextTryAt: times.NextTryAt, WaitUntil: times.WaitUntil,
 		},
 	}
 	if len(row.ResultRef) > 0 {
@@ -123,9 +127,10 @@ func (s *Server) handleListRunSteps(ctx context.Context, input *ListRunStepsInpu
 // maxStepPageBytes bounds the results that one page of the steps of a workflow run reads.
 const maxStepPageBytes = 4 << 20
 
-// workflowJournalReader reads the saved steps of a workflow run, in the order of their keys.
+// workflowJournalReader reads the saved steps of a workflow run, in the order of their keys, and their times.
 type workflowJournalReader interface {
 	ReadWorkflowJournal(ctx context.Context, scope store.ProjectScope, runID string, after uuid.UUID, maxBytes int) (store.JournalPage, error)
+	ReadWorkflowStepTimes(ctx context.Context, scope store.ProjectScope, runID string, keys []uuid.UUID) (map[uuid.UUID]store.WorkflowStepTimes, error)
 }
 
 var _ workflowJournalReader = (*store.Queries)(nil)
@@ -150,9 +155,13 @@ func (s *Server) workflowRunSteps(ctx context.Context, run *domain.Run, limit in
 		return Page[RunStep]{}, internalError("failed to list the steps of the run", err)
 	}
 	rows := saved.Rows[:min(limit, len(saved.Rows))]
+	times, err := journal.ReadWorkflowStepTimes(ctx, scope, run.ID, lo.Map(rows, func(row store.JournalRow, _ int) uuid.UUID { return row.Key }))
+	if err != nil {
+		return Page[RunStep]{}, internalError("failed to list the times of the steps of the run", err)
+	}
 	page := Page[RunStep]{Data: make([]RunStep, 0, len(rows))}
 	for i := range rows {
-		step, err := workflowRunStep(run.ID, &rows[i])
+		step, err := workflowRunStep(run.ID, &rows[i], times[rows[i].Key])
 		if err != nil {
 			return Page[RunStep]{}, err
 		}
