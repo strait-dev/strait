@@ -57,6 +57,7 @@ import { useForm } from "@tanstack/react-form";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { z } from "zod/v4";
+import { RotateApiKey } from "@/components/(settings)/rotate-api-key";
 import type { APIKey } from "@/hooks/api/types";
 import {
   apiKeysQueryOptions,
@@ -109,6 +110,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
   const { permissions } = useProjectPermissions(projectId);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [rotating, setRotating] = useState<APIKey | null>(null);
 
   const keys = data?.data ?? [];
   const tableData = useHydratedTableData(keys);
@@ -213,7 +215,13 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
               const isRevoking =
                 revokeKey.isPending && revokeKey.variables === row.original.id;
               return (
-                <div className="flex justify-end">
+                <div className="flex justify-end gap-2">
+                  <Button
+                    onClick={() => setRotating(row.original)}
+                    variant="outline"
+                  >
+                    Rotate
+                  </Button>
                   <AlertDialog>
                     <AlertDialogTrigger
                       render={
@@ -267,6 +275,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
 
   return (
     <div className="space-y-6">
+      <RotateApiKey apiKey={rotating} onClose={() => setRotating(null)} />
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">

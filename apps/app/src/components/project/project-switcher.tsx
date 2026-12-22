@@ -10,6 +10,7 @@ import {
 import { SidebarMenuButton } from "@setluca/ui/components/sidebar";
 import { toast } from "@setluca/ui/components/toast";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import type { Project } from "@/hooks/api/types";
 import {
@@ -18,7 +19,12 @@ import {
 } from "@/hooks/api/use-projects";
 import { useOrganizationRole } from "@/hooks/auth/use-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import { BriefcaseIcon, ChevronDownIcon, PlusIcon } from "@/lib/icons";
+import {
+  BriefcaseIcon,
+  ChevronDownIcon,
+  PlusIcon,
+  SettingsOutlineIcon,
+} from "@/lib/icons";
 import type { AuthUser } from "@/routes/__root";
 import CreateProjectDialog from "./create-project-dialog";
 
@@ -156,19 +162,30 @@ const ProjectSwitcher = ({ user }: Props) => {
               {project.name}
             </DropdownMenuCheckboxItem>
           ))}
+          <DropdownMenuSeparator />
+          {activeProject ? (
+            <DropdownMenuItem
+              render={
+                <Link
+                  params={{ projectId: activeProject.id }}
+                  to="/app/projects/$projectId/settings"
+                />
+              }
+            >
+              <HugeiconsIcon className="size-4" icon={SettingsOutlineIcon} />
+              Project settings
+            </DropdownMenuItem>
+          ) : null}
           {canCreateProject && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() => {
-                  setDropdownOpen(false);
-                  setCreateOpen(true);
-                }}
-              >
-                <HugeiconsIcon className="size-4" icon={PlusIcon} />
-                New project
-              </DropdownMenuItem>
-            </>
+            <DropdownMenuItem
+              onClick={() => {
+                setDropdownOpen(false);
+                setCreateOpen(true);
+              }}
+            >
+              <HugeiconsIcon className="size-4" icon={PlusIcon} />
+              New project
+            </DropdownMenuItem>
           )}
         </DropdownMenuContent>
       </DropdownMenu>

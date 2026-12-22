@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
 import type { ListParams } from "@/hooks/api/types";
+import { useResourceMutation } from "@/hooks/api/use-resource-mutation";
 import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { getPostHog } from "@/lib/analytics";
@@ -69,6 +70,30 @@ const revokeApiKeyFn = createServerFn({ method: "POST" })
         path: { api_key_id: data.keyId },
       })
     );
+  });
+
+const rotateApiKeyFn = createServerFn({ method: "POST" })
+  .validator((data: { keyId: string; graceSecs: number }) => data)
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }): Promise<{ key: string }> => {
+    await requireActiveProjectAccess(context);
+    const { key } = await runWithSentryReport(
+      apiEffect("POST", "/v2/api-keys/{api_key_id}/rotate", {
+        path: { api_key_id: data.keyId },
+        body: { grace_period_secs: data.graceSecs },
+      })
+    );
+    return { key };
+  });
+
+export const useRotateApiKey = () =>
+  useResourceMutation({
+    event: "api_key_rotated",
+    mutate: (data: { keyId: string; graceSecs: number }) =>
+      rotateApiKeyFn({ data }),
+    keys: [queryKeys.apiKeys._def],
+    failed: "The key was not rotated.",
+    secret: true,
   });
 
 export const apiKeysQueryOptions = (search?: ListParams) =>

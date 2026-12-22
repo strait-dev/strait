@@ -789,8 +789,24 @@ export class ApiHelper {
           ]
         );
       }
-      return publicId("run", id);
+      return { id: publicId("run", id), workflow: publicId("wf", workflow) };
     });
+  }
+
+  /** Create a deployment of the environment label `production` that can be promoted. */
+  async createDeployment(name: string) {
+    const created = await this.request<{ id: string }>(
+      "POST",
+      "/v2/deployments",
+      {
+        environment: "production",
+        artifact_uri: `https://artifacts.example.com/${name}.tar.gz`,
+      }
+    );
+    await this.request("POST", `/v2/deployments/${created.id}/finalize`, {
+      environment: "production",
+    });
+    return created;
   }
 
   /**

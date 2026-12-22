@@ -15,6 +15,8 @@ const ROUTE_LABELS: Record<string, string> = {
   dashboard: "Dashboard",
   jobs: "Jobs",
   pipelines: "Pipelines",
+  workflows: "Workflows",
+  deployments: "Deployments",
   runs: "Runs",
   approvals: "Approvals",
   schedules: "Schedules",
@@ -73,6 +75,14 @@ const HeaderBreadcrumb = () => {
         href,
         isPage,
       });
+      continue;
+    }
+
+    // No page lists the projects, so their settings are one crumb
+    if (segments[0] === "projects") {
+      if (isPage) {
+        crumbs.push({ label: "Project settings", href, isPage });
+      }
       continue;
     }
 

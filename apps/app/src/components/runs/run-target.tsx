@@ -8,7 +8,13 @@ export function RunKindBadge({ kind }: { kind: RunKind }) {
   return <Badge variant="outline">{RUN_KIND_LABELS[kind]}</Badge>;
 }
 
-/** The job or the pipeline that ran, as a link. A workflow has no page. */
+const TARGET_PAGES = {
+  job: "/app/jobs/$id",
+  pipeline: "/app/pipelines/$id",
+  workflow: "/app/workflows/$id",
+} as const satisfies Record<RunKind, string>;
+
+/** What ran, as a link to its page. */
 export function RunTargetLink({
   run,
   full = false,
@@ -18,19 +24,12 @@ export function RunTargetLink({
 }) {
   const { kind, id } = run.target;
   const label = full ? id : shortRunId(id);
-  if (kind === "workflow") {
-    return (
-      <span className="font-mono text-xs" title={id}>
-        {label}
-      </span>
-    );
-  }
   return (
     <Link
       className="font-mono text-xs hover:underline"
       params={{ id }}
       title={id}
-      to={kind === "job" ? "/app/jobs/$id" : "/app/pipelines/$id"}
+      to={TARGET_PAGES[kind]}
     >
       {label}
     </Link>

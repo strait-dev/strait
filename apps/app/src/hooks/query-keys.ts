@@ -8,6 +8,7 @@ type ListSchedulesSearch = ListParams & {
   kind?: string;
 };
 type ListPipelinesSearch = ListParams & { search?: string };
+type ListWorkflowsSearch = ListParams & { archived?: boolean };
 type ListWebhooksSearch = ListParams;
 type ListWaitsSearch = ListParams & { status?: string; run_id?: string };
 type ListApprovalsSearch = ListParams & { status?: string; waiting?: boolean };
@@ -58,6 +59,7 @@ export const queryKeys = createQueryKeyStore({
   },
 
   usage: {
+    limits: null,
     projectCosts: null,
     projectBudget: (projectId: string) => [projectId],
     anomalyAlerts: null,
@@ -101,7 +103,13 @@ export const queryKeys = createQueryKeyStore({
   },
 
   workflows: {
-    list: null,
+    list: (search?: ListWorkflowsSearch) => [{ search }],
+    detail: (id: string) => [id],
+    versions: (workflowId: string) => [workflowId],
+  },
+
+  deployments: {
+    list: (search?: ListParams) => [{ search }],
   },
 
   webhooks: {

@@ -15,6 +15,7 @@ const FLAG_PERMISSIONS = {
   canTriggerJobs: "jobs:trigger",
   canWritePipelines: "pipelines:write",
   canTriggerPipelines: "pipelines:trigger",
+  canWriteWorkflows: "workflows:write",
   canTriggerWorkflows: "workflows:trigger",
   canWriteRuns: "runs:write",
   canReplayDeadLetters: "dead-letters:replay",
@@ -25,6 +26,9 @@ const FLAG_PERMISSIONS = {
   canWriteWebhooks: "webhooks:write",
   canWriteLogDrains: "log-drains:write",
   canManageApiKeys: "api-keys:manage",
+  canWriteDeployments: "deployments:write",
+  canManageProject: "projects:manage",
+  canReadUsage: "usage:read",
 } as const;
 
 type PermissionFlag = keyof typeof FLAG_PERMISSIONS;

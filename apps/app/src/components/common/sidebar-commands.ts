@@ -6,6 +6,7 @@ import {
   ClockIcon,
   CoinsIcon,
   DashboardIcon,
+  DeploymentIcon,
   FileTextIcon,
   LayersIcon,
   PauseActionIcon,
@@ -16,6 +17,7 @@ import {
   TrendingUpIcon,
   UserIcon,
   WebhookIcon,
+  WorkflowIcon,
   ZapIcon,
 } from "@/lib/icons";
 import {
@@ -66,7 +68,9 @@ export const navGroups: NavGroup[] = [
     items: [
       { title: "Jobs", url: "/app/jobs", icon: BriefcaseIcon },
       { title: "Pipelines", url: "/app/pipelines", icon: PipelineIcon },
+      { title: "Workflows", url: "/app/workflows", icon: WorkflowIcon },
       { title: "Schedules", url: "/app/schedules", icon: ClockIcon },
+      { title: "Deployments", url: "/app/deployments", icon: DeploymentIcon },
     ],
   },
   {

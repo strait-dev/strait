@@ -25,89 +25,62 @@ type Props = {
   user: AuthUser;
 };
 
-const SDK_TABS = [
-  {
-    value: "typescript",
-    label: "TypeScript",
-    install: "npm install @strait/sdk",
-  },
-  { value: "python", label: "Python", install: "pip install strait-sdk" },
-  {
-    value: "go",
-    label: "Go",
-    install: "go get github.com/strait-dev/strait-go",
-  },
-  { value: "rust", label: "Rust", install: "cargo add strait-sdk" },
-  {
-    value: "cli",
-    label: "CLI",
-    install: "brew install strait-dev/tap/strait",
-  },
+const INSTALLS = [
+  { value: "npm", label: "npm", install: "npm install @strait/ts zod" },
+  { value: "bun", label: "Bun", install: "bun add @strait/ts zod" },
+  { value: "pnpm", label: "pnpm", install: "pnpm add @strait/ts zod" },
 ] as const;
 
-const SDK_TABS_WITHOUT_CLI = SDK_TABS.filter((t) => t.value !== "cli");
+const JOB_CODE = `import { defineJob, serve } from "@strait/ts";
+import { z } from "zod";
 
-const CODE_EXAMPLES: Record<string, string> = {
-  typescript: `import { Strait } from "@strait/sdk";
+const summarize = defineJob(
+  { slug: "summarize", name: "Summarize", input: z.object({ text: z.string() }) },
+  async (input) => ({ summary: input.text.slice(0, 80) })
+);
 
-const strait = new Strait({ apiKey: "your-api-key" });
+export const POST = serve({ jobs: [summarize] });`;
 
-strait.job("hello-world", async (payload) => {
-  console.log("Hello from Strait!", payload);
-  return { success: true };
-});`,
-  python: `from strait_sdk import Strait
+const SYNC_COMMANDS = `brew install strait-dev/tap/strait
+strait login
+strait sync --url https://your-app.example.com/api/strait --env production`;
 
-strait = Strait(api_key="your-api-key")
-
-@strait.job("hello-world")
-async def hello_world(payload):
-    print("Hello from Strait!", payload)
-    return {"success": True}`,
-  go: `package main
-
-import "github.com/strait-dev/strait-go"
-
-func main() {
-    s := strait.New(strait.WithAPIKey("your-api-key"))
-
-    s.Job("hello-world", func(payload any) (any, error) {
-        fmt.Println("Hello from Strait!", payload)
-        return map[string]bool{"success": true}, nil
-    })
-}`,
-  rust: `use strait_sdk::Strait;
-
-#[tokio::main]
-async fn main() {
-    let strait = Strait::new("your-api-key");
-
-    strait.job("hello-world", |payload| async move {
-        println!("Hello from Strait! {:?}", payload);
-        Ok(serde_json::json!({"success": true}))
-    });
-}`,
-};
-
-const StepIndicator = ({
+const StepHeader = ({
+  children,
   completed,
   step,
 }: {
+  children: string;
   completed?: boolean;
   step: number;
 }) => (
-  <Badge
-    radius="pill"
-    size="lg"
-    variant={completed ? "success-light" : "secondary-outline"}
+  <CardHeader className="pb-2">
+    <div className="flex items-center gap-3">
+      <Badge
+        radius="pill"
+        size="lg"
+        variant={completed ? "success-light" : "secondary-outline"}
+      >
+        {completed ? <HugeiconsIcon icon={CheckCircleIcon} size={14} /> : step}
+      </Badge>
+      <CardTitle>{children}</CardTitle>
+    </div>
+  </CardHeader>
+);
+
+const DocsLink = ({ path, children }: { path: string; children: string }) => (
+  <a
+    className="text-foreground underline underline-offset-4"
+    href={`${DOCS_URL}${path}`}
+    rel="noopener noreferrer"
+    target="_blank"
   >
-    {completed ? <HugeiconsIcon icon={CheckCircleIcon} size={14} /> : step}
-  </Badge>
+    {children}
+  </a>
 );
 
 export const GettingStarted = ({ user }: Props) => {
   const [createOpen, setCreateOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState("typescript");
   const organizationId = user.defaultOrganizationId;
   const hasProject = !!user.activeProjectId;
   const { role, isAdmin: canCreateProject } = useOrganizationRole(
@@ -125,17 +98,15 @@ export const GettingStarted = ({ user }: Props) => {
       </div>
 
       <div className="space-y-4">
-        {/* Step 1: Create a project */}
         <Card>
-          <CardHeader className="flex-row items-center gap-3 space-y-0 pb-2">
-            <StepIndicator completed={hasProject} step={1} />
-            <CardTitle>Create a project</CardTitle>
-          </CardHeader>
+          <StepHeader completed={hasProject} step={1}>
+            Create a project
+          </StepHeader>
           <CardContent className="pl-6 sm:pl-14">
             <p className="text-muted-foreground text-sm">
               {role && !(canCreateProject || hasProject)
-                ? "Projects organize your jobs and pipelines. Ask an owner or admin of your organization for a role in one."
-                : "Projects organize your jobs and pipelines."}
+                ? "Projects hold your jobs, pipelines and workflows. Ask an owner or admin of your organization for a role in one."
+                : "Projects hold your jobs, pipelines and workflows."}
             </p>
             {canCreateProject && !hasProject ? (
               <div className="mt-3">
@@ -151,29 +122,23 @@ export const GettingStarted = ({ user }: Props) => {
           </CardContent>
         </Card>
 
-        {/* Step 2: Install the SDK */}
         <Card>
-          <CardHeader className="flex-row items-center gap-3 space-y-0 pb-2">
-            <StepIndicator step={2} />
-            <CardTitle>Install the SDK</CardTitle>
-          </CardHeader>
+          <StepHeader step={2}>Install the TypeScript SDK</StepHeader>
           <CardContent className="pl-6 sm:pl-14">
             <p className="text-muted-foreground text-sm">
-              Add the Strait SDK to your application.
+              Add it to your app. In{" "}
+              <DocsLink path="/sdks/other-languages">another language</DocsLink>
+              , call the REST API.
             </p>
-            <Tabs
-              className="mt-3"
-              onValueChange={setActiveTab}
-              value={activeTab}
-            >
+            <Tabs className="mt-3" defaultValue="npm">
               <TabsList>
-                {SDK_TABS.map((tab) => (
+                {INSTALLS.map((tab) => (
                   <TabsTrigger key={tab.value} value={tab.value}>
                     {tab.label}
                   </TabsTrigger>
                 ))}
               </TabsList>
-              {SDK_TABS.map((tab) => (
+              {INSTALLS.map((tab) => (
                 <TabsContent key={tab.value} value={tab.value}>
                   <CodeBlock code={tab.install} language="bash" />
                 </TabsContent>
@@ -182,34 +147,29 @@ export const GettingStarted = ({ user }: Props) => {
           </CardContent>
         </Card>
 
-        {/* Step 3: Deploy your first job */}
         <Card>
-          <CardHeader className="flex-row items-center gap-3 space-y-0 pb-2">
-            <StepIndicator step={3} />
-            <CardTitle>Deploy your first job</CardTitle>
-          </CardHeader>
-          <CardContent className="pl-6 sm:pl-14">
+          <StepHeader step={3}>Write a job and serve it</StepHeader>
+          <CardContent className="flex flex-col gap-3 pl-6 sm:pl-14">
             <p className="text-muted-foreground text-sm">
-              Register and deploy a job to start processing work.
+              Strait calls your app at this route. In Next.js it is{" "}
+              <code className="font-mono">app/api/strait/route.ts</code>. Set{" "}
+              <code className="font-mono">STRAIT_SIGNING_SECRET</code> where
+              your app runs, to a secret of 32 characters or more.
             </p>
-            <Tabs
-              className="mt-3"
-              onValueChange={setActiveTab}
-              value={activeTab}
-            >
-              <TabsList>
-                {SDK_TABS_WITHOUT_CLI.map((tab) => (
-                  <TabsTrigger key={tab.value} value={tab.value}>
-                    {tab.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              {SDK_TABS_WITHOUT_CLI.map((tab) => (
-                <TabsContent key={tab.value} value={tab.value}>
-                  <CodeBlock code={CODE_EXAMPLES[tab.value]} language="ts" />
-                </TabsContent>
-              ))}
-            </Tabs>
+            <CodeBlock code={JOB_CODE} language="ts" />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <StepHeader step={4}>Deploy your app and sync it</StepHeader>
+          <CardContent className="flex flex-col gap-3 pl-6 sm:pl-14">
+            <p className="text-muted-foreground text-sm">
+              A sync tells Strait which code is live. The first one also needs
+              the signing secret:{" "}
+              <DocsLink path="/guides/sync-endpoint">how a sync works</DocsLink>
+              .
+            </p>
+            <CodeBlock code={SYNC_COMMANDS} language="bash" />
           </CardContent>
         </Card>
       </div>

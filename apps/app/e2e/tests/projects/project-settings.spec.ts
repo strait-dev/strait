@@ -1,19 +1,26 @@
 import { expect, test } from "../../fixtures";
 
-test.describe("Project settings", () => {
-  test("the settings page for the active project renders its card", async ({
-    api,
-    page,
-  }) => {
-    await page.goto(`/app/projects/${api.getProjectId()}/settings`, {
-      waitUntil: "domcontentloaded",
-    });
-
-    await expect(page).toHaveURL(/\/app\/projects\/.+\/settings$/);
-    const main = page.getByRole("main");
-    await expect(main).toContainText("Project settings");
-    await expect(main).toContainText(
-      "No configurable project settings are available at launch."
-    );
+test("renames the project, and the menu shows the new name", async ({
+  api,
+  page,
+}) => {
+  await page.goto(`/app/projects/${api.getProjectId()}/settings`, {
+    waitUntil: "domcontentloaded",
   });
+  const name = page.getByLabel("Name");
+  const save = page.getByRole("button", { name: "Save name" });
+  await expect(name).toBeEnabled();
+  const before = await name.inputValue();
+  const renamed = `${before} renamed`;
+
+  await expect(save).toBeDisabled();
+  await name.fill(renamed);
+  await save.click();
+  await expect(page.getByRole("button", { name: renamed })).toBeVisible();
+
+  await name.fill(before);
+  await save.click();
+  await expect(
+    page.getByRole("button", { name: before, exact: true })
+  ).toBeVisible();
 });

@@ -14,6 +14,7 @@ import {
   SparklesIcon as _SparklesIcon,
   UnfoldMoreIcon as _UnfoldMoreIcon,
   UserIcon as _UserIcon,
+  WorkflowSquare06Icon as _WorkflowIcon,
   ZapIcon as _ZapIcon,
   Activity01Icon,
   Add01Icon,
@@ -48,6 +49,7 @@ import {
   PencilEdit02Icon,
   PlayIcon,
   Refresh01Icon,
+  Rocket01Icon,
   Search01Icon,
   Settings01Icon,
   Store01Icon,
@@ -63,6 +65,8 @@ import {
 export const DashboardIcon = Home07Icon;
 export const BriefcaseIcon = Briefcase01Icon;
 export const PipelineIcon = GitBranchIcon;
+export const WorkflowIcon = _WorkflowIcon;
+export const DeploymentIcon = Rocket01Icon;
 export const ZapIcon = _ZapIcon;
 
 // Actions

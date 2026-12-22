@@ -6,7 +6,7 @@ const CHARGE = /charge-card/;
 test("a workflow run shows its steps in the order they ran, and the saved result of one", async ({
   page,
 }) => {
-  const run = await new ApiHelper().insertWorkflowRun({
+  const { id: run } = await new ApiHelper().insertWorkflowRun({
     state: "completed",
     seconds: 100,
     steps: [
