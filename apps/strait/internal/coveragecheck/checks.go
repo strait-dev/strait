@@ -263,10 +263,54 @@ func realCites(r Row) []Cite {
 	return out
 }
 
-// checkProofs checks that every covered row names a real test that carries
-// its ID.
-//
-//nolint:cyclop,gocognit,gocyclo // one problem per way the document can be wrong
+// otherCites are the cites of tests that are not Go tests of this module: those of another
+// repository, and the TypeScript tests of this one.
+func otherCites(r Row) []Cite {
+	var out []Cite
+	for _, c := range r.Cites {
+		if !c.Planned && (c.External || isScriptTest(c.Path)) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func isScriptTest(path string) bool {
+	for _, end := range []string{".test.ts", ".test.tsx", ".spec.ts", ".test.mjs"} {
+		if strings.HasSuffix(path, end) {
+			return true
+		}
+	}
+	return false
+}
+
+// otherProblem says what is wrong with a cite of otherCites. The tests of another repository cannot
+// be read here. A TypeScript test is a path from the repository root, two folders above the module.
+func (st *state) otherProblem(c Cite) string {
+	if len(c.Lines) == 0 {
+		return fmt.Sprintf("cites %s without a line number", c.Path)
+	}
+	if c.External {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(st.goIdx.root, "..", "..", filepath.FromSlash(c.Path)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Sprintf("cites %s, which does not exist in the repository", c.Path)
+	}
+	if err != nil {
+		return fmt.Sprintf("cites %s, which cannot be read: %v", c.Path, err)
+	}
+	last := strings.Count(strings.TrimSuffix(string(data), "\n"), "\n") + 1
+	for _, line := range c.Lines {
+		if line > last {
+			return fmt.Sprintf("%s:%d is after the end of the file", c.Path, line)
+		}
+	}
+	return ""
+}
+
+// checkProofs checks that every covered row names a real test, and that a row proven by Go tests
+// alone names one that carries its ID.
 func (st *state) checkProofs(m *Matrix) []Problem {
 	var out []Problem
 	for i := range m.Rows {
@@ -277,47 +321,54 @@ func (st *state) checkProofs(m *Matrix) []Problem {
 		add := func(rule, format string, args ...any) {
 			out = append(out, Problem{Rule: rule, File: m.Path, Line: r.Line, Row: r.ID, Message: fmt.Sprintf(format, args...)})
 		}
-		cites := realCites(*r)
-		if len(cites) == 0 {
-			add(RuleProof, "a covered row must name a Go test as file:line, and this Test cell names none")
+		others, cites := otherCites(*r), realCites(*r)
+		if len(others)+len(cites) == 0 {
+			add(RuleProof, "a covered row must name a test as file:line, and this Test cell names none")
 			continue
 		}
-		resolved, carries := false, false
-		for _, c := range cites {
-			f, err := st.goIdx.file(c.Path)
-			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					add(RuleProof, "cites %s, which does not exist under the Go source root", c.Path)
-				} else {
-					add(RuleProof, "cites %s, which cannot be read: %v", c.Path, err)
-				}
-				continue
-			}
-			if len(c.Lines) == 0 {
-				add(RuleProof, "cites %s without a line number", c.Path)
-				continue
-			}
-			for _, line := range c.Lines {
-				fn, ok := f.funcAt(line)
-				if !ok && f.declCarries(line, r.ID) {
-					resolved, carries = true, true
-					continue
-				}
-				if !ok {
-					add(RuleProof, "%s:%d is not inside a test function", c.Path, line)
-					continue
-				}
-				resolved = true
-				if carriesID(f, fn, r.ID) {
-					carries = true
-				}
+		for _, c := range others {
+			if problem := st.otherProblem(c); problem != "" {
+				add(RuleProof, "%s", problem)
 			}
 		}
-		if resolved && !carries {
+		resolved, carries := st.checkGoCites(r.ID, cites, add)
+		// Only a Go test has to carry the ID, so another test may be the one that proves the row.
+		if resolved && !carries && len(others) == 0 {
 			add(RuleProofID, "no cited test carries the ID in its name or its subtest names (%s)", citeList(cites))
 		}
 	}
 	return out
+}
+
+// checkGoCites reports each cite that does not reach a Go test. It returns whether any cite does,
+// and whether any test it reaches carries the ID.
+func (st *state) checkGoCites(id string, cites []Cite, add func(rule, format string, args ...any)) (resolved, carries bool) {
+	for _, c := range cites {
+		f, err := st.goIdx.file(c.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			add(RuleProof, "cites %s, which does not exist under the Go source root", c.Path)
+			continue
+		}
+		if err != nil {
+			add(RuleProof, "cites %s, which cannot be read: %v", c.Path, err)
+			continue
+		}
+		if len(c.Lines) == 0 {
+			add(RuleProof, "cites %s without a line number", c.Path)
+			continue
+		}
+		for _, line := range c.Lines {
+			fn, ok := f.funcAt(line)
+			inTable := !ok && f.declCarries(line, id)
+			if !ok && !inTable {
+				add(RuleProof, "%s:%d is not inside a test function", c.Path, line)
+				continue
+			}
+			resolved = true
+			carries = carries || inTable || carriesID(f, fn, id)
+		}
+	}
+	return resolved, carries
 }
 
 func citeList(cites []Cite) string {

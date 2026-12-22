@@ -46,7 +46,7 @@ The checks, by rule name (the rows are `TOOL-039` to `TOOL-052` in `tools.md`):
 | `id-duplicate`, `id-prefix`, `id-retired` | IDs are unique; each prefix is in `conventions.md` and belongs to the file that owns it; a retired ID is not used again |
 | `summary` | The Summary counts, coverage fraction and percent, total, retired count, By phase line, and By v2 line equal the rows |
 | `index` | `README.md` lists every matrix and its rows, status counts, percent, open questions, and phases equal the file; its Totals and By phase tables equal the sums |
-| `proof`, `proof-id` | A covered row cites `file:line` of a Go test that exists, the line is inside a test function, and the function name or a string literal in it carries the row ID |
+| `proof`, `proof-id` | A covered row cites `file:line` of a Go test that exists, the line is inside a test function, and the function name or a string literal in it carries the row ID. A TypeScript test of this repository needs a file and a line that exist, and a test of another repository (`strait-dev/...`, or the `sdk` layer) is taken as given |
 | `orphan-id` | A scenario ID in a Go test name or string has a row; a retired ID in a test is reported |
 | `missing-has-test` | A row marked missing has no Go test that names its ID |
 | `partial-note` | A partial row says what is missing |
