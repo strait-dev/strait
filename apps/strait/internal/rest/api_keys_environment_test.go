@@ -26,7 +26,7 @@ func TestHandleCreateAPIKey_EnvironmentAndAdminScopeRules(t *testing.T) {
 			GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.Environment, error) {
 				return env, envErr
 			},
-			GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+			GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.RunLimits, error) {
 				return nil, nil
 			},
 			CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {

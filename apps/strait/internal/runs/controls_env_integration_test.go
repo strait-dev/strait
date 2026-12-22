@@ -31,7 +31,7 @@ type controlsEnv struct {
 	scope    store.ProjectScope
 	ofJob    *domain.Job
 	// quota is the quota every replay of the project reads.
-	quota *store.ProjectQuota
+	quota *store.RunLimits
 	// reaches is the answer of the environment check of a pipeline run.
 	reaches bool
 	// mayRunVersion is the answer of the check of another job version.
@@ -51,7 +51,7 @@ func newControlsEnv(t *testing.T) *controlsEnv {
 	logger := slog.New(slog.DiscardHandler)
 	e.engine = pipelines.NewPipelineEngine(e.store, e.queue, logger)
 	callback := pipelines.NewStepCallback(e.store, e.engine, logger)
-	quotas := func(context.Context, string) (*store.ProjectQuota, error) { return e.quota, nil }
+	quotas := func(context.Context, string) (*store.RunLimits, error) { return e.quota, nil }
 	admission := runs.Admission{Store: e.store, Queue: e.queue}
 
 	jobs, err := runs.NewJobKind(runs.JobKindConfig{
@@ -170,7 +170,7 @@ func (e *controlsEnv) limitQueuedRuns(t *testing.T, limit int) {
 	t.Helper()
 	e.exec(t, `INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, $2)
 		ON CONFLICT (project_id) DO UPDATE SET max_queued_runs = $2`, e.project, limit)
-	e.quota = &store.ProjectQuota{ProjectID: e.project, MaxQueuedRuns: limit}
+	e.quota = &store.RunLimits{ProjectID: e.project, MaxQueuedRuns: limit}
 }
 
 // replaysOf counts the runs that name the run as the one they run again.

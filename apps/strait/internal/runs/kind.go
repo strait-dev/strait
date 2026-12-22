@@ -212,7 +212,7 @@ type ReplayFinder interface {
 }
 
 // QuotaReader returns the quotas of a project, nil when it has none.
-type QuotaReader func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
+type QuotaReader func(ctx context.Context, projectID string) (*store.RunLimits, error)
 
 // payload is the input of a new run.
 type payload struct {

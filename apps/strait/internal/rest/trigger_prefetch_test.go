@@ -41,8 +41,8 @@ func TestTriggerPrefetch_Person(t *testing.T) {
 		ms.GetJobFunc = func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: sessTestProject, Enabled: true, Version: 1, TimeoutSecs: 30, CacheVersion: 1}, nil
 		}
-		ms.GetProjectQuotaFunc = func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{ProjectID: scope.ProjectID(), RateLimitRequests: 1000, RateLimitWindowSecs: 60, CacheVersion: 1}, nil
+		ms.GetProjectQuotaFunc = func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
+			return &store.RunLimits{ProjectID: scope.ProjectID(), RateLimitRequests: 1000, RateLimitWindowSecs: 60, CacheVersion: 1}, nil
 		}
 		ms.ListJobDependenciesFunc = func(context.Context, string, int, *domain.PageCursor) ([]domain.JobDependency, error) {
 			return nil, nil

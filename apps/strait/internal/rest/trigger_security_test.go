@@ -58,9 +58,9 @@ func TestTriggerJob_DryRunRejectsPriorityAboveLimit(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID}, nil
+			return &store.RunLimits{ProjectID: projectID}, nil
 		},
 	}
 	srv := newServerWithPriorityLimit(t, ms, &mockQueue{}, erroringLimit{err: huma.Error402PaymentRequired("dispatch priority exceeds plan limit")})
@@ -83,9 +83,9 @@ func TestTriggerJob_DryRunRejectsDailyCostBudgetExceeded(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return job, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
-			return &store.ProjectQuota{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
+			return &store.RunLimits{ProjectID: projectID, MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 		},
 		SumProjectDailyCostMicrousdFunc: func(_ context.Context, projectID string, timezone string) (int64, error) {
 			require.Equal(t, job.ProjectID,

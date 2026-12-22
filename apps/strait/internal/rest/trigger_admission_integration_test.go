@@ -44,7 +44,7 @@ func TestTriggerLimitGuardKeepsTimeoutsInsideTheGuard(t *testing.T) {
 	require.NoError(t, err)
 	job := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
 	job.RateLimitMax, job.RateLimitWindowSecs = 100, 60
-	quota := &store.ProjectQuota{ProjectID: projectID, MaxQueuedRuns: 100, MaxExecutingRuns: 100}
+	quota := &store.RunLimits{ProjectID: projectID, MaxQueuedRuns: 100, MaxExecutingRuns: 100}
 
 	timeouts := func(t *testing.T, ctx context.Context) (statement, lock string) {
 		t.Helper()

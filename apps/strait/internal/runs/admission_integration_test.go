@@ -21,7 +21,7 @@ func TestAdmissionGuard_ContendedLockIsBusy(t *testing.T) {
 	job := env.job(t, "admission-contended")
 	_, err := env.db.Pool.Exec(ctx, `INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, 100)`, job.ProjectID)
 	require.NoError(t, err)
-	limits := &store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100}
+	limits := &store.RunLimits{ProjectID: job.ProjectID, MaxQueuedRuns: 100}
 	key := store.ProjectAdmissionLockKey(job.ProjectID)
 
 	for _, tc := range []struct {

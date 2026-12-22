@@ -59,7 +59,7 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   job run takes a `Version` or a `Checkpoint`. Anything else is `ErrNotSupportedByKind`.
 
 Errors: `ErrInvalidTrigger` (as `*InvalidTriggerError` with `job_disabled`, `job_paused` or `payload_too_large`),
-`ErrLimitReached`, `ErrDeadLetterFull`, `ErrQueuedQuota`, `ErrExecutingQuota`, `ErrJobRateLimit`,
+`ErrLimitReached`, `ErrDeadLetterFull`, `ErrQueuedRunLimit`, `ErrExecutingRunLimit`, `ErrJobRateLimit`,
 `ErrCostBudget` (each an `ErrLimitReached`), `ErrAdmissionBusy` (the locks were held too long, so
 the trigger may be sent again), `ErrJobNotFound`, `ErrRunNotFound`, `ErrMixedBatch` (as
 `*MixedBatchError` with the first run that differs). Controls add `ErrInvalidRunStatus` (as

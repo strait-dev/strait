@@ -16,7 +16,7 @@ type triggerRequestState struct {
 	payload        json.RawMessage
 	payloadHash    string
 	idempotencyKey string
-	projectQuota   *store.ProjectQuota
+	projectQuota   *store.RunLimits
 	// keyReadByClaim says that the key was not looked up: the enqueue learns who holds it, and
 	// replayOr looks it up before any refusal.
 	keyReadByClaim bool

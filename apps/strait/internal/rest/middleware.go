@@ -1718,7 +1718,7 @@ func apiKeyHasRateLimit(apiKey *domain.APIKey) bool {
 	return apiKey != nil && apiKey.RateLimitRequests > 0 && apiKey.RateLimitWindowSecs > 0
 }
 
-func projectQuotaHasRateLimit(quota *store.ProjectQuota) bool {
+func projectQuotaHasRateLimit(quota *store.RunLimits) bool {
 	return quota != nil && quota.RateLimitRequests > 0 && quota.RateLimitWindowSecs > 0
 }
 

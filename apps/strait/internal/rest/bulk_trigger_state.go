@@ -24,7 +24,7 @@ type bulkTriggerState struct {
 	tx           store.DBTX
 	writeTx      store.DBTX
 	job          *domain.Job
-	projectQuota *store.ProjectQuota
+	projectQuota *store.RunLimits
 	batchID      string
 	base         triggerRunBase
 
@@ -74,7 +74,7 @@ type bulkItemAnswer struct {
 func newBulkTriggerState(
 	s *Server,
 	job *domain.Job,
-	projectQuota *store.ProjectQuota,
+	projectQuota *store.RunLimits,
 	batchID string,
 	items []bulkItem,
 ) *bulkTriggerState {

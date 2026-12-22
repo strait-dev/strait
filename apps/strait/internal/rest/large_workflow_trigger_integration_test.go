@@ -409,8 +409,8 @@ func TestWFL254_ALargeWorkflowTriggerAtTheRunQuotaUploadsNothing(t *testing.T) {
 	_, err := a.db.Pool.Exec(t.Context(), `INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, 1)
 		ON CONFLICT (project_id) DO UPDATE SET max_queued_runs = 1`, a.project)
 	require.NoError(t, err)
-	a.srv.quotaCache = newQuotaCache(time.Minute, func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
-		return &store.ProjectQuota{ProjectID: projectID, MaxQueuedRuns: 1}, nil
+	a.srv.quotaCache = newQuotaCache(time.Minute, func(_ context.Context, projectID string) (*store.RunLimits, error) {
+		return &store.RunLimits{ProjectID: projectID, MaxQueuedRuns: 1}, nil
 	})
 	runs, objects, rows := a.workflowRuns(t), len(a.s3.Names()), values()
 

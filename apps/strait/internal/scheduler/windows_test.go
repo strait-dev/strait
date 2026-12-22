@@ -59,8 +59,8 @@ func TestTRIG049_CronFireInsideAndOutsideTheWindow(t *testing.T) {
 		projectZone := job
 		projectZone.Timezone = ""
 		projectZone.ExecutionWindowCron = "* 22 * * *"
-		st := &mockCronStore{getProjectQuotaFn: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{ProjectID: projectID, Timezone: "Asia/Tokyo"}, nil
+		st := &mockCronStore{getProjectQuotaFn: func(_ context.Context, projectID string) (*store.RunLimits, error) {
+			return &store.RunLimits{ProjectID: projectID, Timezone: "Asia/Tokyo"}, nil
 		}}
 		run := windowFire(t, st, projectZone, nine)
 

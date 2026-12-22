@@ -37,7 +37,7 @@ type CronStore interface {
 	// ClaimCronFires, and the reads below it, let a batch cost a few statements
 	// instead of a few per fire.
 	ClaimCronFires(ctx context.Context, claims []store.CronFireClaim) (map[string]bool, error)
-	ScheduleProjectLimits(ctx context.Context, system store.SystemScope, projectIDs []string) (map[string]*store.ProjectQuota, error)
+	ScheduleProjectLimits(ctx context.Context, system store.SystemScope, projectIDs []string) (map[string]*store.RunLimits, error)
 	CountRunsByProjects(ctx context.Context, system store.SystemScope, projectIDs []string) (map[string]store.ProjectRunCounts, error)
 	CountRunsForJobsSince(ctx context.Context, system store.SystemScope, windows []store.JobWindow) (map[string]int, error)
 	CountActiveRunsForJobs(ctx context.Context, system store.SystemScope, jobIDs, excludeRunIDs []string) (map[string]int, error)
@@ -67,7 +67,7 @@ type CronQueue interface {
 
 // CronAdmissionStore reads what the project limits of a fire are checked against.
 type CronAdmissionStore interface {
-	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.RunLimits, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error)

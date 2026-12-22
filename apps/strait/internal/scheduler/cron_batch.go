@@ -513,7 +513,7 @@ func (cs *CronScheduler) claimCronJobFires(ctx context.Context, fires []*cronJob
 type cronLimits struct {
 	store CronStore
 
-	quotas    map[string]*store.ProjectQuota
+	quotas    map[string]*store.RunLimits
 	queued    map[string]int
 	executing map[string]int
 	recent    map[string]int
@@ -530,7 +530,7 @@ var _ runs.AdmissionStore = (*cronLimits)(nil)
 func (cs *CronScheduler) readCronLimits(ctx context.Context, fires []*cronJobFire) (*cronLimits, error) {
 	limits := &cronLimits{
 		store:  cs.store,
-		quotas: map[string]*store.ProjectQuota{}, queued: map[string]int{}, executing: map[string]int{},
+		quotas: map[string]*store.RunLimits{}, queued: map[string]int{}, executing: map[string]int{},
 		recent: map[string]int{}, active: map[string]int{}, cost: map[string]int64{},
 	}
 
@@ -624,8 +624,8 @@ func (l *cronLimits) SumProjectDailyCostMicrousd(ctx context.Context, projectID,
 	})
 }
 
-func (l *cronLimits) quota(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
-	return cached(l.quotas, projectID, func() (*store.ProjectQuota, error) {
+func (l *cronLimits) quota(ctx context.Context, projectID string) (*store.RunLimits, error) {
+	return cached(l.quotas, projectID, func() (*store.RunLimits, error) {
 		scope, err := store.NewProjectScope(projectID)
 		if err != nil {
 			return nil, fmt.Errorf("scope cron project: %w", err)
@@ -709,7 +709,7 @@ func (cs *CronScheduler) admitCronFire(ctx context.Context, limits *cronLimits, 
 }
 
 // cronJobTimezone is the job's time zone, else the project's, as the API trigger path has it.
-func cronJobTimezone(job *domain.Job, quota *store.ProjectQuota) string {
+func cronJobTimezone(job *domain.Job, quota *store.RunLimits) string {
 	if job.Timezone == "" && quota != nil {
 		return quota.Timezone
 	}
@@ -731,7 +731,7 @@ func jobFireRejection(f *cronJobFire, reason string) runs.Rejection {
 }
 
 // checkCronLimits holds a fire to the limits every trigger source is held to.
-func checkCronLimits(ctx context.Context, limits runs.AdmissionStore, job *domain.Job, quota *store.ProjectQuota) error {
+func checkCronLimits(ctx context.Context, limits runs.AdmissionStore, job *domain.Job, quota *store.RunLimits) error {
 	admission := runs.Admission{Store: limits}
 	if err := admission.CheckCostBudget(ctx, job.ProjectID, quota); err != nil {
 		return err

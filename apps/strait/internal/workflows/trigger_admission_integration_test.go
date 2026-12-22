@@ -62,7 +62,7 @@ func TestConform_WorkflowTriggerTakesTheAdmissionLock(t *testing.T) {
 	w.register(t, registration("v1"))
 	_, err := w.pool.Exec(ctx, `INSERT INTO project_settings (project_id) VALUES ($1) ON CONFLICT DO NOTHING`, w.project)
 	require.NoError(t, err)
-	quota := &store.ProjectQuota{MaxQueuedRuns: 1}
+	quota := &store.RunLimits{MaxQueuedRuns: 1}
 	admit := func(ctx context.Context, tx store.DBTX, projectID string) error {
 		return runs.Admission{}.GuardProject(ctx, tx, projectID, quota)
 	}
@@ -105,7 +105,7 @@ func TestConform_WorkflowTriggerTakesTheAdmissionLock(t *testing.T) {
 	}))
 
 	// The workflow trigger then held the lock, counted the fire's run and was refused.
-	require.ErrorIs(t, triggerErr, runs.ErrQueuedQuota)
+	require.ErrorIs(t, triggerErr, runs.ErrQueuedRunLimit)
 	require.NoError(t, log.Do("Commit", func() (tracelog.State, error) {
 		return admissionState(t, w.pool, w.project, true), nil
 	}))
