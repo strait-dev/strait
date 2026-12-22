@@ -162,15 +162,24 @@ func (s *Server) dbBackpressure(next http.Handler) http.Handler {
 			s.shedForDatabase(w, r, gate.pool, class, verdict)
 			return
 		}
-		defer ticket.Release()
-		if isWorkflowStepSave(r) {
+		slot := &dbSlot{gate: gate, class: class, ticket: ticket, record: func(ctx context.Context, verdict dbAdmissionVerdict) {
+			s.recordDBAdmission(ctx, gate.pool, class, verdict)
+		}}
+		defer slot.leave()
+		switch {
+		case isWorkflowStepSave(r):
 			// A step save waits in the group commit of the Saver, whose one statement at a time holds one
 			// connection for a whole group and whose queue is bounded per project. A slot held through that wait
 			// would cap the saves at the slots of the pool, not at the database. The save was admitted above, so
 			// a full pool still refuses it; its slot goes back at once.
-			ticket.Release()
+			slot.leave()
+		case store.InTriggerContext(r.Context()):
+			// A trigger that a full pool cannot serve is refused here, before it costs anything. The others
+			// authenticate and are counted by the rate limits without a slot: the caches answer both.
+			slot.lend()
 		}
-		next.ServeHTTP(&dbAdmissionWriter{ResponseWriter: w, ticket: ticket}, r)
+		next.ServeHTTP(&dbAdmissionWriter{ResponseWriter: w, slot: slot},
+			r.WithContext(context.WithValue(r.Context(), dbSlotContextKey{}, slot)))
 	})
 }
 

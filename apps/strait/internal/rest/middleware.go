@@ -1275,6 +1275,12 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		if projectID == "" {
 			// Routes with no project context (public endpoints, health
 			// checks) skip the tx wrap entirely.
+			giveBack, err := dbSlotFrom(r.Context()).take(r.Context())
+			if err != nil {
+				refuseWithoutConnection(s, w, r, err)
+				return
+			}
+			defer giveBack()
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -1283,6 +1289,11 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// The body is read before the transaction can take a connection: a caller that sends it slowly
+		// would hold the connection for as long, and a pool of them would stop every other request.
+		slot := dbSlotFrom(r.Context())
+		slot.lend()
+		s.peekRequestBody(r)
 		ctx, proceed := s.admitEnqueueBeforeTx(w, r, projectID)
 		if !proceed {
 			return
@@ -1294,16 +1305,14 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		storedNothing := false
 		defer func() { s.releaseReservation(r.Context(), projectID, reservation, storedNothing) }()
 		admissionCtx, admissionCancel := context.WithTimeout(ctx, databaseAdmissionOperationTimeout)
-		tx, err := store.BeginRequestTx(admissionCtx, s.txPool, projectID)
+		tx, err := store.BeginRequestTxWith(admissionCtx, s.txPool, projectID, store.RequestTxOptions{
+			AcquireTimeout: databaseAdmissionOperationTimeout,
+			Admit:          slot.take,
+		})
 		admissionCancel()
 		if err != nil {
 			storedNothing = true
-			if s.databaseAdmission429Enabled() && isRetryableDatabaseAdmissionError(err) {
-				slog.Info("retryable RLS tx begin failure", fieldProjectID, projectID, fieldError, err)
-				respondDatabaseAdmission429(w, r)
-				return
-			}
-			respondServerError(w, r, "security context initialization failed", err)
+			refuseWithoutConnection(s, w, r, err)
 			return
 		}
 
@@ -1335,6 +1344,22 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(bw, r.WithContext(ctx))
 
 		panicked = false
+		// refused answers a request that got no connection. The handler may have made anything of the
+		// error, a success included, so what it answered is dropped. There is no transaction to roll back.
+		refused := func() bool {
+			refusal := store.RequestTxRefusal(tx)
+			if refusal == nil {
+				return false
+			}
+			storedNothing = true
+			slog.InfoContext(ctx, "request got no database connection", fieldProjectID, projectID, fieldError, refusal)
+			hooks.runRollback(context.Background())
+			refuseWithoutConnection(s, w, r, refusal)
+			return true
+		}
+		if refused() {
+			return
+		}
 		if err := bw.Err(); err != nil {
 			storedNothing = true
 			rollbackDetached(ctx, tx, "after oversized response")
@@ -1358,6 +1383,9 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		// not commit or its outcome is unknown, so the buffered success response
 		// is dropped.
 		if err != nil {
+			if refused() {
+				return
+			}
 			hooks.runRollback(context.Background())
 			if commitOutcomeUnknown(err) {
 				slog.WarnContext(ctx, "request commit outcome unknown", fieldProjectID, projectID, fieldError, err)

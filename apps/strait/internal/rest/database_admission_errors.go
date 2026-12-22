@@ -19,7 +19,7 @@ func isRetryableDatabaseAdmissionError(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
-	if pgconn.Timeout(err) || pgconn.SafeToRetry(err) {
+	if _, shed := errors.AsType[*dbShedError](err); shed || pgconn.Timeout(err) || pgconn.SafeToRetry(err) {
 		return true
 	}
 	if isRetryableDatabaseAdmissionMessage(err) {

@@ -85,9 +85,10 @@ type dbAdmissionConfig struct {
 // line is already too long to drain in time, so overload shows up as a short
 // wait or an early 429 instead of a pile of requests inside the pool.
 //
-// A slot is held from admission to the first byte of the response. By then the
+// A slot is held to the first byte of the response at the latest. By then the
 // request has finished its database work (a write buffers its response until
-// after commit), so a long stream or upgrade does not keep a slot.
+// after commit), so a long stream or upgrade does not keep a slot. A request with
+// a transaction holds it only while the transaction has a connection: see dbSlot.
 type dbAdmissionGate struct {
 	stats      func() PoolBackpressureStats
 	thresholds [dbAdmissionClassCount]float64
@@ -147,7 +148,12 @@ type dbAdmissionTicket struct {
 }
 
 // Release gives the slot back and lets the next request in line in.
-func (t *dbAdmissionTicket) Release() {
+func (t *dbAdmissionTicket) Release() { t.end(true) }
+
+// withdraw is Release for a slot that did no database work, whose hold time says nothing.
+func (t *dbAdmissionTicket) withdraw() { t.end(false) }
+
+func (t *dbAdmissionTicket) end(measured bool) {
 	if t == nil || t.gate == nil {
 		return
 	}
@@ -158,9 +164,11 @@ func (t *dbAdmissionTicket) Release() {
 		if lane.inflight > 0 {
 			lane.inflight--
 		}
-		if lane.service == 0 {
+		switch {
+		case !measured:
+		case lane.service == 0:
 			lane.service = hold
-		} else {
+		default:
 			lane.service += (hold - lane.service) / dbAdmissionServiceWeight
 		}
 		lane.mu.Unlock()
@@ -341,28 +349,28 @@ func (g *dbAdmissionGate) armRecheck(class dbAdmissionClass) {
 type dbAdmissionWriter struct {
 	http.ResponseWriter
 
-	ticket *dbAdmissionTicket
+	slot *dbSlot
 }
 
 func (w *dbAdmissionWriter) WriteHeader(code int) {
-	w.ticket.Release()
+	w.slot.leave()
 	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *dbAdmissionWriter) Write(b []byte) (int, error) {
-	w.ticket.Release()
+	w.slot.leave()
 	return w.ResponseWriter.Write(b)
 }
 
 func (w *dbAdmissionWriter) Flush() {
-	w.ticket.Release()
+	w.slot.leave()
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
 }
 
 func (w *dbAdmissionWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	w.ticket.Release()
+	w.slot.leave()
 	if h, ok := w.ResponseWriter.(http.Hijacker); ok {
 		return h.Hijack()
 	}
@@ -374,7 +382,7 @@ func (w *dbAdmissionWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 func releaseDBAdmission(w http.ResponseWriter) {
 	for w != nil {
 		if admitted, ok := w.(*dbAdmissionWriter); ok {
-			admitted.ticket.Release()
+			admitted.slot.leave()
 			return
 		}
 		wrapped, ok := w.(interface{ Unwrap() http.ResponseWriter })

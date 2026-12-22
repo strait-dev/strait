@@ -201,6 +201,8 @@ type wireRig struct {
 type wireOptions struct {
 	maxConns int32
 	bucket   queue.BackpressureConfig
+	// gated puts the admission gate of the trigger pool in front of the server.
+	gated bool
 }
 
 func newWireRig(tb testing.TB, opts wireOptions) *wireRig {
@@ -245,12 +247,17 @@ func newWireRig(tb testing.TB, opts wireOptions) *wireRig {
 	queries := store.NewWithContextRouting(db)
 	queries.SetSecretEncryptionKey("trigger-wire-encryption-key-32ch")
 	bucket := queue.NewBackpressure(db, opts.bucket, true)
+	var stats, triggerStats PoolStatter
+	if opts.gated {
+		stats, triggerStats = newMockPoolStatter(0, 100), loadPoolStatter{pool}
+	}
 	server := NewServer(ServerDeps{
 		Config: &config.Config{
 			InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey,
 			RateLimitRequests: 1_000_000, TriggerRateLimitRequests: 1_000_000, TriggerRateLimitWindow: time.Minute,
 			APIKeyCacheTTL: time.Minute, PermissionCacheTTL: 5 * time.Minute, ProjectQuotaCacheTTL: time.Minute,
 			JobCacheTTL: 5 * time.Minute, JobDepsCacheTTL: 5 * time.Minute, MaxBulkTriggerItems: 500,
+			DBBackpressureMaxWait: 75 * time.Millisecond,
 		},
 		Store: queries,
 		Queue: queue.NewPgQueQueue(db, queue.NewPostgresRunWriter(db, queue.WithBackpressureController(bucket)), queue.PgQueConfig{
@@ -260,8 +267,10 @@ func newWireRig(tb testing.TB, opts wireOptions) *wireRig {
 			RunAdmission:  queue.UsageRunAdmission(meters),
 			RunCounter:    queue.UsageRunCounter(meters),
 		}),
-		TxPool:      db,
-		RedisClient: client,
+		TxPool:             db,
+		RedisClient:        client,
+		PoolStatter:        stats,
+		TriggerPoolStatter: triggerStats,
 	})
 	tb.Cleanup(server.Close)
 	return &wireRig{server: server, db: env.DB, pool: pool, redis: client, bucket: bucket, log: wire}

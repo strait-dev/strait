@@ -65,18 +65,32 @@ func Defer(ctx context.Context, db DBTX, stmt Deferred) error {
 	return stmt.check(db.Exec(ctx, stmt.SQL, stmt.Args...))
 }
 
-// BeginRequestTx begins the transaction of an API request of projectID. No statement reaches a
-// table before the transaction names the project for row level security. On a pool the BEGIN and
-// the project travel with the first statement of the request, and a request that sends none asks
-// the database for nothing; the connection is taken now, so a full pool fails here.
+// RequestTxOptions says how the transaction of a request gets its connection. The zero value takes
+// one as soon as the pool has it, for as long as the statement that needs it may wait.
+type RequestTxOptions struct {
+	// AcquireTimeout bounds the wait for a connection of the pool.
+	AcquireTimeout time.Duration
+	// Admit is asked before the connection is taken, and may wait. What it returns runs once, after
+	// the connection was given back. Its error refuses the transaction.
+	Admit func(context.Context) (leave func(), err error)
+}
+
+// BeginRequestTx is BeginRequestTxWith with no options.
 func BeginRequestTx(ctx context.Context, db TxBeginner, projectID string) (pgx.Tx, error) {
+	return BeginRequestTxWith(ctx, db, projectID, RequestTxOptions{})
+}
+
+// BeginRequestTxWith begins the transaction of an API request of projectID. No statement reaches a
+// table before the transaction names the project for row level security. On a pool the BEGIN and
+// the project travel with the first statement of the request, which is also what takes the
+// connection: until then the request holds none, and one that sends no statement asks the database
+// for nothing. A pool with no connection to give fails that statement and refuses the transaction
+// (RequestTxRefusal). A database that is not a pool begins now and reads no options.
+func BeginRequestTxWith(ctx context.Context, db TxBeginner, projectID string, opts RequestTxOptions) (pgx.Tx, error) {
+	inTrigger := InTriggerContext(ctx)
 	ctx = ProjectScopedContext(ctx, projectID)
 	if pool, ok := db.(connAcquirer); ok {
-		conn, err := pool.Acquire(ctx)
-		if err != nil {
-			return nil, err
-		}
-		tx := &requestTx{conn: conn}
+		tx := &requestTx{pool: pool, projectID: projectID, inTrigger: inTrigger, opts: opts}
 		tx.pending = []keptStatement{
 			{SQL: "begin", begins: true},
 			{SQL: setProjectSQL, Args: []any{projectID}},
@@ -100,6 +114,18 @@ func BeginRequestTx(ctx context.Context, db TxBeginner, projectID string) (pgx.T
 	return TxScopedTo(tx, projectID), nil
 }
 
+// RequestTxRefusal returns why the transaction of a request got no connection, or nil. Nothing of
+// such a transaction reached the database, whatever the code that ran in it made of the error.
+func RequestTxRefusal(tx pgx.Tx) error {
+	if marked, ok := tx.(*projectTx); ok {
+		tx = marked.Tx
+	}
+	if request, ok := tx.(*requestTx); ok {
+		return request.refused
+	}
+	return nil
+}
+
 // keptStatement is a statement waiting to be sent.
 type keptStatement struct {
 	Deferred
@@ -113,7 +139,16 @@ type keptStatement struct {
 // requestTx is a pgx.Tx over a connection of its own. Like any transaction it serves one
 // goroutine.
 type requestTx struct {
-	conn    *pgxpool.Conn
+	pool      connAcquirer
+	projectID string
+	inTrigger bool
+	opts      RequestTxOptions
+	// conn is nil until the first statement is sent.
+	conn *pgxpool.Conn
+	// leave is what Admit returned, until it runs.
+	leave func()
+	// refused is why the transaction got no connection.
+	refused error
 	pending []keptStatement
 	// open holds the savepoints not ended yet, outermost first.
 	open   []*requestSavepoint
@@ -223,8 +258,13 @@ func (t *requestTx) Prepare(ctx context.Context, name, sql string) (*pgconn.Stat
 func (t *requestTx) LargeObjects() pgx.LargeObjects { return pgx.LargeObjects{} }
 
 // Conn implements pgx.Tx. A statement sent on the connection itself does not wait for the kept
-// ones, so nothing but a look at the connection may use it.
-func (t *requestTx) Conn() *pgx.Conn { return t.conn.Conn() }
+// ones, so nothing but a look at the connection may use it. It is nil before the first statement.
+func (t *requestTx) Conn() *pgx.Conn {
+	if t.conn == nil {
+		return nil
+	}
+	return t.conn.Conn()
+}
 
 // Begin implements pgx.Tx with a savepoint. Its name is its depth: each name is prepared once on
 // a connection, so a request that opens many in turn must not make up new ones.
@@ -292,10 +332,55 @@ func (t *requestTx) deferStatement(_ context.Context, stmt Deferred) (bool, erro
 	return true, nil
 }
 
+// connect takes the connection of the transaction for its first statement. A caller that was gone
+// before it asked leaves the transaction as it was; any other failure refuses it for good, so that
+// code that carries on after the error cannot commit half of the request.
+func (t *requestTx) connect(ctx context.Context) error {
+	if t.conn != nil {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if t.opts.Admit != nil {
+		leave, err := t.opts.Admit(ctx)
+		if err != nil {
+			return t.refuse(err)
+		}
+		t.leave = leave
+	}
+	// The statement may name a scope or a pool of its own; the transaction keeps the ones it began with.
+	ctx = ProjectScopedContext(ctx, t.projectID)
+	if t.inTrigger {
+		ctx = TriggerContext(ctx)
+	}
+	if t.opts.AcquireTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, t.opts.AcquireTimeout)
+		defer cancel()
+	}
+	conn, err := t.pool.Acquire(ctx)
+	if err != nil {
+		t.giveBack()
+		return t.refuse(err)
+	}
+	t.conn = conn
+	return nil
+}
+
+func (t *requestTx) refuse(err error) error {
+	err = fmt.Errorf("take a connection for the request: %w", err)
+	t.refused, t.lost = err, err
+	return err
+}
+
 // send sends the kept statements and then queries in one round trip, and returns the results of
 // queries. An error of a kept statement is the error of the call, and queries did not run.
 func (t *requestTx) send(ctx context.Context, queries []*pgx.QueuedQuery) (pgx.BatchResults, error) {
 	if err := t.usable(); err != nil {
+		return nil, err
+	}
+	if err := t.connect(ctx); err != nil {
 		return nil, err
 	}
 	kept := t.pending
@@ -348,6 +433,9 @@ func (t *requestTx) checkBeforeCommit(ctx context.Context) error {
 // abandon ends the transaction on the server if one is open there. A connection that cannot do
 // it is closed, which ends the transaction too.
 func (t *requestTx) abandon(ctx context.Context) error {
+	if t.conn == nil {
+		return nil
+	}
 	conn := t.conn.Conn()
 	if conn.PgConn().TxStatus() == pgTxIdle {
 		return nil
@@ -363,7 +451,18 @@ func (t *requestTx) hasEnded() bool { return t.closed }
 
 func (t *requestTx) release() {
 	t.closed, t.pending, t.open = true, nil, nil
-	t.conn.Release()
+	t.giveBack()
+}
+
+// giveBack returns the connection to the pool, then leaves the place Admit gave.
+func (t *requestTx) giveBack() {
+	if t.conn != nil {
+		t.conn.Release()
+	}
+	if t.leave != nil {
+		t.leave()
+		t.leave = nil
+	}
 }
 
 // requestSavepoint is a savepoint of a requestTx.

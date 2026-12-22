@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -263,5 +264,101 @@ func TestRequestTx_KeptStatements(t *testing.T) {
 		require.Error(t, tx.Commit(gone))
 		assert.Empty(t, stored(t))
 		usable(t)
+	})
+}
+
+// A request waits for its body and its caches with its transaction begun, so the transaction takes a connection
+// only when there is a statement to send, and a pool with none to give refuses the whole request.
+func TestRequestTx_ConnectionIsTakenByTheFirstStatement(t *testing.T) {
+	ctx := t.Context()
+	cfg := testDB.Pool.Config()
+	cfg.MaxConns, cfg.MinConns = 1, 0
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	projectID := testutil.ID("request-tx-lazy")
+	begin := func(t *testing.T, opts store.RequestTxOptions) pgx.Tx {
+		t.Helper()
+		tx, err := store.BeginRequestTxWith(ctx, pool, projectID, opts)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		return tx
+	}
+
+	t.Run("DB-173 more requests than connections are open at once and each sends in turn", func(t *testing.T) {
+		var open []pgx.Tx
+		for range 3 {
+			open = append(open, begin(t, store.RequestTxOptions{}))
+		}
+		assert.Zero(t, pool.Stat().AcquiredConns())
+		for _, tx := range open {
+			var named string
+			require.NoError(t, tx.QueryRow(ctx, "SELECT current_setting('app.current_project_id')").Scan(&named))
+			assert.Equal(t, projectID, named)
+			assert.Equal(t, int32(1), pool.Stat().AcquiredConns())
+			require.NoError(t, tx.Commit(ctx))
+			assert.Zero(t, pool.Stat().AcquiredConns())
+		}
+	})
+
+	t.Run("DB-173 the place of a request is left after its connection went back", func(t *testing.T) {
+		asked, held := 0, []int32(nil)
+		tx := begin(t, store.RequestTxOptions{Admit: func(context.Context) (func(), error) {
+			asked++
+			return func() { held = append(held, pool.Stat().AcquiredConns()) }, nil
+		}})
+		assert.Zero(t, asked)
+		for range 2 {
+			_, err := tx.Exec(ctx, "SELECT 1")
+			require.NoError(t, err)
+		}
+		assert.Equal(t, 1, asked)
+		assert.Empty(t, held)
+		require.NoError(t, tx.Commit(ctx))
+		assert.Equal(t, []int32{0}, held)
+	})
+
+	t.Run("DB-173 a full pool refuses the transaction for good", func(t *testing.T) {
+		left := 0
+		tx := begin(t, store.RequestTxOptions{
+			AcquireTimeout: 20 * time.Millisecond,
+			Admit:          func(context.Context) (func(), error) { return func() { left++ }, nil },
+		})
+		require.NoError(t, store.RequestTxRefusal(tx))
+		busy, err := pool.Acquire(ctx)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, "SELECT 1")
+		busy.Release()
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, store.RequestTxRefusal(tx), context.DeadlineExceeded)
+		assert.Equal(t, 1, left)
+		_, err = tx.Exec(ctx, "SELECT 1")
+		require.ErrorIs(t, err, context.DeadlineExceeded, "the pool has a connection again, and the request is still refused")
+		require.Error(t, tx.Commit(ctx))
+		assert.Equal(t, 1, left)
+		assert.Zero(t, pool.Stat().AcquiredConns())
+	})
+
+	t.Run("DB-173 a request that is not admitted takes no connection", func(t *testing.T) {
+		full := errors.New("full")
+		tx := begin(t, store.RequestTxOptions{Admit: func(context.Context) (func(), error) { return nil, full }})
+		acquired := pool.Stat().AcquireCount()
+		require.ErrorIs(t, tx.QueryRow(ctx, "SELECT 1").Scan(new(int)), full)
+		require.ErrorIs(t, store.RequestTxRefusal(tx), full)
+		require.NoError(t, tx.Rollback(ctx))
+		assert.Equal(t, acquired, pool.Stat().AcquireCount())
+	})
+
+	t.Run("DB-173 a statement whose caller is gone refuses nothing", func(t *testing.T) {
+		tx := begin(t, store.RequestTxOptions{})
+		gone, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := tx.Exec(gone, "SELECT 1")
+		require.ErrorIs(t, err, context.Canceled)
+		require.NoError(t, store.RequestTxRefusal(tx))
+		_, err = tx.Exec(ctx, "SELECT 1")
+		require.NoError(t, err)
+		require.NoError(t, tx.Commit(ctx))
 	})
 }

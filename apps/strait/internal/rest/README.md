@@ -109,8 +109,13 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    (API, trigger or analytics, `db_pool_gates.go`) and answers 429 with `Retry-After` past its line (a step save of a workflow
    gives its slot back once admitted, because it waits in the group commit of the Saver, which holds one connection for a
    whole group and bounds its own queue: `isWorkflowStepSave`); then `rlsTxMiddleware` begins a transaction with the
-   project set as the row level security scope (`store.BeginRequestTx`, which sends both with the first
-   statement of the handler).
+   project set as the row level security scope (`store.BeginRequestTxWith`, which sends both with the first
+   statement of the handler). It reads the body first (`peekRequestBody`), and the transaction takes its connection
+   with that first statement, so a caller that sends its body slowly, or a cache that answers late, holds none.
+   The admission slot goes the same way (`dbSlot`, `db_slot.go`): a trigger that a full pool cannot serve is refused
+   before it authenticates and lends its slot back at once, any other write lends it when the transaction begins, and
+   the first statement takes one again until the connection is given back. A request that then gets no slot or no
+   connection is a 429 whatever its handler made of the error (`store.RequestTxRefusal`), and it stored nothing.
 
    What decides a trigger is read from Redis on every request: the authentication throttle, the key, the
    quota and the job's dependencies in one pipeline (`prefetchAuth`), or, for a signed-in person, the
