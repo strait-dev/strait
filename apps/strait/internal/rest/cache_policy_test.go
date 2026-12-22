@@ -22,7 +22,7 @@ func TestAPIStrongCacheConstructorsRegisterRuntimeNamespaces(t *testing.T) {
 
 	_ = newAPIKeyCache(time.Minute, deps)
 	_ = newPermissionCache(time.Minute, deps)
-	_ = newQuotaCache(time.Minute, func(context.Context, string) (*store.ProjectQuota, error) {
+	_ = newQuotaCache(time.Minute, func(context.Context, string) (*store.RunLimits, error) {
 		return nil, nil
 	}, deps)
 	_ = newAPIJobCache(time.Minute, func(context.Context, string) (*domain.Job, error) {

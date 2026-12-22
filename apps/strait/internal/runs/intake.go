@@ -48,11 +48,14 @@ type IntakeResult struct {
 // with one key. Any other refusal fails the whole request.
 //
 // The caller checks the job, the dead-letter cap (CheckDeadLetterLimit) and the
-// counted limits once for the request.
+// counted limits once for the request. Runs of more than one project or job are
+// refused with ErrMixedBatch before anything is written.
 func (t *Triggerer) CreateBatch(ctx context.Context, req IntakeRequest) ([]IntakeResult, error) {
-	results := make([]IntakeResult, len(req.Runs))
 	if len(req.Runs) == 0 {
-		return results, nil
+		return []IntakeResult{}, nil
+	}
+	if err := checkOneJob(req.Runs); err != nil {
+		return nil, err
 	}
 	intake, ok := t.queue.(IntakeQueue)
 	if !ok {
@@ -63,8 +66,14 @@ func (t *Triggerer) CreateBatch(ctx context.Context, req IntakeRequest) ([]Intak
 	if err != nil {
 		return nil, err
 	}
+	return t.answerIntake(ctx, req.Runs, heldBy)
+}
+
+// answerIntake answers for each run with itself, or with the run that holds its key when heldBy names one.
+func (t *Triggerer) answerIntake(ctx context.Context, batch []*domain.JobRun, heldBy []string) ([]IntakeResult, error) {
+	results := make([]IntakeResult, len(batch))
 	var heldKeys []string
-	for i, run := range req.Runs {
+	for i, run := range batch {
 		if heldBy[i] != "" {
 			heldKeys = append(heldKeys, run.IdempotencyKey)
 			continue
@@ -74,15 +83,15 @@ func (t *Triggerer) CreateBatch(ctx context.Context, req IntakeRequest) ([]Intak
 	if len(heldKeys) == 0 {
 		return results, nil
 	}
-	scope, err := store.NewProjectScope(req.Runs[0].ProjectID)
+	scope, err := store.NewProjectScope(batch[0].ProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("find runs by idempotency key: %w", err)
 	}
-	holders, err := t.ExistingByKey(ctx, scope, req.Runs[0].JobID, heldKeys)
+	holders, err := t.ExistingByKey(ctx, scope, batch[0].JobID, heldKeys)
 	if err != nil {
 		return nil, err
 	}
-	for i, run := range req.Runs {
+	for i, run := range batch {
 		if heldBy[i] == "" {
 			continue
 		}
@@ -93,6 +102,18 @@ func (t *Triggerer) CreateBatch(ctx context.Context, req IntakeRequest) ([]Intak
 		results[i] = IntakeResult{Run: holder, Existing: true}
 	}
 	return results, nil
+}
+
+// checkOneJob refuses runs of more than one project or job: the keys other runs hold are looked up
+// for one job, so a run of another job would answer with a conflict or with a run that is not its own.
+func checkOneJob(batch []*domain.JobRun) error {
+	first := batch[0]
+	for i, run := range batch {
+		if run.ProjectID != first.ProjectID || run.JobID != first.JobID {
+			return &MixedBatchError{Index: i}
+		}
+	}
+	return nil
 }
 
 // ExistingByKey is Existing for many keys of a job. A key no run holds is absent

@@ -108,17 +108,35 @@ func peekBody(r *http.Request, limit int64) (body []byte, whole bool) {
 	if r.Body == nil {
 		return nil, false
 	}
+	if peeked, ok := r.Body.(*peekedBody); ok && !peeked.touched && peeked.limit == limit {
+		return peeked.body, peeked.whole
+	}
 	sent := r.Body
 	body, err := io.ReadAll(io.LimitReader(sent, limit+1))
 	var rest io.Reader = sent
 	if err != nil {
 		rest = failedReader{err: err}
 	}
-	r.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(body), rest), sent}
-	return body, err == nil && int64(len(body)) <= limit
+	whole = err == nil && int64(len(body)) <= limit
+	r.Body = &peekedBody{Closer: sent, next: io.MultiReader(bytes.NewReader(body), rest), body: body, whole: whole, limit: limit}
+	return body, whole
+}
+
+// peekedBody is a request body that was read ahead, so another look at it copies nothing.
+type peekedBody struct {
+	io.Closer
+
+	next  io.Reader
+	body  []byte
+	whole bool
+	limit int64
+	// touched is set once somebody reads the body itself.
+	touched bool
+}
+
+func (b *peekedBody) Read(p []byte) (int, error) {
+	b.touched = true
+	return b.next.Read(p)
 }
 
 type failedReader struct{ err error }

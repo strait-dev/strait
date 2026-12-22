@@ -68,20 +68,29 @@ cost with the final move and `usage` settles what is left owed (`RunMove.Charge`
    at least a gap apart (`QUEUE_WAKE_POLL_GAP`, 40 ms), and the wakes between polls become one poll at the end
    of the gap. The first wake after a quiet spell polls at once. The gap doubles (up to
    `QUEUE_WAKE_POLL_GAP_MAX`) while a poll claims 16 or more runs, and halves while it claims 4 or fewer
-   (`nextWakePollGap`). After a full claim the next poll follows at once while slots are free, and as soon as
-   a run frees one otherwise, so a backlog is claimed without waiting for the ticker. A poll is skipped when memory pressure trips, the database circuit is open, or the
+   (`nextWakePollGap`). After a full claim the backlog is claimed without waiting for a wake or the ticker: at once while a quarter
+   of the slots (at most 25, `drainRoom`) are open, and otherwise when runs opened that many, but no later than `drainGap`
+   (10 ms) after the last claim or `drainGather` (5 ms) after the first slot opened. A claim costs about four commits whatever its
+   size, so one for each finished run would cost more than the run. A pass is full when it took all it asked for;
+   one that the free slots of the workers held back is asked for again only when a run ends. A poll is skipped when memory pressure trips, the database circuit is open, or the
    pool has no free slot. When the notifier degrades, the loop polls at the degraded interval.
 2. **Claim.** `dequeueRuns` asks the queue for as many runs as the pool has free slots under the limit of
-   `AdaptiveConcurrency`, up to `MAX_DEQUEUE_BATCH_SIZE`, optionally by partition. The claim runs under its own context that outlives the
+   `AdaptiveConcurrency`, up to `MAX_DEQUEUE_BATCH_SIZE`, optionally by partition. Of a worker queue it asks for no more runs than its
+   workers have open slots, less the runs claimed before that have not taken a slot yet (`workerSlots`). The claim runs under its own context that outlives the
    shutdown signal by `claimShutdownGrace` (5 s), because a claim cut mid-statement can commit without its
    reply being read. Every claimed run is submitted to the pool.
+   A run of a worker takes a slot of the pool apart from those of HTTP runs (`WithWorkerCalls`), so slow
+   endpoints and busy workers do not hold each other back. The open slots of the workers bound these runs, up to
+   `MaxWorkerCalls` (2,000) a process. While database pressure holds the limit under where it started, they get
+   the same share of the workers' slots (`WorkerShare`).
 3. **Execute.** Each status write is fenced on the run's claim generation (`store.WithRunClaim`), so an
    attempt that outlived its lease cannot end or requeue the attempt that replaced it. In order: resolve the
-   job and its policy; `admitRun`; for HTTP, `prepareHTTPDispatch` (environment endpoint override, circuit,
+   job and its policy; `admitRun`; for HTTP, `prepareHTTPDispatch` (environment endpoint override, read once a second for each environment, circuit,
    health score and gate guards, then the per-job bulkhead slot); move the run to `running`; register the
    heartbeat; call with an attempt timeout bounded by the run timeout; on success write the result, on error
    apply the retry policy or dead-letter, on timeout `handleTimeout`. A worker-mode run is dispatched to a
-   connected worker instead; `ErrNoWorkerAvailable` leaves the run queued.
+   connected worker instead; `ErrNoWorkerAvailable` puts the run back in the queue on the same attempt, not to be
+   claimed for `noFreeWorkerWait` (1 s): the release of due runs sends it again.
 4. **Waits cost no slot.** A run whose call cannot be made yet (a full or closed endpoint, a bulkhead at
    capacity, a gate that is closed) is moved back to `queued` with a wake time and holds no worker and no
    concurrency slot. A gate-closed run is parked behind the gate and spends no attempt and no snooze budget
@@ -161,7 +170,9 @@ raises a panic again, so `executeClaimed` fails that run and no other.
 
 A claimed run beats every `HEARTBEAT_INTERVAL` (5 s) in one batch write. A run whose beats stop for
 `STALE_THRESHOLD` (20 s, which is also the lease a claim gives) is taken over by the scheduler's reaper, and
-the late writes of the old holder are refused by the claim fence. Heartbeats outlive the poll context and
+the late writes of the old holder are refused by the claim fence. The manager holds a claim by run and claim
+generation, so the end of an old attempt never stops the beats of a newer claim of the same run in the same
+process. Heartbeats outlive the poll context and
 end only when the pool is idle, and a panic in one beat does not stop the next ones, so a run draining
 through shutdown keeps its claim. `Drain` stops claiming first (a poll in flight still hands its runs to a
 running pool), then finishes the pool, then waits for pipeline callbacks and run cost records (10 s each),
@@ -242,16 +253,17 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 
 | Variable | Default | Effect |
 |---|---|---|
-| `WORKER_CONCURRENCY` | 100 | Where the limit on runs going at once starts and returns to when idle. A start below the maximum makes a first burst wait for the limit to grow. |
+| `WORKER_CONCURRENCY` | 300 | Where the limit on HTTP runs going at once starts and returns to when idle. A start below the maximum makes a first burst wait for the limit to grow. |
 | `POLLER_INTERVAL` | 1 s | Ticker poll of the executor, and the longest the release of due runs goes without a look (capped at 1 s there); must be below the heartbeat interval. |
 | `WORKER_QUEUE_SIZE` | 1024 | Pool task queue; 0 is unbounded. |
 | `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 20 ms. `BenchmarkCompleteAtRate` shows the trade: at 1,200 runs a second, 5 ms puts 7 runs in a commit, 10 ms 13 and 20 ms 25, and the median run waits 7, 11 and 19 ms. |
 | `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. A gateway uses it for the calls of its workers. |
-| `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one poll claims. |
-| `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 100 | Bounds of the limit on runs going at once. The pool has room for the maximum. |
+| `MAX_DEQUEUE_BATCH_SIZE` | 100 | Runs one poll claims, for HTTP and for workers each. At most 500. |
+| `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 300 | Bounds of the limit on HTTP runs going at once, at most 500. The pool has room for the maximum. Against an endpoint of 100 to 200 ms one executor on 4 CPUs shared with Postgres did 562 runs/s with 100 slots, 1,077 to 1,101 with 200, 1,400 to 1,472 with 300 and 1,289 to 1,701 with 500, where the claiming loop was busy 76 to 82% of the time. |
 | `QUEUE_WAKE_POLL_GAP`, `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | The wake gap and its ceiling. |
+| `DB_STATEMENT_TIMEOUT` | 30 s | A claim gives up 5 s after it (35 s without one), so a database that stops answering cannot end all claiming. |
 | `HEARTBEAT_INTERVAL`, `STALE_THRESHOLD` | 5 s, 20 s | Beat interval and the lease; stale must be at least 3 times the beat. |
-| `EXECUTOR_HTTP_TIMEOUT` | 5 m | Longest HTTP call. |
+| `EXECUTOR_HTTP_TIMEOUT` | 5 m | Attempt timeout of a job without one of its own. It does not cap the timeout a job asks for. |
 | `MAX_SNOOZE_COUNT` | 50 | Snoozes one run may take for a setup error. |
 | `ADAPTIVE_TIMEOUT_ENABLED` | false | Stretch a timeout from the job's p95. |
 | `DEFAULT_JOB_MAX_CONCURRENCY` | 0 | Per-job cap when the job sets none; 0 is none. |

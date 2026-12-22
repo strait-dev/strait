@@ -18,7 +18,7 @@ leaves the API with its row alone and exceeds it.
 | `FireLock` | `lockCronAdmission` (`internal/store/schedules.go`) takes `pg_advisory_xact_lock` for the project |
 | `TriggerLockA` | `store.LockAdmission` takes the same advisory lock |
 | `TriggerLockR` | `store.LockAdmission` locks the settings row (and the job row) |
-| `Count` | `runs.Admission` counts the project's runs on the transaction |
+| `Count` | `runs.Admission` counts the project's runs on the transaction. The count stops at the quota (`store.Queries.CountProjectAdmissionRunsUpTo`), and `seen < Quota` holds for the stopped count exactly when it holds for the full one |
 | `Insert` | the run is inserted when the count was under the quota |
 | `Commit` | the transaction ends and releases both locks |
 | `WorkflowInsert` | the workflow trigger (`store.Queries.TriggerWorkflow`): its run goes in with no lock and no count, unless WorkflowAdmits |

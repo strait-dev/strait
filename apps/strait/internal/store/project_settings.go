@@ -221,7 +221,7 @@ var workflowLimitColumns = fmt.Sprintf(
 	domain.DefaultWorkflowMaxSteps, domain.DefaultWorkflowMaxBranches, domain.DefaultWorkflowCleanupTimeoutSecs)
 
 // WorkflowRunLimits returns what the project allows each of its workflow runs, with the defaults for a project
-// that has changed none. ProjectQuota.WorkflowLimits has the same from a quota that is read already.
+// that has changed none. RunLimits.WorkflowLimits has the same from a quota that is read already.
 func (q *Queries) WorkflowRunLimits(ctx context.Context, scope ProjectScope) (domain.WorkflowLimits, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.WorkflowRunLimits")
 	defer span.End()
@@ -248,7 +248,7 @@ func (q *Queries) WorkflowRunLimits(ctx context.Context, scope ProjectScope) (do
 // when the project has changed none.
 //
 //nolint:cyclop,gocyclo,maintidx // One statement and one field per setting.
-func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error) {
+func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*RunLimits, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetProjectQuota")
 	defer span.End()
 
@@ -267,7 +267,7 @@ func (q *Queries) GetProjectQuota(ctx context.Context, scope ProjectScope) (*Pro
 		FROM project_settings
 		WHERE project_id = $1`
 
-	quota := &ProjectQuota{}
+	quota := &RunLimits{}
 	var maxQueued *int
 	var maxExecuting *int
 	var maxJobs *int

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
@@ -579,6 +581,55 @@ func TestAPIKeyAuth_TouchUsesBoundedDetachedContext(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 		require.Fail(t, "expected TouchAPIKeyLastUsed to be called")
 	}
+}
+
+// A key in use is touched once a minute, so the other requests start no background task for it.
+func TestAPIKeyAuth_ThrottledTouchStartsNoTask_ACC266(t *testing.T) {
+	t.Parallel()
+	keyID := domain.NewIDString()
+	throttled := store.New(touchExecutor{})
+	touches := make(chan string, 8)
+	ms := &APIStoreMock{
+		GetAPIKeyByHashFunc: func(context.Context, string) (*domain.APIKey, error) {
+			return &domain.APIKey{ID: keyID, ProjectID: "proj-1", Scopes: []string{domain.PermissionAll}}, nil
+		},
+		TouchAPIKeyLastUsedFunc: func(ctx context.Context, id string) error {
+			err := throttled.TouchAPIKeyLastUsed(ctx, id)
+			touches <- id
+			return err
+		},
+		QueueStatsFunc: func(context.Context) (*store.QueueStats, error) { return &store.QueueStats{}, nil },
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	send := func() {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v2/stats", http.NoBody)
+		r.Header.Set("Authorization", "Bearer strait_test_key")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	}
+
+	send()
+	select {
+	case id := <-touches:
+		require.Equal(t, keyID, id)
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "the first use of the key is recorded")
+	}
+	for range 5 {
+		send()
+	}
+	srv.Close()
+
+	assert.Empty(t, touches)
+	assert.Len(t, ms.TouchAPIKeyLastUsedCalls(), 1)
+}
+
+// touchExecutor answers the write of a key's last use.
+type touchExecutor struct{ store.DBTX }
+
+func (touchExecutor) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.NewCommandTag("UPDATE 1"), nil
 }
 
 func TestAPIKeyAuth_ExpiredKey(t *testing.T) {

@@ -23,7 +23,7 @@ modules.
   project's `project_settings` row, else `USAGE_LIMITS`, else the built-in value.
 - **Workflow limits** are settings of the project: the steps one run may save (1,000, at most 10,000), the branches
   of one parallel or select (200, at most 1,000), and how long the cleanups of a run may take (5 minutes, from 1
-  minute to 1 hour). `store.WorkflowRunLimits` reads them, and a cached `store.ProjectQuota` has them too.
+  minute to 1 hour). `store.WorkflowRunLimits` reads them, and a cached `store.RunLimits` has them too.
 - **Cost budgets** are set through the API and stored in `cost_budgets`. A budget caps what an
   organization, a project, or a job spends per run, per day, or per month, and says what happens
   once it is used up: `block`, `hold`, or `warn`.

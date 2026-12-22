@@ -113,6 +113,8 @@ type PgQueQueue struct {
 	routeRefCache map[domain.WorkerQueueRef]pgQueRouteCacheEntry
 
 	workerRouteCursor atomic.Uint64
+	// unseen is what TakeUnseen reports.
+	unseen atomic.Bool
 }
 
 type pgQueRouteState struct {

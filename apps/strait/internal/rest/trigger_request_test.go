@@ -15,7 +15,7 @@ import (
 func TestPrepareTriggerRequestBuildsState(t *testing.T) {
 	t.Parallel()
 
-	quota := &store.ProjectQuota{ProjectID: "project-1", Timezone: "UTC"}
+	quota := &store.RunLimits{ProjectID: "project-1", Timezone: "UTC"}
 	srv := newTestServer(t, &APIStoreMock{
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, jobID, key string) (*domain.JobRun, error) {
 			require.Equal(t, "job-1", jobID)
@@ -23,7 +23,7 @@ func TestPrepareTriggerRequestBuildsState(t *testing.T) {
 
 			return nil, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
 			require.Equal(t, "project-1",
 				projectID)
@@ -187,7 +187,7 @@ func TestPrepareTriggerRequestReturnsIdempotencyHitBeforeQuota_RUNS202(t *testin
 
 			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
-		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.RunLimits, error) {
 			require.Fail(t,
 
 				"GetProjectQuota must not run when idempotency hits")

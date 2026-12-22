@@ -11,6 +11,9 @@ import (
 	"strait/internal/store"
 )
 
+// snoozeCountKey is the run metadata that counts its snoozes.
+const snoozeCountKey = "snooze_count"
+
 // maxSnoozeDelay bounds how long one snooze can park a run.
 const maxSnoozeDelay = 24 * time.Hour
 
@@ -43,7 +46,7 @@ func newSnoozeTransitionState(run *domain.JobRun, reason string) snoozeTransitio
 func nextSnoozeCount(metadata map[string]string) int {
 	snoozeCount := 0
 	if metadata != nil {
-		if raw, ok := metadata["snooze_count"]; ok {
+		if raw, ok := metadata[snoozeCountKey]; ok {
 			if parsed, err := strconv.Atoi(raw); err == nil {
 				snoozeCount = parsed
 			}
@@ -56,13 +59,8 @@ func (s snoozeTransitionState) exceeds(maxSnoozeCount int) bool {
 	return maxSnoozeCount > 0 && s.count > maxSnoozeCount
 }
 
-func (s snoozeTransitionState) fields() map[string]any {
-	return map[string]any{
-		fieldError:      s.reason,
-		fieldStartedAt:  nil,
-		fieldFinishedAt: nil,
-		"metadata":      map[string]string{"snooze_count": strconv.Itoa(s.count)},
-	}
+func (s snoozeTransitionState) metadata() map[string]string {
+	return map[string]string{snoozeCountKey: strconv.Itoa(s.count)}
 }
 
 // snoozeRun parks a run whose call cannot be made yet. It waits holding no
@@ -78,7 +76,7 @@ func (e *Executor) snoozeRun(ctx context.Context, run *domain.JobRun, reason str
 		return
 	}
 
-	e.moveToWaiting(ctx, run, state.fields(), retryAt)
+	e.moveToWaiting(ctx, run, reason, state.metadata(), retryAt)
 }
 
 // waitRun is snoozeRun for a wait that says nothing about the run, such as a
@@ -86,29 +84,19 @@ func (e *Executor) snoozeRun(ctx context.Context, run *domain.JobRun, reason str
 // endpoint takes, a backlog is not ended as a system error. The run still
 // expires at its start deadline.
 func (e *Executor) waitRun(ctx context.Context, run *domain.JobRun, reason string, retryAt *time.Time) {
-	e.moveToWaiting(ctx, run, waitFields(reason), retryAt)
+	e.moveToWaiting(ctx, run, reason, nil, retryAt)
 }
 
-func waitFields(reason string) map[string]any {
-	return map[string]any{
-		fieldError:      reason,
-		fieldStartedAt:  nil,
-		fieldFinishedAt: nil,
-	}
-}
-
-func (e *Executor) moveToWaiting(ctx context.Context, run *domain.JobRun, fields map[string]any, retryAt *time.Time) {
+func (e *Executor) moveToWaiting(ctx context.Context, run *domain.JobRun, reason string, metadata map[string]string, retryAt *time.Time) {
 	err := e.moveUnsent(ctx, func(ctx context.Context) error {
-		return e.writeWaiting(ctx, run, fields, retryAt)
+		return e.writeWaiting(ctx, run, reason, metadata, retryAt)
 	})
 	e.finishSnooze(ctx, run, domain.RunStateWaiting, err)
 }
 
-func (e *Executor) writeWaiting(ctx context.Context, run *domain.JobRun, fields map[string]any, retryAt *time.Time) error {
-	fields[fieldNextRetryAt] = new(snoozeWakeAt(retryAt, time.Now()))
-	// A start deadline that falls first wakes the run, so that it can expire.
-	fields["next_retry_before_expiry"] = true
-	return e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, fields)
+func (e *Executor) writeWaiting(ctx context.Context, run *domain.JobRun, reason string, metadata map[string]string, retryAt *time.Time) error {
+	wait := uncalledRun{reason: reason, retryAt: snoozeWakeAt(retryAt, time.Now()), metadata: metadata, beforeExpiry: true}
+	return e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateWaiting, wait.columns())
 }
 
 const (
@@ -124,7 +112,7 @@ const (
 func (e *Executor) waitUnsent(ctx context.Context, run *domain.JobRun, reason string, wait time.Duration) {
 	err := e.moveUnsent(ctx, func(ctx context.Context) error {
 		retryAt := time.Now().Add(wait)
-		return e.writeWaiting(ctx, run, waitFields(reason), &retryAt)
+		return e.writeWaiting(ctx, run, reason, nil, &retryAt)
 	})
 	e.finishSnooze(ctx, run, domain.RunStateWaiting, err)
 }

@@ -13,13 +13,26 @@ import (
 	"strait/internal/telemetry"
 )
 
+// heartbeatKey names one attempt that beats. A run can have two in one process: when an attempt
+// stalls past its lease the run is taken back and can be claimed here again, and the end of the old
+// attempt must leave the beats of the new one alone. The generation is 0 for a run without a claim.
+type heartbeatKey struct {
+	runID      string
+	generation int64
+}
+
+// heldAttempt is an attempt that beats.
+type heldAttempt struct {
+	since time.Time
+	// stop, when set, ends the call of the attempt.
+	stop func()
+}
+
 type HeartbeatManager struct {
 	store               HeartbeatStore
 	interval            time.Duration
 	activeMu            sync.RWMutex
-	active              map[string]time.Time
-	claims              map[string]int64  // guarded by activeMu
-	stops               map[string]func() // guarded by activeMu
+	active              map[heartbeatKey]heldAttempt // guarded by activeMu
 	activeCount         atomic.Int64
 	now                 func() time.Time
 	consecutiveFailures int
@@ -29,53 +42,55 @@ func NewHeartbeatManager(s HeartbeatStore, interval time.Duration) *HeartbeatMan
 	return &HeartbeatManager{
 		store:    s,
 		interval: interval,
-		active:   make(map[string]time.Time),
-		claims:   make(map[string]int64),
-		stops:    make(map[string]func()),
+		active:   make(map[heartbeatKey]heldAttempt),
 		now:      time.Now,
 	}
 }
 
 type HeartbeatSender = HeartbeatManager
 
-func (h *HeartbeatManager) Register(runID string) {
-	now := h.now()
-	h.activeMu.Lock()
-	defer h.activeMu.Unlock()
-	h.registerLocked(runID, now)
-}
+// Register is RegisterClaim for a run held without a claim: its heartbeats count for whichever
+// claim is open.
+func (h *HeartbeatManager) Register(runID string) { h.RegisterClaim(runID, 0) }
 
-// RegisterClaim is Register for a claimed run: its heartbeats stop counting once
-// the run moves to a newer claim.
+// RegisterClaim starts the heartbeats of the attempt that generation claimed. They stop counting
+// once the run moves to a newer claim.
 func (h *HeartbeatManager) RegisterClaim(runID string, generation int64) {
+	key := heartbeatKey{runID: runID, generation: generation}
 	now := h.now()
 	h.activeMu.Lock()
 	defer h.activeMu.Unlock()
-	h.registerLocked(runID, now)
-	h.claims[runID] = generation
+	if _, held := h.active[key]; !held {
+		h.activeCount.Add(1)
+	}
+	h.active[key] = heldAttempt{since: now}
 }
 
-// StopWhenCanceled calls stop at the first beat that finds runID canceled. The
-// run must be registered; Deregister forgets stop.
-func (h *HeartbeatManager) StopWhenCanceled(runID string, stop func()) {
+// StopWhenCanceled calls stop at the first beat that finds the run canceled. The attempt must be
+// registered; Deregister forgets stop.
+func (h *HeartbeatManager) StopWhenCanceled(runID string, generation int64, stop func()) {
+	key := heartbeatKey{runID: runID, generation: generation}
 	h.activeMu.Lock()
-	h.stops[runID] = stop
-	h.activeMu.Unlock()
+	defer h.activeMu.Unlock()
+	if attempt, held := h.active[key]; held {
+		attempt.stop = stop
+		h.active[key] = attempt
+	}
 }
 
 type canceledRunLister interface {
 	ListCanceledRunIDs(ctx context.Context, system store.SystemScope, runIDs []string) ([]string, error)
 }
 
-func (h *HeartbeatManager) Deregister(runID string) {
+// Deregister ends the heartbeats of one attempt, and leaves any other attempt of the run alone.
+func (h *HeartbeatManager) Deregister(runID string, generation int64) {
+	key := heartbeatKey{runID: runID, generation: generation}
 	h.activeMu.Lock()
-	delete(h.claims, runID)
-	delete(h.stops, runID)
-	if _, loaded := h.active[runID]; loaded {
-		delete(h.active, runID)
+	defer h.activeMu.Unlock()
+	if _, held := h.active[key]; held {
+		delete(h.active, key)
 		h.activeCount.Add(-1)
 	}
-	h.activeMu.Unlock()
 }
 
 func (h *HeartbeatManager) ActiveCount() int {
@@ -88,7 +103,7 @@ func (h *HeartbeatManager) Run(ctx context.Context, runIDs ...string) {
 	}
 	defer func() {
 		for _, runID := range runIDs {
-			h.Deregister(runID)
+			h.Deregister(runID, 0)
 		}
 	}()
 
@@ -105,21 +120,12 @@ func (h *HeartbeatManager) Run(ctx context.Context, runIDs ...string) {
 	}
 }
 
-func (h *HeartbeatManager) registerLocked(runID string, now time.Time) {
-	if _, loaded := h.active[runID]; !loaded {
-		h.activeCount.Add(1)
-	}
-	h.active[runID] = now
-}
-
 func (h *HeartbeatManager) stopCanceled(ctx context.Context) {
 	lister, ok := h.store.(canceledRunLister)
 	if !ok {
 		return
 	}
-	h.activeMu.RLock()
-	watched := slices.Collect(maps.Keys(h.stops))
-	h.activeMu.RUnlock()
+	watched := h.watchedRuns()
 	if len(watched) == 0 {
 		return
 	}
@@ -128,15 +134,41 @@ func (h *HeartbeatManager) stopCanceled(ctx context.Context) {
 		slog.Warn("could not look for canceled runs", "run_count", len(watched), "error", err)
 		return
 	}
-	for _, runID := range canceled {
-		h.activeMu.Lock()
-		stop := h.stops[runID]
-		delete(h.stops, runID)
-		h.activeMu.Unlock()
-		if stop != nil {
-			stop()
+	if len(canceled) == 0 {
+		return
+	}
+	for _, stop := range h.takeStops(canceled) {
+		stop()
+	}
+}
+
+// watchedRuns are the runs that have an attempt to stop when they are canceled, each once.
+func (h *HeartbeatManager) watchedRuns() []string {
+	h.activeMu.RLock()
+	defer h.activeMu.RUnlock()
+	var watched []string
+	for key, attempt := range h.active {
+		if attempt.stop != nil {
+			watched = append(watched, key.runID)
 		}
 	}
+	slices.Sort(watched)
+	return slices.Compact(watched)
+}
+
+// takeStops returns what stops the attempts of runIDs. Each is given out once.
+func (h *HeartbeatManager) takeStops(runIDs []string) []func() {
+	h.activeMu.Lock()
+	defer h.activeMu.Unlock()
+	var stops []func()
+	for key, attempt := range h.active {
+		if attempt.stop != nil && slices.Contains(runIDs, key.runID) {
+			stops = append(stops, attempt.stop)
+			attempt.stop = nil
+			h.active[key] = attempt
+		}
+	}
+	return stops
 }
 
 // heartbeatIdleCheck bounds how long shutdown waits for the heartbeat loop once work is done.
@@ -173,7 +205,7 @@ func (h *HeartbeatManager) flush(ctx context.Context) {
 	start := time.Now()
 	err := h.store.BatchUpdateHeartbeat(store.WithRunClaims(flushCtx, claims), ids)
 	elapsed := time.Since(start).Seconds()
-	h.recordOldestLag(ctx, ids)
+	h.recordOldestLag(ctx)
 	h.stopCanceled(flushCtx)
 
 	if heartbeatFlushDuration != nil {
@@ -198,10 +230,15 @@ func (h *HeartbeatManager) flush(ctx context.Context) {
 	h.consecutiveFailures = 0
 }
 
-// activeRuns returns the registered runs and the claims they are held with. Both
-// come from one read: a run without its claim would beat for whoever holds it now.
+// activeRuns returns the registered runs and the claims they are held with. Both come from one
+// read: a run without its claim would beat for whoever holds it now. A run with two attempts beats
+// for the newer one, which is the only one that can still hold it.
 func (h *HeartbeatManager) activeRuns() (ids []string, claims map[string]int64) {
 	h.activeMu.RLock()
 	defer h.activeMu.RUnlock()
-	return slices.AppendSeq(make([]string, 0, len(h.active)), maps.Keys(h.active)), maps.Clone(h.claims)
+	claims = make(map[string]int64, len(h.active))
+	for key := range h.active {
+		claims[key.runID] = max(claims[key.runID], key.generation)
+	}
+	return slices.AppendSeq(make([]string, 0, len(claims)), maps.Keys(claims)), claims
 }

@@ -27,14 +27,14 @@ func NewLocalFirst(registry *ConnectionRegistry, local *WorkerDispatcher, live *
 // SnapshotWorkerQueueAvailability returns the queues a worker of this process or of a gateway serves.
 func (l *LocalFirst) SnapshotWorkerQueueAvailability() domain.WorkerQueueAvailability {
 	here, elsewhere := l.registry.SnapshotWorkerQueueAvailability(), l.live.SnapshotWorkerQueueAvailability()
-	seen := make(map[domain.WorkerQueueRef]struct{}, len(here.Queues))
-	for _, ref := range here.Queues {
-		seen[ref] = struct{}{}
+	if len(here.Queues) == 0 {
+		return elsewhere
 	}
 	for _, ref := range elsewhere.Queues {
-		if _, ok := seen[ref]; !ok {
+		if _, ok := here.Free[ref]; !ok {
 			here.Queues = append(here.Queues, ref)
 		}
+		here.Free[ref] += elsewhere.Free[ref]
 	}
 	here.SlotsAvailable += elsewhere.SlotsAvailable
 	return here

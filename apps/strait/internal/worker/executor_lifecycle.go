@@ -84,6 +84,8 @@ func (e *Executor) Run(ctx context.Context) {
 			loop.wakeDue = nil
 			loop.poll(ctx, executorPollTriggerExternal)
 		case <-e.drain.wakeChan():
+			loop.drainAsked(ctx)
+		case <-loop.drainDue:
 			loop.poll(ctx, executorPollTriggerDrain)
 		case <-loop.degradedCh:
 			loop.enterDegraded(ctx)
@@ -128,6 +130,9 @@ type pollLoop struct {
 	lastPoll       time.Time
 	wakeDue        <-chan time.Time
 	wakeTimer      *time.Timer
+	// drainDue fires at the end of the gap a drain waits out; see drainWait.
+	drainDue   <-chan time.Time
+	drainTimer *time.Timer
 }
 
 func (e *Executor) newPollLoop() *pollLoop {
@@ -142,11 +147,34 @@ func (l *pollLoop) stop() {
 	if l.wakeTimer != nil {
 		l.wakeTimer.Stop()
 	}
+	l.clearDrain()
 	l.ticker.Stop()
+}
+
+func (l *pollLoop) clearDrain() {
+	if l.drainTimer != nil {
+		l.drainTimer.Stop()
+	}
+	l.drainDue = nil
+}
+
+// drainAsked polls for a backlog once enough slots are open, or at the end of the gap.
+func (l *pollLoop) drainAsked(ctx context.Context) {
+	wait := l.e.drainWait()
+	if wait <= 0 {
+		l.poll(ctx, executorPollTriggerDrain)
+		return
+	}
+	if l.drainDue == nil {
+		l.drainTimer = time.NewTimer(wait)
+		l.drainDue = l.drainTimer.C
+	}
 }
 
 func (l *pollLoop) poll(ctx context.Context, trigger string) {
 	e := l.e
+	// Any poll sees every open slot, so none is left for a drain to come back for.
+	l.clearDrain()
 	l.lastPoll = time.Now()
 	e.doPoll(ctx, trigger)
 	l.gap = nextWakePollGap(l.gap, e.wakePollGap, e.wakePollGapMax, int(e.lastClaimed.Load()))

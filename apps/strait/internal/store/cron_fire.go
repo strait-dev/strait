@@ -337,7 +337,7 @@ func (q *Queries) CronFireKept(ctx context.Context, projectID, key string, lease
 // schedule fire is checked against: the run quotas, the time zone and the
 // blocking daily cost budget. The other fields are zero. A project that changed
 // no setting is absent, as GetProjectQuota returns nil for it.
-func (q *Queries) ScheduleProjectLimits(ctx context.Context, system SystemScope, projectIDs []string) (map[string]*ProjectQuota, error) {
+func (q *Queries) ScheduleProjectLimits(ctx context.Context, system SystemScope, projectIDs []string) (map[string]*RunLimits, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ScheduleProjectLimits")
 	defer span.End()
 
@@ -358,8 +358,8 @@ func (q *Queries) ScheduleProjectLimits(ctx context.Context, system SystemScope,
 	if err != nil {
 		return nil, fmt.Errorf("read schedule project limits: %w", err)
 	}
-	quotas, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*ProjectQuota, error) {
-		quota := &ProjectQuota{}
+	quotas, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*RunLimits, error) {
+		quota := &RunLimits{}
 		err := row.Scan(&quota.ProjectID, &quota.MaxQueuedRuns, &quota.MaxExecutingRuns,
 			&quota.Timezone, &quota.MaxDailyCostMicrousd)
 		return quota, err
@@ -367,7 +367,7 @@ func (q *Queries) ScheduleProjectLimits(ctx context.Context, system SystemScope,
 	if err != nil {
 		return nil, fmt.Errorf("read schedule project limits: %w", err)
 	}
-	return lo.SliceToMap(quotas, func(quota *ProjectQuota) (string, *ProjectQuota) { return quota.ProjectID, quota }), nil
+	return lo.SliceToMap(quotas, func(quota *RunLimits) (string, *RunLimits) { return quota.ProjectID, quota }), nil
 }
 
 // ProjectRunCounts are the counts the project run quotas are compared with.

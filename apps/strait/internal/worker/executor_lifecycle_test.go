@@ -744,7 +744,7 @@ func TestClaimContext(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			ctx, signal := context.WithCancel(context.Background())
-			claimCtx, end := claimContext(ctx)
+			claimCtx, end := claimContext(ctx, 0)
 			defer end()
 
 			signal()
@@ -755,6 +755,34 @@ func TestClaimContext(t *testing.T) {
 			time.Sleep(time.Millisecond)
 			synctest.Wait()
 			require.ErrorIs(t, claimCtx.Err(), context.Canceled)
+		})
+	})
+}
+
+// The poll loop waits for its claim, so one that a dead database connection never answers used to end all
+// claiming of the process.
+func TestPoll_ClaimThatIsNeverAnsweredEnds(t *testing.T) {
+	t.Parallel()
+	t.Run("RUNS-197 the poll loop claims again after a claim the server never answers", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			var claims int
+			q := &mockExecQueue{dequeueNFn: func(ctx context.Context, _ int) ([]domain.JobRun, error) {
+				claims++
+				if claims == 1 {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return nil, nil
+			}}
+			exec := newTestExecutor(t, &mockExecutorStore{}, q, time.Hour, nil)
+			start := time.Now()
+
+			exec.poll(context.Background())
+			assert.Equal(t, defaultClaimTimeout, time.Since(start))
+			exec.poll(context.Background())
+			assert.Equal(t, 2, claims)
+			require.NoError(t, exec.pool.Shutdown(context.Background()))
 		})
 	})
 }

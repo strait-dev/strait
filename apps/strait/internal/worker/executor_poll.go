@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/samber/lo"
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
@@ -20,11 +21,20 @@ import (
 // stop. It stays well inside the default drain timeout.
 const claimShutdownGrace = 5 * time.Second
 
+// defaultClaimTimeout is above the default DB_STATEMENT_TIMEOUT (30 s), so a slow statement is ended by the
+// server, which rolls it back, and only a server that does not answer is given up on from here.
+const defaultClaimTimeout = 35 * time.Second
+
 // claimContext returns the context of one claim. A claim statement cut by the shutdown signal can
 // commit without its reply being read, which leaves a running run that nothing executes, so the
-// claim outlives ctx by claimShutdownGrace.
-func claimContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	claimCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+// claim outlives ctx by claimShutdownGrace. It ends after timeout in any case: the poll loop waits
+// for it, so a server that stops answering would end all claiming. A run that such a claim did
+// take is recovered when its lease ends.
+func claimContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		timeout = defaultClaimTimeout
+	}
+	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	stop := context.AfterFunc(ctx, func() {
 		grace := time.NewTimer(claimShutdownGrace)
 		defer grace.Stop()
@@ -49,8 +59,8 @@ func (e *Executor) poll(ctx context.Context) {
 		e.drain.clear()
 		return
 	}
-	available := e.computeAvailable()
-	if available <= 0 {
+	available := max(e.computeAvailable(), 0)
+	if available == 0 && !e.pool.hasWorkerCalls() {
 		return
 	}
 
@@ -62,12 +72,11 @@ func (e *Executor) poll(ctx context.Context) {
 		return
 	}
 
-	runs, requested, ok := e.claimRuns(ctx, available, start)
-	if !ok {
-		return
-	}
-	e.drain.observePoll(requested, len(runs), nil)
-	if len(runs) == 0 {
+	e.drain.claiming()
+	runs, more, ok := e.claimRuns(ctx, available, start)
+	e.claimEnded = time.Now()
+	e.drain.observe(more)
+	if !ok || len(runs) == 0 {
 		return
 	}
 	crashpoint.Hit(crashpoint.WorkerAfterClaim)
@@ -80,27 +89,36 @@ func (e *Executor) poll(ctx context.Context) {
 	claimedAt := time.Now()
 
 	e.logger.Debug("dequeued runs", "count", len(runs), "requested", available)
-	if e.concurrencyLimit != nil {
-		e.concurrencyLimit.ObserveActive(e.pool.ActiveCount() + len(runs))
-	}
+	e.observeClaimed(runs)
 	e.submitClaimed(ctx, runs, claimedAt)
-	if e.computeAvailable() > 0 {
+	if more.workers > 0 || (more.refill && e.computeAvailable() > 0) {
 		// The claim stopped at its batch size, not at the slots. No run has to
 		// finish first, so nothing else would ask for the rest of the backlog.
-		e.requestBacklogDrain()
+		e.drain.request(ctx)
 	}
+}
+
+// observeClaimed tells the limit how many calls that it counts are going with the claimed runs.
+func (e *Executor) observeClaimed(runs []domain.JobRun) {
+	if e.concurrencyLimit == nil {
+		return
+	}
+	calls := len(runs)
+	if e.pool.hasWorkerCalls() {
+		calls = lo.CountBy(runs, func(run domain.JobRun) bool { return !forWorker(&run) })
+	}
+	e.concurrencyLimit.ObserveActive(e.pool.ActiveCount() + calls)
 }
 
 // claimRuns claims up to available runs through the database circuit. It reports false
 // when the claim failed.
-func (e *Executor) claimRuns(ctx context.Context, available int, start time.Time) (runs []domain.JobRun, requested int, ok bool) {
-	requested = available
+func (e *Executor) claimRuns(ctx context.Context, available int, start time.Time) (runs []domain.JobRun, more claimMore, ok bool) {
 	var err error
 
-	claimCtx, endClaim := claimContext(ctx)
+	claimCtx, endClaim := claimContext(ctx, e.claimTimeout)
 	defer endClaim()
 	dequeueErr := e.dbCircuit.Do(claimCtx, func(innerCtx context.Context) error {
-		runs, requested, err = e.dequeueRuns(innerCtx, available)
+		runs, more, err = e.dequeueRuns(innerCtx, available)
 		return err
 	})
 	if e.metrics != nil {
@@ -108,15 +126,14 @@ func (e *Executor) claimRuns(ctx context.Context, available int, start time.Time
 	}
 	e.lastClaimed.Store(int64(len(runs)))
 	if dequeueErr != nil {
-		e.drain.observePoll(requested, 0, dequeueErr)
 		if errors.Is(dequeueErr, queue.ErrCircuitOpen) {
 			e.logger.Debug("poll: db circuit open, skipping")
 		} else {
 			e.logger.Error("dequeue failed", "error", dequeueErr)
 		}
-		return nil, requested, false
+		return nil, claimMore{}, false
 	}
-	return runs, requested, true
+	return runs, more, true
 }
 
 // submitClaimed hands each claimed run to the pool.
@@ -140,8 +157,21 @@ func (e *Executor) submitClaimed(ctx context.Context, runs []domain.JobRun, clai
 		addWorkerRunBreadcrumb(execCtx, "queue.claim", "run claimed", &run, nil, map[string]any{
 			"priority": run.Priority,
 		})
-		e.pool.submit(execCtx, func() { e.executeClaimed(execCtx, &run, claimedAt) }, e.requestBacklogDrain)
+		if !forWorker(&run) {
+			e.pool.submit(execCtx, func() { e.executeClaimed(execCtx, &run, claimedAt) }, e.slotFreed)
+			continue
+		}
+		execCtx, slotTaken := e.awaitSlot(execCtx, &run)
+		e.pool.submitWorkerCall(execCtx, func() {
+			defer slotTaken()
+			e.executeClaimed(execCtx, &run, claimedAt)
+		}, e.slotFreed)
 	}
+}
+
+// forWorker reports whether a claimed run came from the queue of connected workers.
+func forWorker(run *domain.JobRun) bool {
+	return run.ExecutionMode == domain.ExecutionModeWorker || run.WorkerRoute != domain.WorkerQueueRef{}
 }
 
 // executeClaimed is the pool task of one claimed run.
@@ -186,16 +216,27 @@ func (e *Executor) failPanickedRun(ctx context.Context, run *domain.JobRun, reco
 	e.handleSystemFailure(store.WithRunClaim(ctx, run.ID, run.ClaimGeneration), run, fmt.Sprintf("panic: %v", recovered))
 }
 
-// requestBacklogDrain asks for another claim pass.
+// slotFreed asks for another claim pass for the slot of a finished run.
 //
 //nolint:contextcheck,nolintlint // the drain outlives the run whose finish asked for it
-func (e *Executor) requestBacklogDrain() {
-	if e == nil {
-		return
+func (e *Executor) slotFreed() { e.drain.slotFreed(context.Background()) }
+
+// drainWait is how long a drain waits for more slots to open. It is zero once enough are open for a
+// claim of its own.
+func (e *Executor) drainWait() time.Duration {
+	if e.drain.room(e.computeAvailable()) >= drainRoom(e.concurrency(), e.maxDequeueBatchSize) {
+		return 0
 	}
-	if e.drain != nil {
-		e.drain.request(context.Background())
+	return max(drainGap-time.Since(e.claimEnded), drainGather)
+}
+
+// concurrency is how many runs may go at once now.
+func (e *Executor) concurrency() int {
+	limit := e.pool.Concurrency()
+	if e.concurrencyLimit != nil {
+		limit = min(limit, max(e.concurrencyLimit.CurrentLimit(), 1))
 	}
+	return limit
 }
 
 // checkMemoryPressure returns true (and logs) when heap pressure exceeds the configured threshold.

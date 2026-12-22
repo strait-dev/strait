@@ -528,8 +528,25 @@ delay and none with it, so `MAX_DEQUEUE_BATCH_SIZE` stays 50.
 In `all` a start at 100 took the HTTP start p99 at 1,200 a second from 62 to 45 ms. CPU, memory, statements
 and commits a run were level or lower. With a distant database 100 slots are still few: a run holds one for
 about 0.1 s there, so one engine stops near 900 runs a second while its CPU and its connections are free.
-Raise `ADAPTIVE_CONCURRENCY_MAX` there. The default maximum did not move, because it is also the most calls
-one process makes at once to the services of customers.
+Raise `ADAPTIVE_CONCURRENCY_MAX` there. At the time the default maximum stayed at 100, because it is
+also the most calls one process makes at once to the services of customers. It is 300 now, with claims of up to 100
+runs, and the start is still the maximum. The runs of connected workers no longer count: they have slots of their own.
+
+Endpoint of 100 to 200 ms, a backlog of 12,000 HTTP runs (6,000 at 100 slots), one executor on a box of 4 CPUs with
+Postgres (fsync on, 24 connections) and the endpoint on it, two rounds in opposite order:
+
+| Slots | Claims up to | Runs/s | Commits per 1,000 runs | Runs per claim | Claiming loop busy |
+|---|---|---|---|---|---|
+| 100 | 50 | 562, 562 | 1,599, 1,606 | 8 | 24%, 24% |
+| 200 | 50 | 1,101, 1,077 | 1,282, 1,264 | 16 | 30%, 34% |
+| 200 | 100 | 1,091, 1,022 | 1,296, 1,278 | 16 | 29%, 40% |
+| 300 | 50 | 1,441, 1,400 | 1,207, 1,244 | 23 | 47%, 52% |
+| 300 | 100 | 1,472, 1,471 | 1,142, 1,156 | 23 | 48%, 45% |
+| 500 | 50 | 1,701, 1,327 | 1,067, 1,110 | 34 | 76%, 82% |
+| 500 | 100 | 1,289, 1,505 | 1,093, 1,062 | 44 | 80%, 77% |
+
+Past 300 the box is the limit and the rounds disagree. There the one loop that claims is busy most of the time, so 500
+is the most the setting takes.
 
 ### Pool shares of every mode
 

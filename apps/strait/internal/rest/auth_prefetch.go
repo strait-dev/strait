@@ -33,7 +33,7 @@ type authPrefetch struct {
 	key     *straitcache.Prefetch[string, *domain.APIKey]
 	// guess is the project the hint named, empty when it named none.
 	guess string
-	quota *straitcache.Prefetch[string, *store.ProjectQuota]
+	quota *straitcache.Prefetch[string, *store.RunLimits]
 	// dependencies is nil unless the request triggers a job.
 	dependencies *jobDependencyRead
 }

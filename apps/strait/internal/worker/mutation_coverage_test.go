@@ -75,7 +75,8 @@ func TestMutationCoverage_ExecutorHTTPDefaults(t *testing.T) {
 		ExecutorHTTPTimeout:     -time.Second,
 		ExecutorIdleConnTimeout: -time.Second,
 	})
-	assert.Equal(t, defaultExecutorHTTPTimeout, client.Timeout)
+	assert.Zero(t, client.Timeout, "the context of an attempt bounds its call")
+	assert.Equal(t, defaultExecutorHTTPTimeout, resolveDefaultAttemptTimeout(-time.Second))
 	transport, ok := baseTransport(client)
 	require.True(t, ok)
 	assert.Equal(t, 90*time.Second, transport.IdleConnTimeout)

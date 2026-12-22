@@ -59,9 +59,9 @@ func TestDequeueRunsReturnsEveryClaimedRun(t *testing.T) {
 			queues: []domain.WorkerQueueRef{{ProjectID: "proj-1", QueueName: "default"}},
 		},
 	}
-	runs, requested, err := exec.dequeueRuns(context.Background(), 5)
+	runs, more, err := exec.dequeueRuns(context.Background(), 5)
 	require.NoError(t, err)
-	require.Equal(t, 5, requested)
+	require.Equal(t, claimMore{}, more)
 	require.Len(t, runs, 3)
 	require.Equal(t, []string{"http-1", "http-2", "worker-1"}, []string{runs[0].ID, runs[1].ID, runs[2].ID})
 }

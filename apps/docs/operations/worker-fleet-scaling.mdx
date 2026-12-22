@@ -8,7 +8,7 @@ Use this runbook when worker-mode jobs need more throughput, when queue depth ri
 
 - `StraitWorkerConnectionsDropped`: the gateways hold less than half of the worker streams they held 15 minutes ago. Check the workers and the gateways first, with [Private Worker Disconnected](/guides/troubleshooting-private-worker). After a planned scale-down it clears by itself.
 - `StraitGRPCWorkerStreamDisconnects`: worker streams ended for another reason than a worker that left or a gateway that shut down. The `reason` label of `strait_grpc_worker_stream_disconnects_total` has the cause.
-- `StraitWorkerPoolSaturated`: more than 90 percent of the executor slots of the Strait processes are busy. Add `engine` processes, or raise `WORKER_CONCURRENCY`. A `gateway` has no executor slots.
+- `StraitWorkerPoolSaturated`: more than 90 percent of the executor slots for HTTP runs are busy. Add `engine` processes, or raise `WORKER_CONCURRENCY`. A `gateway` has no executor slots.
 
 Scaling workers increases pressure on the systems those workers call. Confirm downstream capacity before raising concurrency.
 
@@ -36,7 +36,7 @@ total capacity = worker processes * worker.concurrency
 
 Compare total capacity to average run duration and trigger rate.
 
-A run that one of your workers executes also takes an executor slot of an engine until it ends. If `WORKER_CONCURRENCY` times the number of engines is lower than the capacity you need, raise that first.
+A run that one of your workers executes takes none of the slots that `WORKER_CONCURRENCY` gives an engine for HTTP runs. Each engine has up to 2,000 calls to workers going at once. If you need more, add an engine.
 
 ## 3. Scale Horizontally First
 

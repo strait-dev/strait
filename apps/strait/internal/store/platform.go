@@ -176,15 +176,7 @@ func (p *ScopedPool) Exec(ctx context.Context, sql string, arguments ...any) (pg
 	if scope == nil {
 		return pool.Exec(ctx, sql, arguments...)
 	}
-	results, err := sendScoped(ctx, pool, scope, []*pgx.QueuedQuery{{SQL: sql, Arguments: arguments}})
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	tag, err := results.Exec()
-	if closeErr := results.Close(); err == nil {
-		err = closeErr
-	}
-	return tag, err
+	return scopedSession{pool, scope}.Exec(ctx, sql, arguments...)
 }
 
 // Query implements DBTX.
@@ -193,16 +185,7 @@ func (p *ScopedPool) Query(ctx context.Context, sql string, args ...any) (pgx.Ro
 	if scope == nil {
 		return pool.Query(ctx, sql, args...)
 	}
-	results, err := sendScoped(ctx, pool, scope, []*pgx.QueuedQuery{{SQL: sql, Arguments: args}})
-	if err != nil {
-		return nil, err
-	}
-	rows, err := results.Query()
-	if err != nil {
-		rows.Close() //nolint:nilaway // pgx returns non-nil closed rows alongside a query error
-		return nil, errors.Join(err, results.Close())
-	}
-	return &projectRows{Rows: rows, results: results}, nil
+	return scopedSession{pool, scope}.Query(ctx, sql, args...)
 }
 
 // QueryRow implements DBTX.
@@ -211,8 +194,7 @@ func (p *ScopedPool) QueryRow(ctx context.Context, sql string, args ...any) pgx.
 	if scope == nil {
 		return pool.QueryRow(ctx, sql, args...)
 	}
-	results, err := sendScoped(ctx, pool, scope, []*pgx.QueuedQuery{{SQL: sql, Arguments: args}})
-	return projectRow{results: results, err: err}
+	return scopedSession{pool, scope}.QueryRow(ctx, sql, args...)
 }
 
 // Begin implements TxBeginner.
@@ -322,7 +304,7 @@ func (p *ScopedPool) appliesContextScope() bool { return true }
 // sendScoped sends queries behind the statement that names their scope, all in
 // the one transaction a batch runs in, and returns the results of queries. A
 // batch that queues its own BEGIN keeps the scope, but its results hold no Tx.
-func sendScoped(ctx context.Context, pool *pgxpool.Pool, scope *pgx.QueuedQuery, queries []*pgx.QueuedQuery) (pgx.BatchResults, error) {
+func sendScoped(ctx context.Context, pool batchSender, scope *pgx.QueuedQuery, queries []*pgx.QueuedQuery) (pgx.BatchResults, error) {
 	scoped := &pgx.Batch{QueuedQueries: make([]*pgx.QueuedQuery, 0, len(queries)+1)}
 	scoped.QueuedQueries = append(append(scoped.QueuedQueries, scope), queries...)
 	results := pool.SendBatch(ctx, scoped)
@@ -330,6 +312,48 @@ func sendScoped(ctx context.Context, pool *pgxpool.Pool, scope *pgx.QueuedQuery,
 		return nil, errors.Join(err, results.Close())
 	}
 	return results, nil
+}
+
+// scopedSession sends each statement behind the one that names its scope, so each is a transaction of its own
+// that commits in the round trip that carries it.
+type scopedSession struct {
+	db    batchSender
+	scope *pgx.QueuedQuery
+}
+
+var _ DBTX = scopedSession{}
+
+// Exec implements DBTX.
+func (s scopedSession) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+	results, err := sendScoped(ctx, s.db, s.scope, []*pgx.QueuedQuery{{SQL: sql, Arguments: arguments}})
+	if err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	tag, err := results.Exec()
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	return tag, err
+}
+
+// Query implements DBTX.
+func (s scopedSession) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	results, err := sendScoped(ctx, s.db, s.scope, []*pgx.QueuedQuery{{SQL: sql, Arguments: args}})
+	if err != nil {
+		return nil, err
+	}
+	rows, err := results.Query()
+	if err != nil {
+		rows.Close() //nolint:nilaway // pgx returns non-nil closed rows alongside a query error
+		return nil, errors.Join(err, results.Close())
+	}
+	return &projectRows{Rows: rows, results: results}, nil
+}
+
+// QueryRow implements DBTX.
+func (s scopedSession) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	results, err := sendScoped(ctx, s.db, s.scope, []*pgx.QueuedQuery{{SQL: sql, Arguments: args}})
+	return projectRow{results: results, err: err}
 }
 
 // projectRow scans the one row of a scoped statement and ends its batch, which

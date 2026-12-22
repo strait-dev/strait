@@ -128,8 +128,8 @@ func AfterCommit(ctx context.Context, fn func(context.Context)) {
 	}
 }
 
-// HoldsConnection reports whether ctx carries a transaction that has a connection of the
-// pool now. Such a caller must not wait for anything that may itself be waiting for a
+// HoldsConnection reports whether ctx carries an open transaction, which has a connection of
+// the pool or takes one with its next statement. Such a caller must not wait for anything that may itself be waiting for a
 // connection: when every connection is held by callers that wait, none is ever returned.
 func HoldsConnection(ctx context.Context) bool {
 	bound, ok := ctx.Value(ctxTxKey{}).(ctxTx)

@@ -50,6 +50,15 @@ func NewAdaptiveConcurrency(minLimit, maxLimit, initial int) *AdaptiveConcurrenc
 	}
 }
 
+// deepQueue is the backlog over which the limit doubles.
+const deepQueue = 1000
+
+// DepthOfInterest is the backlog the probe has to count up to: a longer one changes no decision, and counting it would
+// read every run that waits.
+func (a *AdaptiveConcurrency) DepthOfInterest() int {
+	return max(deepQueue, a.CurrentLimit()*2) + 1
+}
+
 // ObserveActive tells the limit how many runs are going after a claim. The limit is judged by the
 // most there were between two checks: at one instant the slots can be empty because their runs
 // finished in one batch and the next claim is on its way, while the limit is what holds the
@@ -68,6 +77,25 @@ func (a *AdaptiveConcurrency) PeakUtilization(active int) float64 {
 	peak := max(a.peak, active)
 	a.peak = 0
 	return float64(peak) / float64(a.current)
+}
+
+// WorkerShare is how many of total calls of workers may go on: all of them, or while the database holds the limit under
+// where it started, the same share of them.
+func (a *AdaptiveConcurrency) WorkerShare(total int) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.workerShare(total)
+}
+
+// ObserveWorkers tells the limit that active calls of workers are going, of the total their slots have room for. Under
+// pressure they count as the same share of the limit, so it grows back also when workers do all the work.
+func (a *AdaptiveConcurrency) ObserveWorkers(active, total int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.current < a.start {
+		allowed := a.workerShare(total)
+		a.peak = max(a.peak, min(active, allowed)*a.current/allowed)
+	}
 }
 
 func (a *AdaptiveConcurrency) CurrentLimit() int {
@@ -96,7 +124,7 @@ func (a *AdaptiveConcurrency) ObserveWithPressure(queueDepth int, utilization fl
 	// Scale up: tiered by queue depth severity.
 	if queueDepth > current*2 && utilization > 0.70 {
 		factor := 0.25 // 25% increase on mild backlog
-		if queueDepth > 1000 {
+		if queueDepth > deepQueue {
 			factor = 1.0 // Double on deep queue
 		} else if queueDepth > 100 {
 			factor = 0.50 // 50% increase on moderate queue
@@ -157,4 +185,12 @@ func (a *AdaptiveConcurrency) Run(ctx context.Context, interval time.Duration, p
 			}
 		}
 	}
+}
+
+// workerShare is WorkerShare for a caller that holds mu.
+func (a *AdaptiveConcurrency) workerShare(total int) int {
+	if a.current >= a.start {
+		return total
+	}
+	return max(int(math.Ceil(float64(total)*float64(a.current)/float64(a.start))), 1)
 }

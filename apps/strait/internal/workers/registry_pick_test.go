@@ -31,17 +31,17 @@ func eligibleBest(r *ConnectionRegistry, projectID, queue, environmentID string)
 
 // openByReading is the answer to a poll, made by reading every worker: the queues that an active worker with
 // a free slot serves, and how many slots are free.
-func openByReading(r *ConnectionRegistry) (refs map[domain.WorkerQueueRef]struct{}, slots int) {
+func openByReading(r *ConnectionRegistry) (refs map[domain.WorkerQueueRef]int, slots int) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	refs = map[domain.WorkerQueueRef]struct{}{}
+	refs = map[domain.WorkerQueueRef]int{}
 	for _, w := range r.workers {
 		if w.Status != "active" || w.SlotsAvailable <= 0 {
 			continue
 		}
 		slots += int(w.SlotsAvailable)
 		for _, q := range w.Queues {
-			refs[domain.WorkerQueueRef{ProjectID: w.ProjectID, QueueName: q, EnvironmentID: w.EnvironmentID}] = struct{}{}
+			refs[domain.WorkerQueueRef{ProjectID: w.ProjectID, QueueName: q, EnvironmentID: w.EnvironmentID}] += int(w.SlotsAvailable)
 		}
 	}
 	return refs, slots
@@ -111,6 +111,7 @@ func TestRegistry_ReserveTakesTheLeastLoadedWorker(t *testing.T) {
 		}
 		if len(open) > 0 {
 			require.Equal(t, slots, told.SlotsAvailable, "step %d", step)
+			require.Equal(t, open, told.Free, "step %d", step)
 		}
 
 		project, queue, environment := projects[rng.IntN(len(projects))], queues[rng.IntN(len(queues))], environments[rng.IntN(len(environments))]

@@ -201,7 +201,7 @@ func (baseReaperStore) ClaimAPIKeysDueRotation(context.Context, store.SystemScop
 	return nil, nil
 }
 
-func (baseReaperStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+func (baseReaperStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.RunLimits, error) {
 	return nil, nil
 }
 

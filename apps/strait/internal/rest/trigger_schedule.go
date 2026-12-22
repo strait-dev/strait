@@ -34,7 +34,7 @@ func alignToExecutionWindow(requested *time.Time, now time.Time, expr, tz string
 
 func triggerScheduledAt(
 	job *domain.Job,
-	projectQuota *store.ProjectQuota,
+	projectQuota *store.RunLimits,
 	requested *time.Time,
 	now time.Time,
 ) (*time.Time, error) {

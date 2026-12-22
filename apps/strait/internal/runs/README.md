@@ -23,6 +23,7 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   for each in order (`IntakeResult`). A run whose key is held, by an earlier request or by an earlier
   run of the same one, answers with the holder and `Existing`. Any other refusal fails the request and
   the caller rolls back. The caller checks the job, the dead-letter cap and the counted limits first.
+  Runs of more than one project or job are refused with `ErrMixedBatch` before anything is written.
 - `Triggerer.ExistingByKey(ctx, scope, jobID, keys)` is `Existing` for many keys of a job.
 - `Triggerer.TriggerAcceptedBatch(ctx, tx, runs)` enqueues many already accepted runs with one
   write, for the schedule leader. It needs `WithBatchQueue`, and one refusal fails them all.
@@ -58,9 +59,10 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   job run takes a `Version` or a `Checkpoint`. Anything else is `ErrNotSupportedByKind`.
 
 Errors: `ErrInvalidTrigger` (as `*InvalidTriggerError` with `job_disabled`, `job_paused` or `payload_too_large`),
-`ErrLimitReached`, `ErrDeadLetterFull`, `ErrQueuedQuota`, `ErrExecutingQuota`, `ErrJobRateLimit`,
+`ErrLimitReached`, `ErrDeadLetterFull`, `ErrQueuedRunLimit`, `ErrExecutingRunLimit`, `ErrJobRateLimit`,
 `ErrCostBudget` (each an `ErrLimitReached`), `ErrAdmissionBusy` (the locks were held too long, so
-the trigger may be sent again), `ErrJobNotFound`, `ErrRunNotFound`. Controls add `ErrInvalidRunStatus` (as
+the trigger may be sent again), `ErrJobNotFound`, `ErrRunNotFound`, `ErrMixedBatch` (as
+`*MixedBatchError` with the first run that differs). Controls add `ErrInvalidRunStatus` (as
 `*InvalidStatusError` with the status), `ErrNotSupportedByKind`, `ErrInvalidReplay`, `ErrReasonTooLong`,
 `ErrRunTargetOutOfReach`, `ErrReplayTargetMissing`, `ErrReplayTargetDisabled` and `*AlreadyReplayedError`, with the id of
 the first replay.
@@ -86,6 +88,10 @@ A caller must know:
   and the insert follow, and the commit carries the rest. Under read committed each statement of a
   pipeline takes its own snapshot, so a count sent behind the lock still sees what the last holder
   committed. An admission at a stricter isolation level would not.
+- The counts of `Guard` stop at the limit they are compared with, so a trigger costs the same with any
+  backlog. A count below the limit is exact, and one at the limit refuses, so the limit stays exact.
+- Each wait for a lock of `Guard` ends after 200 ms, before the 250 ms bound of a statement, so contention
+  is `ErrAdmissionBusy` and not a canceled statement.
 - `Trigger` checks no counted limit. A caller that creates a run when asked wraps it in
   `Admission.Guard` and passes the guard's transaction on as `TriggerRequest.Tx`.
 - An event's run (`domain.TriggerEvent`) pairs with its job's upstream runs by

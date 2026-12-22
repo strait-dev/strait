@@ -912,6 +912,30 @@ func TestPgQueDequeueFromRouteReturnsPartialClaimWhenFillStops(t *testing.T) {
 	require.Equal(t, "run-1", runs[0].ID)
 }
 
+// A claim that holds runs forces no tick, so the event it was woken for can still be waiting for one when it ends.
+func TestPgQueTakeUnseen(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		tickBegan time.Duration // from the start of the claim
+		want      bool
+	}{
+		"RUNS-418 no tick was begun since the claim began": {tickBegan: -time.Second, want: true},
+		"RUNS-418 a tick was begun after it":               {tickBegan: time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := NewPgQueQueue(&mockDBTX{}, nil, PgQueConfig{})
+			state := newPgQueRouteState("route")
+			since := time.Now()
+			state.tickBegan = since.Add(tc.tickBegan)
+			require.ErrorIs(t, q.receiveBatch(t.Context(), state, "route", pgQueSliceRequest{Holding: true, Since: since}), errPgQueNoMessages)
+			require.Equal(t, tc.want, q.TakeUnseen())
+			require.False(t, q.TakeUnseen(), "one report for each")
+		})
+	}
+}
+
 func TestPgQueDequeueFromRouteReturnsPartialClaimWhenEmptyBatchFinishFails(t *testing.T) {
 	t.Parallel()
 

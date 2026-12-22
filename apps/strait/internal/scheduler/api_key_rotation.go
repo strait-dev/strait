@@ -27,7 +27,7 @@ const rotatedKeyGracePeriod = 24 * time.Hour
 // AutoRotateAPIKeysStore is what automatic API key rotation reads and writes.
 type AutoRotateAPIKeysStore interface {
 	ClaimAPIKeysDueRotation(ctx context.Context, system store.SystemScope, earlierLock int64, limit int) ([]domain.APIKey, error)
-	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.RunLimits, error)
 	StartAPIKeyRotation(ctx context.Context, scope store.ProjectScope, oldKeyID string, newKey *domain.APIKey) error
 	FinishAPIKeyRotation(ctx context.Context, scope store.ProjectScope, oldKeyID, newKeyID string, graceExpiresAt time.Time, entry domain.AuditEvent) error
 	AbandonAPIKeyRotation(ctx context.Context, scope store.ProjectScope, oldKeyID, newKeyID string) error

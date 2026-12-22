@@ -105,7 +105,7 @@ type JobStore interface {
 	ListJobs(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Job, error)
 	UpdateJob(ctx context.Context, scope TenantScope, job *domain.Job) error
 	DeleteJob(ctx context.Context, scope TenantScope, id string) error
-	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope ProjectScope) (*RunLimits, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	PauseJob(ctx context.Context, scope TenantScope, id, reason string) error
@@ -198,7 +198,9 @@ type RunStore interface {
 	CreateRunIteration(ctx context.Context, iter *domain.RunIteration) error
 }
 
-type ProjectQuota struct {
+// RunLimits is the settings row of a project: its run limits, which are how many runs it may hold queued and
+// executing, and the other limits and defaults that are read with them.
+type RunLimits struct {
 	ProjectID        string
 	MaxQueuedRuns    int
 	MaxExecutingRuns int
@@ -226,7 +228,7 @@ type ProjectQuota struct {
 
 // RunLineageLimits returns how many runs one run may start and how deep its
 // chain may go. A nil quota is a project that has changed no setting.
-func (q *ProjectQuota) RunLineageLimits() (children, depth int) {
+func (q *RunLimits) RunLineageLimits() (children, depth int) {
 	children, depth = domain.DefaultMaxChildRuns, domain.DefaultMaxLineageDepth
 	if q == nil {
 		return children, depth
@@ -242,7 +244,7 @@ func (q *ProjectQuota) RunLineageLimits() (children, depth int) {
 
 // WorkflowLimits returns what the project allows each of its workflow runs. A nil quota is a project that has
 // changed no setting, and a zero field one that a cache stored before it had the field.
-func (q *ProjectQuota) WorkflowLimits() domain.WorkflowLimits {
+func (q *RunLimits) WorkflowLimits() domain.WorkflowLimits {
 	limits := domain.DefaultWorkflowLimits()
 	if q == nil {
 		return limits

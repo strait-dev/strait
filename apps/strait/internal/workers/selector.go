@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
 	"strait/internal/groupcommit"
 	"strait/internal/store"
@@ -200,6 +202,7 @@ func (l *LiveWorkers) SnapshotWorkerQueueAvailability() domain.WorkerQueueAvaila
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	available.Free = make(map[domain.WorkerQueueRef]int, len(l.routes))
 	hasRoom := func(w *fleetWorker) bool { return !w.gone && w.free() > 0 }
 	for _, w := range l.fleet {
 		if hasRoom(w) {
@@ -207,11 +210,15 @@ func (l *LiveWorkers) SnapshotWorkerQueueAvailability() domain.WorkerQueueAvaila
 		}
 	}
 	for route, workers := range l.routes {
-		if slices.ContainsFunc(workers, hasRoom) {
-			available.Queues = append(available.Queues, domain.WorkerQueueRef{
-				ProjectID: route.ProjectID, EnvironmentID: route.EnvironmentID, QueueName: route.Queue,
-			})
+		free := lo.SumBy(lo.Filter(workers, func(w *fleetWorker, _ int) bool { return hasRoom(w) }), (*fleetWorker).free)
+		if free > 0 {
+			ref := domain.WorkerQueueRef{ProjectID: route.ProjectID, EnvironmentID: route.EnvironmentID, QueueName: route.Queue}
+			available.Queues = append(available.Queues, ref)
+			available.Free[ref] = free
 		}
+	}
+	if len(available.Queues) == 0 {
+		return domain.WorkerQueueAvailability{}
 	}
 	return available
 }

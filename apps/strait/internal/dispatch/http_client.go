@@ -8,8 +8,6 @@ import (
 )
 
 const (
-	// DefaultHTTPTimeout is the ceiling on one HTTP call.
-	DefaultHTTPTimeout     = 300 * time.Second
 	defaultIdleConnTimeout = 90 * time.Second
 
 	// defaultMaxIdleConnsPerHost and defaultMaxIdleConns bound the kept-alive
@@ -20,7 +18,8 @@ const (
 
 // HTTPClientConfig configures the guarded client for customer endpoints.
 type HTTPClientConfig struct {
-	// Timeout is the ceiling on one call; zero uses DefaultHTTPTimeout.
+	// Timeout is a ceiling on every call of the client. Zero sets none, for a caller that bounds
+	// each call by its context: a ceiling here would cut a longer timeout a job or a workflow asked for.
 	Timeout time.Duration
 	// IdleConnTimeout closes idle connections; zero uses 90 seconds.
 	IdleConnTimeout time.Duration
@@ -38,10 +37,6 @@ type HTTPClientConfig struct {
 // SSRF guard, no redirect is followed, and a redirect answer carries no Location
 // header (see httputil.WithoutRedirectLocation).
 func NewHTTPClient(cfg HTTPClientConfig) *http.Client {
-	timeout := cfg.Timeout
-	if timeout <= 0 {
-		timeout = DefaultHTTPTimeout
-	}
 	idleTimeout := cfg.IdleConnTimeout
 	if idleTimeout <= 0 {
 		idleTimeout = defaultIdleConnTimeout
@@ -59,7 +54,7 @@ func NewHTTPClient(cfg HTTPClientConfig) *http.Client {
 	transport.TLSHandshakeTimeout = 10 * time.Second
 
 	return &http.Client{
-		Timeout:   timeout,
+		Timeout:   max(cfg.Timeout, 0),
 		Transport: httputil.WithoutRedirectLocation(transport),
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse

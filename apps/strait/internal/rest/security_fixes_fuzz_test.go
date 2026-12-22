@@ -337,7 +337,7 @@ func FuzzTriggerScheduledAt(f *testing.F) {
 		ms.CreateRunFunc = func(_ context.Context, _ *domain.JobRun) error {
 			return nil
 		}
-		ms.GetProjectQuotaFunc = func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+		ms.GetProjectQuotaFunc = func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 			return nil, nil
 		}
 		srv := newTestServer(t, ms, &mockQueue{}, nil)

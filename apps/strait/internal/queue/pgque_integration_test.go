@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1204,6 +1205,36 @@ func TestPgQue_DequeueNForWorkerQueuesFiltersByEnvironment(t *testing.T) {
 	require.False(t, len(prodBatch) !=
 		1 || prodBatch[0].ID !=
 		prodRun.ID)
+}
+
+// Two workers with room for one and for three runs serve a queue each. The room is not shared: four runs of the
+// first queue would leave three with no worker to go to.
+func TestPgQue_DequeueForWorkerSlots(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	mustClean(t, ctx)
+	st := mustStore(t)
+	projectID := testutil.ID("project-pgque-worker-slots")
+	environmentID := mustCreateEnvironment(t, ctx, st, projectID, "production")
+	q := mustPgQueQueue(t)
+	slots := domain.WorkerQueueAvailability{SlotsAvailable: 4, Free: map[domain.WorkerQueueRef]int{}}
+	free := map[string]int{"small": 1, "large": 3}
+	for name, n := range free {
+		job := mustCreateJob(t, ctx, st, projectID)
+		markWorkerJobQueueEnvironment(t, ctx, job, name, environmentID)
+		for range 5 {
+			require.NoError(t, q.Enqueue(ctx, &domain.JobRun{
+				ID: newID(), JobID: job.ID, ProjectID: projectID, ExecutionMode: domain.ExecutionModeWorker, QueueName: name,
+			}))
+		}
+		ref := domain.WorkerQueueRef{ProjectID: projectID, QueueName: name, EnvironmentID: environmentID}
+		slots.Queues, slots.Free[ref] = append(slots.Queues, ref), n
+	}
+
+	claimed, err := q.DequeueForWorkerSlots(ctx, 10, slots)
+	require.NoError(t, err)
+	got := lo.CountValuesBy(claimed, func(run domain.JobRun) string { return run.WorkerRoute.QueueName })
+	require.Equal(t, free, got, "each queue gets what its own workers have room for")
 }
 
 func TestPgQue_ReconcileReadyRunsPreservesWorkerEnvironmentRoutes(t *testing.T) {

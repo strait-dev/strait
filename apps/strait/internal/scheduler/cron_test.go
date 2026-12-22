@@ -537,8 +537,8 @@ func TestCronScheduler_TriggerJob_ProjectQueuedQuotaSkipsEnqueue(t *testing.T) {
 
 	enqueued := false
 	s := &mockCronStore{
-		getProjectQuotaFn: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{ProjectID: projectID, MaxQueuedRuns: 1}, nil
+		getProjectQuotaFn: func(_ context.Context, projectID string) (*store.RunLimits, error) {
+			return &store.RunLimits{ProjectID: projectID, MaxQueuedRuns: 1}, nil
 		},
 		countProjectQueuedRunsFn: func(_ context.Context, _ string) (int, error) {
 			return 1, nil
@@ -571,8 +571,8 @@ func TestTRIG043_ExecutingQuota(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			st := &mockCronStore{
-				getProjectQuotaFn: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
-					return &store.ProjectQuota{ProjectID: projectID, MaxExecutingRuns: 2}, nil
+				getProjectQuotaFn: func(_ context.Context, projectID string) (*store.RunLimits, error) {
+					return &store.RunLimits{ProjectID: projectID, MaxExecutingRuns: 2}, nil
 				},
 				countProjectActiveRunsFn: func(context.Context, string) (int, error) { return tt.active, tt.countErr },
 			}
@@ -774,12 +774,12 @@ func TestCronScheduler_TriggerJob_DailyCostQuotaPreventsEnqueue(t *testing.T) {
 		},
 	}
 	s := &mockCronStore{
-		getProjectQuotaFn: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		getProjectQuotaFn: func(_ context.Context, projectID string) (*store.RunLimits, error) {
 			require.Equal(t, "proj-1",
 				projectID,
 			)
 
-			return &store.ProjectQuota{
+			return &store.RunLimits{
 				MaxDailyCostMicrousd: 500,
 				Timezone:             "America/New_York",
 			}, nil

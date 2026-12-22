@@ -64,7 +64,7 @@ type Config struct {
 	// WorkerConcurrency is how many runs an executor may have going when it starts, and what it goes
 	// back to when idle. The default is AdaptiveConcurrencyMax: the limit grows one step every three
 	// seconds, so a lower start makes the first burst wait for it.
-	WorkerConcurrency         int           `env:"WORKER_CONCURRENCY" default:"100"`
+	WorkerConcurrency         int           `env:"WORKER_CONCURRENCY" default:"300"`
 	InternalSecret            string        `env:"INTERNAL_SECRET" secret:"true"`
 	JWTSigningKey             string        `env:"JWT_SIGNING_KEY" secret:"true"`
 	SecretEncryptionKey       string        `env:"SECRET_ENCRYPTION_KEY" secret:"true"`
@@ -214,7 +214,7 @@ type Config struct {
 	WorkerPartitions       []string `env:"WORKER_PARTITIONS"`
 	WorkerPartitionWeights string   `env:"WORKER_PARTITION_WEIGHTS"`
 	AdaptiveConcurrencyMin int      `env:"ADAPTIVE_CONCURRENCY_MIN" default:"5"`
-	AdaptiveConcurrencyMax int      `env:"ADAPTIVE_CONCURRENCY_MAX" default:"100"`
+	AdaptiveConcurrencyMax int      `env:"ADAPTIVE_CONCURRENCY_MAX" default:"300"`
 	DBPgBouncerMode        bool     `env:"DB_PGBOUNCER_MODE" default:"false"`
 	DBPgBouncerPrepared    bool     `env:"DB_PGBOUNCER_PREPARED_STATEMENTS" default:"false"`
 	DBTraceStatements      bool     `env:"DB_TRACE_STATEMENTS" default:"false"`
@@ -303,7 +303,7 @@ type Config struct {
 	DefaultJobTimeoutSecs    int `env:"DEFAULT_JOB_TIMEOUT_SECS" default:"300"`
 	DefaultJobMaxConcurrency int `env:"DEFAULT_JOB_MAX_CONCURRENCY" default:"0" min:"0"`
 	WorkerQueueSize          int `env:"WORKER_QUEUE_SIZE" default:"1024" min:"0"`
-	MaxDequeueBatchSize      int `env:"MAX_DEQUEUE_BATCH_SIZE" default:"50" min:"0"`
+	MaxDequeueBatchSize      int `env:"MAX_DEQUEUE_BATCH_SIZE" default:"100" min:"0"`
 
 	// Scheduler settings
 	PipelineRetention        time.Duration `env:"PIPELINE_RETENTION" default:"720h" min:"0"`

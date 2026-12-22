@@ -38,8 +38,8 @@ func TestLimits_EveryLimitRefusalCarriesRetryAfter(t *testing.T) {
 			job.RateLimitWindowSecs = 60
 			st := &APIStoreMock{
 				GetJobFunc: func(context.Context, string) (*domain.Job, error) { return job, nil },
-				GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
-					return &store.ProjectQuota{ProjectID: scope.ProjectID(), MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
+				GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
+					return &store.RunLimits{ProjectID: scope.ProjectID(), MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 				},
 				SumProjectDailyCostMicrousdFunc: func(context.Context, string, string) (int64, error) { return tc.spent, nil },
 				CountRunsForJobSinceFunc:        func(context.Context, string, time.Duration) (int, error) { return tc.recent, nil },

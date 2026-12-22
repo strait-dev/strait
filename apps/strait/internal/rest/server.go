@@ -657,7 +657,7 @@ func (s *Server) initCaches(deps ServerDeps) {
 		apiJobLoader = deps.Store.GetJob
 	}
 	s.permCache = newPermissionCache(permCacheTTL(deps.Config), cacheDeps)
-	s.quotaCache = newQuotaCache(quotaCacheTTL(deps.Config), func(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
+	s.quotaCache = newQuotaCache(quotaCacheTTL(deps.Config), func(ctx context.Context, projectID string) (*store.RunLimits, error) {
 		scope, err := store.NewProjectScope(projectID)
 		if err != nil {
 			return nil, err

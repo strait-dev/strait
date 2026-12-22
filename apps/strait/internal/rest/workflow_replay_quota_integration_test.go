@@ -27,8 +27,8 @@ func TestREST542_AWorkflowReplayAtTheRunQuota(t *testing.T) {
 		UPDATE runs SET state = 'dead_letter', failure_reason = 'job_error', finished_at = now()
 		WHERE id = (SELECT min(id::text)::uuid FROM runs WHERE project_id = $1 AND kind = 'workflow') RETURNING id::text`, a.project).Scan(&dead))
 	limit := 1
-	a.srv.quotaCache = newQuotaCache(time.Nanosecond, func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
-		return &store.ProjectQuota{ProjectID: projectID, MaxQueuedRuns: limit}, nil
+	a.srv.quotaCache = newQuotaCache(time.Nanosecond, func(_ context.Context, projectID string) (*store.RunLimits, error) {
+		return &store.RunLimits{ProjectID: projectID, MaxQueuedRuns: limit}, nil
 	})
 	setLimit := func(n int) {
 		limit = n

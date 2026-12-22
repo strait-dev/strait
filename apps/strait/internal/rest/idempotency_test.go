@@ -576,9 +576,9 @@ func TestIdempotency_HitBypassesProjectQuotaCheck(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 			quotaCalled = true
-			return &store.ProjectQuota{ProjectID: "proj-1", MaxQueuedRuns: 1}, nil
+			return &store.RunLimits{ProjectID: "proj-1", MaxQueuedRuns: 1}, nil
 		},
 		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
 			return 1, nil // at limit
@@ -1120,8 +1120,8 @@ func TestIdempotency_HitBypassesCostBudgetCheck(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
+			return &store.RunLimits{
 				ProjectID:            "proj-1",
 				MaxDailyCostMicrousd: 100,
 			}, nil
@@ -1629,7 +1629,7 @@ func TestIdempotency_HitSkipsAllDownstreamWork(t *testing.T) {
 			dedupCalled = true
 			return nil, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 			quotaCalled = true
 			return nil, nil
 		},

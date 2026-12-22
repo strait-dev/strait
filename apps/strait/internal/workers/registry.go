@@ -174,7 +174,7 @@ func NewConnectionRegistry() *ConnectionRegistry {
 		workers:  make(map[string]*ConnectedWorker),
 		byAPIKey: make(map[string][]*ConnectedWorker),
 		ready:    make(map[projectQueue]*readyWorkers),
-		open:     openQueues{at: make(map[domain.WorkerQueueRef]openQueue)},
+		open:     newOpenQueues(),
 		byToken:  make(map[uint64]*ConnectedWorker),
 		draining: make(chan struct{}),
 		turns:    make(map[string]*workerTurn),

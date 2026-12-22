@@ -75,7 +75,7 @@ func newFailureRunTransition(
 		transition.requeue = retryStatusFields(run, job, errMsg, finishedAt)
 		if job.PoisonPillThreshold != nil && *job.PoisonPillThreshold > 0 {
 			// The count matters to the next attempt only. A final move writes no metadata.
-			transition.requeue["metadata"] = run.Metadata
+			transition.requeue[fieldMetadata] = run.Metadata
 		}
 		if declared != nil {
 			transition.requeue[fieldDeclaredError] = declared

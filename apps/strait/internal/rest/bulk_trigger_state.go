@@ -24,7 +24,7 @@ type bulkTriggerState struct {
 	tx           store.DBTX
 	writeTx      store.DBTX
 	job          *domain.Job
-	projectQuota *store.ProjectQuota
+	projectQuota *store.RunLimits
 	batchID      string
 	base         triggerRunBase
 
@@ -38,7 +38,8 @@ type bulkTriggerState struct {
 	// idempotency key or with admission locks, and not for a plain one.
 	metered bool
 
-	// queuedRuns, activeRuns and recentRuns count the runs before this request.
+	// queuedRuns, activeRuns and recentRuns count the runs before this request. queuedRuns and recentRuns
+	// stop at the limit they are compared with, so the runs of this request added to them decide as exactly.
 	queuedRuns         int
 	activeRuns         int
 	recentRuns         int
@@ -73,7 +74,7 @@ type bulkItemAnswer struct {
 func newBulkTriggerState(
 	s *Server,
 	job *domain.Job,
-	projectQuota *store.ProjectQuota,
+	projectQuota *store.RunLimits,
 	batchID string,
 	items []bulkItem,
 ) *bulkTriggerState {
@@ -114,7 +115,7 @@ func (b *bulkTriggerState) loadAdmissionCounters() error {
 	admission := b.server.triggerAdmission()
 	var err error
 	if b.projectQuota != nil && b.projectQuota.MaxQueuedRuns > 0 {
-		if b.queuedRuns, err = admission.CountQueued(b.ctx, b.tx, b.job.ProjectID); err != nil {
+		if b.queuedRuns, err = admission.CountQueued(b.ctx, b.tx, b.job.ProjectID, b.projectQuota.MaxQueuedRuns); err != nil {
 			return internalError("failed to count project queued runs", err)
 		}
 	}
@@ -125,7 +126,7 @@ func (b *bulkTriggerState) loadAdmissionCounters() error {
 	}
 	if jobHasRateLimit(b.job) {
 		window := time.Duration(b.job.RateLimitWindowSecs) * time.Second
-		if b.recentRuns, err = admission.CountRunsSince(b.ctx, b.tx, b.job.ID, window); err != nil {
+		if b.recentRuns, err = admission.CountRunsSince(b.ctx, b.tx, b.job.ID, window, b.job.RateLimitMax); err != nil {
 			return internalError("failed to evaluate job rate limit", err)
 		}
 	}
@@ -332,7 +333,7 @@ func (a bulkItemAnswer) result(created []runs.IntakeResult) BulkTriggerResult {
 		run = &created[a.newRun].Run
 		idempotencyHit = idempotencyHit || (created[a.newRun].Existing && !a.repeats)
 	}
-	return BulkTriggerResult{ID: run.ID, Status: string(run.State), IdempotencyHit: idempotencyHit}
+	return BulkTriggerResult{ID: run.ID, Status: run.State, IdempotencyHit: idempotencyHit}
 }
 
 // intakeTx is the transaction that already holds the batch row, which the runs

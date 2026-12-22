@@ -74,7 +74,7 @@ func newSendEnv(t *testing.T) *sendEnv {
 		Starters: map[string]triggers.Starter{
 			"job": &triggers.Jobs{
 				Store: e.q, Triggerer: runs.NewTriggerer(e.q, e.queue), Admission: runs.Admission{Store: e.q, Queue: e.queue},
-				Quotas: func(context.Context, string) (*store.ProjectQuota, error) { return nil, nil },
+				Quotas: func(context.Context, string) (*store.RunLimits, error) { return nil, nil },
 			},
 			"pipeline": &triggers.Pipelines{Store: e.q, Engine: e.engine},
 			"workflow": triggers.StarterFunc(func(ctx context.Context, _ store.DBTX, s triggers.Start) (triggers.Started, error) {

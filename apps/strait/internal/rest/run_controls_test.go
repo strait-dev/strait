@@ -143,7 +143,7 @@ func TestRunControlRefusals(t *testing.T) {
 		{"a dead letter was replayed before", &runs.AlreadyReplayedError{ReplayID: "run-9"}, http.StatusConflict, APIError{Code: ErrorCodeConflict, ReplayRunID: "run-9"}},
 		{"RUNS-158 a longer reason", runs.ErrReasonTooLong, http.StatusBadRequest, APIError{Code: ErrorCodeBadRequest}},
 		{"the job is disabled", runs.ErrReplayTargetDisabled, http.StatusConflict, APIError{Code: ErrorCodeConflict}},
-		{"a quota is used up", runs.ErrQueuedQuota, http.StatusTooManyRequests, APIError{Code: ErrorCodeRateLimited}},
+		{"a quota is used up", runs.ErrQueuedRunLimit, http.StatusTooManyRequests, APIError{Code: ErrorCodeRateLimited}},
 		{"the cost budget of the day is used up", runs.ErrCostBudget, http.StatusTooManyRequests, APIError{Code: ErrorCodeRateLimited}},
 		{"the queue throttles", &queue.ThrottledError{ProjectID: "proj-1", RetryAfter: time.Second}, http.StatusTooManyRequests, APIError{Code: ErrorCodeEnqueueThrottled}},
 	} {

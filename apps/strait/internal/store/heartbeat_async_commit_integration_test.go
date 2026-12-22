@@ -5,11 +5,9 @@ package store_test
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,59 +16,10 @@ import (
 	"strait/internal/testutil"
 )
 
-// asyncCrashDB is a database on its own container, started with the settings a crash needs:
-// fsync on so that a flushed commit is a durable one, and a WAL writer that sleeps for its
-// longest delay so that an asynchronous commit is still in memory when the container is killed.
-type asyncCrashDB struct {
-	db *testutil.TestDB
-}
-
-func startAsyncCrashDB(t *testing.T, ctx context.Context) *asyncCrashDB {
-	t.Helper()
-	t.Setenv("STRAIT_TEST_POSTGRES_ARGS", "fsync=on wal_writer_delay=10000ms wal_level=replica")
-	t.Setenv("STRAIT_TEST_FRESH_CONTAINER", "1")
-	db, err := testutil.SetupFreshTestDB(ctx, "../../migrations")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		db.Pool.Close()
-		_ = db.Container.Terminate(context.Background())
-	})
-	return &asyncCrashDB{db: db}
-}
-
-// crash kills the database server the way a power cut does, with no shutdown checkpoint and no
-// flush of the WAL buffers, restarts it, and returns a store on the recovered database.
-func (c *asyncCrashDB) crash(t *testing.T, ctx context.Context) *store.Queries {
-	t.Helper()
-	c.db.Pool.Close()
-	id := c.db.Container.GetContainerID()
-	out, err := exec.CommandContext(ctx, "docker", "kill", "--signal=KILL", id).CombinedOutput()
-	require.NoError(t, err, string(out))
-	require.NoError(t, c.db.Container.Start(ctx))
-
-	connStr, err := c.db.Container.ConnectionString(ctx, "sslmode=disable")
-	require.NoError(t, err)
-	var pool *pgxpool.Pool
-	require.Eventually(t, func() bool {
-		p, err := pgxpool.New(ctx, connStr)
-		if err != nil {
-			return false
-		}
-		if err := p.Ping(ctx); err != nil {
-			p.Close()
-			return false
-		}
-		pool = p
-		return true
-	}, 60*time.Second, 250*time.Millisecond, "the database recovers after the kill")
-	c.db.Pool = pool
-	return store.New(pool)
-}
-
-func (c *asyncCrashDB) heartbeatAt(t *testing.T, ctx context.Context, runID string) time.Time {
+func heartbeatAt(t *testing.T, ctx context.Context, db *testutil.AsyncCrashDB, runID string) time.Time {
 	t.Helper()
 	var at time.Time
-	require.NoError(t, c.db.Pool.QueryRow(ctx,
+	require.NoError(t, db.Pool.QueryRow(ctx,
 		`SELECT heartbeat_at FROM run_attempts WHERE run_id = $1 AND outcome IS NULL`, runID).Scan(&at))
 	return at
 }
@@ -81,8 +30,8 @@ func (c *asyncCrashDB) heartbeatAt(t *testing.T, ctx context.Context, runID stri
 // beat refreshes it. Nothing else a run is made of may be lost.
 func TestHeartbeatAsyncCommitCrash(t *testing.T) {
 	ctx := context.Background()
-	crashDB := startAsyncCrashDB(t, ctx)
-	q := store.New(crashDB.db.Pool)
+	crashDB := testutil.StartAsyncCrashDB(t, ctx, "../../migrations")
+	q := store.New(crashDB.Pool)
 	q.SetSealer(testSealer(t))
 
 	// Both runs live in the one database so the container starts once.
@@ -94,25 +43,26 @@ func TestHeartbeatAsyncCommitCrash(t *testing.T) {
 			for i := range ids {
 				run := executingRun(t, ctx, q, testutil.ID(fmt.Sprintf("project-pgtune-010-%d-%d", count, i)))
 				ids[i] = run.ID
-				_, err := crashDB.db.Pool.Exec(ctx,
+				_, err := crashDB.Pool.Exec(ctx,
 					`UPDATE run_attempts SET heartbeat_at = now() - interval '1 minute' WHERE run_id = $1 AND outcome IS NULL`, run.ID)
 				require.NoError(t, err)
-				before[i] = crashDB.heartbeatAt(t, ctx, run.ID)
+				before[i] = heartbeatAt(t, ctx, crashDB, run.ID)
 			}
 
 			require.NoError(t, q.BatchUpdateHeartbeat(ctx, ids))
 			for i, id := range ids {
-				require.True(t, crashDB.heartbeatAt(t, ctx, id).After(before[i]), "the beat is visible while the server is up")
+				require.True(t, heartbeatAt(t, ctx, crashDB, id).After(before[i]), "the beat is visible while the server is up")
 			}
 
-			q = crashDB.crash(t, ctx)
+			crashDB.Crash(t, ctx)
+			q = store.New(crashDB.Pool)
 			q.SetSealer(testSealer(t))
 
 			for i, id := range ids {
 				got, err := q.GetRun(ctx, id)
 				require.NoError(t, err)
 				assert.Equal(t, domain.RunStateRunning, got.Status, "the run row, committed before the beat, survives")
-				assert.Equal(t, before[i], crashDB.heartbeatAt(t, ctx, id),
+				assert.Equal(t, before[i], heartbeatAt(t, ctx, crashDB, id),
 					"the beat that had not reached disk is gone, so the lease reads as it did before it (%d runs)", count)
 			}
 		}
@@ -120,16 +70,17 @@ func TestHeartbeatAsyncCommitCrash(t *testing.T) {
 
 	t.Run("PGTUNE-011 a state change committed after a heartbeat survives a database crash and keeps the beat before it", func(t *testing.T) {
 		run := executingRun(t, ctx, q, testutil.ID("project-pgtune-011"))
-		_, err := crashDB.db.Pool.Exec(ctx,
+		_, err := crashDB.Pool.Exec(ctx,
 			`UPDATE run_attempts SET heartbeat_at = now() - interval '1 minute' WHERE run_id = $1 AND outcome IS NULL`, run.ID)
 		require.NoError(t, err)
-		before := crashDB.heartbeatAt(t, ctx, run.ID)
+		before := heartbeatAt(t, ctx, crashDB, run.ID)
 
 		require.NoError(t, q.BatchUpdateHeartbeat(ctx, []string{run.ID}))
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
 			map[string]any{"finished_at": time.Now(), "result": []byte(`{"ok":true}`)}))
 
-		q = crashDB.crash(t, ctx)
+		crashDB.Crash(t, ctx)
+		q = store.New(crashDB.Pool)
 		q.SetSealer(testSealer(t))
 
 		got, err := q.GetRun(ctx, run.ID)
@@ -138,7 +89,7 @@ func TestHeartbeatAsyncCommitCrash(t *testing.T) {
 		assert.JSONEq(t, `{"ok":true}`, string(got.Result))
 
 		var attempts int
-		require.NoError(t, crashDB.db.Pool.QueryRow(ctx,
+		require.NoError(t, crashDB.Pool.QueryRow(ctx,
 			`SELECT count(*) FROM run_attempts WHERE run_id = $1 AND heartbeat_at > $2`, run.ID, before).Scan(&attempts))
 		assert.Equal(t, 1, attempts, "WAL is flushed in order, so the commit after the beat carries the beat to disk")
 	})

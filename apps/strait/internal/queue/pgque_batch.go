@@ -542,6 +542,7 @@ func (q *PgQueQueue) receiveBatch(ctx context.Context, state *pgQueRouteState, q
 		batch, err = q.receiveNextBatch(ctx, state, queueName)
 	}
 	if err != nil {
+		q.noteUnseen(state, &request, err)
 		return err
 	}
 	state.mu.Lock()
@@ -551,6 +552,14 @@ func (q *PgQueQueue) receiveBatch(ctx context.Context, state *pgQueRouteState, q
 		state.nextLook = first
 	}
 	return nil
+}
+
+// noteUnseen records a claim that ends with the runs it has, after an empty receive that no tick begun since
+// it was woken came before. The caller holds state.receiving.
+func (q *PgQueQueue) noteUnseen(state *pgQueRouteState, request *pgQueSliceRequest, err error) {
+	if request.Holding && errors.Is(err, errPgQueNoMessages) && !state.tickBegan.After(request.Since) {
+		q.unseen.Store(true)
+	}
 }
 
 // pgQueLagProbeInterval is the least time between two reads of the consumer lag that follow a

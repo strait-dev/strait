@@ -25,6 +25,7 @@ From `apps/strait`:
 everystate -workers auto specs/claim/Claim.tla                                                  # passes
 everystate -workers auto -config specs/claim/ClaimSlots.cfg specs/claim/Claim.tla               # passes
 everystate -workers auto -config specs/claim/ClaimCancel.cfg specs/claim/Claim.tla              # passes
+everystate -workers auto -config specs/claim/ClaimLostAck.cfg specs/claim/Claim.tla             # passes
 everystate -workers auto -config specs/claim/ClaimBroken.cfg specs/claim/Claim.tla              # fails on OneHolder
 everystate -workers auto -config specs/claim/ClaimBrokenLeaseFromClaim.cfg specs/claim/Claim.tla # fails on AttemptCountedOnce
 everystate -workers auto -config specs/claim/ClaimBrokenSlotLease.cfg specs/claim/Claim.tla     # fails on LimitHeld
@@ -38,6 +39,7 @@ everystate -workers auto -config specs/claim/ClaimBrokenLateSlot.cfg specs/claim
 | `Receive` | `PgQueQueue.reserveFromActiveBatch` (`internal/queue/pgque_batch.go`): a PgQue batch is redelivered until it is finished. |
 | `ClaimRun` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): the advisory lock of a limited job, then one `UPDATE runs ... WHERE state = 'queued' AND ready_generation = ...` that counts `run_slots` and also writes the attempt and the slot. A run over the limit is parked (`PgQueQueue.parkBlocked`), and its event is sent again when there is room. |
 | `Ack` | `PgQueQueue.finishBatchReservation` (`internal/queue/pgque_batch.go`): `finish_batch` in its own transaction, after the claim of every slice committed. |
+| `LoseAck` | a crash of the database that takes back an ack, which commits without waiting for the disk (`pgQueAsyncCommit`, `internal/queue/pgque_client.go`): the batch is active again. In the database only an ack with no durable commit after it can be lost; the model lets any ack be lost at any time. |
 | `Heartbeat` | `Queries.UpdateHeartbeat` and `BatchUpdateHeartbeat` (`internal/store/run_moves.go`): `SET heartbeat_at = now()` on the open attempt of the caller's claim. |
 | `Complete`, `Fail` | the holder's completion writes (`internal/worker`, `Queries.UpdateRunStatus`): `WHERE state = 'running' AND ready_generation = <claim generation>`. The same statement deletes the slot. |
 | `PauseResume` | pipeline pause and resume (`Queries.MarkJobRunsPausedByPipelineRun`, `PgQueQueue.RequeuePausedJobRuns`): running to paused to queued. Each of the two moves ends the claim the run had, so the generation goes up by two. |
@@ -99,6 +101,9 @@ limit (333,774 distinct states).
   [returnbatch](../returnbatch/README.md) models. Here the event stays in `log`, and the model only
   lets a consumer read an event it can act on. The limit can still be taken between its read and its
   claim.
+- A lost tick and a lost receive of an empty batch, which commit like the ack. Neither held an event: the next tick
+  makes the batch again. The receive that hands out a batch is durable, because the ids of batches come from a sequence and
+  one given twice would let an ack close a batch nobody read. The model has no such ids: its `Ack` names the event.
 - Per-key concurrency limits count the same slot rows with one more column.
 - The reaper's age threshold and the attempt's `lease_duration` are one `Lease`: both come from
   `STALE_THRESHOLD`.

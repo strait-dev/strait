@@ -1091,7 +1091,7 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	metrics := deps.metrics
 	workerPlane := deps.workerPlane
 
-	var poolOpts []worker.PoolOption
+	poolOpts := []worker.PoolOption{worker.WithWorkerCalls(worker.MaxWorkerCalls)}
 	if cfg.WorkerQueueSize > 0 {
 		poolOpts = append(poolOpts, worker.WithQueueSize(cfg.WorkerQueueSize))
 	}
@@ -1132,12 +1132,12 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 		if adaptive != nil {
 			pressure := newWorkerPressure(deps.dispatch.pool, cfg)
 			adaptive.Run(ctx, 3*time.Second, func(probeCtx context.Context) (int, float64, bool, error) {
-				stats, err := deps.dispatch.queries.QueueStats(probeCtx)
+				queued, err := deps.dispatch.queries.QueuedRunsUpTo(probeCtx, int64(adaptive.DepthOfInterest()))
 				if err != nil {
 					return 0, 0, false, err
 				}
 				//nolint:contextcheck // a gauge read has no request context
-				return stats.Queued, adaptive.PeakUtilization(p.ActiveCount()), pressure.high(), nil
+				return int(queued), adaptive.PeakUtilization(p.ActiveCount()), pressure.high(), nil
 			}, slog.Default())
 		}
 		return nil
@@ -1407,6 +1407,15 @@ func appendBackpressureSampler(opts []scheduler.SchedulerOption, deps workerRunt
 	return opts
 }
 
+// claimTimeout is above the statement timeout of the database, so the server ends a slow claim statement
+// first and rolls it back. Zero, for a database without one, leaves the default of the executor.
+func claimTimeout(statement time.Duration) time.Duration {
+	if statement <= 0 {
+		return 0
+	}
+	return statement + 5*time.Second
+}
+
 //nolint:maintidx // wires every executor field once, in one flat list
 func buildExecutorConfig(
 	deps workerRuntimeDeps,
@@ -1441,6 +1450,7 @@ func buildExecutorConfig(
 		Partitions:              partitions,
 		PartitionWeights:        partitionWeights,
 		ExecutorHTTPTimeout:     cfg.ExecutorHTTPTimeout,
+		ClaimTimeout:            claimTimeout(cfg.DBStatementTimeout),
 		ExecutorIdleConnTimeout: cfg.ExecutorIdleConnTimeout,
 		ExecutionTraceMode:      cfg.ExecutionTraceMode,
 		AdaptiveTimeoutEnabled:  cfg.AdaptiveTimeoutEnabled,

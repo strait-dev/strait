@@ -64,25 +64,21 @@ func TestSnoozeTransitionState(t *testing.T) {
 	}
 }
 
-func TestSnoozeTransitionStateFields(t *testing.T) {
+// The names are the columns the store writes; one it does not know fails the write.
+func TestUncalledRunColumns(t *testing.T) {
 	t.Parallel()
 
-	state := snoozeTransitionState{reason: "endpoint health score below threshold", count: 3}
-	fields := state.fields()
-	require.Equal(t,
-		state.reason,
-		fields["error"])
-	require.NotContains(t, fields, "failure_reason")
-	require.Nil(t, fields["started_at"])
-	require.Nil(t, fields["finished_at"])
-
-	metadata, ok := fields["metadata"].(map[string]string)
-	require.True(t,
-		ok)
-	require.Equal(t,
-		"3", metadata["snooze_count"])
-
-	require.NotContains(t, fields, "next_retry_at", "the caller adds the retry time to the write")
+	at := time.Now()
+	state := snoozeTransitionState{count: 3}
+	assert.Equal(t, map[string]any{
+		"error": "endpoint health score below threshold", "started_at": nil, "finished_at": nil,
+		"next_retry_at": &at, "next_retry_before_expiry": true, "metadata": map[string]string{"snooze_count": "3"},
+	}, uncalledRun{
+		reason: "endpoint health score below threshold", retryAt: at, metadata: state.metadata(), beforeExpiry: true,
+	}.columns())
+	assert.Equal(t, map[string]any{
+		"error": "busy", "started_at": nil, "finished_at": nil, "next_retry_at": &at,
+	}, uncalledRun{reason: "busy", retryAt: at}.columns(), "metadata that did not change is not written")
 }
 
 func TestSnoozeTransitionStateExceeds(t *testing.T) {

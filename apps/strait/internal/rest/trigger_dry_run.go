@@ -131,7 +131,7 @@ func (s *Server) dryRunJob(ctx context.Context, jobID string, req TriggerRequest
 }
 
 // checkDryRunAdmission applies the limits a trigger would meet.
-func (s *Server) checkDryRunAdmission(ctx context.Context, job *domain.Job, projectQuota *store.ProjectQuota, priority int) error {
+func (s *Server) checkDryRunAdmission(ctx context.Context, job *domain.Job, projectQuota *store.RunLimits, priority int) error {
 	if err := s.validateDryRunProjectQuota(ctx, job, projectQuota); err != nil {
 		return err
 	}
@@ -146,7 +146,7 @@ func (s *Server) checkDryRunAdmission(ctx context.Context, job *domain.Job, proj
 	return nil
 }
 
-func (s *Server) validateDryRunProjectQuota(ctx context.Context, job *domain.Job, projectQuota *store.ProjectQuota) error {
+func (s *Server) validateDryRunProjectQuota(ctx context.Context, job *domain.Job, projectQuota *store.RunLimits) error {
 	if projectQuota == nil {
 		return nil
 	}

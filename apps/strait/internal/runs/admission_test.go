@@ -33,7 +33,7 @@ func TestTRIG044_AdmissionTakesTheProjectLockBeforeItsRows(t *testing.T) {
 	tx := &admissionTx{}
 	job := admissionLimitedJob()
 	require.NoError(t, lockAdmissionRows(context.Background(), tx, job,
-		&store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100}))
+		&store.RunLimits{ProjectID: job.ProjectID, MaxQueuedRuns: 100}))
 
 	joined := strings.Join(append(tx.execSQL, tx.queryRowSQL...), "\n")
 	lock := strings.Index(joined, "pg_advisory_xact_lock")
@@ -53,7 +53,7 @@ func TestAdmissionSetsBothTimeoutsInOneStatement(t *testing.T) {
 
 	require.Len(t, tx.execSQL, 1)
 	assert.Contains(t, tx.execSQL[0], "set_config('statement_timeout', '250ms', true)")
-	assert.Contains(t, tx.execSQL[0], "set_config('lock_timeout', '2500ms', true)")
+	assert.Contains(t, tx.execSQL[0], "set_config('lock_timeout', '200ms', true)")
 }
 
 func TestAdmissionWithoutLimitsDoesNoDatabaseWork(t *testing.T) {
@@ -71,8 +71,8 @@ func TestAdmissionNeedsTransaction(t *testing.T) {
 	job := &domain.Job{ID: "job-1", ProjectID: "project-1"}
 
 	assert.False(t, NeedsTransaction(job, nil))
-	assert.False(t, NeedsTransaction(job, &store.ProjectQuota{MaxDailyCostMicrousd: 100}))
-	assert.True(t, NeedsTransaction(job, &store.ProjectQuota{MaxQueuedRuns: 100}))
+	assert.False(t, NeedsTransaction(job, &store.RunLimits{MaxDailyCostMicrousd: 100}))
+	assert.True(t, NeedsTransaction(job, &store.RunLimits{MaxQueuedRuns: 100}))
 	assert.True(t, NeedsTransaction(admissionLimitedJob(), nil))
 }
 
@@ -80,14 +80,14 @@ func TestAdmissionCountsInItsTransaction(t *testing.T) {
 	t.Parallel()
 
 	job := admissionLimitedJob()
-	quota := &store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100, MaxExecutingRuns: 100}
+	quota := &store.RunLimits{ProjectID: job.ProjectID, MaxQueuedRuns: 100, MaxExecutingRuns: 100}
 
 	tx := &admissionTx{}
 	require.NoError(t, Admission{}.checkCounts(context.Background(), tx, job, quota))
 	assert.Len(t, tx.queryRowSQL, 2,
 		"the project's two counts are one statement, the job's rate limit another")
 
-	for name, want := range map[string]error{"queued": ErrQueuedQuota, "active": ErrExecutingQuota, "job": ErrJobRateLimit} {
+	for name, want := range map[string]error{"queued": ErrQueuedRunLimit, "active": ErrExecutingRunLimit, "job": ErrJobRateLimit} {
 		full := &admissionTx{counts: map[string]int{name: 100}}
 		err := Admission{}.checkCounts(context.Background(), full, job, quota)
 		require.ErrorIs(t, err, want, name)
@@ -99,7 +99,7 @@ func TestAdmissionCountsOneQuotaWithItsOwnStatement(t *testing.T) {
 	t.Parallel()
 
 	job := admissionLimitedJob()
-	for name, quota := range map[string]*store.ProjectQuota{
+	for name, quota := range map[string]*store.RunLimits{
 		"queued only":    {ProjectID: job.ProjectID, MaxQueuedRuns: 100},
 		"executing only": {ProjectID: job.ProjectID, MaxExecutingRuns: 100},
 	} {
@@ -115,7 +115,7 @@ func TestAdmissionCountsOneQuotaWithItsOwnStatement(t *testing.T) {
 
 func BenchmarkAdmissionRowLocks(b *testing.B) {
 	job := admissionLimitedJob()
-	quota := &store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100, MaxExecutingRuns: 50}
+	quota := &store.RunLimits{ProjectID: job.ProjectID, MaxQueuedRuns: 100, MaxExecutingRuns: 50}
 
 	b.ReportAllocs()
 	for b.Loop() {
@@ -210,15 +210,15 @@ func TestAdmissionRateLimitOff(t *testing.T) {
 		name      string
 		max       int
 		window    int
-		quota     *store.ProjectQuota
+		quota     *store.RunLimits
 		wantError error
 		counts    int
 	}{
 		{name: "a zero maximum never rejects", max: 0, window: 60},
 		{name: "a zero window never rejects", max: 1, window: 0},
 		{name: "a zero maximum and window never reject", max: 0, window: 0},
-		{name: "a zero maximum under a project quota is not counted", max: 0, window: 60, quota: &store.ProjectQuota{MaxQueuedRuns: 10}},
-		{name: "a zero window under a project quota is not counted", max: 1, window: 0, quota: &store.ProjectQuota{MaxQueuedRuns: 10}},
+		{name: "a zero maximum under a project quota is not counted", max: 0, window: 60, quota: &store.RunLimits{MaxQueuedRuns: 10}},
+		{name: "a zero window under a project quota is not counted", max: 1, window: 0, quota: &store.RunLimits{MaxQueuedRuns: 10}},
 		{name: "a limit that is on rejects the same job", max: 1, window: 60, wantError: ErrJobRateLimit, counts: 1},
 	} {
 		t.Run("RUNS-201 "+tc.name, func(t *testing.T) {

@@ -363,6 +363,7 @@ func (d *WorkerDispatcher) dispatch(
 		return nil, err
 	}
 	trace.Decision = "worker_reserved"
+	workertask.SlotTaken(ctx)
 	if sendCh == nil {
 		// Defensive: a worker entry without a send channel should never be
 		// pickable, but if one slipped through, release the reservation.

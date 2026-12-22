@@ -127,6 +127,7 @@ func (s *Sender) send(ctx context.Context, run *domain.JobRun, job *domain.Job, 
 		if err != nil {
 			return nil, s.notOffered(ctx, run, try, err)
 		}
+		workertask.SlotTaken(ctx)
 		task := &domain.WorkerTask{
 			ID:        domain.NewIDString(),
 			WorkerID:  choice.WorkerID,
