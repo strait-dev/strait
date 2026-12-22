@@ -415,7 +415,7 @@ var _ APIStore = &APIStoreMock{}
 //			GetProjectFunc: func(ctx context.Context, scope store.ProjectScope) (*domain.Project, error) {
 //				panic("mock out the GetProject method")
 //			},
-//			GetProjectQuotaFunc: func(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+//			GetProjectQuotaFunc: func(ctx context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 //				panic("mock out the GetProjectQuota method")
 //			},
 //			GetProjectRoleFunc: func(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error) {
@@ -1329,7 +1329,7 @@ type APIStoreMock struct {
 	GetProjectFunc func(ctx context.Context, scope store.ProjectScope) (*domain.Project, error)
 
 	// GetProjectQuotaFunc mocks the GetProjectQuota method.
-	GetProjectQuotaFunc func(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
+	GetProjectQuotaFunc func(ctx context.Context, scope store.ProjectScope) (*store.RunLimits, error)
 
 	// GetProjectRoleFunc mocks the GetProjectRole method.
 	GetProjectRoleFunc func(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error)
@@ -10579,7 +10579,7 @@ func (mock *APIStoreMock) GetProjectCalls() []struct {
 }
 
 // GetProjectQuota calls GetProjectQuotaFunc.
-func (mock *APIStoreMock) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+func (mock *APIStoreMock) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 	callInfo := struct {
 		Ctx   context.Context
 		Scope store.ProjectScope
@@ -10592,7 +10592,7 @@ func (mock *APIStoreMock) GetProjectQuota(ctx context.Context, scope store.Proje
 	mock.lockGetProjectQuota.Unlock()
 	if mock.GetProjectQuotaFunc == nil {
 		var (
-			projectQuotaOut *store.ProjectQuota
+			projectQuotaOut *store.RunLimits
 			errOut          error
 		)
 		return projectQuotaOut, errOut

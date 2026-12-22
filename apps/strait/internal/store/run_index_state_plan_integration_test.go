@@ -135,6 +135,10 @@ func TestRunStateQueriesUseTheirIndex(t *testing.T) {
 	}{
 		{"DB-156 running runs of a project", func() error { _, err := q.CountProjectActiveRuns(ctx, project); return err }, []string{byID}, ""},
 		{"DB-156 admission of a project", func() error { _, _, err := q.CountProjectAdmissionRuns(ctx, project); return err }, []string{byProject, byID}, byProject},
+		{"DB-172 admission of a project up to its limit", func() error {
+			_, _, err := q.CountProjectAdmissionRunsUpTo(ctx, project, 1000)
+			return err
+		}, []string{byProject, byID}, byProject},
 		{"DB-156 admission of a cron pass", func() error {
 			_, err := q.CountRunsByProjects(ctx, leaderScope, []string{project, other})
 			return err

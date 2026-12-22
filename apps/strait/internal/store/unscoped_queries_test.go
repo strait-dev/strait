@@ -26,7 +26,7 @@ var unscopedReads = map[string][]string{
 		"ReadEndpointDispatch", "GetEndpointHealthScore",
 		"CountActiveEventTriggersByProject", "CountCronJobsByOrg", "CountEnvironmentsByOrg",
 		"CountEnvironmentsByProject", "CountExecutingRunsByOrg", "CountLogDrainsByOrg",
-		"CountNotificationChannelsByProject", "CountProjectActiveRuns", "CountProjectAdmissionRuns", "CountProjectQueuedRuns",
+		"CountNotificationChannelsByProject", "CountProjectActiveRuns", "CountProjectAdmissionRuns", "CountProjectAdmissionRunsUpTo", "CountProjectQueuedRuns",
 		"CountWebhookSubscriptionsByOrg", "CountWebhookSubscriptionsByProject", "GetAuditEvent", "GetAuditEventDeadletter", "GetAuditExportRowCap", "GetAuditSigningKey",
 		"GetEventTriggerByEventKeyForProject", "GetNotificationChannel", "GetOpenWorkerTaskByAssignment", "GetOpenWorkerTaskByRunID",
 		"GetPipelineBySlug",
@@ -47,7 +47,7 @@ var unscopedReads = map[string][]string{
 	"keyed by the id of a row or of its parent, with no tenant filter of its own": {
 		"CountActiveRunsForJob", "CountActivePipelineRunsByVersion", "CountBatchBufferItems",
 		"CountNonTerminalStepRuns", "CountRunIterations",
-		"CountRunningPipelineRuns", "CountRunsForJobSince",
+		"CountRunningPipelineRuns", "CountRunsForJobSince", "CountRunsForJobSinceUpTo",
 		"GetEventTriggerByEventKey",
 		"GetEventTriggerByJobRunID", "GetEventTriggerByStepRunID", "GetJobAtVersion",
 		"GetJobCostEstimate", "GetJobDependencyListVersion",
@@ -201,9 +201,9 @@ var unscopedStatements = map[string][]string{
 		"UpsertKnownActor", "UpsertPlanBaseline",
 	},
 	"runs the caller's statements, or sets the session up for them": {
-		"AcquireConn", "CheckPoolScope", "ContextReadingFrom", "ContextWithTx", "ContextWithTxEnd", "Defer",
-		"EnterPlatformScope", "LimitSinkWrites", "OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunInTxAnnouncingWorkflows", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
-		"SetAdmissionTimeouts", "WithSavepoint", "WithTx", "WithTxQueries",
+		"AcquireConn", "CheckPoolScope", "CommitWith", "ContextReadingFrom", "ContextWithTx", "ContextWithTxEnd", "Defer",
+		"EnterPlatformScope", "FlushKept", "LimitSinkWrites", "OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunInTxAnnouncingWorkflows", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
+		"SetAdmissionTimeouts", "WithDeferringTx", "WithSavepoint", "WithTx", "WithTxQueries",
 	},
 }
 

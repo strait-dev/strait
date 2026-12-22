@@ -20,10 +20,10 @@ import (
 
 // The refusals of trigger admission, as this package names them.
 var (
-	errTriggerProjectQueuedQuotaExceeded    = runs.ErrQueuedQuota
-	errTriggerProjectExecutingQuotaExceeded = runs.ErrExecutingQuota
-	errTriggerJobRateLimitExceeded          = runs.ErrJobRateLimit
-	errTriggerAdmissionContended            = runs.ErrAdmissionBusy
+	errTriggerQueuedRunLimit       = runs.ErrQueuedRunLimit
+	errTriggerExecutingRunLimit    = runs.ErrExecutingRunLimit
+	errTriggerJobRateLimitExceeded = runs.ErrJobRateLimit
+	errTriggerAdmissionContended   = runs.ErrAdmissionBusy
 )
 
 type triggerLimitTransactioner interface {
@@ -36,7 +36,7 @@ func (s *Server) triggerAdmission() runs.Admission {
 	return runs.Admission{Store: s.store, Queue: s.queue, Observe: s.recordTriggerAdmissionGuard}
 }
 
-func (s *Server) withTriggerLimitGuard(ctx context.Context, job *domain.Job, quota *store.ProjectQuota, fn func(context.Context, store.DBTX) error) error {
+func (s *Server) withTriggerLimitGuard(ctx context.Context, job *domain.Job, quota *store.RunLimits, fn func(context.Context, store.DBTX) error) error {
 	return s.triggerAdmission().Guard(ctx, job, quota, fn)
 }
 
@@ -61,7 +61,7 @@ func (s *Server) checkTriggerDispatchPriority(ctx context.Context, projectID str
 	return nil
 }
 
-func (s *Server) checkTriggerDailyCostBudget(ctx context.Context, projectID string, projectQuota *store.ProjectQuota) error {
+func (s *Server) checkTriggerDailyCostBudget(ctx context.Context, projectID string, projectQuota *store.RunLimits) error {
 	err := s.triggerAdmission().CheckCostBudget(ctx, projectID, projectQuota)
 	switch {
 	case err == nil:
@@ -74,8 +74,8 @@ func (s *Server) checkTriggerDailyCostBudget(ctx context.Context, projectID stri
 }
 
 // triggerLimitFallbackRetryAfterSeconds is the Retry-After hint surfaced
-// on the sentinel-error code path (errTriggerProjectQueuedQuotaExceeded,
-// errTriggerProjectExecutingQuotaExceeded, errTriggerJobRateLimitExceeded).
+// on the sentinel-error code path (errTriggerQueuedRunLimit,
+// errTriggerExecutingRunLimit, errTriggerJobRateLimitExceeded).
 // It is a static fallback: callers that want a precise back-off should
 // inspect the structured rate-limit metadata on the response detail
 // string ("retry_after_seconds=<n>"), which is set by per-job and
@@ -96,9 +96,9 @@ func triggerLimitAPIErrorWithDatabaseAdmission(err error, fallback string, datab
 		return err
 	}
 	switch {
-	case errors.Is(err, errTriggerProjectQueuedQuotaExceeded):
+	case errors.Is(err, errTriggerQueuedRunLimit):
 		return newTriggerLimit429("project queued quota exceeded")
-	case errors.Is(err, errTriggerProjectExecutingQuotaExceeded):
+	case errors.Is(err, errTriggerExecutingRunLimit):
 		return newTriggerLimit429("project executing quota exceeded")
 	case errors.Is(err, errTriggerJobRateLimitExceeded):
 		return newTriggerLimit429("job rate limit exceeded")

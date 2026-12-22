@@ -14,8 +14,8 @@ import (
 )
 
 type quotaCache struct {
-	inner    *straitcache.Tier[string, *store.ProjectQuota]
-	loadFn   func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
+	inner    *straitcache.Tier[string, *store.RunLimits]
+	loadFn   func(ctx context.Context, projectID string) (*store.RunLimits, error)
 	disabled bool
 	bus      *straitcache.Bus
 
@@ -29,7 +29,7 @@ const quotaCacheNamespace = "quota"
 
 func newQuotaCache(
 	ttl time.Duration,
-	loadFn func(ctx context.Context, projectID string) (*store.ProjectQuota, error),
+	loadFn func(ctx context.Context, projectID string) (*store.RunLimits, error),
 	deps ...apiCacheDeps,
 ) *quotaCache {
 	var dep apiCacheDeps
@@ -46,9 +46,9 @@ func newQuotaCache(
 	entriesUp, _ := meter.Int64UpDownCounter("strait_quota_cache_entries",
 		metric.WithDescription("Entries in the project limit cache"))
 
-	var l2 straitcache.L2[string, *store.ProjectQuota]
+	var l2 straitcache.L2[string, *store.RunLimits]
 	if dep.Redis != nil {
-		l2 = straitcache.NewRedisL2[string, *store.ProjectQuota](straitcache.RedisL2Config[string, *store.ProjectQuota]{
+		l2 = straitcache.NewRedisL2[string, *store.RunLimits](straitcache.RedisL2Config[string, *store.RunLimits]{
 			Client:    dep.Redis,
 			Namespace: quotaCacheNamespace,
 		})
@@ -76,7 +76,7 @@ func (c *quotaCache) Stop() {
 }
 
 //nolint:contextcheck // the context only labels a counter.
-func (c *quotaCache) Get(ctx context.Context, projectID string) (*store.ProjectQuota, error) {
+func (c *quotaCache) Get(ctx context.Context, projectID string) (*store.RunLimits, error) {
 	if c == nil {
 		return nil, nil //nolint:nilnil // No cache means no quota to apply.
 	}
@@ -102,7 +102,7 @@ func (c *quotaCache) Get(ctx context.Context, projectID string) (*store.ProjectQ
 
 // QueueGet adds the shared-cache read of a project's quota to pipe. It returns nil
 // when the cache cannot be read in a pipeline.
-func (c *quotaCache) QueueGet(ctx context.Context, pipe redis.Pipeliner, projectID string) *straitcache.Prefetch[string, *store.ProjectQuota] {
+func (c *quotaCache) QueueGet(ctx context.Context, pipe redis.Pipeliner, projectID string) *straitcache.Prefetch[string, *store.RunLimits] {
 	if !c.cacheEnabled() {
 		return nil
 	}
@@ -113,19 +113,19 @@ type quotaPrefetchKey struct{}
 
 type quotaPrefetch struct {
 	projectID string
-	read      *straitcache.Prefetch[string, *store.ProjectQuota]
+	read      *straitcache.Prefetch[string, *store.RunLimits]
 }
 
 // withQuotaPrefetch carries a quota read made for projectID to the handlers of
 // the request. Get takes it only for that project.
-func withQuotaPrefetch(ctx context.Context, projectID string, read *straitcache.Prefetch[string, *store.ProjectQuota]) context.Context {
+func withQuotaPrefetch(ctx context.Context, projectID string, read *straitcache.Prefetch[string, *store.RunLimits]) context.Context {
 	if read == nil {
 		return ctx
 	}
 	return context.WithValue(ctx, quotaPrefetchKey{}, quotaPrefetch{projectID: projectID, read: read})
 }
 
-func quotaPrefetchFrom(ctx context.Context, projectID string) *straitcache.Prefetch[string, *store.ProjectQuota] {
+func quotaPrefetchFrom(ctx context.Context, projectID string) *straitcache.Prefetch[string, *store.RunLimits] {
 	if carried, ok := ctx.Value(quotaPrefetchKey{}).(quotaPrefetch); ok && carried.projectID == projectID {
 		return carried.read
 	}
@@ -171,14 +171,14 @@ func (c *quotaCache) cacheEnabled() bool {
 
 // loadedQuotaVersion is the version of what a load found: a project with no
 // quota has none.
-func loadedQuotaVersion(quota *store.ProjectQuota) int64 {
+func loadedQuotaVersion(quota *store.RunLimits) int64 {
 	if quota == nil {
 		return 0
 	}
 	return projectQuotaCacheVersion(quota)
 }
 
-func projectQuotaCacheVersion(quota *store.ProjectQuota) int64 {
+func projectQuotaCacheVersion(quota *store.RunLimits) int64 {
 	if quota == nil || quota.CacheVersion <= 0 {
 		return 1
 	}
@@ -186,8 +186,8 @@ func projectQuotaCacheVersion(quota *store.ProjectQuota) int64 {
 }
 
 // startTier builds the cache tier and takes other nodes' invalidations.
-func (c *quotaCache) startTier(ttl time.Duration, l2 straitcache.L2[string, *store.ProjectQuota], registry *straitcache.Registry) {
-	c.inner = straitcache.NewTier[string, *store.ProjectQuota](straitcache.TierConfig[string, *store.ProjectQuota]{
+func (c *quotaCache) startTier(ttl time.Duration, l2 straitcache.L2[string, *store.RunLimits], registry *straitcache.Registry) {
+	c.inner = straitcache.NewTier[string, *store.RunLimits](straitcache.TierConfig[string, *store.RunLimits]{
 		Name:           quotaCacheNamespace,
 		L2:             l2,
 		Consistency:    straitcache.Strong,
@@ -197,7 +197,7 @@ func (c *quotaCache) startTier(ttl time.Duration, l2 straitcache.L2[string, *sto
 		DisableL1:      l2 != nil,
 		DisableL2:      l2 == nil,
 		EnableNegative: true,
-		Clone: func(quota *store.ProjectQuota) *store.ProjectQuota {
+		Clone: func(quota *store.RunLimits) *store.RunLimits {
 			if quota == nil {
 				return nil
 			}
@@ -210,6 +210,6 @@ func (c *quotaCache) startTier(ttl time.Duration, l2 straitcache.L2[string, *sto
 		},
 	})
 	if registry != nil {
-		registry.Register(quotaCacheNamespace, straitcache.UpdatingStringTierHandler[*store.ProjectQuota]{Tier: c.inner})
+		registry.Register(quotaCacheNamespace, straitcache.UpdatingStringTierHandler[*store.RunLimits]{Tier: c.inner})
 	}
 }

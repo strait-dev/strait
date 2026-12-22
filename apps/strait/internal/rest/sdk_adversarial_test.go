@@ -905,7 +905,7 @@ func TestSDKMemory_TTLZero(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 			return nil, nil
 		},
 		UpsertJobMemoryWithQuotaFunc: func(_ context.Context, mem *domain.JobMemory, _, _ int) error {
@@ -941,7 +941,7 @@ func TestSDKMemory_TTLNegative(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 			return nil, nil
 		},
 		UpsertJobMemoryWithQuotaFunc: func(_ context.Context, mem *domain.JobMemory, _, _ int) error {
@@ -977,7 +977,7 @@ func TestSDKMemory_TTLMaxInt(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 			return nil, nil
 		},
 		UpsertJobMemoryWithQuotaFunc: func(_ context.Context, mem *domain.JobMemory, _, _ int) error {
@@ -1015,7 +1015,7 @@ func TestSDKMemory_KeyAtMaxLength_RUNS250(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 			return nil, nil
 		},
 		UpsertJobMemoryWithQuotaFunc: func(_ context.Context, _ *domain.JobMemory, _, _ int) error {
@@ -1082,7 +1082,7 @@ func TestSDKMutations_RevalidateAfterAtomicGuardConflict(t *testing.T) {
 						projectID := scope.ProjectID()
 						return &domain.Job{ID: "child-job", ProjectID: projectID, Slug: slug}, nil
 					},
-					GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+					GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.RunLimits, error) {
 						return nil, nil
 					},
 				},

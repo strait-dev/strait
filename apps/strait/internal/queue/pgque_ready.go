@@ -73,34 +73,51 @@ func (q *PgQueQueue) sendFreshReadyEvent(ctx context.Context, db store.DBTX, run
 }
 
 // readyEventWrite sends the ready event of a run in the statement that creates it, and marks
-// it sent. It is made only for a run created queued in HTTP mode: another mode has another
-// route, and the run keeps no event until one is sent to it.
+// it sent. It is made only for a run created queued on the route the write was made for: the
+// insert decides the mode, the queue and the environment of the run, and a run that goes to another
+// route keeps no event until one is sent to it.
 type readyEventWrite struct {
 	queueName string
 	payload   string
-	sent      bool
+	// worker is where the runs of the route go, or nil for the route of HTTP runs.
+	worker *domain.WorkerQueueRef
+	sent   bool
 }
 
 var _ store.RunWrite = (*readyEventWrite)(nil)
 
 // newReadyEventWrite needs the run's id, which preparing its insert sets.
 func (q *PgQueQueue) newReadyEventWrite(run *domain.JobRun) *readyEventWrite {
-	return &readyEventWrite{
-		queueName: q.routeState(pgQueHTTPRouteKey).queueName,
+	routeKey := expectedRouteKey(run)
+	write := &readyEventWrite{
+		queueName: q.routeState(routeKey).queueName,
 		payload: marshalPgQueReadyEventText(pgQueReadyEvent{
 			RunID:      run.ID,
-			RouteKey:   pgQueHTTPRouteKey,
+			RouteKey:   routeKey,
 			Generation: pgQueInitialReadyGeneration,
 			Priority:   run.Priority,
 		}),
 	}
+	if run.ExecutionMode == domain.ExecutionModeWorker {
+		write.worker = &domain.WorkerQueueRef{
+			ProjectID: run.ProjectID, QueueName: runQueueName(run.QueueName), EnvironmentID: run.JobEnvironmentID,
+		}
+	}
+	return write
 }
 
 // RunWrite implements store.RunWrite. The marker reads from the send, so the send runs.
 func (w *readyEventWrite) RunWrite(bind func(any) string) (expressions, written string) {
+	onRoute := "m.dispatch_mode = 'http'"
+	if w.worker != nil {
+		// The insert creates no run in another project than the one it names.
+		onRoute = `m.dispatch_mode = 'worker'
+		AND COALESCE(NULLIF(m.queue_name, ''), 'default') = ` + bind(w.worker.QueueName) + `::text
+		AND COALESCE(m.environment_id::text, '') = ` + bind(w.worker.EnvironmentID) + `::text`
+	}
 	return `ready_sent AS (
 	SELECT m.id, pgque.send(` + bind(w.queueName) + `::text, ` + bind(pgQueReadyEventType) + `::text, ` + bind(w.payload) + `::text)
-	FROM moved m WHERE m.state = 'queued' AND m.dispatch_mode = 'http'
+	FROM moved m WHERE m.state = 'queued' AND ` + onRoute + `
 ),
 ready_marked AS (
 	INSERT INTO strait_pgque_ready_events (run_id, ready_generation)

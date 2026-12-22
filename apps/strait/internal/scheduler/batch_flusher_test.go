@@ -18,7 +18,7 @@ import (
 // noFireLimits is a project without limits, for batch stores that test something else.
 type noFireLimits struct{}
 
-func (noFireLimits) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+func (noFireLimits) GetProjectQuota(context.Context, store.ProjectScope) (*store.RunLimits, error) {
 	return nil, nil
 }
 

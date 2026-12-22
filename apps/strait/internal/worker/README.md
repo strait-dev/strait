@@ -104,11 +104,13 @@ cost with the final move and `usage` settles what is left owed (`RunMove.Charge`
 
 The coalescer is a group commit for moves that finish runs: callers that arrive close together share one
 `MoveRuns` statement and one commit. A caller that finds no write under way is written at once, alone; while
-one is under way, the callers that follow wait up to `WORKER_COMPLETION_WINDOW` (5 ms by default, never more)
+one is under way, the callers that follow wait up to `WORKER_COMPLETION_WINDOW` (5 ms by default, 20 ms at most)
 for each other. The first caller of a batch leads: it waits, writes, and hands every caller its own result,
 so it owns no goroutine and a completion is only held in memory by a caller still waiting for it. A batch
 closes early at 128 moves or 4 MiB, the write has a 30 s bound, and each row is fenced on its own, so one
-refused move is answered alone. A window of 0 writes every move on its own. `Drain` calls `hurry` so the pool's
+refused move is answered alone. The write is a transaction of its own, never the leader's. A batch takes only
+callers of one scope and is written under it, so a move of a caller held to one project, as a worker session is, is
+never written with the reach of the executor. A window of 0 writes every move on its own. `Drain` calls `hurry` so the pool's
 tasks stop waiting for a window, and `Shutdown` drains what is held before the database pool closes.
 Model: `specs/moves`.
 
@@ -172,7 +174,8 @@ process. Heartbeats outlive the poll context and
 end only when the pool is idle, and a panic in one beat does not stop the next ones, so a run draining
 through shutdown keeps its claim. `Drain` stops claiming first (a poll in flight still hands its runs to a
 running pool), then finishes the pool, then waits for pipeline callbacks and run cost records (10 s each),
-and closes the event channel only once the pool is idle so no event is dropped. `Drain` returns when
+and closes the event channel only once the pool is idle so no event of the pool is dropped (a late worker result that
+ends a run after that drops its event and waits for nothing). `Drain` returns when
 `WORKER_DRAIN_TIMEOUT` ends, also if a customer does not answer, and cancels no call before the process
 ends. Runs still in flight then are recovered through lease expiry. Model: `specs/drain`.
 
@@ -251,7 +254,7 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 | `WORKER_CONCURRENCY` | 300 | Where the limit on HTTP runs going at once starts and returns to when idle. A start below the maximum makes a first burst wait for the limit to grow. |
 | `POLLER_INTERVAL` | 1 s | Ticker poll of the executor, and the longest the release of due runs goes without a look (capped at 1 s there); must be below the heartbeat interval. |
 | `WORKER_QUEUE_SIZE` | 1024 | Pool task queue; 0 is unbounded. |
-| `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 5 ms. |
+| `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 20 ms. `BenchmarkCompleteAtRate` shows the trade: at 1,200 runs a second, 5 ms puts 7 runs in a commit, 10 ms 13 and 20 ms 25, and the median run waits 7, 11 and 19 ms. |
 | `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. A gateway uses it for the calls of its workers. |
 | `MAX_DEQUEUE_BATCH_SIZE` | 100 | Runs one poll claims, for HTTP and for workers each. At most 500. |
 | `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 300 | Bounds of the limit on HTTP runs going at once, at most 500. The pool has room for the maximum. Against an endpoint of 100 to 200 ms one executor on 4 CPUs shared with Postgres did 562 runs/s with 100 slots, 1,077 to 1,101 with 200, 1,400 to 1,472 with 300 and 1,289 to 1,701 with 500, where the claiming loop was busy 76 to 82% of the time. |

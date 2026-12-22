@@ -223,8 +223,9 @@ func TestWorkflowProcessFaults(t *testing.T) {
 		defer release()
 		dctx, dcancel := context.WithTimeout(ctx, time.Minute)
 		defer dcancel()
+		// The held call ends with its connection. Releasing it here as well could let it go on into step b while
+		// the next call runs that step.
 		require.NoError(t, engine1.Terminate(dctx), "the engine stops after its grace")
-		release()
 		require.NoError(t, engine1.Start(ctx))
 		waitCompleted(t, ctx, s, run)
 		assert.GreaterOrEqual(t, len(w.app.CallsOf(run)), 2, "the run was called again")

@@ -265,7 +265,7 @@ type DebounceStore interface {
 	RescheduleDebouncePending(ctx context.Context, id string, oldFireAt time.Time, delay time.Duration) (bool, error)
 	GetJobScoped(ctx context.Context, scope TenantScope, id string) (*domain.Job, error)
 	GetRunScoped(ctx context.Context, scope TenantScope, id string) (*domain.JobRun, error)
-	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope ProjectScope) (*RunLimits, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error)
@@ -296,7 +296,7 @@ type BatchStore interface {
 	WithTx(ctx context.Context, fn func(context.Context, DBTX) error) error
 	DrainBatchBufferInTx(ctx context.Context, tx DBTX, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error)
 	GetJobScoped(ctx context.Context, scope TenantScope, id string) (*domain.Job, error)
-	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
+	GetProjectQuota(ctx context.Context, scope ProjectScope) (*RunLimits, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error)

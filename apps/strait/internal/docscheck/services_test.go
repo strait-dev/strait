@@ -72,6 +72,17 @@ var (
 	shellWord = regexp.MustCompile(`(?:"[^"]*"|'[^']*'|\$\([^)]*\)|[^\s"'])+`)
 )
 
+// serviceRefs is the matches of serviceRefRE in text. The pattern is slow over the whole repository, and most
+// text has no service name with a tag, so a plain search comes first.
+func serviceRefs(text string) [][]string {
+	for name := range strings.SplitSeq(serviceNames, "|") {
+		if strings.Contains(text, name+":") {
+			return serviceRefRE.FindAllStringSubmatch(text, -1)
+		}
+	}
+	return nil
+}
+
 // dockerSwitches take no value, so the word after one can be the image.
 var dockerSwitches = []string{"-a", "-d", "-i", "-it", "-q", "-t", "--all-tags", "--init", "--privileged", "--quiet", "--rm"}
 
@@ -199,8 +210,13 @@ func startedImages(file, content string) []string {
 	case name == "Makefile" || filepath.Ext(name) == ".sh":
 		images = append(images, dockerImages(content)...)
 	case filepath.Ext(name) == ".go":
-		submatches(goImageRE)
-		submatches(goRunRE)
+		// The words each pattern needs, searched for first because the patterns are slow.
+		if strings.Contains(content, "mage") {
+			submatches(goImageRE)
+		}
+		if strings.Contains(content, ".Run(") {
+			submatches(goRunRE)
+		}
 		images = append(images, goDockerImages(content)...)
 	case strings.HasSuffix(name, "Dockerfile"):
 		// A base image is no service, unless it is one of the listed ones.
@@ -291,7 +307,7 @@ func TestTOOL057_ServiceImagesMatchEverywhere(t *testing.T) {
 		for _, file := range serviceFiles(t) {
 			content := string(repoFile(t, file))
 			for line, text := range strings.Split(content, "\n") {
-				for _, m := range serviceRefRE.FindAllStringSubmatch(text, -1) {
+				for _, m := range serviceRefs(text) {
 					repo, tag := m[1], m[2]
 					if port, err := strconv.Atoi(tag); err == nil && port >= 1000 {
 						continue
@@ -339,7 +355,7 @@ func TestTOOL057_ServiceImagesMatchEverywhere(t *testing.T) {
 	t.Run("TOOL-210 no file names an Alpine image of PostgreSQL", func(t *testing.T) {
 		t.Parallel()
 		for _, file := range serviceFiles(t) {
-			for _, m := range serviceRefRE.FindAllStringSubmatch(string(repoFile(t, file)), -1) {
+			for _, m := range serviceRefs(string(repoFile(t, file))) {
 				if m[1] == "postgres" {
 					assert.NotContains(t, m[2], "alpine", file)
 				}

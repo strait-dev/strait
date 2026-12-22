@@ -215,16 +215,14 @@ func (r *Relay) learn(sinks *sinkStates, k int, result *sinkResult, now time.Tim
 
 // tryOut writes the rows of events to sink k, each try under a savepoint: all
 // together, then one event at a time, so that one the sink refuses holds back
-// only the later events of its own object. together is the error of a try with all
-// of them that the caller already made, if any.
-func (r *Relay) tryOut(ctx context.Context, tx Store, k int, events []*batchEvent, together error) (sinkResult, error) {
+// only the later events of its own object.
+func (r *Relay) tryOut(ctx context.Context, tx Store, k int, events []*batchEvent) (sinkResult, error) {
 	if len(events) == 0 {
 		return sinkResult{}, nil
 	}
+	together := trySink(ctx, tx, k, events)
 	if together == nil {
-		if together = trySink(ctx, tx, k, events); together == nil {
-			return sinkResult{wrote: events}, nil
-		}
+		return sinkResult{wrote: events}, nil
 	}
 	if ctx.Err() != nil {
 		return sinkResult{}, ctx.Err()
@@ -462,7 +460,7 @@ func (r *Relay) writeOwed(ctx context.Context, tx Store, k int, state *sinkState
 			cleared = append(cleared, e.event.ID)
 		}
 	}
-	if out.result, err = r.tryOut(ctx, tx, k, toWrite, nil); err != nil {
+	if out.result, err = r.tryOut(ctx, tx, k, toWrite); err != nil {
 		return err
 	}
 	for _, e := range out.result.wrote {
@@ -517,10 +515,15 @@ func (r *Relay) afterWrites(ctx context.Context, k int, wrote []*batchEvent) {
 		if r.cfg.Drain == nil {
 			return
 		}
+		entries := make([]domain.AuditEvent, 0, len(wrote))
 		for _, e := range wrote {
 			if e.entry != nil {
-				r.cfg.Drain.Enqueue(*e.entry)
+				entries = append(entries, *e.entry)
 			}
+		}
+		if len(entries) > 0 {
+			// The events are marked, so a relay that is stopping still hands them over.
+			r.cfg.Drain.Enqueue(context.WithoutCancel(ctx), entries...)
 		}
 	}
 }

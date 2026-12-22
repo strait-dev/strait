@@ -17,6 +17,9 @@ var (
 	ErrDeadLetterFull = fmt.Errorf("%w: dead letter queue is full", ErrLimitReached)
 	// ErrJobNotFound means the job does not exist in the project.
 	ErrJobNotFound = store.ErrJobNotFound
+	// ErrMixedBatch means the runs of one IntakeRequest are not all of one project and job. Read
+	// which run differs from *MixedBatchError.
+	ErrMixedBatch = errors.New("runs of more than one job in one request")
 	// ErrRunNotFound means the run does not exist in the scope.
 	ErrRunNotFound = store.ErrRunNotFound
 )
@@ -52,3 +55,15 @@ func (e *InvalidTriggerError) Unwrap() []error {
 	}
 	return []error{ErrInvalidTrigger}
 }
+
+// MixedBatchError is an ErrMixedBatch with the first run that is not of the job of the first one.
+type MixedBatchError struct {
+	Index int
+}
+
+func (e *MixedBatchError) Error() string {
+	return fmt.Sprintf("%s: run %d", ErrMixedBatch, e.Index)
+}
+
+// Unwrap lets errors.Is find ErrMixedBatch.
+func (e *MixedBatchError) Unwrap() error { return ErrMixedBatch }

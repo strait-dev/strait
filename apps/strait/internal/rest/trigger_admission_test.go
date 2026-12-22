@@ -29,7 +29,7 @@ func TestWithTriggerLimitGuard_SetsStatementTimeout(t *testing.T) {
 	}
 	srv := &Server{store: storeMock}
 	job := &domain.Job{ID: "job-1", ProjectID: "project-1"}
-	quota := &store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100}
+	quota := &store.RunLimits{ProjectID: job.ProjectID, MaxQueuedRuns: 100}
 	called := false
 
 	err := srv.withTriggerLimitGuard(context.Background(), job, quota, func(_ context.Context, gotTx store.DBTX) error {
@@ -96,7 +96,7 @@ func TestCheckTriggerDailyCostBudgetUsesUTCDefault(t *testing.T) {
 		},
 	}}
 
-	err := srv.checkTriggerDailyCostBudget(context.Background(), "project-1", &store.ProjectQuota{
+	err := srv.checkTriggerDailyCostBudget(context.Background(), "project-1", &store.RunLimits{
 		ProjectID:            "project-1",
 		MaxDailyCostMicrousd: 5000,
 	})
@@ -116,7 +116,7 @@ func TestCheckTriggerDailyCostBudgetRejectsAtLimit_RUNS208(t *testing.T) {
 		},
 	}}
 
-	err := srv.checkTriggerDailyCostBudget(context.Background(), "project-1", &store.ProjectQuota{
+	err := srv.checkTriggerDailyCostBudget(context.Background(), "project-1", &store.RunLimits{
 		ProjectID:            "project-1",
 		MaxDailyCostMicrousd: 5000,
 		Timezone:             "Europe/Madrid",
@@ -142,7 +142,7 @@ func TestTriggerAdmissionContentionMapsToRetryable429(t *testing.T) {
 	}
 	srv := &Server{store: storeMock}
 	job := &domain.Job{ID: "job-1", ProjectID: "project-1"}
-	quota := &store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 1}
+	quota := &store.RunLimits{ProjectID: job.ProjectID, MaxQueuedRuns: 1}
 
 	err := srv.withTriggerLimitGuard(context.Background(), job, quota, func(context.Context, store.DBTX) error {
 		return errors.New("the run must not be created")
@@ -207,7 +207,7 @@ func BenchmarkWithTriggerLimitGuard(b *testing.B) {
 			APIStoreMock: &APIStoreMock{},
 			tx:           tx,
 		}}
-		quota := &store.ProjectQuota{ProjectID: job.ProjectID, MaxQueuedRuns: 100}
+		quota := &store.RunLimits{ProjectID: job.ProjectID, MaxQueuedRuns: 100}
 
 		b.ReportAllocs()
 		for b.Loop() {

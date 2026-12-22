@@ -79,7 +79,7 @@ export STRAIT_ENV="production"
 | `WORKER_CONCURRENCY` | `300` | How many HTTP runs an executor may have going when it starts, up to `ADAPTIVE_CONCURRENCY_MAX`. [Adaptive concurrency](/concepts/adaptive-concurrency) moves the limit from there. |
 | `WORKER_QUEUE_SIZE` | `1024` | Local queue size per worker. `0` means unbounded. |
 | `WORKER_DRAIN_TIMEOUT` | `30s` | How long runs in flight (`engine`) and worker calls in flight (`gateway`) may go on after a process is told to stop. Set the platform's [kill timeout](/operations/health-readiness#wiring-probes) to at least 35 seconds more than this. |
-| `WORKER_COMPLETION_WINDOW` | `5ms` | How long a finished run waits for others so their results are written in one batch, from `0` to `5ms`. A lone result is written at once. `0` writes each result alone. |
+| `WORKER_COMPLETION_WINDOW` | `5ms` | How long a finished run waits for others so their results are written in one batch, from `0` to `20ms`. A longer wait makes fewer commits and ends each run later by about as much: at 1,200 runs a second, `10ms` halves the commits of `5ms`. A lone result is written at once. `0` writes each result alone. |
 | `WORKER_EVENT_CHANNEL_SIZE` | `1024` | Buffered capacity for internal run-lifecycle events. Raise only after measuring subscriber lag. |
 | `WORKER_PARTITIONS` | - | Optional comma-separated partitions this worker should claim. |
 | `WORKER_PARTITION_WEIGHTS` | - | Optional partition weight map for multi-node dequeue distribution. |
@@ -332,6 +332,7 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 | `WEBHOOK_IDLE_CONN_TIMEOUT` | `1m` | Idle connection timeout for webhook transports. |
 | `WEBHOOK_MAX_PAYLOAD_BYTES` | `1048576` | Max webhook payload size. |
 | `WEBHOOK_MAX_ATTEMPTS` | `3` | Max attempts for webhook delivery. |
+| `OUTBOX_RELAY_BATCH_SIZE` | `500` | How many events the outbox relay publishes in one transaction, from `1` to `2000`. The relay turns state changes into webhook and notification deliveries, live updates and audit entries. Raise it if the age of the oldest unpublished event grows under load. A larger value uses more memory, because the relay holds the results of all runs of a batch that a webhook carries. |
 | `WEBHOOK_CONCURRENCY` | `50` | Max concurrent webhook deliveries per process. A fifth of these slots, and at least one, are kept for endpoint hosts with no delivery in progress, so a few slow hosts cannot take them all. |
 | `WEBHOOK_HOST_CONCURRENCY` | `10` | Max concurrent webhook deliveries per process to one endpoint host, so a slow host cannot take every delivery slot. It also caps the size of a batch when `WEBHOOK_BATCH_ENABLED` is set. |
 | `WEBHOOK_BATCH_ENABLED` | `false` | Enable batch webhook delivery when supported by the target. |

@@ -24,7 +24,7 @@ type mockAutoRotateStore struct {
 
 	listDueRotationFn  func(ctx context.Context) ([]domain.APIKey, error)
 	createAPIKeyFn     func(ctx context.Context, key *domain.APIKey) error
-	getProjectQuotaFn  func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
+	getProjectQuotaFn  func(ctx context.Context, projectID string) (*store.RunLimits, error)
 	markRotatedFn      func(ctx context.Context, oldKeyID, newKeyID string, graceExpiresAt time.Time) error
 	revokeAPIKeyFn     func(ctx context.Context, id string) error
 	disableRotationFn  func(ctx context.Context, id string) error
@@ -47,12 +47,12 @@ func (m *mockAutoRotateStore) StartAPIKeyRotation(ctx context.Context, _ store.P
 	return nil
 }
 
-func (m *mockAutoRotateStore) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+func (m *mockAutoRotateStore) GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 	projectID := scope.ProjectID()
 	if m.getProjectQuotaFn != nil {
 		return m.getProjectQuotaFn(ctx, projectID)
 	}
-	return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 90}, nil
+	return &store.RunLimits{ProjectID: projectID, MaxKeyLifetimeDays: 90}, nil
 }
 
 // FinishAPIKeyRotation writes the mark and the event, or reports the first that fails.
@@ -258,8 +258,8 @@ func TestAutoRotateAPIKeys_SkipsNoExpiryWhenNoLifetimePolicy(t *testing.T) {
 				RotationWebhookSecret: rotationWebhookSecretForTest(),
 			}}, nil
 		},
-		getProjectQuotaFn: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 0}, nil
+		getProjectQuotaFn: func(_ context.Context, projectID string) (*store.RunLimits, error) {
+			return &store.RunLimits{ProjectID: projectID, MaxKeyLifetimeDays: 0}, nil
 		},
 		createAPIKeyFn: func(context.Context, *domain.APIKey) error {
 			created.Add(1)
@@ -293,8 +293,8 @@ func TestAutoRotateAPIKeys_SkipsOverlongExpiry(t *testing.T) {
 				RotationWebhookSecret: rotationWebhookSecretForTest(),
 			}}, nil
 		},
-		getProjectQuotaFn: func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{ProjectID: projectID, MaxKeyLifetimeDays: 30}, nil
+		getProjectQuotaFn: func(_ context.Context, projectID string) (*store.RunLimits, error) {
+			return &store.RunLimits{ProjectID: projectID, MaxKeyLifetimeDays: 30}, nil
 		},
 		createAPIKeyFn: func(context.Context, *domain.APIKey) error {
 			created.Add(1)

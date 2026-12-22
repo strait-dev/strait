@@ -44,7 +44,7 @@ const (
 const (
 	notificationMaxAttempts = 5
 	runAuditSchema          = "run.audit.v1"
-	runAuditActor           = "system:events"
+	runAuditActor           = store.RecordRelayActor
 	broadcastTimeout        = 2 * time.Second
 	// barrierTimeout bounds one barrier write. A pass holds its transaction open
 	// meanwhile, so it is short, and one failure ends the pass's writes.

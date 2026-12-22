@@ -33,12 +33,12 @@ func TestHandleTriggerDryRunReturnsValidationResult(t *testing.T) {
 				MaxAttempts: 2,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, scope store.ProjectScope) (*store.RunLimits, error) {
 			projectID := scope.ProjectID()
 			require.Equal(t, "project-1",
 				projectID)
 
-			return &store.ProjectQuota{ProjectID: projectID}, nil
+			return &store.RunLimits{ProjectID: projectID}, nil
 		},
 	}, &mockQueue{}, nil)
 

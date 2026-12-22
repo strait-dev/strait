@@ -197,17 +197,28 @@ func (q *Queries) AcquireOutboxFence(ctx context.Context, system SystemScope) (i
 	return fence, nil
 }
 
-// HoldOutboxFence reports whether fence is still current, and holds it until the
-// transaction ends so that no other relay can take over in the middle of a pass.
-func (q *Queries) HoldOutboxFence(ctx context.Context, system SystemScope, fence int64) (bool, error) {
+// ErrOutboxFenceLost reports that another relay raised the fence.
+var ErrOutboxFenceLost = errors.New("outbox relay fence is stale")
+
+// HoldOutboxFence holds the fence until the transaction ends, so that no other
+// relay can take over in the middle of a pass. It is ErrOutboxFenceLost when fence
+// is not the current one, from here or, in a transaction that keeps statements
+// back, from the next statement. That transaction can then only roll back.
+func (q *Queries) HoldOutboxFence(ctx context.Context, system SystemScope, fence int64) error {
 	if err := bindSystemScope(system); err != nil {
-		return false, fmt.Errorf("read outbox fence: %w", err)
+		return fmt.Errorf("hold outbox fence: %w", err)
 	}
-	var current int64
-	if err := q.db.QueryRow(ctx, `SELECT fence FROM event_outbox_relay WHERE id FOR SHARE`).Scan(&current); err != nil {
-		return false, fmt.Errorf("read outbox fence: %w", err)
-	}
-	return current == fence, nil
+	return Defer(ctx, q.db, Deferred{
+		SQL:  `SELECT 1 FROM event_outbox_relay WHERE id AND fence = $1 FOR SHARE`,
+		Args: []any{fence},
+		Rows: 1,
+		Failed: func(err error) error {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrOutboxFenceLost
+			}
+			return fmt.Errorf("hold outbox fence: %w", err)
+		},
+	})
 }
 
 const outboxColumns = `seq, id::text, project_id::text, COALESCE(environment_id::text, ''), topic,

@@ -73,7 +73,7 @@ func TestAuditNegativePath_NoEmitOnStoreFailure(t *testing.T) {
 				ms.CreateAPIKeyFunc = func(_ context.Context, _ *domain.APIKey) error {
 					return forcedErr
 				}
-				ms.GetProjectQuotaFunc = func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+				ms.GetProjectQuotaFunc = func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 					return nil, nil
 				}
 			},

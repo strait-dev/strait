@@ -574,7 +574,7 @@ func TestValidateTriggerRequest_Valid(t *testing.T) {
 				TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 			return nil, nil
 		},
 	}
@@ -690,8 +690,8 @@ func TestValidateTriggerRequest_QuotaExceeded(t *testing.T) {
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
 			return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
-			return &store.ProjectQuota{MaxQueuedRuns: 5}, nil
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
+			return &store.RunLimits{MaxQueuedRuns: 5}, nil
 		},
 		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
 			return 5, nil
@@ -1042,7 +1042,7 @@ func TestTriggerJob_ScheduledAtInThePast(t *testing.T) {
 				TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 			return nil, nil
 		},
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
@@ -1071,7 +1071,7 @@ func TestTriggerJob_ScheduledAtFarFuture(t *testing.T) {
 				TimeoutSecs: 30,
 			}, nil
 		},
-		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.ProjectQuota, error) {
+		GetProjectQuotaFunc: func(_ context.Context, _ store.ProjectScope) (*store.RunLimits, error) {
 			return nil, nil
 		},
 		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {

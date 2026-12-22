@@ -47,6 +47,22 @@ func TestREST382_CooldownCoalescesRepeatedWrites(t *testing.T) {
 		assert.False(t, c.Claim("key-1", ""))
 	})
 
+	t.Run("a held claim is seen without claiming", func(t *testing.T) {
+		t.Parallel()
+		c := newCooldown(time.Hour)
+
+		assert.False(t, c.Held("key-1", ""))
+		assert.False(t, c.Held("key-1", ""), "a look claims nothing")
+		require.True(t, c.Claim("key-1", ""))
+		assert.True(t, c.Held("key-1", ""))
+		assert.False(t, c.Held("key-1", "changed"), "a changed value is written at once")
+
+		c.entries.Store("key-1", cooldownEntry{at: time.Now().Add(-2 * time.Hour).UnixNano()})
+		assert.False(t, c.Held("key-1", ""), "a window that has passed holds nothing")
+		var open Cooldown
+		assert.False(t, open.Held("key-1", ""))
+	})
+
 	t.Run("the zero value lets every write through", func(t *testing.T) {
 		t.Parallel()
 		var c Cooldown

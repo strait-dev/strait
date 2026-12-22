@@ -66,9 +66,10 @@ func TestWebhooks_ListDeliveriesLegacyRoute(t *testing.T) {
 func TestWebhookSubscriptions_Create(t *testing.T) {
 	projectID := newProject(t)
 
+	// A project may have only so many active subscriptions, and any number that are off.
 	tgt := newTargeter("POST", "/v2/webhook-subscriptions/", func() []byte {
 		return fmt.Appendf(nil,
-			`{"project_id":"%s","webhook_url":"https://example.com/wh-%s","event_types":["run.completed","run.failed"]}`,
+			`{"project_id":"%s","webhook_url":"https://example.com/wh-%s","event_types":["run.completed","run.failed"],"enabled":false}`,
 			projectID, newID(),
 		)
 	})

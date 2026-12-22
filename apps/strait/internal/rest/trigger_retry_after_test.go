@@ -26,8 +26,8 @@ func TestTriggerLimitAPIError_QuotaErrorsCarryRetryAfter(t *testing.T) {
 		sent  error
 		wantC string
 	}{
-		{"queued quota", errTriggerProjectQueuedQuotaExceeded, ErrorCodeRateLimited},
-		{"executing quota", errTriggerProjectExecutingQuotaExceeded, ErrorCodeRateLimited},
+		{"queued quota", errTriggerQueuedRunLimit, ErrorCodeRateLimited},
+		{"executing quota", errTriggerExecutingRunLimit, ErrorCodeRateLimited},
 		{"job rate limit", errTriggerJobRateLimitExceeded, ErrorCodeRateLimited},
 	}
 	wantRetryAfter := strconv.Itoa(triggerLimitFallbackRetryAfterSeconds)

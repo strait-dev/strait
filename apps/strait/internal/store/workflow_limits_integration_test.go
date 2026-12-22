@@ -45,7 +45,7 @@ func TestWorkflowLimitsOfAProject(t *testing.T) {
 
 	require.ErrorIs(t, q.UpdateProjectSettings(ctx, scope, domain.ProjectSettingsPatch{WorkflowMaxSteps: lo.ToPtr(10001)}), domain.ErrInvalidProjectSettings)
 	assert.Equal(t, want, read())
-	assert.Equal(t, domain.DefaultWorkflowLimits(), (*store.ProjectQuota)(nil).WorkflowLimits())
+	assert.Equal(t, domain.DefaultWorkflowLimits(), (*store.RunLimits)(nil).WorkflowLimits())
 }
 
 // The branches of a group are counted once each, at any depth, without those of other groups, runs and projects.

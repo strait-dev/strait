@@ -81,7 +81,7 @@ func TestTriggersDoNotWaitForALoadThatNeedsTheirConnection(t *testing.T) {
 	// Each entry empties one cache and returns a read of it by a caller with no transaction.
 	caches := map[string]func(*firstLoad) func(context.Context) error{
 		"quota": func(first *firstLoad) func(context.Context) error {
-			srv.quotaCache = newQuotaCache(time.Minute, func(ctx context.Context, id string) (*store.ProjectQuota, error) {
+			srv.quotaCache = newQuotaCache(time.Minute, func(ctx context.Context, id string) (*store.RunLimits, error) {
 				first.hold(ctx)
 				return loadQuota(ctx, id)
 			})

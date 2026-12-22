@@ -367,7 +367,7 @@ func TestControls_ReplaysPassTheRunQuota(t *testing.T) {
 	require.NoError(t, err)
 	refused := lo.Filter(answers, func(a runs.BulkReplay, _ int) bool { return a.Err != nil })
 	require.Len(t, refused, 1, "the first replay takes the one place")
-	require.ErrorIs(t, refused[0].Err, runs.ErrQueuedQuota)
+	require.ErrorIs(t, refused[0].Err, runs.ErrQueuedRunLimit)
 	assert.Zero(t, e.replaysOf(t, refused[0].OriginalID))
 	assert.Equal(t, 1, e.count(t, `SELECT count(*) FROM runs WHERE project_id = $1 AND state = 'queued'`, e.project))
 }

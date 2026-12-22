@@ -78,8 +78,7 @@ var schemaIndexesNotByProject = map[string][]string{
 		"idx_notification_deliveries_dedupe_key", "idx_notification_deliveries_final", "idx_notification_deliveries_pending",
 		"idx_notification_deliveries_processing_lease", "idx_webhook_deliveries_claim_lease",
 		"idx_webhook_deliveries_claim_walk", "idx_webhook_deliveries_dedupe_key", "idx_webhook_deliveries_job_id",
-		"idx_webhook_deliveries_pending", "idx_webhook_deliveries_pending_claim",
-		"idx_webhook_deliveries_pending_retry", "idx_webhook_deliveries_queue", "idx_webhook_deliveries_run_id",
+		"idx_webhook_deliveries_pending_claim", "idx_webhook_deliveries_run_id",
 		"idx_webhook_deliveries_run_seq", "idx_webhook_deliveries_status", "idx_webhook_deliveries_status_created",
 		"idx_webhook_deliveries_subscription_id", "idx_webhook_deliveries_url_dead",
 		"job_slos_job_id_metric_window_hours_key",
@@ -112,9 +111,9 @@ var schemaIndexesByProjectOnly = map[string][]string{
 	},
 	"an environment table from before environment scoping, whose reads this order serves": {
 		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_run_waits_project",
-		"idx_jobs_project_enabled_created", "record_entries_project_action_id", "record_entries_project_actor_created",
+		"idx_jobs_project_enabled_created", "record_entries_project_action_id", "record_entries_project_other_actor_created",
 		"record_entries_project_created", "record_entries_project_run_seq",
-		"record_entries_project_subject_created",
+		"record_entries_project_other_subject_created",
 	},
 }
 

@@ -66,6 +66,13 @@ func requireCountsMatchStates(t *testing.T, ctx context.Context) {
 		assert.Equal(t, count(ofProject, queued, scheduled), waiting, "admission: not started")
 		assert.Equal(t, count(ofProject, running), executing, "admission: running")
 
+		for _, limit := range []int{1, waiting - 1, waiting, waiting + 1, 1000} {
+			queuedUpTo, runningToo, err := app.CountProjectAdmissionRunsUpTo(ctx, project, limit)
+			require.NoError(t, err)
+			assert.Equal(t, min(limit, waiting), queuedUpTo, "admission up to %d: not started", limit)
+			assert.Equal(t, executing, runningToo, "admission up to %d: running", limit)
+		}
+
 		notStarted, err := app.CountProjectQueuedRuns(ctx, project)
 		require.NoError(t, err)
 		assert.Equal(t, waiting, notStarted)

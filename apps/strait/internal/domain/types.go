@@ -505,6 +505,10 @@ type JobRun struct {
 	// VersionNamed marks a run being created on the version its caller chose, which
 	// no job canary reroutes.
 	VersionNamed bool `json:"-"`
+	// JobEnvironmentID is the environment of the job as the maker of this new run read it. The queue
+	// expects the run's route from it and checks that against the stored run, so a stale or a missing
+	// value costs a round trip and never a wrong route. No read returns it.
+	JobEnvironmentID string `json:"-"`
 	// Asked is who asked for the run (events.Asked), or nothing for a run nobody asked for. Its created event carries
 	// it, the relay writes the trigger's entry in the Record from it, and no read returns it.
 	Asked     json.RawMessage `json:"-"`

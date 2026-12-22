@@ -15,7 +15,7 @@ waits come in.
 | `ShedEarly` | `dbAdmissionGate.acquire`, when the wait is zero, when `drainLocked` is over the wait, or when the line holds `maxQueuePerSlot` requests for each slot |
 | `Pump` | `dbAdmissionGate.pump`, from a release and from the 2 ms recheck timer |
 | `EndWait` | the timer or the context of a waiting `acquire`, which removes its waiter from the queue under the lane lock, or finds `admitted` set and keeps the slot |
-| `Release` | `dbAdmissionTicket.Release`, once, when the response starts or the handler returns, or right after the grant for a step save of a workflow (`isWorkflowStepSave`), which waits in the group commit of the Saver |
+| `Release` | `dbAdmissionTicket.Release` or `withdraw`, once: when the transaction of a write gives its connection back or the write lends its slot (`dbSlot.lend`), after which its first statement arrives again; when the response of another request starts or its handler returns; or right after the grant for a step save of a workflow (`isWorkflowStepSave`), which waits in the group commit of the Saver |
 
 ## Checks
 

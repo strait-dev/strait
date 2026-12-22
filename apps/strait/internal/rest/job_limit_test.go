@@ -20,19 +20,19 @@ func TestJobsAreCountedOnlyUnderALimit(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
-		quota   *store.ProjectQuota
+		quota   *store.RunLimits
 		counted int
 	}{
 		"a project with no settings": {nil, 0},
-		"a project with no max_jobs": {&store.ProjectQuota{MaxQueuedRuns: 5}, 0},
-		"a project with a max_jobs":  {&store.ProjectQuota{MaxJobs: 5}, 1},
+		"a project with no max_jobs": {&store.RunLimits{MaxQueuedRuns: 5}, 0},
+		"a project with a max_jobs":  {&store.RunLimits{MaxJobs: 5}, 1},
 	} {
 		t.Run("USE-163 "+name, func(t *testing.T) {
 			t.Parallel()
 			created := 0
 			ms := &APIStoreMock{
 				CreateJobFunc:       func(context.Context, *domain.Job) error { created++; return nil },
-				GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) { return tc.quota, nil },
+				GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.RunLimits, error) { return tc.quota, nil },
 			}
 			srv := newTestServer(t, ms, &mockQueue{}, nil)
 			rec := httptest.NewRecorder()
@@ -54,15 +54,15 @@ func TestJobLimitWhileItsSettingsChange_USE164(t *testing.T) {
 	t.Parallel()
 	client := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	t.Cleanup(func() { _ = client.Close() })
-	quota := &store.ProjectQuota{CacheVersion: 1}
-	srv := &Server{quotaCache: newQuotaCache(time.Minute, func(context.Context, string) (*store.ProjectQuota, error) {
+	quota := &store.RunLimits{CacheVersion: 1}
+	srv := &Server{quotaCache: newQuotaCache(time.Minute, func(context.Context, string) (*store.RunLimits, error) {
 		return quota, nil
 	}, apiCacheDeps{Redis: client})}
 
 	srv.quotaCache.InvalidateWithVersion("project", 2)
 	during, err := srv.hasJobLimit(t.Context(), "project")
 	require.NoError(t, err)
-	quota = &store.ProjectQuota{CacheVersion: 2}
+	quota = &store.RunLimits{CacheVersion: 2}
 	after, err := srv.hasJobLimit(t.Context(), "project")
 	require.NoError(t, err)
 

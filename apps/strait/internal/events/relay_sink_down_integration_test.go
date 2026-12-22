@@ -5,6 +5,7 @@ package events_test
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 
@@ -109,6 +110,68 @@ func TestEVT239_ALockedSinkHoldsBackNoOther(t *testing.T) {
 	}
 }
 
+// The rows of all sinks go out in one round trip, whose error does not say whose
+// they were. The sink that refused its rows, and no other, must still be the one that is owed.
+func TestEVT239_ARefusedWriteIsOwedByItsOwnSink(t *testing.T) {
+	for sink, table := range map[string]string{
+		"webhook deliveries":      "webhook_deliveries",
+		"notification deliveries": "notification_deliveries",
+		"job stats":               "run_stats",
+		"log drain feed":          "log_drain_feed",
+		"audit":                   "record_entries",
+	} {
+		t.Run(sink, func(t *testing.T) {
+			f := newOutboxFixture(t)
+			f.addDeliveryTargets(t, f.project)
+			f.addLogDrain(t)
+			for range 3 {
+				f.finishedRun(t, f.job)
+			}
+			f.exec(t, `CREATE OR REPLACE FUNCTION refuse_sink_rows() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'refused'; END $$`)
+			f.exec(t, `CREATE TRIGGER refuse_sink_rows BEFORE INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION refuse_sink_rows()`)
+			t.Cleanup(func() { f.exec(t, `DROP FUNCTION refuse_sink_rows() CASCADE`) })
+
+			relay, live := f.relay(t)
+			require.NoError(t, relay.Drain(f.ctx))
+
+			assert.Zero(t, f.pending(t))
+			assert.Len(t, live.envelopes(t), 6, "two live updates for each run, sent once")
+			owed := f.count(t, `SELECT count(*) FROM event_sink_owed WHERE sink = $1`, sink)
+			assert.Positive(t, owed)
+			assert.Equal(t, owed, f.count(t, `SELECT count(*) FROM event_sink_owed`), "no other sink is owed anything")
+			assert.Zero(t, f.count(t, `SELECT count(*) FROM `+table), "%s took nothing", table)
+		})
+	}
+}
+
+// The round trips of a pass are what limits the relay on a database that is not on
+// its own machine, so they must not grow with the events or with the sinks.
+func TestRelayPassRoundTrips_EVT240(t *testing.T) {
+	for _, runs := range []int{2, 40} {
+		t.Run(strconv.Itoa(runs)+" runs", func(t *testing.T) {
+			f := newOutboxFixture(t)
+			f.addDeliveryTargets(t, f.project)
+			f.addLogDrain(t)
+			counter := &testutil.RoundTrips{}
+			relay, _ := f.relay(t, func(c *events.Config) { c.Store = f.limitedStore(t, counter) })
+			f.finishedRun(t, f.job)
+			require.NoError(t, relay.Drain(f.ctx))
+			for range runs {
+				f.finishedRun(t, f.job)
+			}
+			counter.Reset()
+
+			require.NoError(t, relay.Drain(f.ctx))
+
+			assert.Zero(t, f.pending(t))
+			// The fence taken by Drain, the pass, the look for owed events and the pass that finds nothing.
+			assert.Equal(t, int64(4), counter.Commits())
+			// One of them sends the rows of the sinks before the live updates go out (EVT-039).
+			assert.LessOrEqual(t, counter.Count(), int64(19))
+		})
+	}
+}
+
 func TestEVT239_AnOwedEventWaitsForItsTurnOnPostgres(t *testing.T) {
 	f := newOutboxFixture(t)
 	f.addDeliveryTargets(t, f.project)
@@ -151,7 +214,9 @@ func TestEVT239_AnOwedEventWaitsForItsTurnOnPostgres(t *testing.T) {
 // countingDrain counts the Record entries handed to the audit log drain.
 type countingDrain struct{ entries int }
 
-func (d *countingDrain) Enqueue(domain.AuditEvent) { d.entries++ }
+func (d *countingDrain) Enqueue(_ context.Context, entries ...domain.AuditEvent) {
+	d.entries += len(entries)
+}
 
 // The relay pays for a batch, not for an event: what it sends to PostgreSQL for 500 events is what it sends for one.
 func TestEVT240_ABacklogOfTenThousandEventsToEverySink(t *testing.T) {

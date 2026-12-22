@@ -86,7 +86,7 @@ func (m *mockSchedulerStore) ClaimCronFires(ctx context.Context, claims []store.
 
 func (m *mockSchedulerStore) ScheduleProjectLimits(
 	ctx context.Context, system store.SystemScope, projectIDs []string,
-) (map[string]*store.ProjectQuota, error) {
+) (map[string]*store.RunLimits, error) {
 	return m.cron.ScheduleProjectLimits(ctx, system, projectIDs)
 }
 
@@ -256,7 +256,7 @@ func (m *mockSchedulerStore) GetRunScoped(ctx context.Context, _ store.TenantSco
 	return m.reaper.GetRun(ctx, id)
 }
 
-func (m *mockSchedulerStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+func (m *mockSchedulerStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.RunLimits, error) {
 	return nil, nil
 }
 

@@ -17,13 +17,20 @@ lives next to the Go that calls it.
   savepoint it was added in. `RunInTx`, `WithTx` and `WithSavepoint` report their end; a caller that begins its
   own transaction binds it with `ContextWithTxEnd` and reports the commit, or with `ContextWithTx`, and then
   `fn` never runs. `RememberInTx` and `RecallInTx` keep a value for the rest of the same transaction.
-  `HoldsConnection(ctx)` says whether the context has a transaction that is still open.
-- **`BeginRequestTx`** (`request_tx.go`): the transaction of an API request. It takes a connection and sends
-  nothing: the `BEGIN`, the project for row level security, savepoints and their release, and any statement
+  `HoldsConnection(ctx)` says whether the context has a transaction that is still open, and so has a connection or
+  takes one with its next statement.
+- **`BeginRequestTx`** (`request_tx.go`): the transaction of an API request. It sends nothing and holds
+  no connection until its first statement: `BeginRequestTxWith` bounds that wait and asks for a place first, and
+  `RequestTxRefusal` says that a transaction got no connection and so stored nothing. `CommitWith` makes one
+  statement the whole transaction, which commits in the round trip that carries it; whoever began the transaction
+  asks `RequestTxCommitted` whether that happened before it commits or rolls back. The `BEGIN`, the project for row level security, savepoints and their release, and any statement
   given to `Defer` wait and go out in one round trip with the next statement that has an answer, or with the
   commit. `Defer` is for a statement whose caller only needs it to have succeeded. Its error comes from the
   statement it travelled with or from the commit, so nothing commits behind a failed one. On any other
   database `Defer` runs the statement at once.
+- **`WithDeferringTx`** (`request_tx.go`): the same kind of transaction for the passes of the event relay. `KeepWrites` keeps
+  back writes whose answer nobody reads, and `FlushKept` sends them and returns the first error, which does not say
+  whose it is.
 - **Scopes** (`scope.go`), built by the code that authenticated the caller and immutable afterwards:
   `ProjectScope` (every environment of one project), `Scope` (one environment), both a `TenantScope`;
   `OrgScope` (the live projects of an organization, resolved after the caller's access is checked); and

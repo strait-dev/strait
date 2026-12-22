@@ -66,6 +66,8 @@ type Executor struct {
 	middlewares                  []ExecutionMiddleware
 	subscribers                  []RunEventSubscriber
 	eventCh                      chan runEventEnvelope
+	eventMu                      sync.RWMutex // held for reading by a send on eventCh, for writing by its close
+	eventsClosed                 bool         // eventCh is closed; eventMu guards it
 	maxDequeueBatchSize          int
 	defaultJobMaxConcurrency     int
 	jobCache                     executorJobCache

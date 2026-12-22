@@ -238,6 +238,23 @@ func (q *Queries) CountRunsForJobSince(ctx context.Context, jobID string, window
 	return count, nil
 }
 
+// run-kinds: job. The statement names the job.
+const countRunsForJobSinceUpToSQL = `SELECT count(*) FROM (
+	SELECT 1 FROM runs WHERE definition_id = $1 AND created_at >= now() - $2::interval LIMIT $3) recent`
+
+// CountRunsForJobSinceUpTo is CountRunsForJobSince that stops at limit runs, so its cost follows the limit
+// and not how many runs the job got.
+func (q *Queries) CountRunsForJobSinceUpTo(ctx context.Context, jobID string, window time.Duration, limit int) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountRunsForJobSinceUpTo")
+	defer span.End()
+
+	var count int
+	if err := q.db.QueryRow(ctx, countRunsForJobSinceUpToSQL, jobID, window, limit).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count runs for job since, up to %d: %w", limit, err)
+	}
+	return count, nil
+}
+
 // CountActiveRunsForJob counts the unfinished runs of a job.
 func (q *Queries) CountActiveRunsForJob(ctx context.Context, jobID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountActiveRunsForJob")

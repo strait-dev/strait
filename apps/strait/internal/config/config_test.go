@@ -85,6 +85,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 		{"ExecutionTraceMode", cfg.ExecutionTraceMode, "off"},
 		{"AdaptiveTimeoutEnabled", cfg.AdaptiveTimeoutEnabled, false},
 		{"WebhookMaxAttempts", cfg.WebhookMaxAttempts, 3},
+		{"OutboxRelayBatchSize", cfg.OutboxRelayBatchSize, 500},
 		{"DefaultJobMaxAttempts", cfg.DefaultJobMaxAttempts, 3},
 		{"DefaultJobTimeoutSecs", cfg.DefaultJobTimeoutSecs, 300},
 		{"PipelineRetention", cfg.PipelineRetention, 720 * time.Hour},

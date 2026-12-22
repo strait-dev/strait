@@ -1,6 +1,7 @@
 package events
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +18,9 @@ import (
 
 type relayDrain struct{ entries []domain.AuditEvent }
 
-func (d *relayDrain) Enqueue(entry domain.AuditEvent) { d.entries = append(d.entries, entry) }
+func (d *relayDrain) Enqueue(_ context.Context, entries ...domain.AuditEvent) {
+	d.entries = append(d.entries, entries...)
+}
 
 // relayRecordEvent is the row an append of the entries first through last
 // publishes.

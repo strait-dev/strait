@@ -150,6 +150,11 @@ range.
 - The chain model in `specs/record` covers concurrent batch appends, the ranges they announce,
   crashes, trims, and verification. `specs/record-keys` covers which key signs an entry while
   transactions roll back and processes run with different `INTERNAL_SECRET` values.
+- **The entries of the event relay and of runs are not in every index.** The relay writes two entries for
+  each run as `system:events` (`store.RecordRelayActor`). The index of the actors leaves those out, and the
+  index of the subjects holds only the entries with no `run_id`; a run is found by its `run_id`. A new read
+  by actor or by subject has to name the same condition, as `recordFilter` in `internal/store` does, or
+  Postgres reads the whole chain.
 
 ## Testing
 

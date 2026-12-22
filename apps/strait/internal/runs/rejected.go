@@ -27,7 +27,7 @@ func RejectionReason(err error) (reason string, ok bool) {
 		return string(invalid.Reason), true
 	case errors.Is(err, ErrDeadLetterFull):
 		return "dead_letter_full", true
-	case errors.Is(err, ErrQueuedQuota), errors.Is(err, ErrExecutingQuota):
+	case errors.Is(err, ErrQueuedRunLimit), errors.Is(err, ErrExecutingRunLimit):
 		return "project_quota", true
 	case errors.Is(err, ErrJobRateLimit):
 		return "rate_limit", true

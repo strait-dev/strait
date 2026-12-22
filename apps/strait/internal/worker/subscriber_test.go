@@ -3,9 +3,11 @@ package worker
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -73,20 +75,73 @@ func TestEmit_NonBlocking_ChannelFull(t *testing.T) {
 	}
 }
 
-func TestEmit_ClosedChannel_Recovers(t *testing.T) {
-	t.Parallel()
+// A late result that ends a run after the event channel closed must cost the finishing goroutine
+// nothing: a report to Sentry with its two second flush used to eat the drain budget.
+//
+//nolint:paralleltest // It binds a client to the Sentry hub of the process.
+func TestEmit_ClosedChannelDropsTheEventAtOnce(t *testing.T) {
+	transport := &slowFlushTransport{}
+	hub := sentry.CurrentHub()
+	previous := hub.Client()
+	client, err := sentry.NewClient(sentry.ClientOptions{Dsn: "https://key@example.com/1", Transport: transport})
+	require.NoError(t, err)
+	hub.BindClient(client)
+	t.Cleanup(func() { hub.BindClient(previous) })
+
 	exec := &Executor{
 		eventCh:     make(chan runEventEnvelope, 256),
 		logger:      slog.Default(),
 		subscribers: []RunEventSubscriber{func(_ context.Context, _ RunLifecycleEvent) {}},
 	}
-	close(exec.eventCh)
+	exec.closeEvents()
+	exec.closeEvents()
 
-	// Should not panic due to defer/recover in emit.
 	exec.emit(context.Background(), RunLifecycleEvent{
 		Type: EventCompleted,
 		Run:  &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
+
+	assert.Zero(t, transport.sent.Load(), "a drop is no exception")
+	assert.Zero(t, transport.flushes.Load(), "the finishing goroutine waits for nobody")
+}
+
+// slowFlushTransport counts what is sent and flushed.
+type slowFlushTransport struct{ sent, flushes atomic.Int64 }
+
+func (s *slowFlushTransport) Configure(sentry.ClientOptions) {}
+func (s *slowFlushTransport) SendEvent(*sentry.Event)        { s.sent.Add(1) }
+func (s *slowFlushTransport) Close()                         {}
+
+func (s *slowFlushTransport) Flush(time.Duration) bool {
+	s.flushes.Add(1)
+	return true
+}
+
+func (s *slowFlushTransport) FlushWithContext(context.Context) bool {
+	s.flushes.Add(1)
+	return true
+}
+
+// Emits that race the close are taken or dropped, and never panic.
+func TestEmit_ConcurrentWithClose(t *testing.T) {
+	t.Parallel()
+	exec := &Executor{
+		eventCh:     make(chan runEventEnvelope, 1024),
+		logger:      slogDiscard(),
+		subscribers: []RunEventSubscriber{func(_ context.Context, _ RunLifecycleEvent) {}},
+	}
+	wg := tasks.New(t)
+	for range 8 {
+		wg.Go(func() {
+			for range 100 {
+				exec.emit(context.Background(), RunLifecycleEvent{
+					Type: EventCompleted, Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
+				})
+			}
+		})
+	}
+	wg.Go(exec.closeEvents)
+	wg.Wait()
 }
 
 func TestEmit_DeliversToChannel(t *testing.T) {

@@ -96,7 +96,7 @@ func (s *Server) checkChildPayload(ctx context.Context, child childRun) error {
 // admitChildLineage holds the child to the parent project's depth limit and the
 // child project's daily budget. It returns how many children the parent may
 // have and the quota the child is admitted under.
-func (s *Server) admitChildLineage(ctx context.Context, child childRun) (int, *store.ProjectQuota, error) {
+func (s *Server) admitChildLineage(ctx context.Context, child childRun) (int, *store.RunLimits, error) {
 	parentQuota, err := s.quotaCache.Get(ctx, child.parent.ProjectID)
 	if err != nil {
 		return 0, nil, internalError("failed to load project quota", err)

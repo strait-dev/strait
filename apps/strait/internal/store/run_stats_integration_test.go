@@ -56,25 +56,40 @@ func TestJobRunStatsOnPostgres(t *testing.T) {
 		assert.InDelta(t, 39.4, stats.P99DurationSecs, 1e-9)
 	})
 
-	t.Run("INS-052 the next fold of a job removes its rows past retention", func(t *testing.T) {
+	t.Run("INS-052 the sweep removes the rows past the retention of their width", func(t *testing.T) {
 		mustClean(t, ctx)
-		job := mustCreateJob(t, ctx, q, testutil.ID("job-run-stats-prune"))
+		kept := mustCreateJob(t, ctx, q, testutil.ID("job-run-stats-kept"))
+		gone := mustCreateJob(t, ctx, q, testutil.ID("job-run-stats-gone"))
 		now := time.Now()
 		require.NoError(t, q.FoldJobRunStats(ctx, system, []store.JobRunSample{
-			sample(job, now, domain.RunStateCompleted, 1),
+			sample(kept, now, domain.RunStateCompleted, 1),
+			sample(kept, now.Add(-47*time.Hour), domain.RunStateCompleted, 1),
+			sample(kept, now.Add(-30*24*time.Hour), domain.RunStateCompleted, 1),
+			sample(gone, now, domain.RunStateCompleted, 1),
+			sample(gone, now, domain.RunStateFailed, 1),
 		}))
+		require.Equal(t, 5, rowCount(t, kept.ID))
 		_, err := testDB.Pool.Exec(ctx, `
 			UPDATE run_stats SET bucket = bucket - CASE span_secs
-				WHEN 300 THEN interval '50 hours' ELSE interval '32 days' END
-			WHERE job_id = $1`, job.ID)
+				WHEN 300 THEN interval '51 hours' ELSE interval '32 days' END
+			WHERE job_id = $1`, gone.ID)
 		require.NoError(t, err)
-		require.Equal(t, 2, rowCount(t, job.ID))
 
-		require.NoError(t, q.FoldJobRunStats(ctx, system, []store.JobRunSample{
-			sample(job, now, domain.RunStateCompleted, 2),
-		}))
+		var deleted []int64
+		for range 3 {
+			n, err := q.SweepJobRunStats(ctx, system, 3)
+			require.NoError(t, err)
+			deleted = append(deleted, n)
+		}
 
-		assert.Equal(t, 2, rowCount(t, job.ID))
+		assert.Equal(t, []int64{3, 1, 0}, deleted)
+		assert.Equal(t, 5, rowCount(t, kept.ID))
+		assert.Zero(t, rowCount(t, gone.ID))
+	})
+
+	t.Run("INS-052 the sweep needs a system scope", func(t *testing.T) {
+		_, err := q.SweepJobRunStats(ctx, store.SystemScope{}, 1)
+		require.Error(t, err)
 	})
 
 	t.Run("INS-052 many windows are answered in the order asked", func(t *testing.T) {
