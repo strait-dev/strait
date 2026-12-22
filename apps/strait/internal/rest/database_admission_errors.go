@@ -1,6 +1,7 @@
 package rest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -46,10 +47,15 @@ func isRetryableDatabaseAdmissionError(err error) bool {
 }
 
 // commitOutcomeUnknown reports a commit that was sent and whose answer did not come, so the work
-// may be stored. An error of the server, or one from before the commit was sent, says it is not.
+// may be stored. An error of the server that leaves the session open, or one from before the commit was
+// sent, says it is not. A server that ends the session may do so after it stored the commit.
 func commitOutcomeUnknown(err error) bool {
-	if _, answered := errors.AsType[*pgconn.PgError](err); answered || pgconn.SafeToRetry(err) {
+	if _, unconnected := errors.AsType[*pgconn.ConnectError](err); unconnected || pgconn.SafeToRetry(err) {
 		return false
+	}
+	if answer, ok := errors.AsType[*pgconn.PgError](err); ok {
+		severity := cmp.Or(answer.SeverityUnlocalized, answer.Severity)
+		return severity == "FATAL" || severity == "PANIC"
 	}
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		pgconn.Timeout(err) || isRetryableDatabaseAdmissionMessage(err)
