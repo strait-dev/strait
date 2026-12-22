@@ -73,6 +73,9 @@ type RequestTxOptions struct {
 	// Admit is asked before the connection is taken, and may wait. What it returns runs once, after
 	// the connection was given back. Its error refuses the transaction.
 	Admit func(context.Context) (leave func(), err error)
+	// CommitTimeout bounds the statement of CommitWith, which goes on when the request ends. Zero keeps
+	// CommitWith from being used.
+	CommitTimeout time.Duration
 }
 
 // BeginRequestTx is BeginRequestTxWith with no options.
@@ -91,10 +94,7 @@ func BeginRequestTxWith(ctx context.Context, db TxBeginner, projectID string, op
 	ctx = ProjectScopedContext(ctx, projectID)
 	if pool, ok := db.(connAcquirer); ok {
 		tx := &requestTx{pool: pool, projectID: projectID, inTrigger: inTrigger, opts: opts}
-		tx.pending = []keptStatement{
-			{SQL: "begin", begins: true},
-			{SQL: setProjectSQL, Args: []any{projectID}},
-		}
+		tx.pending = tx.opening()
 		return TxScopedTo(tx, projectID), nil
 	}
 	tx, err := db.Begin(ctx)
@@ -117,13 +117,54 @@ func BeginRequestTxWith(ctx context.Context, db TxBeginner, projectID string, op
 // RequestTxRefusal returns why the transaction of a request got no connection, or nil. Nothing of
 // such a transaction reached the database, whatever the code that ran in it made of the error.
 func RequestTxRefusal(tx pgx.Tx) error {
-	if marked, ok := tx.(*projectTx); ok {
-		tx = marked.Tx
-	}
-	if request, ok := tx.(*requestTx); ok {
+	if request, ok := requestTxOf(tx); ok {
 		return request.refused
 	}
 	return nil
+}
+
+// CanCommitWith reports whether CommitWith can end tx: it is the transaction of a request that has sent no
+// statement and keeps none back.
+func CanCommitWith(tx pgx.Tx) bool {
+	request, ok := requestTxOf(tx)
+	return ok && request.opts.CommitTimeout > 0 && request.usable() == nil && !request.begun &&
+		len(request.open) == 0 && len(request.pending) == len(request.opening())
+}
+
+// CommitWith makes write the whole of tx, which CanCommitWith allows: the statement of write goes out behind the
+// one that names the project, and commits in the round trip that carries it. write must change rows with one
+// statement at most, and must fail when that statement stored less than it had to.
+//
+// When write succeeds the work is stored, tx has ended and given its connection back, and nothing may refuse the
+// request any more: RequestTxCommitted says so to whoever began tx. When the server refused the statement, or it
+// stored nothing, the error comes back and tx goes on as if write had not run. When no answer came, tx has ended
+// and RequestTxCommitted reports the outcome as unknown.
+func CommitWith(ctx context.Context, tx pgx.Tx, write func(context.Context, DBTX) error) error {
+	request, ok := requestTxOf(tx)
+	if !ok || !CanCommitWith(tx) {
+		return errNotWholeTx
+	}
+	return request.commitWith(ctx, write)
+}
+
+var errNotWholeTx = errors.New("the transaction already has statements, so one statement cannot be all of it")
+
+// RequestTxCommitted reports whether CommitWith ended tx. unknown is the error of a statement that got no answer,
+// whose work may or may not be stored.
+func RequestTxCommitted(tx pgx.Tx) (ended bool, unknown error) {
+	request, ok := requestTxOf(tx)
+	if !ok {
+		return false, nil
+	}
+	return request.whole, request.unknown
+}
+
+func requestTxOf(tx pgx.Tx) (*requestTx, bool) {
+	if marked, ok := tx.(*projectTx); ok {
+		tx = marked.Tx
+	}
+	request, ok := tx.(*requestTx)
+	return request, ok
 }
 
 // keptStatement is a statement waiting to be sent.
@@ -154,6 +195,9 @@ type requestTx struct {
 	open   []*requestSavepoint
 	begun  bool
 	closed bool
+	// whole says that CommitWith ended the transaction, and unknown that its statement got no answer.
+	whole   bool
+	unknown error
 	// lost is why the transaction can only roll back: a kept statement did not run and the server
 	// did not mark the transaction as failed, so nothing else would stop the commit.
 	lost error
@@ -463,6 +507,66 @@ func (t *requestTx) giveBack() {
 		t.leave()
 		t.leave = nil
 	}
+}
+
+// opening is what goes in front of the first statement.
+func (t *requestTx) opening() []keptStatement {
+	return []keptStatement{
+		{SQL: "begin", begins: true},
+		{SQL: setProjectSQL, Args: []any{t.projectID}},
+	}
+}
+
+func (t *requestTx) commitWith(ctx context.Context, write func(context.Context, DBTX) error) error {
+	if err := t.connect(ctx); err != nil {
+		return err
+	}
+	// The database may finish a statement nobody waits for, so it does not end with the request.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), t.opts.CommitTimeout)
+	defer cancel()
+	session := &wholeTxSession{db: t.conn, scope: &pgx.QueuedQuery{SQL: setProjectSQL, Arguments: []any{t.projectID}}}
+	err := write(ctx, session)
+	if err != nil && session.unanswered == nil {
+		return err
+	}
+	t.whole, t.unknown = true, session.unanswered
+	t.release()
+	return err
+}
+
+// wholeTxSession is the database of CommitWith. It remembers a statement that was sent and not answered.
+type wholeTxSession struct {
+	scopedSession
+
+	unanswered error
+}
+
+// QueryRow implements DBTX.
+func (s *wholeTxSession) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return wholeTxRow{row: s.scopedSession.QueryRow(ctx, sql, args...), session: s}
+}
+
+type wholeTxRow struct {
+	row     pgx.Row
+	session *wholeTxSession
+}
+
+// Scan implements pgx.Row.
+func (r wholeTxRow) Scan(dest ...any) error {
+	err := r.row.Scan(dest...)
+	if err != nil && !saysNothingStored(err) {
+		r.session.unanswered = err
+	}
+	return err
+}
+
+// saysNothingStored reports whether err proves that a statement which commits by itself stored nothing. The
+// server refused it, or it never left. A server that ends the session may do so after the commit.
+func saysNothingStored(err error) bool {
+	if refused, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return refused.SeverityUnlocalized == "ERROR"
+	}
+	return errors.Is(err, pgx.ErrNoRows) || pgconn.SafeToRetry(err)
 }
 
 // requestSavepoint is a savepoint of a requestTx.

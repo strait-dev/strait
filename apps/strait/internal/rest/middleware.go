@@ -1308,6 +1308,7 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		tx, err := store.BeginRequestTxWith(admissionCtx, s.txPool, projectID, store.RequestTxOptions{
 			AcquireTimeout: databaseAdmissionOperationTimeout,
 			Admit:          slot.take,
+			CommitTimeout:  requestCommitTimeout,
 		})
 		admissionCancel()
 		if err != nil {
@@ -1332,6 +1333,10 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 		// handler's partial writes committed.
 		panicked := true
 		defer func() {
+			if ended, unknown := store.RequestTxCommitted(tx); panicked && ended && unknown == nil {
+				hooks.runCommit(context.Background())
+				return
+			}
 			if panicked {
 				storedNothing = true
 				rollbackDetached(ctx, tx, "after panic")
@@ -1358,6 +1363,19 @@ func (s *Server) rlsTxMiddleware(next http.Handler) http.Handler {
 			return true
 		}
 		if refused() {
+			return
+		}
+		if ended, unknown := store.RequestTxCommitted(tx); ended {
+			// The handler's last statement was the whole transaction. What it answered stands, unless nobody
+			// knows whether the statement was stored.
+			if unknown != nil {
+				hooks.runRollback(context.Background())
+				slog.WarnContext(ctx, "request commit outcome unknown", fieldProjectID, projectID, fieldError, unknown)
+				respondCommitOutcomeUnknown(w, r)
+				return
+			}
+			hooks.runCommit(context.Background())
+			bw.FlushTo(w)
 			return
 		}
 		if err := bw.Err(); err != nil {

@@ -84,7 +84,11 @@ vendored SQL installed by migration `000001_extensions_pgque`; Strait's own func
 
 1. **Enqueue.** The insert creates the run and sends one `run.ready` event naming the run and its ready
    generation to the queue of its route (HTTP, or one per worker queue). For an HTTP run one statement
-   inserts, sends the event, marks it and counts the run (`store.RunWrite`).
+   inserts, sends the event, marks it and counts the run (`store.RunWrite`). That statement can be the whole
+   transaction: of an enqueue that holds none, and of an API request that says the run is the last thing it writes
+   (`WithFinalEnqueue`, `store.CommitWith`), so a trigger with no key and no counted limit is one round trip. A
+   statement that could not do everything (a canary sent the run to a worker queue) stores nothing, and a
+   transaction does it in steps.
 2. **Tick.** A tick turns the events committed since the last tick into one batch. `RunTicker` runs on
    one engine at a time, the holder of the `queue_ticker` lock (`cmd/strait/ticker.go`), and ticks
    every `QUEUE_PGQUE_TICK_INTERVAL` (50 ms) while its runs make ticks and backs off to

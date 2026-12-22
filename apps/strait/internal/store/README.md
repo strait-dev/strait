@@ -21,7 +21,9 @@ lives next to the Go that calls it.
   takes one with its next statement.
 - **`BeginRequestTx`** (`request_tx.go`): the transaction of an API request. It sends nothing and holds
   no connection until its first statement: `BeginRequestTxWith` bounds that wait and asks for a place first, and
-  `RequestTxRefusal` says that a transaction got no connection and so stored nothing. The `BEGIN`, the project for row level security, savepoints and their release, and any statement
+  `RequestTxRefusal` says that a transaction got no connection and so stored nothing. `CommitWith` makes one
+  statement the whole transaction, which commits in the round trip that carries it; whoever began the transaction
+  asks `RequestTxCommitted` whether that happened before it commits or rolls back. The `BEGIN`, the project for row level security, savepoints and their release, and any statement
   given to `Defer` wait and go out in one round trip with the next statement that has an answer, or with the
   commit. `Defer` is for a statement whose caller only needs it to have succeeded. Its error comes from the
   statement it travelled with or from the commit, so nothing commits behind a failed one. On any other

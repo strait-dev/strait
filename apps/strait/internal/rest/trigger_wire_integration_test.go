@@ -329,7 +329,7 @@ var wireCases = []struct {
 	quota, keyed    bool
 	postgres, redis int
 }{
-	{name: "no key", postgres: 2, redis: 1},
+	{name: "no key", postgres: 1, redis: 1},
 	{name: "idempotency key", keyed: true, postgres: 5, redis: 1},
 	{name: "run quotas", quota: true, postgres: 3, redis: 1},
 	{name: "run quotas and idempotency key", quota: true, keyed: true, postgres: 6, redis: 1},

@@ -87,12 +87,63 @@ func (q *PgQueQueue) enqueueOnHeldTx(ctx context.Context, tx pgx.Tx, run *domain
 	if err := q.ensureRunRoutesInTx(ctx, tx, []*domain.JobRun{run}); err != nil {
 		return err
 	}
+	if done, err := q.enqueueAsWholeTx(ctx, tx, run); done {
+		return err
+	}
 	leaseCtx, stored := leasesOnHeldTx(ctx)
 	err := pgx.BeginFunc(leaseCtx, tx, func(savepoint pgx.Tx) error {
 		return q.EnqueueInTx(leaseCtx, savepoint, run)
 	})
 	stored(err == nil)
 	return err
+}
+
+type finalEnqueueKey struct{}
+
+// WithFinalEnqueue marks ctx as that of a request whose one enqueue is the last thing its transaction does. The
+// enqueue may then commit the transaction with its own statement (store.CommitWith), after which nothing of the
+// request can be taken back.
+func WithFinalEnqueue(ctx context.Context) context.Context {
+	return context.WithValue(ctx, finalEnqueueKey{}, true)
+}
+
+// enqueueAsWholeTx is enqueueInOneStatement on the transaction of a request that has nothing else to do in it.
+// done is false when it wrote nothing, and the transaction then goes on.
+func (q *PgQueQueue) enqueueAsWholeTx(ctx context.Context, tx pgx.Tx, run *domain.JobRun) (done bool, err error) {
+	if final, _ := ctx.Value(finalEnqueueKey{}).(bool); !final || !store.CanCommitWith(tx) {
+		return false, nil
+	}
+	if !normalizePgQueEnqueueStatus(run) || needsEnqueueTx(run) {
+		return false, nil
+	}
+	giveBack, taken := q.takeTokenInHand(ctx, run.ProjectID)
+	if !taken {
+		return false, nil
+	}
+	defer func() {
+		if !done {
+			giveBack()
+		}
+	}()
+	return q.insertInOneStatement(ctx, run, func(ctx context.Context, insert store.RunInsert) error {
+		return store.CommitWith(ctx, tx, func(ctx context.Context, db store.DBTX) error {
+			return store.InsertRun(ctx, db, run, insert)
+		})
+	})
+}
+
+// takeTokenInHand takes one backpressure token that left the bucket already: one the request was admitted with,
+// or one of the process. giveBack returns it to where it came from.
+func (q *PgQueQueue) takeTokenInHand(ctx context.Context, projectID string) (giveBack func(), taken bool) {
+	b := q.runWriter.backpressure
+	if b.admits(projectID, 1, q.db) && spendAdmitted(ctx, projectID) {
+		tokens, _ := ctx.Value(admittedKey{}).(*admittedTokens)
+		return func() { tokens.left.Add(1) }, true
+	}
+	if b.takeLocal(projectID) {
+		return func() { b.giveLocal(projectID) }, true
+	}
+	return nil, false
 }
 
 // enqueueInOneStatement enqueues with a single statement that commits by itself. done is
@@ -112,7 +163,17 @@ func (q *PgQueQueue) enqueueInOneStatement(ctx context.Context, run *domain.JobR
 			q.runWriter.backpressure.giveLocal(run.ProjectID)
 		}
 	}()
+	return q.insertInOneStatement(ctx, run, func(ctx context.Context, insert store.RunInsert) error {
+		return store.InsertRun(ctx, q.db, run, insert)
+	})
+}
 
+// insertInOneStatement creates a due run with everything an enqueue writes in the statement given to insert,
+// which stores all of it or nothing. The caller holds the token of the run. done is false when the statement
+// stored nothing for lack of something a transaction can get.
+func (q *PgQueQueue) insertInOneStatement(
+	ctx context.Context, run *domain.JobRun, insertRun func(context.Context, store.RunInsert) error,
+) (done bool, err error) {
 	count, ok, err := q.countRun(ctx, run)
 	if err != nil {
 		return true, err
@@ -133,7 +194,7 @@ func (q *PgQueQueue) enqueueInOneStatement(ctx context.Context, run *domain.JobR
 		writes = append(writes, count.Write())
 	}
 	writes = append(writes, q.newReadyEventWrite(run))
-	err = store.InsertRun(ctx, q.db, run, insert.With(true, writes...))
+	err = insertRun(ctx, insert.With(true, writes...))
 	if errors.Is(err, store.ErrRunWriteMissed) {
 		// The lease was taken back, or the job's canary sent the run to a worker queue.
 		span.AddEvent("enqueue needs a transaction")
