@@ -297,6 +297,18 @@ func (r *wireRig) project(tb testing.TB, name string, quota bool) wireProject {
 	return wireProject{id: projectID, jobID: job.ID, key: raw}
 }
 
+// toWorkers makes the project's job one that workers of a queue run. Call it before the first trigger.
+func (r *wireRig) toWorkers(tb testing.TB, project wireProject, queueName string) {
+	tb.Helper()
+	for _, sql := range []string{
+		`UPDATE jobs SET dispatch_mode = 'worker', queue_name = $2 WHERE id = $1::uuid`,
+		`UPDATE job_versions SET dispatch_mode = 'worker', queue_name = $2 WHERE job_id = $1::uuid`,
+	} {
+		_, err := r.db.Pool.Exec(tb.Context(), sql, project.jobID, queueName)
+		require.NoError(tb, err)
+	}
+}
+
 // post sends a request with the project's API key and leaves its round trips in the log.
 func (r *wireRig) post(project wireProject, path, body, idempotencyKey string) *httptest.ResponseRecorder {
 	r.log.reset()
@@ -327,12 +339,15 @@ var standardBucket = queue.BackpressureConfig{DefaultMaxTokens: 1000, DefaultRef
 var wireCases = []struct {
 	name            string
 	quota, keyed    bool
+	worker          bool
 	postgres, redis int
 }{
 	{name: "no key", postgres: 1, redis: 1},
 	{name: "idempotency key", keyed: true, postgres: 5, redis: 1},
 	{name: "run quotas", quota: true, postgres: 3, redis: 1},
 	{name: "run quotas and idempotency key", quota: true, keyed: true, postgres: 6, redis: 1},
+	{name: "worker job", worker: true, postgres: 1, redis: 1},
+	{name: "worker job and idempotency key", worker: true, keyed: true, postgres: 5, redis: 1},
 }
 
 // TestTriggerWireTrips fixes the round trips of a trigger whose caches are warm. Each is time the
@@ -341,15 +356,18 @@ func TestTriggerWireTrips(t *testing.T) {
 	bucket := standardBucket
 	bucket.DefaultMaxTokens = 100_000
 	rig := newWireRig(t, wireOptions{bucket: bucket})
-	projects := map[bool]wireProject{false: rig.project(t, "plain", false), true: rig.project(t, "limited", true)}
 	for _, c := range wireCases {
 		t.Run("RUNS-430 "+c.name, func(t *testing.T) {
+			project := rig.project(t, strings.ReplaceAll(c.name, " ", "-"), c.quota)
+			if c.worker {
+				rig.toWorkers(t, project, "gpu")
+			}
 			send := func(i int) {
 				key := ""
 				if c.keyed {
 					key = fmt.Sprintf("%s-%d", c.name, i)
 				}
-				rec := rig.trigger(projects[c.quota], key)
+				rec := rig.trigger(project, key)
 				require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 			}
 			// Every connection of the pool prepares the statements once, and the first runs take
@@ -448,6 +466,9 @@ func BenchmarkTriggerWire(b *testing.B) {
 			b.Run(fmt.Sprintf("%s/callers=%d", strings.ReplaceAll(c.name, " ", "_"), callers), func(b *testing.B) {
 				rig := newWireRig(b, wireOptions{bucket: bucket, maxConns: 16})
 				project := rig.project(b, "bench", c.quota)
+				if c.worker {
+					rig.toWorkers(b, project, "gpu")
+				}
 				var next atomic.Int64
 				send := func() {
 					key := ""

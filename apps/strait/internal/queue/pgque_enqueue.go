@@ -17,7 +17,7 @@ import (
 )
 
 // Enqueue creates a run, counts it and, when it is due, sends its ready event, all together.
-// A trigger of an HTTP job with no idempotency key is one statement and one round trip. Any
+// A trigger with no idempotency key is one statement and one round trip. Any
 // other run, and one whose statement could not do everything, takes a transaction.
 //
 // A caller that already holds a transaction on ctx, as an API request does, gets the run in
@@ -33,7 +33,7 @@ func (q *PgQueQueue) Enqueue(ctx context.Context, run *domain.JobRun) error {
 		return q.enqueueWithoutTx(ctx, run)
 	}
 
-	if ready {
+	if ready && !q.expectsReadyRoute(run) {
 		if err := q.ensureRunRouteCached(ctx, run); err != nil {
 			return err
 		}
@@ -84,8 +84,10 @@ func (q *PgQueQueue) enqueueWithoutTx(ctx context.Context, run *domain.JobRun) e
 // a refused enqueue from leaving the key it claimed or the run it stored in a
 // transaction that goes on, as the transaction of its own did.
 func (q *PgQueQueue) enqueueOnHeldTx(ctx context.Context, tx pgx.Tx, run *domain.JobRun) error {
-	if err := q.ensureRunRoutesInTx(ctx, tx, []*domain.JobRun{run}); err != nil {
-		return err
+	if !normalizePgQueEnqueueStatus(run) || !q.expectsReadyRoute(run) {
+		if err := q.ensureRunRoutesInTx(ctx, tx, []*domain.JobRun{run}); err != nil {
+			return err
+		}
 	}
 	if done, err := q.enqueueAsWholeTx(ctx, tx, run); done {
 		return err
@@ -113,7 +115,7 @@ func (q *PgQueQueue) enqueueAsWholeTx(ctx context.Context, tx pgx.Tx, run *domai
 	if final, _ := ctx.Value(finalEnqueueKey{}).(bool); !final || !store.CanCommitWith(tx) {
 		return false, nil
 	}
-	if !normalizePgQueEnqueueStatus(run) || needsEnqueueTx(run) {
+	if !normalizePgQueEnqueueStatus(run) || q.needsEnqueueTx(run) {
 		return false, nil
 	}
 	giveBack, taken := q.takeTokenInHand(ctx, run.ProjectID)
@@ -147,12 +149,12 @@ func (q *PgQueQueue) takeTokenInHand(ctx context.Context, projectID string) (giv
 }
 
 // enqueueInOneStatement enqueues with a single statement that commits by itself. done is
-// false when it wrote nothing and the run needs a transaction: a key to claim, a route the
-// insert decides, an admission that reads the database, or a backpressure token to fetch.
+// false when it wrote nothing and the run needs a transaction: a key to claim, a route other
+// than the expected one, an admission that reads the database, or a backpressure token to fetch.
 // A run not due by the process clock takes a transaction too: the database clock decides its
 // state, and a run it finds due needs the ready event that only a route set up first can send.
 func (q *PgQueQueue) enqueueInOneStatement(ctx context.Context, run *domain.JobRun, ready bool) (done bool, err error) {
-	if !ready || needsEnqueueTx(run) {
+	if !ready || q.needsEnqueueTx(run) {
 		return false, nil
 	}
 	if !q.runWriter.backpressure.takeLocal(run.ProjectID) {
@@ -196,7 +198,7 @@ func (q *PgQueQueue) insertInOneStatement(
 	writes = append(writes, q.newReadyEventWrite(run))
 	err = insertRun(ctx, insert.With(true, writes...))
 	if errors.Is(err, store.ErrRunWriteMissed) {
-		// The lease was taken back, or the job's canary sent the run to a worker queue.
+		// The lease was taken back, or the job's canary sent the run to another queue.
 		span.AddEvent("enqueue needs a transaction")
 		return false, nil
 	}
@@ -210,9 +212,10 @@ func (q *PgQueQueue) insertInOneStatement(
 }
 
 // needsEnqueueTx reports a run that no single statement can enqueue: it has a key to
-// claim, a route the insert decides, or a payload in object storage to take.
-func needsEnqueueTx(run *domain.JobRun) bool {
-	return run.IdempotencyKey != "" || run.ExecutionMode == domain.ExecutionModeWorker || run.PayloadRef != nil
+// claim, a payload in object storage to take, or a worker route that is not set up.
+func (q *PgQueQueue) needsEnqueueTx(run *domain.JobRun) bool {
+	return run.IdempotencyKey != "" || run.PayloadRef != nil ||
+		run.ExecutionMode == domain.ExecutionModeWorker && !q.expectsReadyRoute(run)
 }
 
 // EnqueueInTx is Enqueue on the caller's transaction. An error leaves the transaction to be
@@ -272,18 +275,19 @@ func beforeEnqueueCommit() {
 	crashpoint.Hit(crashpoint.QueueBeforeEnqueueCommit)
 }
 
-// addReadyWrite adds to writes the ready event the insert of a due HTTP run sends, and
-// returns it. A worker run's route follows from the version the insert pins it to, so
-// its event is sent afterwards.
+// addReadyWrite adds to writes the ready event the insert of a due run sends, and returns it. It
+// adds none for a worker run whose expected route is not set up: the event is then sent afterwards,
+// on the route of the version the insert pinned the run to.
 func (q *PgQueQueue) addReadyWrite(
 	ctx context.Context, tx store.DBTX, run *domain.JobRun, ready bool, writes []store.RunWrite,
 ) (*readyEventWrite, []store.RunWrite, error) {
-	if !ready || run.ExecutionMode == domain.ExecutionModeWorker {
+	if !ready || run.ExecutionMode == domain.ExecutionModeWorker && !q.expectsReadyRoute(run) {
 		return nil, writes, nil
 	}
 	// The route is set up on the caller's behalf: a caller that holds this transaction on
 	// the only free connection must get an UnpreparedRoutesError instead of waiting.
-	if err := q.ensureRouteForSend(ctx, tx, q.routeState(pgQueHTTPRouteKey), pgQueHTTPRouteKey); err != nil {
+	routeKey := expectedRouteKey(run)
+	if err := q.ensureRouteForSend(ctx, tx, q.routeState(routeKey), routeKey); err != nil {
 		return nil, writes, err
 	}
 	event := q.newReadyEventWrite(run)
