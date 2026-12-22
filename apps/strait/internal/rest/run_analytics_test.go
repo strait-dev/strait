@@ -165,7 +165,7 @@ func TestHandleRunSummary_Success(t *testing.T) {
 		GetRunSummaryFunc: func(_ context.Context, _ string, _, _ time.Time) (*store.RunSummary, error) {
 			return &store.RunSummary{
 				Total: 100, Completed: 90, Failed: 8, TimedOut: 2,
-				SuccessRate: 0.9, AvgDurationMs: 1500, P95DurationMs: 5000,
+				SuccessRate: 0.9, AvgDurationMs: 1500, P95DurationMs: 5000, P99DurationMs: 9000,
 			}, nil
 		},
 	}
@@ -178,6 +178,8 @@ func TestHandleRunSummary_Success(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.
 		Bytes(), &result))
 	assert.Equal(t, 100, result.Total)
+	assert.InDelta(t, 5000, result.P95DurationMs, 0)
+	assert.InDelta(t, 9000, result.P99DurationMs, 0, "INS-093: the summary answers the p99 duration")
 }
 
 func TestHandleRunSummary_MissingParams(t *testing.T) {

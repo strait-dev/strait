@@ -536,7 +536,8 @@ func (s *AnalyticsStore) GetRunSummary(ctx context.Context, projectID string, fr
 				ELSE 0
 			END AS success_rate,
 			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms,
-			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_duration_ms
+			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_duration_ms,
+			ifNotFinite(quantile(0.99)(duration_ms), 0) AS p99_duration_ms
 		FROM run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?`
 
@@ -547,7 +548,7 @@ func (s *AnalyticsStore) GetRunSummary(ctx context.Context, projectID string, fr
 	}
 	if err := summaryRow.Scan(
 		&summary.Total, &summary.Completed, &summary.Failed, &summary.TimedOut,
-		&summary.SuccessRate, &summary.AvgDurationMs, &summary.P95DurationMs,
+		&summary.SuccessRate, &summary.AvgDurationMs, &summary.P95DurationMs, &summary.P99DurationMs,
 	); err != nil {
 		return nil, fmt.Errorf("clickhouse run summary: %w", err)
 	}
