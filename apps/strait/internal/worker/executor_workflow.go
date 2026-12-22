@@ -33,7 +33,7 @@ func (e *Executor) executeWorkflowCall(ctx context.Context, run *domain.JobRun) 
 	// open, over HTTP and on a worker, as for a job attempt. A drain keeps beating it until the call ends
 	// (specs/runs and specs/drain, beatWorkflow).
 	e.heartbeat.RegisterClaim(run.ID, run.ClaimGeneration)
-	defer e.heartbeat.Deregister(run.ID)
+	defer e.heartbeat.Deregister(run.ID, run.ClaimGeneration)
 	move, err := e.workflowCalls.RunCall(ctx, run.ID, run.ClaimGeneration)
 	if err != nil {
 		e.logger.Error("workflow call failed", "run_id", run.ID, "error", err)

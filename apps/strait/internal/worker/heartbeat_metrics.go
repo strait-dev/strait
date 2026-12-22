@@ -30,24 +30,22 @@ func init() {
 	)
 }
 
-func (h *HeartbeatManager) recordOldestLag(ctx context.Context, ids []string) {
-	var oldest time.Time
-	h.activeMu.RLock()
-	for _, id := range ids {
-		registeredAt, ok := h.active[id]
-		if !ok {
-			continue
-		}
-		if registeredAt.IsZero() {
-			continue
-		}
-		if oldest.IsZero() || registeredAt.Before(oldest) {
-			oldest = registeredAt
-		}
-	}
-	h.activeMu.RUnlock()
+func (h *HeartbeatManager) recordOldestLag(ctx context.Context) {
+	oldest := h.oldestRegistration()
 	if oldest.IsZero() {
 		return
 	}
 	recordHeartbeatLag(ctx, h.now().Sub(oldest))
+}
+
+func (h *HeartbeatManager) oldestRegistration() time.Time {
+	h.activeMu.RLock()
+	defer h.activeMu.RUnlock()
+	var oldest time.Time
+	for _, attempt := range h.active {
+		if oldest.IsZero() || attempt.since.Before(oldest) {
+			oldest = attempt.since
+		}
+	}
+	return oldest
 }

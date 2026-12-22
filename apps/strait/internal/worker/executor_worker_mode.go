@@ -52,13 +52,13 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 		return
 	}
 	e.heartbeat.RegisterClaim(run.ID, run.ClaimGeneration)
-	defer e.heartbeat.Deregister(run.ID)
+	defer e.heartbeat.Deregister(run.ID, run.ClaimGeneration)
 
 	execCtx, cancel := attemptContext(ctx, run, policy.attemptTimeout())
 	defer cancel()
 	callCtx, stopCall := context.WithCancelCause(execCtx)
 	defer stopCall(nil)
-	e.heartbeat.StopWhenCanceled(run.ID, func() { stopCall(domain.ErrRunCanceled) })
+	e.heartbeat.StopWhenCanceled(run.ID, run.ClaimGeneration, func() { stopCall(domain.ErrRunCanceled) })
 
 	result, err := e.callWorker(callCtx, run, job)
 	if err != nil && result.WorkerTask == nil {

@@ -157,7 +157,9 @@ raises a panic again, so `executeClaimed` fails that run and no other.
 
 A claimed run beats every `HEARTBEAT_INTERVAL` (5 s) in one batch write. A run whose beats stop for
 `STALE_THRESHOLD` (20 s, which is also the lease a claim gives) is taken over by the scheduler's reaper, and
-the late writes of the old holder are refused by the claim fence. Heartbeats outlive the poll context and
+the late writes of the old holder are refused by the claim fence. The manager holds a claim by run and claim
+generation, so the end of an old attempt never stops the beats of a newer claim of the same run in the same
+process. Heartbeats outlive the poll context and
 end only when the pool is idle, and a panic in one beat does not stop the next ones, so a run draining
 through shutdown keeps its claim. `Drain` stops claiming first (a poll in flight still hands its runs to a
 running pool), then finishes the pool, then waits for pipeline callbacks and run cost records (10 s each),

@@ -329,7 +329,7 @@ func TestWFL092_TheWorkerOfACanceledChildIsToldByItsHeartbeat(t *testing.T) {
 	beats := worker.NewHeartbeatManager(s.q, 20*time.Millisecond)
 	beats.RegisterClaim(child, 1)
 	stopped := make(chan struct{})
-	beats.StopWhenCanceled(child, func() { close(stopped) })
+	beats.StopWhenCanceled(child, 1, func() { close(stopped) })
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {

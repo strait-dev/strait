@@ -53,12 +53,12 @@ func TestHeartbeatManagerRegisterClaim(t *testing.T) {
 		h.Register("run-3")
 
 		_, claims := h.activeRuns()
-		require.Equal(t, map[string]int64{"run-1": 3, "run-2": 7}, claims)
+		require.Equal(t, map[string]int64{"run-1": 3, "run-2": 7, "run-3": 0}, claims)
 		require.Equal(t, 3, h.ActiveCount())
 
-		h.Deregister("run-1")
+		h.Deregister("run-1", 3)
 		_, claims = h.activeRuns()
-		require.Equal(t, map[string]int64{"run-2": 7}, claims,
+		require.Equal(t, map[string]int64{"run-2": 7, "run-3": 0}, claims,
 			"a finished attempt leaves no claim behind")
 	})
 }
@@ -90,7 +90,7 @@ func TestHeartbeatManager_RegisterDeregister_WRK070(t *testing.T) {
 			name: "deregister removes run",
 			run: func(h *HeartbeatManager) {
 				h.Register("run-1")
-				h.Deregister("run-1")
+				h.Deregister("run-1", 0)
 			},
 			want: 0,
 		},
@@ -99,8 +99,8 @@ func TestHeartbeatManager_RegisterDeregister_WRK070(t *testing.T) {
 			run: func(h *HeartbeatManager) {
 				h.Register("run-1")
 				h.Register("run-1")
-				h.Deregister("run-1")
-				h.Deregister("run-1")
+				h.Deregister("run-1", 0)
+				h.Deregister("run-1", 0)
 			},
 			want: 0,
 		},
@@ -236,10 +236,10 @@ func TestHeartbeatManager_ConcurrentRegisterDeregister(t *testing.T) {
 				wg.Go(func() {
 					for range tt.iterations {
 						h.Register(id)
-						h.Deregister(id)
+						h.Deregister(id, 0)
 						h.Register(id)
 					}
-					h.Deregister(id)
+					h.Deregister(id, 0)
 				})
 			}
 
@@ -343,7 +343,7 @@ func TestHeartbeatManagerStopWhenCanceled(t *testing.T) {
 		stops := map[string]int{}
 		for _, runID := range []string{"run-canceled", "run-kept"} {
 			h.Register(runID)
-			h.StopWhenCanceled(runID, func() { stops[runID]++ })
+			h.StopWhenCanceled(runID, 0, func() { stops[runID]++ })
 		}
 
 		h.flush(context.Background())
@@ -356,8 +356,8 @@ func TestHeartbeatManagerStopWhenCanceled(t *testing.T) {
 		t.Parallel()
 		h := NewHeartbeatSender(&cancelAwareHeartbeatStore{canceled: []string{"run-done"}}, time.Hour)
 		h.Register("run-done")
-		h.StopWhenCanceled("run-done", func() { require.Fail(t, "stopped after the attempt ended") })
-		h.Deregister("run-done")
+		h.StopWhenCanceled("run-done", 0, func() { require.Fail(t, "stopped after the attempt ended") })
+		h.Deregister("run-done", 0)
 		h.Register("run-other")
 
 		h.flush(context.Background())
@@ -401,7 +401,7 @@ func TestHeartbeatManagerBeatsCarryTheirClaim(t *testing.T) {
 		h := NewHeartbeatSender(sent, time.Hour)
 		h.RegisterClaim("run-1", 3)
 
-		h.flush(deadlineHook{Context: t.Context(), hook: func() { h.Deregister("run-1") }})
+		h.flush(deadlineHook{Context: t.Context(), hook: func() { h.Deregister("run-1", 3) }})
 
 		require.Equal(t, []int64{3}, sent.claims)
 	})
@@ -416,7 +416,7 @@ func TestHeartbeatManagerBeatsCarryTheirClaim(t *testing.T) {
 			defer close(done)
 			for range 50_000 {
 				h.RegisterClaim("run-1", 3)
-				h.Deregister("run-1")
+				h.Deregister("run-1", 3)
 			}
 		})
 		for running := true; running; {

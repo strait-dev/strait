@@ -146,7 +146,7 @@ func TestHeartbeat_CollectActiveIDs_ConcurrentSafety(t *testing.T) {
 				for i := range ops {
 					runID := testutil.ID(fmt.Sprintf("run-%d-%d", id, i))
 					hm.Register(runID)
-					hm.Deregister(runID)
+					hm.Deregister(runID, 0)
 				}
 			})
 		}
