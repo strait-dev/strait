@@ -28,10 +28,12 @@ type recordingDrain struct {
 	ids []string
 }
 
-func (d *recordingDrain) Enqueue(entry domain.AuditEvent) {
+func (d *recordingDrain) Enqueue(_ context.Context, entries ...domain.AuditEvent) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.ids = append(d.ids, entry.ID)
+	for i := range entries {
+		d.ids = append(d.ids, entries[i].ID)
+	}
 }
 
 type refusingTransport struct{}

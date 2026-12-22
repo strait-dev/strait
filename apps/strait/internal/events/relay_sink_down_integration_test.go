@@ -151,7 +151,9 @@ func TestEVT239_AnOwedEventWaitsForItsTurnOnPostgres(t *testing.T) {
 // countingDrain counts the Record entries handed to the audit log drain.
 type countingDrain struct{ entries int }
 
-func (d *countingDrain) Enqueue(domain.AuditEvent) { d.entries++ }
+func (d *countingDrain) Enqueue(_ context.Context, entries ...domain.AuditEvent) {
+	d.entries += len(entries)
+}
 
 // The relay pays for a batch, not for an event: what it sends to PostgreSQL for 500 events is what it sends for one.
 func TestEVT240_ABacklogOfTenThousandEventsToEverySink(t *testing.T) {

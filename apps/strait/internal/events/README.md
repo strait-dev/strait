@@ -52,7 +52,8 @@ Every webhook body, live update and log drain line names its event: `event_id` (
 Sinks the relay calls, each an interface so tests record them: `Realtime.PublishBatch`,
 `CacheInvalidator.PublishInvalidations`, `BarrierWriter.WriteBarrier`,
 `ProjectClearer.ClearProject`, `SLOWaker.Wake`, `Analytics.Insert`, and
-`LogDrain.Enqueue`. `SLOWaker` and `LogDrain` must not block.
+`LogDrain.Enqueue`. `SLOWaker` must not block, and `LogDrain` waits for room at
+most a short, bounded time, since the relay delivers nothing meanwhile.
 
 ## Hides
 

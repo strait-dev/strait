@@ -452,8 +452,8 @@ func (r *Relay) afterCommit(ctx context.Context, batch *publishedBatch, sinks *s
 		outboxMetrics().published.Add(ctx, int64(len(delivered)))
 		r.wakeSLOs(delivered)
 	}
-	for i := range batch.forward {
-		r.cfg.Drain.Enqueue(batch.forward[i])
+	if len(batch.forward) > 0 {
+		r.cfg.Drain.Enqueue(context.WithoutCancel(ctx), batch.forward...)
 	}
 	for k := range batch.sinks {
 		r.learn(sinks, k, &batch.sinks[k], batch.now)

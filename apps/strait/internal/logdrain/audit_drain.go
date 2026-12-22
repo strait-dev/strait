@@ -27,14 +27,22 @@ import (
 	"strait/internal/telemetry"
 )
 
-// siemBufferBatches is how many batches the event buffer holds.
+// siemBufferBatches is how many batches the event buffer holds at least.
 const siemBufferBatches = 4
 
 // Default batching and flushing tunables for the SIEM drain. These are used
 // when the constructor receives zero values.
 const (
 	defaultSIEMBatchSize = 100
-	minSIEMBufferSize    = 256
+	// minSIEMBufferSize holds several passes of the event relay, each of which hands over as many
+	// entries as it has events.
+	minSIEMBufferSize = 4096
+
+	// A full buffer holds the relay up for at most siemMaxWait at once, and for one part in
+	// siemWaitShare of the time in all: the relay delivers for every other sink too, so an endpoint
+	// slower than the entries come in loses some and costs the others little.
+	siemMaxWait   = 2 * time.Second
+	siemWaitShare = 10
 
 	// Resilience tunables. Retries follow 100ms → 400ms → 1.6s with full
 	// jitter, which is bounded above by roughly 2s + jitter, well under the
@@ -94,7 +102,7 @@ func (e *retryableStatusError) Error() string {
 // as NDJSON over HTTP POST. Each batch is sent with a Bearer token.
 //
 // When Start has been called, the drain maintains an internal buffered
-// channel; Enqueue is a non-blocking send and the background goroutine
+// channel; Enqueue sends to it, waiting a bounded time while it is full, and the background goroutine
 // flushes batches when either the batch size threshold is reached or
 // the flush interval elapses.
 type AuditSIEMDrain struct {
@@ -121,6 +129,8 @@ type AuditSIEMDrain struct {
 	// so the cancel of loop, which Stop calls when its budget is spent, reaches
 	// the in-flight HTTP request even mid-flush.
 	parentCtx context.Context //nolint:containedctx // the run loop context, kept so Stop can cancel a flush in flight
+
+	patience siemPatience
 
 	// flushMu guards FlushNow against the run loop's flush so a final
 	// synchronous flush never races with the goroutine reading from d.ch.
@@ -359,33 +369,101 @@ func (d *AuditSIEMDrain) Start(ctx context.Context) {
 	})
 }
 
-// Enqueue attempts a non-blocking send into the forwarder channel. Uses a
-// shutdown-signalling channel rather than closing d.ch directly, so a
-// concurrent Stop cannot panic this send. If the channel is full or the
-// drain is stopped/not started, the event is dropped and the drop counter
-// is incremented.
-func (d *AuditSIEMDrain) Enqueue(ev domain.AuditEvent) {
-	if d == nil || d.ch == nil {
+// Enqueue hands entries to the forwarder, in order. While the buffer is full it waits for room, as
+// long as the patience of the drain lasts, and then drops what does not fit and counts it. It does not
+// wait once ctx or the drain has ended. Uses a shutdown-signalling channel rather than closing d.ch
+// directly, so a concurrent Stop cannot panic this send.
+func (d *AuditSIEMDrain) Enqueue(ctx context.Context, entries ...domain.AuditEvent) {
+	if d == nil || d.ch == nil || d.stopped.Load() {
 		return
 	}
-	if d.stopped.Load() {
-		return
+	wait := roomWait{drain: d}
+	defer wait.end()
+	dropped := 0
+	for i := range entries {
+		select {
+		case d.ch <- entries[i]:
+			continue
+		default:
+		}
+		if wait.put(ctx, entries[i]) {
+			continue
+		}
+		if d.stopped.Load() {
+			// Stop won the race, so drop silently: the post-Stop FlushNow call
+			// is the authoritative flush path and the goroutine is exiting.
+			return
+		}
+		dropped++
 	}
-	select {
-	case <-d.shutdownCh:
-		// Stop won the race, so drop silently: the post-Stop FlushNow call
-		// is the authoritative flush path and the goroutine is exiting.
+	if dropped == 0 {
 		return
-	case d.ch <- ev:
-		return
-	default:
 	}
 	if d.droppedFull != nil {
-		d.droppedFull.Add(context.Background(), 1,
+		d.droppedFull.Add(context.WithoutCancel(ctx), int64(dropped),
 			metric.WithAttributes(attribute.String("reason", "buffer_full")))
 	}
-	d.logger.Warn("audit SIEM drain buffer full, dropping event",
-		"action", ev.Action, "resource_type", ev.ResourceType)
+	d.logger.Warn("audit SIEM drain buffer full, dropping events", "count", dropped, "of", len(entries))
+}
+
+// roomWait is what one Enqueue waits for room in all.
+type roomWait struct {
+	drain *AuditSIEMDrain
+	timer *time.Timer // set by the first wait
+	over  bool
+	spent time.Duration
+}
+
+// put gives entry to the full buffer once there is room, and reports false when none came in time.
+func (w *roomWait) put(ctx context.Context, entry domain.AuditEvent) bool {
+	if w.over {
+		return false
+	}
+	started := time.Now()
+	if w.timer == nil {
+		w.timer = time.NewTimer(max(w.drain.patience.left(started), 0))
+	}
+	defer func() { w.spent += time.Since(started) }()
+	select {
+	case w.drain.ch <- entry:
+		return true
+	case <-w.timer.C:
+	case <-ctx.Done():
+	case <-w.drain.shutdownCh:
+	}
+	w.over = true
+	return false
+}
+
+func (w *roomWait) end() {
+	if w.timer != nil {
+		w.timer.Stop()
+		w.drain.patience.spend(w.spent)
+	}
+}
+
+// siemPatience is how long callers may still wait for room: siemMaxWait at first, and it comes back
+// at one part in siemWaitShare of the time that passes. The zero value is full.
+type siemPatience struct {
+	mu    sync.Mutex
+	spent time.Duration
+	at    time.Time // when spent was last brought up to date
+}
+
+func (p *siemPatience) left(now time.Time) time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.at.IsZero() {
+		p.spent = max(p.spent-now.Sub(p.at)/siemWaitShare, 0)
+	}
+	p.at = now
+	return siemMaxWait - p.spent
+}
+
+func (p *siemPatience) spend(waited time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.spent += waited
 }
 
 // Stop signals shutdown to the run goroutine and waits for it to drain any

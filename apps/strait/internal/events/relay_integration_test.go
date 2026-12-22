@@ -758,10 +758,10 @@ type entryDrain struct {
 	entries []domain.AuditEvent
 }
 
-func (d *entryDrain) Enqueue(entry domain.AuditEvent) {
+func (d *entryDrain) Enqueue(_ context.Context, entries ...domain.AuditEvent) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.entries = append(d.entries, entry)
+	d.entries = append(d.entries, entries...)
 }
 
 func (d *entryDrain) seen() []domain.AuditEvent {

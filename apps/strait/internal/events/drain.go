@@ -9,10 +9,11 @@ import (
 	"strait/internal/store"
 )
 
-// LogDrain receives each new Record entry. Enqueue must not block: the drain
-// owns its buffering, retries and drops.
+// LogDrain receives the new Record entries of a pass that committed. The relay delivers
+// nothing while Enqueue runs, so it may wait for room only a short, bounded time: the
+// drain owns its buffering, retries and drops.
 type LogDrain interface {
-	Enqueue(entry domain.AuditEvent)
+	Enqueue(ctx context.Context, entries ...domain.AuditEvent)
 }
 
 // announces returns the Record entries an event hands the log drain. The chain is

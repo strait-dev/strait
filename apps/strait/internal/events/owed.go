@@ -517,10 +517,15 @@ func (r *Relay) afterWrites(ctx context.Context, k int, wrote []*batchEvent) {
 		if r.cfg.Drain == nil {
 			return
 		}
+		entries := make([]domain.AuditEvent, 0, len(wrote))
 		for _, e := range wrote {
 			if e.entry != nil {
-				r.cfg.Drain.Enqueue(*e.entry)
+				entries = append(entries, *e.entry)
 			}
+		}
+		if len(entries) > 0 {
+			// The events are marked, so a relay that is stopping still hands them over.
+			r.cfg.Drain.Enqueue(context.WithoutCancel(ctx), entries...)
 		}
 	}
 }
