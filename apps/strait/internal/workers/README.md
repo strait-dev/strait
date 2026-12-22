@@ -44,7 +44,7 @@ A `gateway` has no executor: engines own the runs and send through it.
 
 ## Hides
 
-Which streams are connected and how one is picked, how heartbeats, log lines and audit events are
+Which streams are connected and how one is picked, how heartbeats, log lines, acknowledgements and audit events are
 batched, how a result finds the dispatch that waits for it, and the protocol messages themselves:
 a dispatch gets a `workertask.Result`.
 
@@ -344,6 +344,11 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   connection of the dispatch pool for each stream and 4 more. Everything else a worker sends for a run
   waits for that run's result, and the stream's cleanup waits for all of them. A result waits for the
   queued log lines of its own run only.
+- An acknowledgement is a hint: it moves the row to `accepted`, and nothing waits for it. The receive loop only
+  notes it in `taskAcks`, whose loop writes what 100 ms brought (`ackFlushInterval`) in one statement per
+  project, on the scope of that project. A result
+  that arrives first takes the acknowledgement along and stores `accepted_at` with its own write. A crash loses
+  what was not written, and so does a node that holds 16,384 of them (`maxPendingAcks`).
 - The wire has two vocabularies for how a call ended: the status of a `TaskResult` says `success` where that of
   an `InFlightTask` says `completed`. `resultStatus` and `inFlightStatus` read each into a
   `workertask.Status`, and `judgeReport` makes a `taskAnswer` of it. Nothing behind them reads a status as text or

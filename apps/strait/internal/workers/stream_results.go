@@ -80,10 +80,6 @@ func runIDOf(msg *workerv1.WorkerMessage) string {
 	}
 }
 
-type workerAckQueries interface {
-	AcknowledgeWorkerTask(ctx context.Context, scope store.ProjectScope, workerID, runID, taskID string) error
-}
-
 const (
 	// taskResultWriteTimeout bounds one try to store a received task result.
 	taskResultWriteTimeout = 10 * time.Second
@@ -150,30 +146,6 @@ func valueRefused(err error) bool {
 	return refused
 }
 
-func (s *workerService) handleAck(ctx context.Context, workerID, projectID string, ack *workerv1.Acknowledged) error {
-	ctx, span := s.startMessageSpan(ctx, workerMessageAck, projectID, workerID, ack.GetId())
-	defer span.End()
-	err := handleWorkerAck(ctx, s.queries, workerID, projectID, ack)
-	failMessageSpan(span, err)
-	return err
-}
-
-func handleWorkerAck(ctx context.Context, q workerAckQueries, workerID, projectID string, ack *workerv1.Acknowledged) error {
-	if ack == nil || ack.GetId() == "" {
-		return nil
-	}
-	if len(ack.GetId()) > maxRunIDLen {
-		slog.Warn("grpc ack: run_id exceeds bound, rejecting",
-			fieldWorkerID, workerID, "run_id_len", len(ack.GetId()))
-		return nil
-	}
-	scope, err := store.NewProjectScope(projectID)
-	if err != nil {
-		return fmt.Errorf("acknowledge worker task: %w", err)
-	}
-	return q.AcknowledgeWorkerTask(ctx, scope, workerID, ack.GetId(), ack.GetAssignmentId())
-}
-
 // handleHeartbeat only notes the time. The liveness flush renews the stream
 // lease from it, so a heartbeat costs no round trip. The slot hint in hb is
 // informational; the server is authoritative on slot accounting.
@@ -224,6 +196,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	s.logs.drain(drainCtx, grpcWorkerLogChannel(tr.GetRunId()))
 	cancelDrain()
 	answer, refusal := judgeReport(workerID, reportOfResult(tr))
+	answer.ackedAt = s.acks.take(ctx, ackKey{projectID: projectID, workerID: workerID, runID: answer.runID, taskID: answer.taskID})
 
 	err = storeResultOrFail(ctx, s.resultRetryUntil(), workerID, tr.GetRunId(), func(ctx context.Context) error {
 		return s.storeTaskResult(ctx, workerID, projectID, &answer)

@@ -521,35 +521,6 @@ func (q *Queries) CloseUnansweredWorkerTask(ctx context.Context, scope ProjectSc
 	return nil
 }
 
-// AcknowledgeWorkerTask records that a worker took the task it was assigned for a
-// run. It is one conditional update, so a task that moved on while the
-// acknowledgement was on its way (its result arrived, or the dispatch gave up on
-// it) is left as it is.
-func (q *Queries) AcknowledgeWorkerTask(ctx context.Context, scope ProjectScope, workerID, runID, taskID string) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.AcknowledgeWorkerTask")
-	defer span.End()
-
-	q, projectID, _, err := q.forWrite(ctx, scope)
-	if err != nil {
-		return fmt.Errorf("acknowledge worker task: %w", err)
-	}
-	_, err = q.db.Exec(ctx,
-		`UPDATE worker_tasks SET status = 'accepted', accepted_at = NOW()
-		 WHERE id = (SELECT id FROM worker_tasks
-		             WHERE worker_id = $1 AND project_id = $2 AND run_id = $3
-		               AND status IN ('assigned', 'accepted')
-		               AND ($4::text = '' OR id::text = $4::text)
-		             ORDER BY assigned_at DESC
-		             LIMIT 1)
-		   AND status = 'assigned'`,
-		workerID, projectID, runID, taskID,
-	)
-	if err != nil {
-		return fmt.Errorf("acknowledge worker task: %w", err)
-	}
-	return nil
-}
-
 // WorkerTaskReceipt is what storing a worker's result did.
 type WorkerTaskReceipt struct {
 	// Stored is false for a result whose task was closed first, or is not the worker's.
@@ -577,6 +548,9 @@ type WorkerAnswer struct {
 	Error      string
 	Output     json.RawMessage
 	DurationMS int64
+	// AckedFor is how long ago the worker acknowledged the task when no row says so yet, 0 for no such
+	// acknowledgement.
+	AckedFor time.Duration
 }
 
 // storedOutput is the output as the column takes it: null for none and for one that is not JSON.
@@ -606,7 +580,8 @@ func (q *Queries) RecordWorkerAnswer(ctx context.Context, answer WorkerAnswer) (
 		     result_error = NULLIF($3, ''),
 		     result_output = $4,
 		     result_duration_ms = $5,
-		     result_received_at = NOW()
+		     result_received_at = NOW(),
+		     accepted_at = COALESCE(accepted_at, NOW() - NULLIF($13::bigint, 0) * interval '1 microsecond')
 		 WHERE id = $6
 		   AND worker_id = $7
 		   AND project_id = $8
@@ -629,6 +604,7 @@ func (q *Queries) RecordWorkerAnswer(ctx context.Context, answer WorkerAnswer) (
 		answer.Attempt,
 		answer.GatewayID,
 		answer.Claim,
+		answer.AckedFor.Microseconds(),
 	).Scan(&receipt.EngineID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WorkerTaskReceipt{}, nil

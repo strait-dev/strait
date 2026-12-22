@@ -18,7 +18,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-	"strait/internal/testutil/tasks"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -138,6 +137,7 @@ func fallbackService(q *store.Queries) *workerService {
 		pub:             &noopPublisher{},
 		registry:        NewConnectionRegistry(),
 		resultChannels:  NewResultChannelRegistry(), // never registered for the runID
+		acks:            newTaskAcks(q),
 		tokenSigningKey: testTokenSigningKey,
 	}, &storeRunFinalizer{q: q})
 }
@@ -422,6 +422,7 @@ func TestIntegration_HandleAck_MarksOpenWorkerTaskAccepted(t *testing.T) {
 			projectID,
 			msg,
 		))
+	require.True(t, svc.acks.flush(ctx))
 
 	task, err := q.GetWorkerTask(ctx, taskID)
 	require.NoError(t,
@@ -522,37 +523,49 @@ func TestIntegration_AnAnswerToAnAbortedTaskOfAnEndedRun(t *testing.T) {
 
 // An acknowledgement and the end of its task can cross on their way to the row.
 func TestIntegration_HandleAck_LeavesATaskThatMovedOn(t *testing.T) {
-	t.Run("WRK-187 an acknowledgement racing the end of its task does not reopen it", func(t *testing.T) {
-		ctx := context.Background()
-		env := cleanIntegrationEnv(t, ctx)
+	setup := func(t *testing.T) (*testutil.TestEnv, *store.Queries, *workerService, ackKey) {
+		t.Helper()
+		env := cleanIntegrationEnv(t, t.Context())
 		q := store.New(env.DB.Pool)
-		projectID, workerID, runID, taskID := seedRunWithTask(t, ctx, q, env)
-		svc := fallbackService(q)
+		projectID, workerID, runID, taskID := seedRunWithTask(t, t.Context(), q, env)
+		return env, q, fallbackService(q), ackKey{projectID: projectID, workerID: workerID, runID: runID, taskID: taskID}
+	}
 
-		tx, err := env.DB.Pool.Begin(ctx)
+	t.Run("WRK-187 an acknowledgement racing the end of its task does not reopen it, and waits for no lock", func(t *testing.T) {
+		env, q, svc, key := setup(t)
+		tx, err := env.DB.Pool.Begin(t.Context())
 		require.NoError(t, err)
-		defer func() { _ = tx.Rollback(ctx) }()
-		_, err = tx.Exec(ctx, `UPDATE worker_tasks SET status = 'failed' WHERE id = $1`, taskID)
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		_, err = tx.Exec(t.Context(), `UPDATE worker_tasks SET status = 'failed' WHERE id = $1`, key.taskID)
 		require.NoError(t, err)
 
-		wg := tasks.New(t)
-		defer wg.Wait()
-		wg.Go(func() {
-			assert.NoError(t, svc.handleAck(ctx, workerID, projectID, &workerv1.Acknowledged{Id: runID}))
-		})
-		require.Eventually(t, func() bool {
-			var waiting bool
-			err := env.DB.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-				WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting)
-			return err == nil && waiting
-		}, 10*time.Second, 10*time.Millisecond, "the acknowledgement did not reach the locked row")
-		require.NoError(t, tx.Commit(ctx))
-		wg.Wait()
+		svc.handleAck(t.Context(), key.workerID, key.projectID, &workerv1.Acknowledged{Id: key.runID, AssignmentId: key.taskID})
+		require.True(t, svc.acks.flush(t.Context()))
+		assert.Len(t, svc.acks.pending, 1, "the row is locked, so the acknowledgement waits for the next pass")
+		require.NoError(t, tx.Commit(t.Context()))
+		require.True(t, svc.acks.flush(t.Context()))
 
-		task, err := q.GetWorkerTask(ctx, taskID)
+		assert.Empty(t, svc.acks.pending)
+		task, err := q.GetWorkerTask(t.Context(), key.taskID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.WorkerTaskStatusFailed, task.Status)
 		assert.Nil(t, task.AcceptedAt)
+	})
+
+	t.Run("WRK-187 a result that overtakes the write of its acknowledgement stores when the worker took the task", func(t *testing.T) {
+		_, q, svc, key := setup(t)
+		svc.handleAck(t.Context(), key.workerID, key.projectID, &workerv1.Acknowledged{Id: key.runID, AssignmentId: key.taskID})
+		time.Sleep(50 * time.Millisecond)
+
+		require.NoError(t, svc.handleTaskResult(t.Context(), key.workerID, key.projectID, assignedTaskResult(key.runID, key.taskID, "success")))
+
+		assert.Empty(t, svc.acks.pending, "it needs no write of its own")
+		task, err := q.GetWorkerTask(t.Context(), key.taskID)
+		require.NoError(t, err)
+		require.NotNil(t, task.AcceptedAt)
+		assert.False(t, task.AcceptedAt.Before(task.AssignedAt))
+		require.NotNil(t, task.FinishedAt)
+		assert.GreaterOrEqual(t, task.FinishedAt.Sub(*task.AcceptedAt), 50*time.Millisecond)
 	})
 }
 

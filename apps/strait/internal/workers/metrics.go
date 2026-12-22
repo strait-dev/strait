@@ -24,6 +24,7 @@ type workerPlaneMetrics struct {
 	livenessRows      metric.Int64Counter
 	logLines          metric.Int64Counter
 	messagesDelayed   metric.Int64Counter
+	acks              metric.Int64Counter
 	gatewayTasks      metric.Int64Counter
 	gatewayErrors     metric.Int64Counter
 	auditGroupCommits metric.Int64Counter
@@ -99,6 +100,11 @@ func (m *workerPlaneMetrics) registerMessageInstruments(meter metric.Meter) {
 		metric.WithDescription("Worker log lines by result: published, dropped (queue full), or failed"),
 		metric.WithUnit("1"),
 	)
+	m.acks, _ = meter.Int64Counter(
+		"strait_grpc_worker_acks_total",
+		metric.WithDescription("Task acknowledgements by result: stored, merged (written with the result), or dropped"),
+		metric.WithUnit("1"),
+	)
 	m.messagesDelayed, _ = meter.Int64Counter(
 		"strait_grpc_worker_messages_delayed_total",
 		metric.WithDescription("Log lines and tool messages that waited because their stream was over its message limit"),
@@ -164,6 +170,18 @@ const (
 
 func recordWorkerLogLines(ctx context.Context, result logLineResult, lines int) {
 	grpcMetrics.logLines.Add(ctx, int64(lines), metric.WithAttributes(attribute.String("result", string(result))))
+}
+
+type ackResult string
+
+const (
+	ackStored  ackResult = "stored"
+	ackMerged  ackResult = "merged"
+	ackDropped ackResult = "dropped"
+)
+
+func recordWorkerAcks(ctx context.Context, result ackResult, acks int) {
+	grpcMetrics.acks.Add(ctx, int64(acks), metric.WithAttributes(attribute.String("result", string(result))))
 }
 
 func recordWorkerLivenessFlush(ctx context.Context, rows int, err error) {

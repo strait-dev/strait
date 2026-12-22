@@ -74,7 +74,7 @@ var claimedTableWriters = map[writerKey]string{
 	{"applyLogDrainPatch", "log_drain_cursors"}:       lockSingle,
 	{"SweepLogDrainFeed", "log_drain_cursors"}:        lockOrdered,
 
-	{"AcknowledgeWorkerTask", "worker_tasks"}:                     lockSingle,
+	{"AcknowledgeWorkerTasks", "worker_tasks"}:                    lockOrdered,
 	{"requeueLostWorkerRunsSQL", "worker_tasks"}:                  lockOrdered,
 	{"ClaimRecoverableWorkerTaskResults", "worker_tasks"}:         lockOrdered,
 	{"CreateWorkerTask", "worker_tasks"}:                          lockInsert,

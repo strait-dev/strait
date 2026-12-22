@@ -97,6 +97,7 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_events_outbox_sink_oldest_owed_seconds` | gauge | How long a sink has been owed its oldest event, by sink, 0 when it is owed none |
 | `strait_events_outbox_timeline_rows_total` | counter | Run timeline rows the analytics export copied |
 | `strait_grpc_run_dispatch_e2e_seconds` | histogram | End-to-end gRPC worker dispatch latency from assignment to result |
+| `strait_grpc_worker_acks_total` | counter | Task acknowledgements by result: stored, merged (written with the result), or dropped |
 | `strait_grpc_worker_api_key_rechecks_total` | counter | API key re-reads of open streams, after a control channel gap or for a token refresh, by outcome |
 | `strait_grpc_worker_audit_group_batch_items` | histogram | Worker lifecycle audit events in one group commit |
 | `strait_grpc_worker_audit_group_commit_seconds` | histogram | Duration of one group commit of worker lifecycle audit events |

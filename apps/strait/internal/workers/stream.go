@@ -137,6 +137,8 @@ type workerService struct {
 	// logs batches log line publishes for this node. A nil logPublisher
 	// publishes each line as it arrives.
 	logs *logPublisher
+	// acks holds the acknowledgements of this node until they are written.
+	acks *taskAcks
 	// audit commits the worker lifecycle audit events of this node in groups. A nil auditGroup
 	// appends each event on its own.
 	audit *auditGroup
@@ -527,7 +529,8 @@ func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, proje
 	case *workerv1.WorkerMessage_LogLine:
 		return s.handleLogLine(ctx, workerID, projectID, p.LogLine)
 	case *workerv1.WorkerMessage_Ack:
-		return s.handleAck(ctx, workerID, projectID, p.Ack)
+		s.handleAck(ctx, workerID, projectID, p.Ack)
+		return nil
 	case *workerv1.WorkerMessage_StepSave:
 		s.handleStepSave(ctx, workerID, projectID, p.StepSave)
 		return nil

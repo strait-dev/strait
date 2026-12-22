@@ -3,6 +3,7 @@ package workers
 import (
 	"encoding/json"
 	"log/slog"
+	"time"
 
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
@@ -123,6 +124,8 @@ type taskAnswer struct {
 	// output is JSON: what customer code returned, the stored form of a reference, a declared error, or the
 	// outcome document of a workflow call.
 	output json.RawMessage
+	// ackedAt is when the worker acknowledged the task, when that is not written yet.
+	ackedAt time.Time
 }
 
 // judgeReport gives a report the status it is stored with, and returns what the worker has to be told of its
@@ -192,10 +195,14 @@ func (a *taskAnswer) result() workertask.Result {
 
 // row is the answer as it is stored. gatewayID is empty for a stream of this process only.
 func (a *taskAnswer) row(workerID, projectID, gatewayID string) store.WorkerAnswer {
+	var ackedFor time.Duration
+	if !a.ackedAt.IsZero() {
+		ackedFor = max(time.Since(a.ackedAt), time.Microsecond)
+	}
 	return store.WorkerAnswer{
 		TaskID: a.taskID, WorkerID: workerID, ProjectID: projectID, RunID: a.runID,
 		Attempt: a.attempt, Claim: a.claim, GatewayID: gatewayID,
-		Status: string(a.status), Error: a.failure, Output: a.output, DurationMS: a.durationMS,
+		Status: string(a.status), Error: a.failure, Output: a.output, DurationMS: a.durationMS, AckedFor: ackedFor,
 	}
 }
 

@@ -765,7 +765,7 @@ func TestGatewayReconnect(t *testing.T) {
 		r := newDeliveryRouting(t)
 		server := r.newServer("g1")
 		svc := server.newWorkerService()
-		svc.liveness, svc.logs, svc.audit = server.liveness, server.logs, server.audit
+		svc.liveness, svc.logs, svc.audit, svc.acks = server.liveness, server.logs, server.audit, server.acks
 		first := startLiveStream(t, svc, deliveryRawKey, "w1", []string{r.job.Queue}, 10)
 		tasks := r.addressed(10, "w1", "g1", "e")
 		// The scripted worker reads nothing, so the stream sends what its buffer holds and the rest waits.

@@ -312,20 +312,26 @@ func TestIntegration_WorkerTaskClaim(t *testing.T) {
 		require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
 			ID: second, WorkerID: workerID, RunID: runID, ProjectID: projectID, Attempt: 1, Status: domain.WorkerTaskStatusAssigned,
 		}))
-		scope := scopedProject(projectID)
 		status := func(id string) domain.WorkerTaskStatus {
 			task, err := q.GetWorkerTask(ctx, id)
 			require.NoError(t, err)
 			return task.Status
 		}
 
-		require.NoError(t, q.AcknowledgeWorkerTask(ctx, scope, workerID, runID, uuid.Must(uuid.NewV7()).String()))
-		require.NoError(t, q.AcknowledgeWorkerTask(ctx, scope, "worker-other", runID, first))
+		ack := func(as, taskID string) store.WorkerAck {
+			return store.WorkerAck{WorkerID: as, RunID: runID, TaskID: taskID, Age: time.Second}
+		}
+		scope := scopedProject(projectID)
+
+		require.NoError(t, q.AcknowledgeWorkerTasks(ctx, scopedProject(testutil.ID("project-other")), []store.WorkerAck{ack(workerID, first)}))
+		require.NoError(t, q.AcknowledgeWorkerTasks(ctx, scope, []store.WorkerAck{
+			ack(workerID, uuid.Must(uuid.NewV7()).String()), ack("worker-other", first),
+		}))
 		require.Equal(t, domain.WorkerTaskStatusAssigned, status(first))
-		require.NoError(t, q.AcknowledgeWorkerTask(ctx, scope, workerID, runID, first))
+		require.NoError(t, q.AcknowledgeWorkerTasks(ctx, scope, []store.WorkerAck{ack(workerID, first)}))
 		require.Equal(t, domain.WorkerTaskStatusAccepted, status(first))
 		require.Equal(t, domain.WorkerTaskStatusAssigned, status(second))
-		require.NoError(t, q.AcknowledgeWorkerTask(ctx, scope, workerID, runID, ""))
-		require.Equal(t, domain.WorkerTaskStatusAccepted, status(second))
+		require.NoError(t, q.AcknowledgeWorkerTasks(ctx, scope, []store.WorkerAck{ack(workerID, ""), ack(workerID, second)}))
+		require.Equal(t, domain.WorkerTaskStatusAccepted, status(second), "named twice in one batch")
 	})
 }

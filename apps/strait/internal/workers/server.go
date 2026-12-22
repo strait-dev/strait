@@ -51,6 +51,7 @@ type Server struct {
 	readyRunQueue   ReadyRunEnqueuer
 	liveness        *workerLiveness
 	logs            *logPublisher
+	acks            *taskAcks
 	audit           *auditGroup
 	gs              *grpc.Server
 	health          *health.Server
@@ -193,6 +194,8 @@ func NewServer(cfg *config.Config, queries *store.Queries, pub pubsub.Publisher,
 	svc.liveness = s.liveness
 	s.logs = newLogPublisher(s.pub, logPublishQueue)
 	svc.logs = s.logs
+	s.acks = newTaskAcks(s.queries)
+	svc.acks = s.acks
 	s.audit = newAuditGroup(s.queries)
 	svc.audit = s.audit
 	gs, err := s.buildServer(svc)
@@ -421,7 +424,7 @@ func isLoopbackBindAddr(addr string) bool {
 // startStreamWork runs what open streams depend on and returns what stops it.
 func (s *Server) startStreamWork(ctx context.Context) (stop func()) {
 	// Streams stay open while the server stops gracefully, so the stream work
-	// (liveness flush, log publishing, the group commit of audit events and the delivery of tasks and
+	// (liveness flush, log publishing, acknowledgements, the group commit of audit events and the delivery of tasks and
 	// cancels) runs on a context detached from ctx and stops only after everything below has ended
 	// (the caller defers this first, so it runs last); until then leases are renewed, log lines
 	// published and workers told to stop what was canceled.
@@ -429,6 +432,7 @@ func (s *Server) startStreamWork(ctx context.Context) (stop func()) {
 	loops := newServerLoops(ctx)
 	loops.start("grpc worker liveness", func() { s.liveness.run(streamCtx) })
 	loops.start("grpc worker log publisher", func() { s.logs.run(streamCtx) })
+	loops.start("grpc worker acks", func() { s.acks.run(streamCtx) })
 	loops.start("grpc worker audit", func() { s.audit.run(streamCtx) })
 	if s.delivery != nil {
 		loops.start("grpc worker delivery", func() { s.delivery.run(streamCtx) })

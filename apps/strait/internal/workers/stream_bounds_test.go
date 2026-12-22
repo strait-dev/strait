@@ -51,11 +51,11 @@ func TestBounds_Constants_PROTO005_PROTO038(t *testing.T) {
 func TestDeepSecHandleAck_OversizedRunIDRejectedBeforeStore_PROTO021(t *testing.T) {
 	t.Parallel()
 
-	svc := &workerService{}
-	err := svc.handleAck(context.Background(), "worker-1", "proj-1", &workerv1.Acknowledged{
+	svc := &workerService{acks: newTaskAcks(&fakeAckStore{})}
+	svc.handleAck(context.Background(), "worker-1", "proj-1", &workerv1.Acknowledged{
 		Id: strings.Repeat("r", maxRunIDLen+1),
 	})
-	require.NoError(t, err)
+	assert.Empty(t, svc.acks.pending)
 }
 
 func TestHandleTaskResult_RejectsInvalidIdentityBeforeStore(t *testing.T) {
