@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,13 +28,16 @@ const (
 type LoadFunc[K comparable, V any] func(context.Context, K) (V, error)
 
 type TierConfig[K comparable, V any] struct {
-	Name             string
-	L2               L2[K, V]
-	Consistency      ConsistencyLevel
-	MaximumSize      int
-	MaximumWeight    uint64
-	Weigher          func(K, V) uint32
-	TTL              time.Duration
+	Name          string
+	L2            L2[K, V]
+	Consistency   ConsistencyLevel
+	MaximumSize   int
+	MaximumWeight uint64
+	Weigher       func(K, V) uint32
+	TTL           time.Duration
+	// L1TTL, when set, is how long this process keeps an entry that L2 has for TTL. It bounds how old a value can be
+	// after an invalidation that did not reach this process.
+	L1TTL            time.Duration
 	RefreshAfter     time.Duration
 	TTLJitter        float64
 	DisableL1        bool
@@ -116,9 +120,9 @@ func NewTier[K comparable, V any](cfg TierConfig[K, V]) *Tier[K, V] {
 				opts.MaximumSize = 10_000
 			}
 		}
-		if cfg.TTL > 0 {
+		if ttl := cmp.Or(cfg.L1TTL, cfg.TTL); ttl > 0 {
 			opts.ExpiryCalculator = otter.ExpiryWritingFunc(func(otter.Entry[K, cacheEntry[V]]) time.Duration {
-				return jitterDown(cfg.TTL, cfg.TTLJitter)
+				return jitterDown(ttl, cfg.TTLJitter)
 			})
 		}
 		if cfg.RefreshAfter > 0 {

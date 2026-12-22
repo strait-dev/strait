@@ -83,6 +83,8 @@ No tables. Redis keys under the namespace of each L2, and one pub/sub channel,
   role, and the outbox relay for the same change, so a server that died before its clearing is
   repaired. A clearing leaves the barriers of single entries in place. When the index of a project
   is empty it looks through all of Redis, and a try that ran out of time is continued by the next.
+- `TierConfig.L1TTL` keeps an entry in the process for less time than in L2, for a value whose change may be missed
+  for a moment and no longer: the jobs of the executor.
 - The API key and permission tiers of `rest` turn the L1 off when there is an L2, so a revocation
   there does not depend on the bus.
 - A shared load runs on the context of the caller that started it. `LoadOnce` starts it again for
