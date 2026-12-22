@@ -607,7 +607,7 @@ lists what is due before it takes one project at a time.
 | `retention_events` | 10 minutes | Deletes inbound events past their project's `retention_events_days` (7 to 30, 30 by default), 2,000 in a transaction |
 | `retention_deliveries` | 10 minutes | Deletes webhook deliveries (`delivered`, `dead`) and notification deliveries (`delivered`, `failed`) made more than 30 days ago, 2,000 in a transaction |
 | `sweep_keys` | 5 minutes | Deletes expired idempotency keys, job memory, and CLI device codes |
-| `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago, parked rows of runs that left the queue, PgQue dead letter events older than 7 days, and health scores of endpoints no call has touched for 30 days |
+| `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago, parked rows of runs that left the queue, PgQue dead letter events older than 7 days, health scores of endpoints no call has touched for 30 days, and `run_stats` rows past their retention (50 hours for the five-minute buckets, 31 days and an hour for the hourly ones) |
 | `sweep_buffers` | 15 minutes | Deletes debounce rows and batch items more than 24 hours past their fire time |
 | `announce_project_deletes` | 1 minute | Tells the operator of new project deletes |
 | `purge_project` | 1 hour | Deletes projects deleted more than 30 days ago, then their Records, 1000 rows in a transaction |
