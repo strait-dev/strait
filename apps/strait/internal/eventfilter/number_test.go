@@ -60,14 +60,16 @@ func TestCompareNumbers(t *testing.T) {
 //
 //nolint:paralleltest // AllocsPerRun refuses to run beside other tests.
 func TestCompareNumbersCostsWhatTheTextCosts(t *testing.T) {
-	const size = 1 << 20
+	// Long enough that a cost that grows with the number, or with the square of the text, takes far over the
+	// bound, and short enough that a busy machine under the race detector stays far below it.
+	const size = 1 << 18
 	digits, zeros := strings.Repeat("7", size), strings.Repeat("0", size)
 	start := time.Now()
 	for _, pair := range [][2]string{
 		{"1e999999999", "1e-999999999"},
 		{"1e" + digits, "1e" + digits},
-		{"1" + zeros, "1e1048576"},
-		{"0." + zeros + "1", "1e-1048577"},
+		{"1" + zeros, "1e262144"},
+		{"0." + zeros + "1", "1e-262145"},
 		{digits, digits + ".0"},
 	} {
 		assert.Zero(t, testing.AllocsPerRun(1, func() { compareNumbers(pair[0], pair[1]) }), "it allocates nothing")
