@@ -1406,6 +1406,15 @@ func appendBackpressureSampler(opts []scheduler.SchedulerOption, deps workerRunt
 	return opts
 }
 
+// claimTimeout is above the statement timeout of the database, so the server ends a slow claim statement
+// first and rolls it back. Zero, for a database without one, leaves the default of the executor.
+func claimTimeout(statement time.Duration) time.Duration {
+	if statement <= 0 {
+		return 0
+	}
+	return statement + 5*time.Second
+}
+
 //nolint:maintidx // wires every executor field once, in one flat list
 func buildExecutorConfig(
 	deps workerRuntimeDeps,
@@ -1440,6 +1449,7 @@ func buildExecutorConfig(
 		Partitions:              partitions,
 		PartitionWeights:        partitionWeights,
 		ExecutorHTTPTimeout:     cfg.ExecutorHTTPTimeout,
+		ClaimTimeout:            claimTimeout(cfg.DBStatementTimeout),
 		ExecutorIdleConnTimeout: cfg.ExecutorIdleConnTimeout,
 		ExecutionTraceMode:      cfg.ExecutionTraceMode,
 		AdaptiveTimeoutEnabled:  cfg.AdaptiveTimeoutEnabled,

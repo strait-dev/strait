@@ -745,25 +745,28 @@ func TestDISP087_AttemptTimeoutOrder(t *testing.T) {
 		assert.Equal(t, defaultExecutorHTTPTimeout, exec.dispatchTimeout(job, defaultExecutionPolicy(job), nil))
 	})
 
-	t.Run("DISP-087 the client-level default is a ceiling over a longer job timeout", func(t *testing.T) {
+	t.Run("DISP-087 the default is for a job without a timeout and does not cut a longer one", func(t *testing.T) {
 		t.Parallel()
-		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		const fallback = 50 * time.Millisecond
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			select {
-			case <-time.After(2 * time.Second):
+			case <-time.After(6 * fallback):
+				_, _ = w.Write([]byte(`{}`))
 			case <-r.Context().Done():
 			}
 		}))
 		t.Cleanup(srv.Close)
-		client := resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true, ExecutorHTTPTimeout: 150 * time.Millisecond})
-		e := &Executor{httpClient: client, logger: noopLogger()}
+		client := resolveExecutorHTTPClient(ExecutorConfig{AllowPrivateEndpoints: true, ExecutorHTTPTimeout: fallback})
+		e := &Executor{httpClient: client, defaultAttemptTimeout: fallback, logger: noopLogger()}
 
-		ctx, cancel := context.WithTimeout(context.Background(), time.Hour) // the job allows an hour
+		unset := testJob(srv.URL, 3, 0)
+		assert.Equal(t, fallback, e.dispatchTimeout(unset, defaultExecutionPolicy(unset), nil))
+
+		long := testJob(srv.URL, 3, 3600)
+		ctx, cancel := context.WithTimeout(context.Background(), e.dispatchTimeout(long, defaultExecutionPolicy(long), nil))
 		defer cancel()
-		started := time.Now()
 		_, err := e.dispatchToEndpoint(ctx, srv.URL, &domain.JobRun{ProjectID: testProjectID, ID: "r", JobID: "j", Attempt: 1}, nil)
-
-		require.Error(t, err)
-		assert.Less(t, time.Since(started), time.Second, "the client ceiling ends the call")
+		require.NoError(t, err, "a job that allows an hour is not cut by the default")
 	})
 }
 

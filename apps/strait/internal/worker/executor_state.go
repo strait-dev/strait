@@ -29,6 +29,9 @@ type Executor struct {
 	calls       *callRecorder
 	completions *completionCoalescer // nil without a database pool
 	httpClient  *http.Client
+	// defaultAttemptTimeout is for a job without a timeout; see resolveDefaultAttemptTimeout.
+	defaultAttemptTimeout time.Duration
+	claimTimeout          time.Duration
 	// endpointGuard is the deployment's outbound guard, for the URLs the executor
 	// chooses itself.
 	endpointGuard      httputil.Guard

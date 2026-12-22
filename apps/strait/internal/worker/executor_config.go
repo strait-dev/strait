@@ -32,13 +32,18 @@ type ExecutorConfig struct {
 	WakePollGap time.Duration
 	// WakePollGapMax is the widest the gap grows to while polls claim many runs. At or below
 	// WakePollGap the gap does not grow.
-	WakePollGapMax             time.Duration
-	HeartbeatInterval          time.Duration
-	Metrics                    *telemetry.Metrics
-	PipelineCallback           PipelineCallback
-	Partitions                 []string
-	PartitionWeights           string
-	ExecutorHTTPTimeout        time.Duration
+	WakePollGapMax    time.Duration
+	HeartbeatInterval time.Duration
+	Metrics           *telemetry.Metrics
+	PipelineCallback  PipelineCallback
+	Partitions        []string
+	PartitionWeights  string
+	// ExecutorHTTPTimeout is the attempt timeout of a job without one of its own. It does not cap the
+	// timeout a job asks for.
+	ExecutorHTTPTimeout time.Duration
+	// ClaimTimeout bounds one claim pass, whose statements the server bounds one by one. It covers a
+	// server that stops answering. Zero uses 35 seconds.
+	ClaimTimeout               time.Duration
 	ExecutorIdleConnTimeout    time.Duration
 	AllowPrivateEndpoints      bool
 	EndpointRequireTLS         bool
@@ -172,6 +177,8 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		store:                    cfg.Store,
 		calls:                    newCallRecorder(cfg.Store),
 		httpClient:               httpClient,
+		defaultAttemptTimeout:    cfg.ExecutorHTTPTimeout,
+		claimTimeout:             cfg.ClaimTimeout,
 		endpointGuard:            httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.EndpointRequireTLS),
 		endpointRequireTLS:       cfg.EndpointRequireTLS,
 		pollInterval:             cfg.PollInterval,

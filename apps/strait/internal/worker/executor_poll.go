@@ -20,11 +20,20 @@ import (
 // stop. It stays well inside the default drain timeout.
 const claimShutdownGrace = 5 * time.Second
 
+// defaultClaimTimeout is above the default DB_STATEMENT_TIMEOUT (30 s), so a slow statement is ended by the
+// server, which rolls it back, and only a server that does not answer is given up on from here.
+const defaultClaimTimeout = 35 * time.Second
+
 // claimContext returns the context of one claim. A claim statement cut by the shutdown signal can
 // commit without its reply being read, which leaves a running run that nothing executes, so the
-// claim outlives ctx by claimShutdownGrace.
-func claimContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	claimCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+// claim outlives ctx by claimShutdownGrace. It ends after timeout in any case: the poll loop waits
+// for it, so a server that stops answering would end all claiming. A run that such a claim did
+// take is recovered when its lease ends.
+func claimContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		timeout = defaultClaimTimeout
+	}
+	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	stop := context.AfterFunc(ctx, func() {
 		grace := time.NewTimer(claimShutdownGrace)
 		defer grace.Stop()
@@ -97,7 +106,7 @@ func (e *Executor) claimRuns(ctx context.Context, available int, start time.Time
 	requested = available
 	var err error
 
-	claimCtx, endClaim := claimContext(ctx)
+	claimCtx, endClaim := claimContext(ctx, e.claimTimeout)
 	defer endClaim()
 	dequeueErr := e.dbCircuit.Do(claimCtx, func(innerCtx context.Context) error {
 		runs, requested, err = e.dequeueRuns(innerCtx, available)

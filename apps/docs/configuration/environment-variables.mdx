@@ -85,7 +85,7 @@ export STRAIT_ENV="production"
 | `WORKER_PARTITION_WEIGHTS` | - | Optional partition weight map for multi-node dequeue distribution. |
 | `ADAPTIVE_CONCURRENCY_MIN` | `5` | Lower bound for adaptive per-job concurrency. |
 | `ADAPTIVE_CONCURRENCY_MAX` | `100` | Upper bound for adaptive per-job concurrency. |
-| `EXECUTOR_HTTP_TIMEOUT` | `5m` | Max time for HTTP job execution. |
+| `EXECUTOR_HTTP_TIMEOUT` | `5m` | How long an attempt may take when its job has no timeout. A job with its own `timeout_secs` uses that, also when it is longer. |
 | `EXECUTOR_IDLE_CONN_TIMEOUT` | `1m30s` | Idle connection timeout for executor HTTP transports. |
 | `EXECUTION_TRACE_MODE` | `off` | Persist per-run execution trace JSON. Use `off`, `errors`, or `full`. |
 | `MAX_DEQUEUE_BATCH_SIZE` | `50` | Max runs one worker polls from PgQue at once. `0` sets no limit but the free slots of the worker. |

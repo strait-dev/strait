@@ -54,7 +54,7 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 	e.heartbeat.RegisterClaim(run.ID, run.ClaimGeneration)
 	defer e.heartbeat.Deregister(run.ID, run.ClaimGeneration)
 
-	execCtx, cancel := attemptContext(ctx, run, policy.attemptTimeout())
+	execCtx, cancel := attemptContext(ctx, run, e.attemptTimeout(policy))
 	defer cancel()
 	callCtx, stopCall := context.WithCancelCause(execCtx)
 	defer stopCall(nil)

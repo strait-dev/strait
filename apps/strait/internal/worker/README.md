@@ -247,8 +247,9 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 | `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one poll claims. |
 | `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 100 | Bounds of the limit on runs going at once. The pool has room for the maximum. |
 | `QUEUE_WAKE_POLL_GAP`, `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | The wake gap and its ceiling. |
+| `DB_STATEMENT_TIMEOUT` | 30 s | A claim gives up 5 s after it (35 s without one), so a database that stops answering cannot end all claiming. |
 | `HEARTBEAT_INTERVAL`, `STALE_THRESHOLD` | 5 s, 20 s | Beat interval and the lease; stale must be at least 3 times the beat. |
-| `EXECUTOR_HTTP_TIMEOUT` | 5 m | Longest HTTP call. |
+| `EXECUTOR_HTTP_TIMEOUT` | 5 m | Attempt timeout of a job without one of its own. It does not cap the timeout a job asks for. |
 | `MAX_SNOOZE_COUNT` | 50 | Snoozes one run may take for a setup error. |
 | `ADAPTIVE_TIMEOUT_ENABLED` | false | Stretch a timeout from the job's p95. |
 | `DEFAULT_JOB_MAX_CONCURRENCY` | 0 | Per-job cap when the job sets none; 0 is none. |
