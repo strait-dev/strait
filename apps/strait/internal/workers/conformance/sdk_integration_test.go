@@ -564,7 +564,7 @@ func limitSlowJob(t *testing.T, p *sdkProject, jobID string) {
 	require.NoError(t, p.api.do(t.Context(), "PATCH", "/v2/jobs/"+jobID, map[string]any{"timeout_secs": slowJobTimeout, "max_attempts": 1}, &out))
 }
 
-var appJobs = []string{"conformance-echo", "conformance-decline", "conformance-context", "conformance-slow"}
+var appJobs = []string{"conformance-echo", "conformance-decline", "conformance-context", "conformance-slow", "conformance-flaky"}
 
 // jobIDs returns the ids of the jobs the app registered.
 func jobIDs(t *testing.T, p *sdkProject) map[string]string {
@@ -579,7 +579,8 @@ func jobIDs(t *testing.T, p *sdkProject) map[string]string {
 }
 
 // createWorkerJobs makes the rows of the app's jobs for a worker: a worker sends its job slugs when it
-// connects, but the rows stay required. conformance-slow gets slowTimeout seconds and one attempt.
+// connects, but the rows stay required. conformance-slow gets slowTimeout seconds and one attempt, and
+// conformance-flaky is tried again after a second.
 func createWorkerJobs(t *testing.T, p *sdkProject, slowTimeout int) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -590,6 +591,9 @@ func createWorkerJobs(t *testing.T, p *sdkProject, slowTimeout int) map[string]s
 		}
 		if slug == "conformance-slow" {
 			body["max_attempts"], body["timeout_secs"] = 1, slowTimeout
+		}
+		if slug == "conformance-flaky" {
+			body["max_attempts"], body["retry_strategy"], body["retry_delays_secs"] = 2, "custom", []int{1}
 		}
 		var job struct {
 			ID string `json:"id"`
