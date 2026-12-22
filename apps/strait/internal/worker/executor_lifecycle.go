@@ -102,7 +102,7 @@ func (e *Executor) startBackground(beatCtx context.Context) {
 		e.heartbeat.runWhileBusy(beatCtx, e.pool.busy)
 		// No poll can hand the pool more work by now, and only that work emits events, so the
 		// idle pool is the first point where closing the channel drops none.
-		close(e.eventCh)
+		e.closeEvents()
 		return tick.None{}, nil
 	})
 	e.background.Go("executor events", func(context.Context) (tick.None, error) {

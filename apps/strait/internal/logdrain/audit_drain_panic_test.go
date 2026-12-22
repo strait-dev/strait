@@ -41,9 +41,9 @@ func TestDUR395_ASIEMForwardPanic(t *testing.T) {
 		drain.client = &http.Client{Transport: transport}
 		drain.Start(t.Context())
 
-		drain.Enqueue(domain.AuditEvent{ID: "ev-lost"})
+		drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev-lost"})
 		require.Eventually(t, func() bool { return drain.DrainedFailureCount() == 1 }, 5*time.Second, time.Millisecond)
-		drain.Enqueue(domain.AuditEvent{ID: "ev-next"})
+		drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev-next"})
 		require.Eventually(t, func() bool { return transport.requests.Load() == 2 }, 5*time.Second, time.Millisecond,
 			"the loop forwards the event after the one that panicked")
 		drain.Stop(t.Context())

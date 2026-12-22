@@ -202,8 +202,8 @@ var unscopedStatements = map[string][]string{
 	},
 	"runs the caller's statements, or sets the session up for them": {
 		"AcquireConn", "CheckPoolScope", "CommitWith", "ContextReadingFrom", "ContextWithTx", "ContextWithTxEnd", "Defer",
-		"EnterPlatformScope", "LimitSinkWrites", "OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunInTxAnnouncingWorkflows", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
-		"SetAdmissionTimeouts", "WithSavepoint", "WithTx", "WithTxQueries",
+		"EnterPlatformScope", "FlushKept", "LimitSinkWrites", "OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunInTxAnnouncingWorkflows", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
+		"SetAdmissionTimeouts", "WithDeferringTx", "WithSavepoint", "WithTx", "WithTxQueries",
 	},
 }
 

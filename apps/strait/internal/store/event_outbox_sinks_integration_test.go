@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -157,4 +158,57 @@ func TestOutboxSinkStatements(t *testing.T) {
 		require.ErrorIs(t, q.CreateOutboxWebhookDeliveries(ctx, missing, nil), store.ErrMissingScope)
 		assert.ErrorIs(t, q.CreateOutboxNotificationDeliveries(ctx, missing, nil), store.ErrMissingScope)
 	})
+}
+
+// A relay that is behind writes the deliveries of a project that has many newer
+// ones. The search for the delivery of an event wait must not read those for each
+// delivery of a run.
+func TestOutboxWebhookDeliveriesReadNoNewerDeliveries(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+	project := testutil.ID("outbox-newer-" + newID())
+	job := mustCreateJob(t, ctx, q, project)
+	sub := &domain.WebhookSubscription{
+		ProjectID: project, WebhookURL: "https://example.com/hook", EventTypes: []string{"run.completed"}, Secret: "secret", Active: true,
+	}
+	require.NoError(t, q.CreateWebhookSubscription(ctx, sub))
+
+	const newer, written = 1000, 50
+	due, changed := time.Now(), time.Now().Add(-time.Hour)
+	deliveries := func(n int, name string) []store.OutboxWebhookDelivery {
+		rows := make([]store.OutboxWebhookDelivery, n)
+		for i := range rows {
+			rows[i] = store.OutboxWebhookDelivery{
+				Delivery: domain.WebhookDelivery{
+					SubscriptionID: sub.ID, RunID: newID(), JobID: job.ID, ProjectID: project, WebhookURL: sub.WebhookURL,
+					RetryPolicy: domain.WebhookRetryPolicyExponential, Status: domain.WebhookStatusPending, MaxAttempts: 3,
+					NextRetryAt: &due, Payload: json.RawMessage(`{"type":"run.completed"}`), DedupeKey: name + strconv.Itoa(i),
+				},
+				EventType: "run.completed",
+				ChangedAt: changed.Add(time.Duration(i) * time.Microsecond),
+			}
+		}
+		return rows
+	}
+	system := store.NewSystemScope("test")
+	require.NoError(t, q.CreateOutboxWebhookDeliveries(ctx, system, deliveries(newer, "newer:")))
+
+	tx, err := testDB.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	rowsRead := func() (n int) {
+		t.Helper()
+		require.NoError(t, tx.QueryRow(ctx, `SELECT seq_tup_read + COALESCE(idx_tup_fetch, 0)
+			FROM pg_stat_xact_user_tables WHERE relname = 'webhook_deliveries'`).Scan(&n))
+		return n
+	}
+	before := rowsRead()
+	require.NoError(t, store.New(tx).CreateOutboxWebhookDeliveries(ctx, system, deliveries(written, "event:")))
+	read := rowsRead() - before
+
+	var inserted int
+	require.NoError(t, tx.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries WHERE dedupe_key LIKE 'event:%'`).Scan(&inserted))
+	assert.Equal(t, written, inserted)
+	assert.Less(t, read, newer, "EVT-240 rows read to write %d deliveries", written)
 }

@@ -57,13 +57,18 @@ func TestLateAnswer(t *testing.T) {
 		require.Equal(t, "failed", p.tasks(run.ID)[0].Status)
 		return run, a
 	}
-	// settled runs the sweep of an engine until the answer is settled.
+	// settled returns once the answer is settled: by the process that got it, or by the sweep of an engine when
+	// that process is a gateway. The sweep takes answers of any age here, so it must not start while the process
+	// is still settling one, which in production has the heartbeat timeout to do it.
 	settled := func(t *testing.T, p *plane, f *lateFinalizer, run *domain.JobRun) finalizerCall {
 		t.Helper()
 		sweep := func() {
 			RecoverLateResults(t.Context(), p.q, func() WorkerRunResultFinalizer { return f }, -time.Minute)
 		}
 		require.Eventually(t, func() bool {
+			if p.gateway.id == "" {
+				return len(f.of(run)) > 0 && p.tasks(run.ID)[0].Status == "completed"
+			}
 			sweep()
 			return len(f.of(run)) > 0
 		}, 10*time.Second, 20*time.Millisecond, "the late answer was dropped")

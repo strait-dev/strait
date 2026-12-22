@@ -359,6 +359,7 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 			return listener, nil
 		},
 		WebhookMaxAttempts: cfg.WebhookMaxAttempts,
+		BatchSize:          cfg.OutboxRelayBatchSize,
 		Logger:             slog.Default(),
 	}
 	if deps.publisher != nil {

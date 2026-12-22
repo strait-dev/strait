@@ -159,14 +159,14 @@ func TestAuditSIEMDrain_Start_ChannelCapacity(t *testing.T) {
 	})
 	t.Run("above_min", func(t *testing.T) {
 		t.Parallel()
-		d := NewAuditSIEMDrain("https://x.example.com", "tok", 100, time.Hour)
+		d := NewAuditSIEMDrain("https://x.example.com", "tok", 2000, time.Hour)
 		d.Start(context.Background())
 		t.Cleanup(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			defer cancel()
 			d.Stop(ctx)
 		})
-		assert.Equal(t, 400,
+		assert.Equal(t, 8000,
 			cap(d.ch))
 	})
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -29,6 +30,11 @@ func (d *explainingDB) explain(ctx context.Context, sql string, args []any) {
 	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(d.t, err)
 	d.plans = append(d.plans, strings.Join(lines, "\n"))
+}
+
+func (d *explainingDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	d.explain(ctx, sql, args)
+	return d.DBTX.Exec(ctx, sql, args...)
 }
 
 func (d *explainingDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {

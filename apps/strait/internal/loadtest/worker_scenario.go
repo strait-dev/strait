@@ -4,10 +4,7 @@ package loadtest
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/tls"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +25,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	straitcrypto "strait/internal/crypto"
 	workerv1 "strait/internal/workers/proto/workerv1"
 	"strait/internal/workers/protocol"
 )
@@ -463,65 +461,25 @@ func isStreamClosedErr(err error) bool {
 const (
 	// straitTimestampHeader carries the unix timestamp covered by the HMAC.
 	straitTimestampHeader = "X-Strait-Timestamp"
+	// straitRunIDHeader carries the run id, which the signature covers.
+	straitRunIDHeader = "X-Run-Id"
 	// straitV1SignatureHeader carries the Strait v1 HMAC value as "v1=<hex>".
 	straitV1SignatureHeader = "X-Strait-Signature"
 )
 
-// replayWindow is the maximum age of a valid signature.
-const replayWindow = 5 * time.Minute
-
-// VerifyStraitDispatchSignature validates the Strait dispatch signature headers
-// on an inbound HTTP dispatch request.
-//
-// Signed payload: "<timestamp>.<body>". Header format:
-// X-Strait-Timestamp: <unix>
-// X-Strait-Signature: v1=<hmac-sha256-hex>.
+// VerifyStraitDispatchSignature checks the signature of an HTTP dispatch as a customer's endpoint
+// does: over the timestamp and the run id of its headers, and the exact body.
 func VerifyStraitDispatchSignature(secret string, body []byte, r *http.Request) error {
-	ts := r.Header.Get(straitTimestampHeader)
-	if ts == "" {
-		return fmt.Errorf("missing %s header", straitTimestampHeader)
-	}
-	sigHeader := r.Header.Get(straitV1SignatureHeader)
-	if sigHeader == "" {
-		return fmt.Errorf("missing %s header", straitV1SignatureHeader)
-	}
-	sig := strings.TrimPrefix(sigHeader, "v1=")
-	if sig == sigHeader || sig == "" {
-		return fmt.Errorf("invalid %s header: missing v1 signature", straitV1SignatureHeader)
-	}
-
-	// Parse timestamp and enforce replay window.
-	var tsInt int64
-	if _, err := fmt.Sscanf(ts, "%d", &tsInt); err != nil {
-		return fmt.Errorf("invalid %s timestamp: %w", straitV1SignatureHeader, err)
-	}
-	age := time.Since(time.Unix(tsInt, 0)).Abs()
-	if age > replayWindow {
-		return fmt.Errorf("%s timestamp too old: %s", straitV1SignatureHeader, age)
-	}
-
-	// Recompute HMAC-SHA256(secret, "<ts>.<body>").
-	payload := append([]byte(ts+"."), body...)
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(payload)
-	computed := hex.EncodeToString(mac.Sum(nil))
-
-	if !hmac.Equal([]byte(sig), []byte(computed)) {
-		return fmt.Errorf("%s signature mismatch", straitV1SignatureHeader)
-	}
-	return nil
+	secrets := straitcrypto.SigningSecrets{Current: straitcrypto.NewSecret([]byte(secret))}
+	return straitcrypto.VerifyRequestSignature(secrets, r.Header.Get(straitTimestampHeader), r.Header.Get(straitRunIDHeader),
+		body, r.Header.Get(straitV1SignatureHeader), time.Now())
 }
 
-// SignStraitDispatch produces Strait dispatch signature header values for the
-// given body. The returned values must be sent as X-Strait-Timestamp and
-// X-Strait-Signature respectively.
-func SignStraitDispatch(secret string, body []byte) (timestamp, signature string) {
+// SignStraitDispatch signs body as a dispatch of a run, and returns the values of X-Strait-Timestamp
+// and X-Strait-Signature. The request must carry runID in X-Run-Id.
+func SignStraitDispatch(secret, runID string, body []byte) (timestamp, signature string) {
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
-	payload := append([]byte(ts+"."), body...)
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(payload)
-	sig := hex.EncodeToString(mac.Sum(nil))
-	return ts, "v1=" + sig
+	return ts, straitcrypto.SignRequest([]byte(secret), ts, runID, body)
 }
 
 func grpcTransportCredentials(cfg WorkerConfig) credentials.TransportCredentials {

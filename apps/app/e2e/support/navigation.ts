@@ -73,11 +73,16 @@ function escapeRegExp(value: string) {
 /**
  * Click a control until its effect is visible. The server-rendered page is
  * clickable before React attaches its handlers, and a click in that window
- * does nothing, so one click is not proof that the step ran.
+ * does nothing, so one click is not proof that the step ran. A click that
+ * worked slowly is not repeated: an open sheet or dialog hides the trigger.
  */
 export async function clickUntilVisible(trigger: Locator, effect: Locator) {
+  let clicked = false;
   await expect(async () => {
-    await trigger.click({ timeout: 2000 });
+    if (!(clicked && (await effect.isVisible()))) {
+      await trigger.click({ timeout: 2000 });
+      clicked = true;
+    }
     await expect(effect).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 30_000 });
 }

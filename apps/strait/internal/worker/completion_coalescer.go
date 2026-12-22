@@ -14,8 +14,8 @@ import (
 
 // The coalescer is a group commit for the moves that finish runs: callers that arrive close
 // together share one statement and one commit. A caller that finds no write under way is written
-// at once, alone; while one is under way, the callers that follow wait up to one window for each
-// other. It owns no goroutine. The first caller of a batch leads it: it waits, writes the batch
+// at once, alone; while one is under way, the callers of one scope that follow wait up to one
+// window for each other. It owns no goroutine. The first caller of a batch leads it: it waits, writes the batch
 // and hands every caller its own result. So a completion is only ever held in memory by a caller
 // that is still waiting for it, and draining the callers drains the coalescer.
 
@@ -44,13 +44,26 @@ type completionCoalescer struct {
 	metrics *telemetry.Metrics
 
 	mu         sync.Mutex
-	open       *completionBatch // the batch that takes callers, or nil
+	open       map[completionScope]*completionBatch // the batches that take callers
 	draining   bool
 	unfinished int           // batches opened and not yet answered
 	idle       chan struct{} // closed when unfinished returns to zero; nil unless a drain waits
 }
 
+// completionScope is what the context of a caller lets a statement reach: one project, or every
+// project for a reason. A move names a run and no project, so row level security is what keeps a
+// caller held to one project, as the session of a worker is, from the runs of another. A batch is
+// written under the scope its callers share, which holds each move to what its own caller may reach.
+type completionScope struct{ project, platform string }
+
+func completionScopeOf(ctx context.Context) completionScope {
+	project, _ := store.ScopedProject(ctx)
+	reason, _ := store.PlatformReasonFrom(ctx)
+	return completionScope{project: project, platform: reason.String()}
+}
+
 type completionBatch struct {
+	scope completionScope
 	moves []store.RunMove
 	bytes int
 	// closed is closed when the batch takes no more callers before its window ends.
@@ -63,7 +76,7 @@ type completionBatch struct {
 // newCompletionCoalescer returns a coalescer that holds a batch open for at most window. A
 // window of zero or less writes every move on its own. metrics may be nil.
 func newCompletionCoalescer(mover runMover, window time.Duration, metrics *telemetry.Metrics) *completionCoalescer {
-	return &completionCoalescer{mover: mover, window: window, metrics: metrics}
+	return &completionCoalescer{mover: mover, window: window, metrics: metrics, open: make(map[completionScope]*completionBatch)}
 }
 
 // submit writes move with the moves of other callers and returns this move's result. A caller
@@ -74,13 +87,14 @@ func (c *completionCoalescer) submit(ctx context.Context, move store.RunMove) er
 		return err
 	}
 
+	scope := completionScopeOf(ctx)
+
 	c.mu.Lock()
-	batch := c.open
-	leader := batch == nil
+	batch, joins := c.open[scope]
 	alone := false
-	if leader {
-		batch = &completionBatch{closed: make(chan struct{}), done: make(chan struct{})}
-		c.open = batch
+	if !joins {
+		batch = &completionBatch{scope: scope, closed: make(chan struct{}), done: make(chan struct{})}
+		c.open[scope] = batch
 		// With no other batch unanswered there is nothing to wait behind.
 		alone = c.unfinished == 0
 		c.unfinished++
@@ -89,24 +103,24 @@ func (c *completionCoalescer) submit(ctx context.Context, move store.RunMove) er
 	batch.moves = append(batch.moves, move)
 	batch.bytes += completionBytes(move)
 	if alone || c.window <= 0 || c.draining || len(batch.moves) >= completionBatchMax || batch.bytes >= completionBatchBytes {
-		c.closeOpenLocked()
+		c.closeLocked(batch)
 	}
 	c.mu.Unlock()
 
-	if leader {
+	if !joins {
 		c.lead(ctx, batch)
 	}
 	<-batch.done
 	return batch.results[index]
 }
 
-// closeOpenLocked stops the open batch from taking callers and ends its leader's wait.
-func (c *completionCoalescer) closeOpenLocked() {
-	if c.open == nil {
+// closeLocked stops an open batch from taking callers and ends its leader's wait.
+func (c *completionCoalescer) closeLocked(batch *completionBatch) {
+	if c.open[batch.scope] != batch {
 		return
 	}
-	close(c.open.closed)
-	c.open = nil
+	close(batch.closed)
+	delete(c.open, batch.scope)
 }
 
 func (c *completionCoalescer) lead(ctx context.Context, batch *completionBatch) {
@@ -120,9 +134,7 @@ func (c *completionCoalescer) lead(ctx context.Context, batch *completionBatch) 
 	}
 
 	c.mu.Lock()
-	if c.open == batch {
-		c.closeOpenLocked()
-	}
+	c.closeLocked(batch)
 	moves := batch.moves
 	c.mu.Unlock()
 
@@ -133,7 +145,7 @@ func (c *completionCoalescer) lead(ctx context.Context, batch *completionBatch) 
 	}
 	defer c.finish(batch)
 
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), completionFlushTimeout)
+	writeCtx, cancel := context.WithTimeout(completionContext(ctx), completionFlushTimeout)
 	defer cancel()
 	started := time.Now()
 	if len(moves) > 1 {
@@ -147,6 +159,13 @@ func (c *completionCoalescer) lead(ctx context.Context, batch *completionBatch) 
 		c.metrics.CompletionBatchItems.Record(writeCtx, int64(len(moves)))
 		c.metrics.CompletionFlushDuration.Record(writeCtx, time.Since(started).Seconds())
 	}
+}
+
+// completionContext is the context of the write of a batch led by the caller of ctx: it keeps the
+// scope, which every caller of the batch has, and leaves a transaction. In the leader's, the
+// followers would be told of moves that can still roll back.
+func completionContext(ctx context.Context) context.Context {
+	return store.ContextWithoutTx(context.WithoutCancel(ctx))
 }
 
 // apply writes moves and sets results. A statement fails as a whole on one value the database
@@ -189,12 +208,14 @@ func (c *completionCoalescer) finish(batch *completionBatch) {
 	}
 }
 
-// hurry ends the window of the open batch and makes every later batch immediate.
+// hurry ends the windows of the open batches and makes every later batch immediate.
 func (c *completionCoalescer) hurry() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.draining = true
-	c.closeOpenLocked()
+	for _, batch := range c.open {
+		c.closeLocked(batch)
+	}
 }
 
 // drain hurries, then waits until no batch is unanswered or ctx ends. Callers that submit after

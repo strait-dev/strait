@@ -54,6 +54,7 @@ var checkedElsewhere = map[string]string{
 	"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD": "a range",
 	"DB_BACKPRESSURE_MAX_WAIT":                 "a range",
 	"CRON_FIRE_WORKERS":                        "a range",
+	"OUTBOX_RELAY_BATCH_SIZE":                  "a range",
 }
 
 // numberSettings lists the settings that are a number or a duration.

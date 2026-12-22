@@ -67,7 +67,7 @@ These stay a UUID:
 fence in `event_outbox_relay` keeps a replaced leader from writing. A commit wakes it, and it looks every 250 ms without a
 wake.
 
-One pass is one transaction. It reads up to 500 events, builds every row in memory, writes one statement for each sink, and
+One pass is one transaction. It reads up to `OUTBOX_RELAY_BATCH_SIZE` events, 500 by default, builds every row in memory, writes one statement for each sink, and
 marks the events published. Events of one object go out in order. An event that waits for another try holds back the later
 events of its own object and no others.
 

@@ -64,7 +64,7 @@ const (
 var relayScope = store.NewSystemScope("event-relay")
 
 // errFenced reports that another relay has taken over.
-var errFenced = errors.New("events: relay fence is stale")
+var errFenced = store.ErrOutboxFenceLost
 
 // Config wires a Relay. Store and Dial are required; a nil sink is off.
 type Config struct {
@@ -311,16 +311,10 @@ func (r *Relay) takeFence(ctx context.Context) (int64, error) {
 }
 
 // holdFence refuses the transaction of a relay that has been replaced, and keeps
-// any other relay from taking over until it ends.
+// any other relay from taking over until it ends. The refusal, errFenced, comes from
+// here or from the next statement of the transaction.
 func holdFence(ctx context.Context, tx Store, fence int64) error {
-	held, err := tx.HoldOutboxFence(ctx, relayScope, fence)
-	if err != nil {
-		return err
-	}
-	if !held {
-		return errFenced
-	}
-	return nil
+	return tx.HoldOutboxFence(ctx, relayScope, fence)
 }
 
 // drain runs passes for as long as they find events, since more may have
@@ -452,8 +446,8 @@ func (r *Relay) afterCommit(ctx context.Context, batch *publishedBatch, sinks *s
 		outboxMetrics().published.Add(ctx, int64(len(delivered)))
 		r.wakeSLOs(delivered)
 	}
-	for i := range batch.forward {
-		r.cfg.Drain.Enqueue(batch.forward[i])
+	if len(batch.forward) > 0 {
+		r.cfg.Drain.Enqueue(context.WithoutCancel(ctx), batch.forward...)
 	}
 	for k := range batch.sinks {
 		r.learn(sinks, k, &batch.sinks[k], batch.now)
@@ -485,8 +479,9 @@ func (r *Relay) outcomes(ctx context.Context, done handled) []store.OutboxOutcom
 
 // deliver writes the rows of the settled events, announces the events and marks
 // them, and notes what a sink did not get. The rows go in together, under one
-// savepoint and with one statement per table. Only when that fails is each sink
-// tried on its own, so a sink that cannot take its rows costs the others nothing.
+// savepoint, with one statement per table: those of the Record last, the others in one
+// round trip before the events are announced. Only when that fails is each sink tried on its own, so a sink that cannot
+// take its rows costs the others nothing.
 func (r *Relay) deliver(ctx context.Context, tx Store, sinks *sinkStates, started time.Time, out *publishedBatch) error {
 	delivered := out.done.delivered
 	work := share(delivered, sinks)
@@ -514,11 +509,11 @@ func (r *Relay) deliver(ctx context.Context, tx Store, sinks *sinkStates, starte
 	}
 
 	err := tx.InTx(ctx, func(savepoint Store) error {
-		return deliverTogether(ctx, savepoint, &work, func() error {
-			if err := finish(savepoint); err != nil {
+		return deliverTogether(ctx, savepoint, &work, func(kept Store) error {
+			if err := finish(kept); err != nil {
 				return err
 			}
-			return r.noteOwed(ctx, savepoint, sinks, out)
+			return r.noteOwed(ctx, kept, sinks, out)
 		})
 	})
 	if err == nil {
@@ -530,54 +525,59 @@ func (r *Relay) deliver(ctx context.Context, tx Store, sinks *sinkStates, starte
 	}
 	r.cfg.Logger.Warn("writing the rows of a pass together failed, writing each sink on its own",
 		"events", len(delivered), "error", describe(err))
-	if err := r.deliverApart(ctx, tx, &work, finish, err, out); err != nil {
+	if err := r.deliverApart(ctx, tx, &work, finish, out); err != nil {
 		return err
 	}
 	endDeliveries(ctx, delivered, &out.sinks, started)
 	return r.noteOwed(ctx, tx, sinks, out)
 }
 
-// deliverTogether writes the rows of every sink, and stops at the first that
-// refuses them. The append to the Record locks the head of each chain it adds to
-// until the transaction ends, so beforeRecord does everything else before it.
-func deliverTogether(ctx context.Context, tx Store, work *[len(rowSinks)]sinkWork, beforeRecord func() error) error {
+// deliverTogether writes the rows of every sink. The append to the Record locks the
+// head of each chain it adds to until the transaction ends, so beforeRecord does
+// everything else before it.
+//
+// The rows of the other sinks go out in one round trip, so its error does not say
+// whose it is: the driver gives the error of a statement it cannot prepare to the
+// first one. They reach the database before beforeRecord announces the events, so a
+// refused row, or a relay that dies on one, announces nothing.
+func deliverTogether(ctx context.Context, tx Store, work *[len(rowSinks)]sinkWork, beforeRecord func(kept Store) error) error {
+	kept := tx.KeepWrites()
 	for k := range rowSinks {
+		writer := kept
 		if k == recordSink {
-			if err := beforeRecord(); err != nil {
+			if err := tx.FlushKept(ctx); err != nil {
 				return err
 			}
+			if err := beforeRecord(kept); err != nil {
+				return err
+			}
+			writer = tx
 		}
 		if len(work[k].write) == 0 {
 			continue
 		}
-		if err := rowSinks[k].write(ctx, tx, work[k].write); err != nil {
-			return &sinkError{sink: rowSinks[k].name, err: err}
+		if err := rowSinks[k].write(ctx, writer, work[k].write); err != nil {
+			return err
 		}
 	}
-	return nil
+	return tx.FlushKept(ctx)
 }
 
 // deliverApart writes each sink on its own after the write of all of them failed
-// with cause, and left nothing behind. The sink that cause names is not tried with
-// all its events again.
+// and left nothing behind.
 func (r *Relay) deliverApart(
-	ctx context.Context, tx Store, work *[len(rowSinks)]sinkWork, finish func(Store) error, cause error, out *publishedBatch,
+	ctx context.Context, tx Store, work *[len(rowSinks)]sinkWork, finish func(Store) error, out *publishedBatch,
 ) error {
 	if err := tx.LimitSinkWrites(ctx); err != nil {
 		return err
 	}
-	failed, _ := errors.AsType[*sinkError](cause)
 	for k := range rowSinks {
 		if k == recordSink {
 			if err := finish(tx); err != nil {
 				return err
 			}
 		}
-		var together error
-		if failed != nil && failed.sink == rowSinks[k].name {
-			together = failed.err
-		}
-		result, err := r.tryOut(ctx, tx, k, work[k].write, together)
+		result, err := r.tryOut(ctx, tx, k, work[k].write)
 		if err != nil {
 			return err
 		}

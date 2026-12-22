@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +76,25 @@ func TestValidate_WorkerQueueSize(t *testing.T) {
 	require.ErrorContains(t, c.Validate(), "WORKER_QUEUE_SIZE")
 }
 
+func TestValidate_OutboxRelayBatchSize(t *testing.T) {
+	t.Parallel()
+
+	for size, valid := range map[int]bool{-1: false, 0: false, 1: true, 2000: true, 2001: false} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			t.Parallel()
+
+			c := validConfig()
+			c.OutboxRelayBatchSize = size
+			err := c.Validate()
+			if valid {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "OUTBOX_RELAY_BATCH_SIZE")
+		})
+	}
+}
+
 func TestValidate_WorkerCompletionWindow(t *testing.T) {
 	t.Parallel()
 
@@ -83,9 +103,9 @@ func TestValidate_WorkerCompletionWindow(t *testing.T) {
 		valid  bool
 	}{
 		"zero writes each completion alone": {window: 0, valid: true},
-		"the upper bound":                   {window: 5 * time.Millisecond, valid: true},
+		"the upper bound":                   {window: 20 * time.Millisecond, valid: true},
 		"negative":                          {window: -time.Millisecond},
-		"longer than the upper bound":       {window: 6 * time.Millisecond},
+		"longer than the upper bound":       {window: 21 * time.Millisecond},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

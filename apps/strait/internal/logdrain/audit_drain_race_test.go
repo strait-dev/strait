@@ -36,7 +36,7 @@ func TestSIEMDrain_FlushNowAndRunNeverRace(t *testing.T) {
 	for range producers {
 		enqueueWg.Go(func() {
 			for range eventsPerProducer {
-				drain.Enqueue(domain.AuditEvent{
+				drain.Enqueue(context.Background(), domain.AuditEvent{
 					ID:     "ev",
 					Action: domain.AuditActionJobTriggered,
 				})

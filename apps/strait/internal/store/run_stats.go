@@ -24,6 +24,10 @@ const (
 	jobStatsFineKept   = jobStatsFineWindow + time.Hour
 	// jobStatsKept covers the longest window read: 30 days.
 	jobStatsKept = 31 * 24 * time.Hour
+	// jobStatsSweepGrace is how long after its retention a row is swept. A fold
+	// adds nothing to a bucket past its retention, so with the grace the sweep and
+	// a fold do not lock the same rows.
+	jobStatsSweepGrace = time.Hour
 )
 
 // A latency bin is jobStatsBinRatio wider than the one below it, starting at
@@ -159,11 +163,9 @@ func jobStatsDeltas(samples []JobRunSample, now time.Time) []jobStatsDelta {
 	return out
 }
 
-// FoldJobRunStats adds finished runs to the rollup and removes the expired rows
-// of the jobs it adds to, in one statement. It is not idempotent: the caller
-// commits it with whatever records that these runs were counted.
-//
-//nolint:maintidx // One fold statement and its array parameters.
+// FoldJobRunStats adds finished runs to the rollup in one statement. It is not
+// idempotent: the caller commits it with whatever records that these runs were
+// counted. SweepJobRunStats removes the rows past their retention.
 func (q *Queries) FoldJobRunStats(ctx context.Context, system SystemScope, samples []JobRunSample) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FoldJobRunStats")
 	defer span.End()
@@ -171,8 +173,7 @@ func (q *Queries) FoldJobRunStats(ctx context.Context, system SystemScope, sampl
 	if err := bindSystemScope(system); err != nil {
 		return fmt.Errorf("fold run stats: %w", err)
 	}
-	now := time.Now()
-	deltas := jobStatsDeltas(samples, now)
+	deltas := jobStatsDeltas(samples, time.Now())
 	if len(deltas) == 0 {
 		return nil
 	}
@@ -201,14 +202,6 @@ func (q *Queries) FoldJobRunStats(ctx context.Context, system SystemScope, sampl
 				$6::smallint[], $7::bigint[], $8::float8[], $9::float8[], $10::float8[])
 			AS i(project_id, job_id, span_secs, bucket, outcome, latency_bin,
 				runs, duration_secs_sum, duration_secs_min, duration_secs_max)
-		), jobs_touched AS (
-			SELECT DISTINCT project_id, job_id FROM incoming
-		), expired_fine AS (
-			DELETE FROM run_stats s USING jobs_touched t
-			WHERE s.project_id = t.project_id AND s.job_id = t.job_id AND s.span_secs = $11 AND s.bucket < $12
-		), expired_hourly AS (
-			DELETE FROM run_stats s USING jobs_touched t
-			WHERE s.project_id = t.project_id AND s.job_id = t.job_id AND s.span_secs = $13 AND s.bucket < $14
 		)
 		INSERT INTO run_stats AS s (project_id, job_id, span_secs, bucket, outcome, latency_bin,
 			runs, duration_secs_sum, duration_secs_min, duration_secs_max, environment_id)
@@ -219,11 +212,70 @@ func (q *Queries) FoldJobRunStats(ctx context.Context, system SystemScope, sampl
 			duration_secs_min = LEAST(s.duration_secs_min, EXCLUDED.duration_secs_min),
 			duration_secs_max = GREATEST(s.duration_secs_max, EXCLUDED.duration_secs_max)`,
 		projects, jobs, spans, buckets, outcomes, bins, runs, sums, mins, maxes,
-		int32(jobStatsFineSpan/time.Second), now.Add(-jobStatsFineKept),
-		int32(jobStatsHourSpan/time.Second), now.Add(-jobStatsKept),
 	)
 	if err != nil {
 		return fmt.Errorf("fold run stats: %w", err)
 	}
 	return nil
 }
+
+// SweepJobRunStats deletes up to limit rows of the rollup that are past the
+// retention of their bucket width. Every reader asks for a span of buckets inside
+// the retention, so a row that waits for the sweep is never read.
+//
+// No index leads with the bucket, so it steps through the primary key one job at
+// a time and reads only the oldest rows of each. Jobs that were deleted are in
+// the key too, so their rows go as well.
+func (q *Queries) SweepJobRunStats(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepJobRunStats")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep job run stats: %w", err)
+	}
+	var deleted int64
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		tag, err := tq.db.Exec(ctx, sweepJobRunStatsSQL, limit,
+			int32(jobStatsFineSpan/time.Second), (jobStatsFineKept + jobStatsSweepGrace).Seconds(),
+			int32(jobStatsHourSpan/time.Second), (jobStatsKept + jobStatsSweepGrace).Seconds())
+		deleted = tag.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep job run stats: %w", err)
+	}
+	return deleted, nil
+}
+
+const sweepJobRunStatsSQL = `
+	WITH RECURSIVE counted(project_id, job_id) AS (
+		(SELECT project_id, job_id FROM run_stats ORDER BY project_id, job_id LIMIT 1)
+		UNION ALL
+		SELECT n.project_id, n.job_id
+		FROM counted c
+		CROSS JOIN LATERAL (
+			SELECT s.project_id, s.job_id FROM run_stats s
+			WHERE (s.project_id, s.job_id) > (c.project_id, c.job_id)
+			ORDER BY s.project_id, s.job_id
+			LIMIT 1
+		) n
+	), expired AS MATERIALIZED (
+		SELECT e.project_id, e.job_id, e.span_secs, e.bucket, e.outcome, e.latency_bin
+		FROM counted c
+		CROSS JOIN (VALUES
+			($2::int, now() - make_interval(secs => $3::float8)),
+			($4::int, now() - make_interval(secs => $5::float8))
+		) AS w(span_secs, before)
+		CROSS JOIN LATERAL (
+			SELECT s.* FROM run_stats s
+			WHERE s.project_id = c.project_id AND s.job_id = c.job_id
+			  AND s.span_secs = w.span_secs AND s.bucket < w.before
+			ORDER BY s.bucket
+			LIMIT $1
+		) e
+		LIMIT $1
+	)
+	DELETE FROM run_stats s
+	USING expired e
+	WHERE s.project_id = e.project_id AND s.job_id = e.job_id AND s.span_secs = e.span_secs
+	  AND s.bucket = e.bucket AND s.outcome = e.outcome AND s.latency_bin = e.latency_bin`

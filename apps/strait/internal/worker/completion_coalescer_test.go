@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -356,7 +358,7 @@ func TestExecutorShutdown_WritesHeldCompletions(t *testing.T) {
 		require.Eventually(t, func() bool {
 			exec.completions.mu.Lock()
 			defer exec.completions.mu.Unlock()
-			return exec.completions.open != nil
+			return len(exec.completions.open) > 0
 		}, 5*time.Second, time.Millisecond, "the completion is held for its window")
 		require.Empty(t, completions.written())
 
@@ -371,6 +373,77 @@ func TestExecutorShutdown_WritesHeldCompletions(t *testing.T) {
 		assert.NoError(t, <-finished)
 	})
 }
+
+// contextMover holds the write of busyRun and keeps the runs and the context of the others.
+type contextMover struct {
+	busy chan struct{}
+
+	mu     sync.Mutex
+	writes []contextWrite
+}
+
+type contextWrite struct {
+	ctx  context.Context //nolint:containedctx // what the test looks at
+	runs []string
+}
+
+func (m *contextMover) MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error) {
+	if moves[0].RunID == busyRun {
+		<-m.busy
+		return make([]error, len(moves)), nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	write := contextWrite{ctx: ctx}
+	for i := range moves {
+		write.runs = append(write.runs, moves[i].RunID)
+	}
+	m.writes = append(m.writes, write)
+	return make([]error, len(moves)), nil
+}
+
+// A follower must not be written in a transaction that belongs to the leader, nor with a reach
+// that its own context does not have: a move names no project, so the scope of the write is what
+// keeps a worker session from the runs of another project.
+func TestCompletionCoalescer_BatchesShareAScopeAndNoTransaction(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		mover := &contextMover{busy: make(chan struct{})}
+		c := newCompletionCoalescer(mover, time.Millisecond, nil)
+		wg := tasks.New(t)
+		submit := func(ctx context.Context, run string) {
+			wg.Go(func() { assert.NoError(t, c.submit(ctx, store.RunMove{RunID: run})) })
+			synctest.Wait()
+		}
+		background := context.Background()
+		session := store.ProjectScopedContext(background, testProjectID)
+		executor := store.PlatformContext(background, store.PlatformExecutor)
+		submit(background, busyRun)
+		submit(store.ContextWithTx(session, &callerTx{}), "session-1")
+		submit(store.ContextWithTx(executor, &callerTx{}), "executor-1")
+		submit(store.ProjectScopedContext(background, "another-project"), "other-1")
+		submit(session, "session-2")
+		submit(executor, "executor-2")
+		time.Sleep(2 * time.Millisecond)
+		synctest.Wait()
+		close(mover.busy)
+		wg.Wait()
+
+		written := map[string]completionScope{}
+		for _, write := range mover.writes {
+			_, inTx := store.TxFromContext(write.ctx)
+			assert.False(t, inTx, "the write of %v is a transaction of its own", write.runs)
+			written[strings.Join(write.runs, " ")] = completionScopeOf(write.ctx)
+		}
+		assert.Equal(t, map[string]completionScope{
+			"session-1 session-2":   {project: testProjectID},
+			"executor-1 executor-2": {platform: "executor"},
+			"other-1":               {project: "another-project"},
+		}, written)
+	})
+}
+
+type callerTx struct{ pgx.Tx }
 
 // panicMover holds the write of busyRun and panics on any other.
 type panicMover struct{ busy chan struct{} }

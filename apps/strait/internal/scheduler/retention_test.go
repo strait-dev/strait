@@ -41,6 +41,7 @@ type fakeRetentionStore struct {
 	eventsAsOf       []time.Time
 	dueWebhooks      int64
 	dueNotifications int64
+	dueRunStats      int64
 	webhookErr       error
 	deliveriesBefore []time.Time
 
@@ -141,6 +142,12 @@ func (f *fakeRetentionStore) SweepDeadLetterEvents(context.Context, store.System
 
 func (f *fakeRetentionStore) SweepIdleHealthScores(context.Context, store.SystemScope, int) (int64, error) {
 	return 0, nil
+}
+
+func (f *fakeRetentionStore) SweepJobRunStats(_ context.Context, _ store.SystemScope, limit int) (int64, error) {
+	n := min(f.dueRunStats, int64(limit))
+	f.dueRunStats -= n
+	return n, nil
 }
 
 func (f *fakeRetentionStore) ListUnannouncedProjectDeletes(context.Context, store.SystemScope, int) ([]domain.ProjectDelete, error) {
@@ -367,6 +374,22 @@ func TestRetention_DeleteDeliveries(t *testing.T) {
 
 		require.ErrorIs(t, err, s.webhookErr)
 		assert.EqualValues(t, 3, deleted)
+	})
+}
+
+func TestRetention_SweepsJobRunStats(t *testing.T) {
+	t.Parallel()
+
+	t.Run("INS-052 the engine sweep takes batches until no total is past its retention", func(t *testing.T) {
+		t.Parallel()
+		s := newFakeRetentionStore()
+		s.dueRunStats = 2*retentionEngineBatch + 7
+
+		deleted, err := quietRetention(RetentionConfig{Store: s}).sweepEngine(context.Background(), time.Now())
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 2*retentionEngineBatch+7, deleted)
+		assert.Zero(t, s.dueRunStats)
 	})
 }
 

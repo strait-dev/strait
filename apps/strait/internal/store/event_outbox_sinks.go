@@ -243,12 +243,14 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 			SELECT 1 FROM webhook_deliveries w
 			WHERE w.project_id = d.project_id AND w.run_id = d.run_id AND w.subscription_id = d.subscription_id
 			  AND w.created_at = d.changed_at AND w.payload->>'type' = d.event_type)
-		  AND NOT EXISTS (
-			-- An instance of the release before this one writes a wait's delivery
-			-- itself, after it commits the wait.
+		  -- An instance of the release before this one writes a wait's delivery
+		  -- itself, after it commits the wait. The search reads every delivery of the
+		  -- project since the event, and a join would make it for the deliveries of
+		  -- runs too, so CASE keeps it to those of waits.
+		  AND CASE WHEN d.event_trigger_id IS NULL THEN true ELSE NOT EXISTS (
 			SELECT 1 FROM webhook_deliveries w
-			WHERE d.event_trigger_id IS NOT NULL AND w.project_id = d.project_id
-			  AND w.created_at >= d.changed_at AND w.event_trigger_id = d.event_trigger_id)
+			WHERE w.project_id = d.project_id
+			  AND w.created_at >= d.changed_at AND w.event_trigger_id = d.event_trigger_id) END
 		ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND dedupe_key <> '' DO NOTHING`
 	if _, err := q.db.Exec(ctx, query,
 		ids, runs, jobs, urls, retryPolicies, statuses, maxAttempts, nextRetries,

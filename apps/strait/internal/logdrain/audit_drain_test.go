@@ -122,15 +122,14 @@ func TestAuditSIEMDrain_SetDroppedCounter_NilReceiver(t *testing.T) {
 	defer srv.Close()
 	defer close(blocked)
 
-	// batchSize=1 with tiny flush interval means minimal buffer (max(1*4, 256) = 256).
 	drain := NewAuditSIEMDrain(srv.URL, "tok", 1, 10*time.Millisecond)
 	drain.SetDroppedCounter(counter)
 	drain.Start(context.Background())
 	defer drain.Stop(context.Background())
 
 	// Flood the buffer well past its capacity.
-	for range 600 {
-		drain.Enqueue(domain.AuditEvent{ID: "drop"})
+	for range minSIEMBufferSize + 100 {
+		drain.Enqueue(context.Background(), domain.AuditEvent{ID: "drop"})
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -223,7 +222,7 @@ func TestAuditSIEMDrain_TunableConstants(t *testing.T) {
 	assert.Equal(t, 10*
 		time.Second, defaultSIEMFlushInterval,
 	)
-	assert.Equal(t, 256,
+	assert.Equal(t, 4096,
 		minSIEMBufferSize,
 	)
 	assert.Equal(t, 5*

@@ -437,7 +437,8 @@ func TestConform_EventSentWhileItsWaitOpens(t *testing.T) {
 				for s.countRows(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0 {
 					time.Sleep(5 * time.Millisecond)
 				}
-				assert.Zero(t, s.countRows(t, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`))
+				assert.Zero(t, s.countRows(t, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+					AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`))
 				_, err := holder.Exec(ctx, `SET LOCAL lock_timeout = '500ms'`)
 				require.NoError(t, err)
 				_, err = holder.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('event-key:' || $1 || ':held', 0))`, s.project)

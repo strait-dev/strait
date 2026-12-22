@@ -6,8 +6,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"os"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,6 +31,67 @@ func BenchmarkComplete1(b *testing.B) { benchmarkComplete(b, 1) }
 func BenchmarkComplete32(b *testing.B) { benchmarkComplete(b, 32) }
 
 func benchmarkComplete(b *testing.B, concurrency int) {
+	b.Helper()
+	ctx := context.Background()
+	exec, job, runs, counter := completionBench(b, concurrency)
+
+	latencies := make([]time.Duration, b.N)
+	var next atomic.Int64
+	counter.Reset()
+	b.ReportAllocs()
+	b.ResetTimer()
+	wg := tasks.New(b)
+	for range concurrency {
+		wg.Go(func() {
+			for i := int(next.Add(1)) - 1; i < len(runs); i = int(next.Add(1)) - 1 {
+				start := time.Now()
+				err := exec.CompleteForTest(ctx, runs[i], job)
+				latencies[i] = time.Since(start)
+				if err != nil {
+					b.Error(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	b.StopTimer()
+	reportCompletions(b, counter, latencies)
+}
+
+// BenchmarkCompleteAtRate completes runs that end at random moments, COMPLETE_RATE of them a second (1,200
+// when it is not set). It shows what a completion window trades: the round trips of a run, each a commit,
+// against how long the run waits. Run it with -benchtime=5000x and STRAIT_TEST_POSTGRES_ARGS="fsync=on".
+func BenchmarkCompleteAtRate(b *testing.B) {
+	ctx := context.Background()
+	rate, err := strconv.ParseFloat(cmp.Or(os.Getenv("COMPLETE_RATE"), "1200"), 64)
+	require.NoError(b, err)
+	exec, job, runs, counter := completionBench(b, 64)
+
+	latencies := make([]time.Duration, b.N)
+	counter.Reset()
+	b.ResetTimer()
+	wg := tasks.New(b)
+	due := time.Now()
+	for i, run := range runs {
+		due = due.Add(time.Duration(rand.ExpFloat64() / rate * float64(time.Second)))
+		time.Sleep(time.Until(due))
+		wg.Go(func() {
+			start := time.Now()
+			if err := exec.CompleteForTest(ctx, run, job); err != nil {
+				b.Error(err)
+			}
+			latencies[i] = time.Since(start)
+		})
+	}
+	wg.Wait()
+	b.StopTimer()
+	reportCompletions(b, counter, latencies)
+}
+
+// completionBench returns an executor, b.N claimed runs of one job with a webhook, and the counter of the
+// executor's round trips.
+func completionBench(b *testing.B, concurrency int) (*worker.Executor, *domain.Job, []*domain.JobRun, *testutil.RoundTrips) {
 	b.Helper()
 	ctx := context.Background()
 	env := mustEnv(b)
@@ -73,28 +136,11 @@ func benchmarkComplete(b *testing.B, concurrency int) {
 		runs[i] = run
 	}
 
-	latencies := make([]time.Duration, b.N)
-	var next atomic.Int64
-	counter.Reset()
-	b.ReportAllocs()
-	b.ResetTimer()
-	wg := tasks.New(b)
-	for range concurrency {
-		wg.Go(func() {
-			for i := int(next.Add(1)) - 1; i < len(runs); i = int(next.Add(1)) - 1 {
-				start := time.Now()
-				err := exec.CompleteForTest(ctx, runs[i], job)
-				latencies[i] = time.Since(start)
-				if err != nil {
-					b.Error(err)
-					return
-				}
-			}
-		})
-	}
-	wg.Wait()
-	b.StopTimer()
+	return exec, job, runs, counter
+}
 
+func reportCompletions(b *testing.B, counter *testutil.RoundTrips, latencies []time.Duration) {
+	b.Helper()
 	counter.Report(b, b.N)
 	slices.Sort(latencies)
 	b.ReportMetric(float64(latencies[len(latencies)/2].Microseconds())/1000, "p50-ms")
@@ -105,7 +151,7 @@ func benchmarkComplete(b *testing.B, concurrency int) {
 // to compare windows.
 func benchWindow(b *testing.B) time.Duration {
 	b.Helper()
-	window, err := time.ParseDuration(cmp.Or(os.Getenv("WORKER_COMPLETION_WINDOW"), "1ms"))
+	window, err := time.ParseDuration(cmp.Or(os.Getenv("WORKER_COMPLETION_WINDOW"), "5ms"))
 	require.NoError(b, err)
 	return window
 }

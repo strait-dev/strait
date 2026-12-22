@@ -318,9 +318,7 @@ func TestRelayWake(t *testing.T) {
 		_, err = first.TakeFence(f.ctx, system)
 		require.Error(t, err)
 		require.NoError(t, f.queries.WithTxQueries(f.ctx, func(q *store.Queries) error {
-			held, err := q.HoldOutboxFence(f.ctx, system, successor)
-			assert.True(t, held)
-			return err
+			return q.HoldOutboxFence(f.ctx, system, successor)
 		}))
 	})
 
@@ -336,11 +334,9 @@ func TestRelayWake(t *testing.T) {
 			_, err := q.AcquireOutboxFence(f.ctx, store.NewSystemScope("test"))
 			return err
 		}))
-		require.NoError(t, f.queries.WithTxQueries(f.ctx, func(q *store.Queries) error {
-			held, err := q.HoldOutboxFence(f.ctx, store.NewSystemScope("test"), stale)
-			assert.False(t, held)
-			return err
-		}))
+		require.ErrorIs(t, f.queries.WithTxQueries(f.ctx, func(q *store.Queries) error {
+			return q.HoldOutboxFence(f.ctx, store.NewSystemScope("test"), stale)
+		}), store.ErrOutboxFenceLost)
 	})
 }
 
@@ -758,10 +754,10 @@ type entryDrain struct {
 	entries []domain.AuditEvent
 }
 
-func (d *entryDrain) Enqueue(entry domain.AuditEvent) {
+func (d *entryDrain) Enqueue(_ context.Context, entries ...domain.AuditEvent) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.entries = append(d.entries, entry)
+	d.entries = append(d.entries, entries...)
 }
 
 func (d *entryDrain) seen() []domain.AuditEvent {

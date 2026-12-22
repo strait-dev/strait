@@ -14,7 +14,7 @@ import (
 // periodic REINDEX CONCURRENTLY.
 var defaultReindexTargets = []string{
 	"idx_runs_live",
-	"idx_webhook_deliveries_pending",
+	"idx_webhook_deliveries_pending_claim",
 	"idx_runs_wake_due",
 	"idx_runs_definition_created",
 }

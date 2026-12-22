@@ -17,7 +17,7 @@ import (
 // row level security reads, a savepoint and its release, a timeout, a lock) costs a round trip
 // when it is sent alone, and the request holds its connection and its locks for each of them. This
 // transaction keeps such statements back and sends them in front of the next one that has an
-// answer, or with the commit.
+// answer, or with the commit. The passes of the event relay run on it too (WithDeferringTx).
 
 // errRequestTxEnded refuses a statement that would run after the server ended the transaction.
 // Such a statement would commit on its own, and name no project.
@@ -170,6 +170,91 @@ func requestTxOf(tx pgx.Tx) (*requestTx, bool) {
 	return request, ok
 }
 
+// WithDeferringTx is WithTxQueries on a transaction that keeps back what nobody reads the answer
+// of: BEGIN, a savepoint and its release, and what Defer or KeepWrites is given. A transaction
+// already open is joined with a savepoint. The error of a kept statement comes from a later one, or
+// from the commit, and does not say which failed; a caller that must know calls FlushKept.
+func (q *Queries) WithDeferringTx(ctx context.Context, fn func(q *Queries) error) error {
+	return withTx(ctx, deferringBeginner{db: q.db}, q, fn)
+}
+
+type deferringBeginner struct{ db DBTX }
+
+// Begin implements TxBeginner.
+func (b deferringBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
+	db := b.db
+	if routed, ok := db.(*ctxAwareDBTX); ok {
+		_, inTx := TxFromContext(ctx)
+		if _, scoped := readScopeFromContext(ctx); !inTx && !scoped {
+			db = routed.pool
+		}
+	}
+	switch pool := db.(type) {
+	case *pgxpool.Pool:
+		return beginDeferring(ctx, pool)
+	case *ScopedPool:
+		own, scope := pool.route(ctx)
+		tx, err := beginDeferring(ctx, own)
+		if err != nil {
+			return nil, err
+		}
+		if scope != nil {
+			tx.pending = append(tx.pending, keptStatement{SQL: scope.SQL, Args: scope.Arguments})
+		}
+		return TxScopedTo(tx, scopeFrom(ctx).project), nil
+	}
+	beginner, ok := db.(TxBeginner)
+	if !ok {
+		return nil, noTxSupportError("begin deferring transaction")
+	}
+	return beginner.Begin(ctx)
+}
+
+func beginDeferring(ctx context.Context, pool connAcquirer) (*requestTx, error) {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &requestTx{conn: conn, pending: []keptStatement{{SQL: "begin", begins: true}}}, nil
+}
+
+// KeepWrites returns q with its Exec statements kept back where the transaction can keep them.
+// It is for writes whose number of rows nobody reads, which is 0 for a kept one.
+func (q *Queries) KeepWrites() *Queries { return q.withDB(keptWrites{DBTX: q.db}) }
+
+type keptWrites struct{ DBTX }
+
+// Exec implements DBTX.
+func (k keptWrites) Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error) {
+	if d, ok := k.DBTX.(deferrer); ok {
+		kept, err := d.deferStatement(ctx, Deferred{SQL: sql, Args: arguments})
+		if kept || err != nil {
+			return pgconn.CommandTag{}, err
+		}
+	}
+	return k.DBTX.Exec(ctx, sql, arguments...)
+}
+
+// flusher is a transaction that can send what it keeps back.
+type flusher interface {
+	flush(ctx context.Context) error
+}
+
+var (
+	_ flusher = (*requestTx)(nil)
+	_ flusher = (*requestSavepoint)(nil)
+	_ flusher = (*projectTx)(nil)
+)
+
+// FlushKept sends what the transaction of q keeps back, and returns the error of the first
+// statement that fails. On any other database nothing is kept.
+func (q *Queries) FlushKept(ctx context.Context) error {
+	if tx, ok := q.db.(flusher); ok {
+		return tx.flush(ctx)
+	}
+	return nil
+}
+
 // keptStatement is a statement waiting to be sent.
 type keptStatement struct {
 	Deferred
@@ -180,7 +265,7 @@ type keptStatement struct {
 	work bool
 }
 
-// requestTx is a pgx.Tx over a connection of its own. Like any transaction it serves one
+// requestTx is the transaction of an API request or a relay pass: a pgx.Tx over a connection of its own. Like any transaction it serves one
 // goroutine.
 type requestTx struct {
 	pool      connAcquirer
@@ -703,6 +788,13 @@ func (s *requestSavepoint) end() {
 // keptAt is where the savepoint waits to be sent, or -1 once it was sent.
 func (s *requestSavepoint) keptAt() int {
 	return slices.IndexFunc(s.tx.pending, func(stmt keptStatement) bool { return stmt.savepoint == s })
+}
+
+func (s *requestSavepoint) flush(ctx context.Context) error {
+	if s.closed {
+		return pgx.ErrTxClosed
+	}
+	return s.tx.flush(ctx)
 }
 
 func (s *requestSavepoint) deferStatement(ctx context.Context, stmt Deferred) (bool, error) {

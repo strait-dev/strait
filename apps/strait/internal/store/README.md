@@ -28,6 +28,9 @@ lives next to the Go that calls it.
   commit. `Defer` is for a statement whose caller only needs it to have succeeded. Its error comes from the
   statement it travelled with or from the commit, so nothing commits behind a failed one. On any other
   database `Defer` runs the statement at once.
+- **`WithDeferringTx`** (`request_tx.go`): the same kind of transaction for the passes of the event relay. `KeepWrites` keeps
+  back writes whose answer nobody reads, and `FlushKept` sends them and returns the first error, which does not say
+  whose it is.
 - **Scopes** (`scope.go`), built by the code that authenticated the caller and immutable afterwards:
   `ProjectScope` (every environment of one project), `Scope` (one environment), both a `TenantScope`;
   `OrgScope` (the live projects of an organization, resolved after the caller's access is checked); and

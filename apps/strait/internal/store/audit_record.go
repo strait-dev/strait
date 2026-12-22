@@ -44,8 +44,13 @@ const (
 	// recordAggregate is the outbox aggregate type of a chain.
 	recordAggregate = "record"
 
+	// RecordRelayActor is the actor of the entries the event relay writes, two for each run. The
+	// index of the actors leaves them out by this name (migrations/000174).
+	RecordRelayActor = "system:events"
+
 	recordKindAuditEvent = "audit_event"
-	// recordSubjectRun marks the subject whose id fills run_id.
+	// recordSubjectRun marks the subject whose id fills run_id, when it is a UUID. No other entry
+	// has a run_id.
 	recordSubjectRun = "run"
 
 	recordCanonicalPrefix  = "record:v1"
@@ -654,10 +659,14 @@ type recordAppend struct {
 	// request's transaction. A write that fails then fails the transaction and not
 	// the append.
 	withCommit bool
+	// together keeps the writes back as withCommit does, and sends them in one round
+	// trip before the append returns, so that a failure is the append's own. In a
+	// transaction it opens no savepoint: the caller undoes an append that failed.
+	together bool
 }
 
 func (how recordAppend) write(ctx context.Context, db DBTX, stmt Deferred) error {
-	if how.withCommit {
+	if how.withCommit || how.together {
 		return Defer(ctx, db, stmt)
 	}
 	return stmt.check(db.Exec(ctx, stmt.SQL, stmt.Args...))
@@ -690,7 +699,11 @@ func (q *Queries) appendRecordEntriesAs(ctx context.Context, events []*domain.Au
 	}
 	projects := slices.Sorted(maps.Keys(chains))
 
-	err := q.withTxInheritKeys(ctx, func(tx *Queries) error {
+	inTx := q.withTxInheritKeys
+	if _, open := q.db.(pgx.Tx); open && how.together {
+		inTx = func(_ context.Context, fn func(*Queries) error) error { return fn(q) }
+	}
+	err := inTx(ctx, func(tx *Queries) error {
 		heads, err := tx.lockRecordHeads(ctx, projects, dataProjects, data)
 		if err != nil {
 			return err
@@ -744,6 +757,11 @@ func (q *Queries) appendRecordEntriesAs(ctx context.Context, events []*domain.Au
 		}
 		if how.announce {
 			if err := tx.publishRecordAppends(ctx, how, ordered); err != nil {
+				return err
+			}
+		}
+		if how.together {
+			if err := tx.FlushKept(ctx); err != nil {
 				return err
 			}
 		}

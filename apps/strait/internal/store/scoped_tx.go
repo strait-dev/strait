@@ -141,6 +141,14 @@ func (t *projectTx) deferStatement(ctx context.Context, stmt Deferred) (bool, er
 	return inner.deferStatement(ctx, stmt)
 }
 
+// flush sends what the transaction under this one keeps back.
+func (t *projectTx) flush(ctx context.Context) error {
+	if inner, ok := t.Tx.(flusher); ok {
+		return inner.flush(ctx)
+	}
+	return nil
+}
+
 func (t *projectTx) hasEnded() bool { return txHasEnded(t.Tx) }
 
 func (t *projectTx) sessionScope() (string, bool) { return t.state.project, t.state.known }

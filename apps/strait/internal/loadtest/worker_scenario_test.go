@@ -4,9 +4,6 @@ package loadtest_test
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -25,6 +22,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/loadtest"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
@@ -219,6 +217,34 @@ func TestWorkerScenario_SmokeTest(t *testing.T) {
 
 // HMAC verifier tests.
 
+// signedRunID is the run of the signed requests of these tests.
+const signedRunID = "run_01maexe7erevhrvak5za36jznt"
+
+// TestVerifyStraitDispatchSignature_CoversTheRun_LOAD006 checks that the signature is judged with the
+// run of the request, as the product signs it. An endpoint that left the run out refused every call, and
+// each run of the load tests failed with 401.
+func TestVerifyStraitDispatchSignature_CoversTheRun_LOAD006(t *testing.T) {
+	t.Parallel()
+
+	const secret = "test-secret-32-bytes-long-enough"
+	body := []byte(`{"scenario": "clean_exit"}`)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	for _, tc := range []struct {
+		name, header string
+		want         error
+	}{
+		{name: "the run of the call", header: signedRunID},
+		{name: "another run", header: "run_01maexfvz3eke92mq5fenf6t0q", want: straitcrypto.ErrBadSignature},
+		{name: "no run", want: straitcrypto.ErrBadSignature},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dispatch", strings.NewReader(string(body)))
+		req.Header.Set("X-Strait-Timestamp", ts)
+		req.Header.Set("X-Strait-Signature", straitcrypto.SignRequest([]byte(secret), ts, signedRunID, body))
+		req.Header.Set("X-Run-Id", tc.header)
+		assert.ErrorIs(t, loadtest.VerifyStraitDispatchSignature(secret, body, req), tc.want, tc.name)
+	}
+}
+
 // TestVerifyStraitDispatchSignature_Valid checks that a correctly signed request passes.
 func TestVerifyStraitDispatchSignature_Valid(t *testing.T) {
 	t.Parallel()
@@ -226,11 +252,12 @@ func TestVerifyStraitDispatchSignature_Valid(t *testing.T) {
 	secret := "test-secret-32-bytes-long-enough"
 	body := []byte(`{"run_id":"abc","payload":"hello"}`)
 
-	ts, sig := loadtest.SignStraitDispatch(secret, body)
+	ts, sig := loadtest.SignStraitDispatch(secret, signedRunID, body)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dispatch", strings.NewReader(string(body)))
 	req.Header.Set("X-Strait-Timestamp", ts)
 	req.Header.Set("X-Strait-Signature", sig)
+	req.Header.Set("X-Run-Id", signedRunID)
 	require.NoError(t, loadtest.
 		VerifyStraitDispatchSignature(secret,
 			body, req),
@@ -242,11 +269,12 @@ func TestVerifyStraitDispatchSignature_WrongSecret(t *testing.T) {
 	t.Parallel()
 
 	body := []byte(`{"run_id":"abc"}`)
-	ts, sig := loadtest.SignStraitDispatch("correct-secret", body)
+	ts, sig := loadtest.SignStraitDispatch("correct-secret", signedRunID, body)
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dispatch", strings.NewReader(string(body)))
 	req.Header.Set("X-Strait-Timestamp", ts)
 	req.Header.Set("X-Strait-Signature", sig)
+	req.Header.Set("X-Run-Id", signedRunID)
 	require.Error(t, loadtest.
 		VerifyStraitDispatchSignature("wrong-secret",
 			body,
@@ -262,18 +290,14 @@ func TestVerifyStraitDispatchSignature_Replay(t *testing.T) {
 
 	// Forge a signature with a timestamp 10 minutes in the past.
 	oldTS := strconv.FormatInt(time.Now().Add(-10*time.Minute).Unix(), 10)
-	payload := append([]byte(oldTS+"."), body...)
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(payload)
-	sig := hex.EncodeToString(mac.Sum(nil))
+	sig := straitcrypto.SignRequest([]byte(secret), oldTS, signedRunID, body)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dispatch", strings.NewReader(string(body)))
 	req.Header.Set("X-Strait-Timestamp", oldTS)
-	req.Header.Set("X-Strait-Signature", "v1="+sig)
+	req.Header.Set("X-Strait-Signature", sig)
+	req.Header.Set("X-Run-Id", signedRunID)
 
 	err := loadtest.VerifyStraitDispatchSignature(secret, body, req)
-	require.Error(t, err)
-	assert.Contains(t, err.
-		Error(), "too old")
+	require.ErrorIs(t, err, straitcrypto.ErrStale)
 }
 
 // TestVerifyStraitDispatchSignature_MissingHeader checks that a missing header is rejected.
@@ -316,13 +340,14 @@ func TestVerifyStraitDispatchSignature_IntegrationReceiver_SDK063(t *testing.T) 
 	defer ts.Close()
 
 	body := []byte(`{"run_id":"integration-run","job":"smoke-job"}`)
-	tsValue, sig := loadtest.SignStraitDispatch(secret, body)
+	tsValue, sig := loadtest.SignStraitDispatch(secret, signedRunID, body)
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/dispatch", strings.NewReader(string(body)))
 	require.NoError(t, err)
 
 	req.Header.Set("X-Strait-Timestamp", tsValue)
 	req.Header.Set("X-Strait-Signature", sig)
+	req.Header.Set("X-Run-Id", signedRunID)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := http.DefaultClient.Do(req)
@@ -340,10 +365,11 @@ func TestVerifyStraitDispatchSignature_IntegrationReceiver_SDK063(t *testing.T) 
 	), string(gotBody))
 
 	// Now send with wrong secret; must get 401.
-	badTS, badSig := loadtest.SignStraitDispatch("wrong-secret", body)
+	badTS, badSig := loadtest.SignStraitDispatch("wrong-secret", signedRunID, body)
 	req2, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/dispatch", strings.NewReader(string(body)))
 	req2.Header.Set("X-Strait-Timestamp", badTS)
 	req2.Header.Set("X-Strait-Signature", badSig)
+	req2.Header.Set("X-Run-Id", signedRunID)
 	resp2, err := http.DefaultClient.Do(req2)
 	require.NoError(t, err)
 
