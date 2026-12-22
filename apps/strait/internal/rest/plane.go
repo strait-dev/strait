@@ -284,8 +284,11 @@ func (t *Table) needsProject() Guard {
 func (t *Table) home(plane Plane, path string, isSection bool) string {
 	home := plane.prefix()
 	for _, section := range t.sections {
-		inside := strings.HasPrefix(path, section.Prefix+"/") || !isSection && path == section.Prefix
-		if section.Plane == plane && inside && len(section.Prefix) > len(home) {
+		if section.Plane != plane || len(section.Prefix) <= len(home) {
+			continue
+		}
+		rest, under := strings.CutPrefix(path, section.Prefix)
+		if under && (strings.HasPrefix(rest, "/") || rest == "" && !isSection) {
 			home = section.Prefix
 		}
 	}
