@@ -54,7 +54,7 @@ func TestDUR313_AuditDrainStopIsBoundedByItsBudget(t *testing.T) {
 		drain := NewAuditSIEMDrain(url, "tok", 1, time.Hour)
 		drain.Start(context.WithoutCancel(context.Background()))
 
-		drain.Enqueue(domain.AuditEvent{ID: "ev-inflight"})
+		drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev-inflight"})
 		select {
 		case <-requested:
 		case <-time.After(5 * time.Second):
@@ -76,7 +76,7 @@ func TestDUR313_AuditDrainStopIsBoundedByItsBudget(t *testing.T) {
 		url, requested := hangingSIEM(t)
 		drain := NewAuditSIEMDrain(url, "tok", 1, time.Hour)
 		drain.Start(context.WithoutCancel(context.Background()))
-		drain.Enqueue(domain.AuditEvent{ID: "ev-1"})
+		drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev-1"})
 		<-requested
 
 		budget, cancel := context.WithCancel(context.Background())
@@ -99,7 +99,7 @@ func TestDUR313_AuditDrainStopIsBoundedByItsBudget(t *testing.T) {
 		defer srv.Close()
 		drain := NewAuditSIEMDrain(srv.URL, "tok", 100, time.Hour)
 		drain.Start(context.WithoutCancel(context.Background()))
-		drain.Enqueue(domain.AuditEvent{ID: "ev-1"})
+		drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev-1"})
 
 		drain.Stop(context.Background())
 
@@ -128,9 +128,9 @@ func TestDUR313_AuditDrainStopReturnsWhileAForwardIgnoresItsCut(t *testing.T) {
 		drain := NewAuditSIEMDrain("https://siem.example.com", "tok", 1, time.Hour)
 		drain.client = &http.Client{Transport: transport}
 		drain.Start(context.WithoutCancel(t.Context()))
-		drain.Enqueue(domain.AuditEvent{ID: "ev-stuck"})
+		drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev-stuck"})
 		synctest.Wait()
-		drain.Enqueue(domain.AuditEvent{ID: "ev-queued"})
+		drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev-queued"})
 
 		start := time.Now()
 		drain.Stop(t.Context())

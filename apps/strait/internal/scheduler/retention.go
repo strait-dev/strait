@@ -23,6 +23,7 @@ const statusError = "error"
 // The background deletes: finished runs and inbound events past their project's
 // retention, webhook and notification deliveries that ended, expired
 // keys, deployments no longer in use, old ready-event rows, health scores of endpoints nothing calls,
+// the finished-run totals no window reads any more,
 // buffered triggers long past their fire time,
 // deleted projects, revoked connections and Record entries. Each job
 // holds an advisory lock, so one scheduler does it at a time, and works in short
@@ -64,6 +65,7 @@ type RetentionStore interface {
 	SweepParkedRuns(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepDeadLetterEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepIdleHealthScores(ctx context.Context, system store.SystemScope, limit int) (int64, error)
+	SweepJobRunStats(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepStaleBuffers(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepRetainedEvents(ctx context.Context, system store.SystemScope, asOf time.Time, limit int) (int64, error)
 	SweepWebhookDeliveries(ctx context.Context, system store.SystemScope, before time.Time, limit int) (int64, error)
@@ -415,7 +417,7 @@ func (r *Retention) sweepEngine(ctx context.Context, _ time.Time) (int64, error)
 	}
 	return r.sweepBatches(ctx, retentionEngineBatch,
 		in(r.cfg.Store.SweepReadyEvents), in(r.cfg.Store.SweepParkedRuns), in(r.cfg.Store.SweepDeadLetterEvents),
-		in(r.cfg.Store.SweepIdleHealthScores))
+		in(r.cfg.Store.SweepIdleHealthScores), in(r.cfg.Store.SweepJobRunStats))
 }
 
 // sweepBuffers drops buffered triggers their poller never fired. Each is a

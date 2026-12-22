@@ -126,7 +126,7 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    one: finished runs past each project's retention, capped by the
    deployment's limit, and inbound events (both waiting for the analytics export when it lags), webhook and
    notification deliveries that ended, 30 days after they were made, idempotency keys, ready-event rows, engine tables,
-   idle endpoint health scores, project
+   idle endpoint health scores, the finished-run totals (`run_stats`) no window reads any more, project
    purges, deployments that no environment uses and no rollback goes to, revoked connections, stale buffers and the
    project delete alert.
 7. **Upkeep and alerts.** `SLOEvaluator` writes a low budget as an event with its evaluation, and `AnomalyMonitor`

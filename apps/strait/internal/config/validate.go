@@ -43,7 +43,13 @@ const (
 // accumulate and surface in one batch, which is much less frustrating
 // than fix-one-then-try-again loops on a cold start.
 
-const maxWorkerCompletionWindow = 5 * time.Millisecond
+// maxWorkerCompletionWindow bounds what a finished run waits while it still holds its slot. It adds about
+// its own length to each completion of a busy engine.
+const maxWorkerCompletionWindow = 20 * time.Millisecond
+
+// maxOutboxRelayBatchSize keeps a pass of the relay under half of what the audit
+// SIEM drain buffers.
+const maxOutboxRelayBatchSize = 2000
 
 // Validate returns nil if the config is internally consistent and
 // compatible with the queue reliability contract. On failure it returns
@@ -285,6 +291,9 @@ func capacityErrors(c *Config) []error {
 
 	if c.CronFireWorkers < 0 || c.CronFireWorkers > MaxCronFireWorkers {
 		errs = append(errs, fmt.Errorf("CRON_FIRE_WORKERS must be between 0 and %d, got %d", MaxCronFireWorkers, c.CronFireWorkers))
+	}
+	if c.OutboxRelayBatchSize < 1 || c.OutboxRelayBatchSize > maxOutboxRelayBatchSize {
+		errs = append(errs, fmt.Errorf("OUTBOX_RELAY_BATCH_SIZE must be between 1 and %d, got %d", maxOutboxRelayBatchSize, c.OutboxRelayBatchSize))
 	}
 	errs = append(errs, validatePoolSizes(c)...)
 	errs = append(errs, validateLockSessions(c)...)

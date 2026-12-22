@@ -316,10 +316,10 @@ func TestEVT239_ASinkThatDoesNotAnswerIsTriedSparingly(t *testing.T) {
 			}
 
 			l.turn()
-			assert.Equal(t, []int{50}, l.memory.webhookInserts, "one try that waits, and the transaction goes on")
+			assert.Equal(t, []int{50, 50}, l.memory.webhookInserts, "one try with the others, one alone, and the transaction goes on")
 			l.wait(time.Minute)
 
-			tries := l.memory.webhookInserts[1:]
+			tries := l.memory.webhookInserts[2:]
 			assert.LessOrEqual(t, len(tries), 14, "about one wait for each backoff")
 			assert.Equal(t, 1, slices.Max(tries), "with one event")
 			assert.Len(t, l.memory.notifications, 50)
@@ -340,10 +340,10 @@ func TestEVT239_ASinkThatDoesNotAnswerIsTriedSparingly(t *testing.T) {
 			l.finish(fmt.Sprintf("owed-run-%d", i))
 		}
 		l.turn()
-		assert.Equal(t, []int{50, 1, 1, 1, 1, 1}, l.memory.webhookInserts)
+		assert.Equal(t, []int{50, 50, 1, 1, 1, 1, 1}, l.memory.webhookInserts)
 		l.finish("owed-run-later")
 		l.turn()
-		assert.Len(t, l.memory.webhookInserts, 6, "the passes leave it alone until a retry")
+		assert.Len(t, l.memory.webhookInserts, 7, "the passes leave it alone until a retry")
 	})
 }
 

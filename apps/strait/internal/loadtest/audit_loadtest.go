@@ -45,7 +45,7 @@ type AuditEmitStore interface {
 // successful append. Mirrors the siemDrain.Enqueue call on the
 // happy path. May be nil.
 type AuditEmitSink interface {
-	Enqueue(ev domain.AuditEvent)
+	Enqueue(ctx context.Context, entries ...domain.AuditEvent)
 }
 
 // AuditEmitHarnessConfig tunes harness behavior. Zero values select
@@ -324,7 +324,7 @@ func (h *AuditEmitHarness) processOne(ev *domain.AuditEvent) {
 		if err == nil {
 			h.persisted.Add(1)
 			if h.sink != nil {
-				h.sink.Enqueue(*ev)
+				h.sink.Enqueue(ctx, *ev)
 			}
 			return
 		}
