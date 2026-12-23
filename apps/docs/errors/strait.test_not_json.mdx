@@ -1,0 +1,18 @@
+---
+title: "strait.test_not_json"
+description: "An input or a payload that JSON cannot carry."
+---
+
+**Raised as:** A `TestEngineError` from `@strait/ts/testing`.
+
+## What it means
+
+An input or a payload that JSON cannot carry.
+
+## When it happens
+
+- A function, `bigint`, symbol or cycle in `input` or in `sendEvent`'s payload.
+
+## What to do
+
+- Pass plain JSON data.

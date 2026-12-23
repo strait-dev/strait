@@ -1,0 +1,18 @@
+---
+title: "gateway_timeout"
+description: "The server took too long to answer."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The server took too long to answer.
+
+## When it happens
+
+- A slow operation behind the API gateway.
+
+## What to do
+
+- Retry.

@@ -1,0 +1,31 @@
+---
+title: "strait.timeout"
+description: "One attempt of a call took longer than the client's timeout."
+---
+
+**Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here.
+
+## What it means
+
+One attempt of a call took longer than the client's timeout.
+
+## When it happens
+
+- The server or the network was slow. The default timeout is 30000 ms.
+
+## What to do
+
+- Raise `timeoutMs` in `createClient()`, or `STRAIT_TIMEOUT_MS` for `createClientFromEnv()`.
+- Check the network.
+
+## Example
+
+```ts
+import { createClient } from "@strait/ts";
+
+const client = createClient({
+  baseUrl: "https://api.strait.dev",
+  apiKey: process.env.STRAIT_API_KEY ?? "",
+  timeoutMs: 60_000,
+});
+```

@@ -1,0 +1,18 @@
+---
+title: "strait.test_not_a_workflow"
+description: "The value is not a workflow from defineWorkflow, or new code of another workflow."
+---
+
+**Raised as:** A `TestEngineError` from `@strait/ts/testing`.
+
+## What it means
+
+The value is not a workflow from `defineWorkflow`, or new code of another workflow.
+
+## When it happens
+
+- `testWorkflow` with a job, or `replaceCode` with a workflow of another name.
+
+## What to do
+
+- Pass a workflow from `defineWorkflow`. Test a job with `testJob`.

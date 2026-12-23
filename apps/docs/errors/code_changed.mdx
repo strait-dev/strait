@@ -1,0 +1,34 @@
+---
+title: "code_changed"
+description: "The code no longer fits the steps a workflow run already saved."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. In a workflow run, it ends the run `dead_letter` with reason `code_changed`, and no cleanup runs.
+
+## What it means
+
+The code no longer fits the steps a workflow run already saved.
+
+## When it happens
+
+- A step was renamed, removed, added before saved steps, or changed its type, and a running workflow was called with the new code on the same code version.
+
+## What to do
+
+- Wrap the change in `step.patched(id)`, so old runs keep the old way and new runs take the new one.
+- Or deploy the change as a new code version, and keep the old version reachable until its runs end.
+
+## Example
+
+```ts
+import { defineWorkflow } from "@strait/ts";
+
+export const ship = defineWorkflow({ name: "ship" }, async (input: { orderId: string }, step) => {
+  if (await step.patched("label-v2")) {
+    await step.run("print-label-v2", () => ({ printed: input.orderId }));
+  } else {
+    await step.run("print-label", () => ({ printed: input.orderId }));
+  }
+  return { shipped: input.orderId };
+});
+```

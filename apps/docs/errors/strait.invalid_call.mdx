@@ -1,0 +1,21 @@
+---
+title: "strait.invalid_call"
+description: "The call is not one serve() can read."
+---
+
+**Raised as:** An answer of `serve()` with `{ error: { code, message } }`. No job code runs. Status 400.
+
+## What it means
+
+The call is not one `serve()` can read.
+
+## When it happens
+
+- A `Strait-Deadline` that is not an RFC 3339 time.
+- A call whose `X-Run-Id` starts with `dsc_` without `X-Strait-Call: describe`, or a describe call with another body than `{"type":"describe"}`.
+- A body that is not a call.
+
+## What to do
+
+- Forward the call from Strait unchanged: body and every `X-*` and `Strait-*` header.
+- Do not send a job call again with a describe run id.

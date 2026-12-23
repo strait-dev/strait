@@ -1,0 +1,18 @@
+---
+title: "strait.target_not_found"
+description: "step.invoke names a job, pipeline, workflow or version that this project does not have."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API). Set by Strait. Not retried.
+
+## What it means
+
+`step.invoke` names a job, pipeline, workflow or version that this project does not have.
+
+## When it happens
+
+- A child that was never registered, or registered in another project or environment.
+
+## What to do
+
+- Register the target first (`register()` or `strait deploy`), and check its slug.

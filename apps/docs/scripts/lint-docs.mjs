@@ -32,7 +32,7 @@ const BACKTICK_RE = /`/g;
 const NON_SLUG_RE = /[^a-z0-9 -]/g;
 const MULTI_SPACE_RE = / +/g;
 const LEADING_SLASH_RE = /^\//;
-const LINK_RE = /(?:\]\(|href=")(\/[a-zA-Z0-9/_#-]+)/g;
+const LINK_RE = /(?:\]\(|href=")(\/[a-zA-Z0-9/_#.-]+)/g;
 const MARKDOWN_LINK_RE = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
 const DOC_HTTP_URL_RE =
   /\b(GET|POST|PUT|PATCH|DELETE)\s+(?:https:\/\/api\.strait\.dev|https:\/\/your-strait-instance|http:\/\/localhost:8080)?(\/(?:v1|sdk\/v1)\/[^\s`'")]+)/g;
@@ -318,6 +318,10 @@ for (const p of files) {
 // ---- orphan pages ----------------------------------------------------------
 for (const p of files) {
   const route = routeOf(p);
+  // The error pages stay outside the menu: the links the SDKs print lead to them.
+  if (route.startsWith("errors")) {
+    continue;
+  }
   const raw = rawRouteOf(p);
   const referenced = [route, `/${route}`, raw, `/${raw}`].some((s) =>
     navStrings.has(s)

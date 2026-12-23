@@ -1,0 +1,39 @@
+---
+title: "worker_config_invalid"
+description: "The worker cannot start with its options."
+---
+
+**Raised as:** A `WorkerError` from `createWorker()` (`@strait/ts/worker`). Its message links here. `start()` fails.
+
+## What it means
+
+The worker cannot start with its options.
+
+## When it happens
+
+- No API key: set `STRAIT_API_KEY` or `apiKey`.
+- No gateway address: set `STRAIT_WORKER_ADDR` or `address`.
+- An address that is not a host or URL, or plain `http://` for a host that is not local.
+- `slots` not a whole number from 1 to 1024.
+- Two jobs with one slug, or two workflows with one name.
+- A `workerId` longer than 128 bytes.
+- A code version with characters Strait does not take.
+
+## What to do
+
+- Read the message: it names the option and the fix.
+
+## Example
+
+```ts
+import { createWorker } from "@strait/ts/worker";
+import { chargeOrder } from "./jobs";
+
+const worker = createWorker({
+  apiKey: process.env.STRAIT_API_KEY,
+  address: process.env.STRAIT_WORKER_ADDR ?? "localhost:50051",
+  slots: 4,
+  jobs: [chargeOrder],
+});
+await worker.start();
+```

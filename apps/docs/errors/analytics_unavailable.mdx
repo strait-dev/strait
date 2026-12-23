@@ -1,0 +1,18 @@
+---
+title: "analytics_unavailable"
+description: "ClickHouse did not answer an analytics query."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The server has ClickHouse, but ClickHouse did not answer. Status 503.
+
+## When it happens
+
+- An analytics route called while ClickHouse is down or cannot be reached.
+
+## What to do
+
+- Try again later. On a server you run, check ClickHouse.

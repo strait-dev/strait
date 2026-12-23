@@ -1,0 +1,19 @@
+---
+title: "strait.stale_signature"
+description: "X-Strait-Timestamp is more than 300 seconds from the host's clock, either way."
+---
+
+**Raised as:** A `SignatureRefusal` from `verifyRequest`, and the 401 answer of `serve()` with `{ error: { code, message } }`. A workflow call answers the refusal `stale_signature`.
+
+## What it means
+
+`X-Strait-Timestamp` is more than 300 seconds from the host's clock, either way.
+
+## When it happens
+
+- The host clock is off.
+- A request held back that long, or sent again later.
+
+## What to do
+
+- Sync the host clock (NTP).

@@ -1,0 +1,20 @@
+---
+title: "strait.value_unavailable"
+description: "A large value could not be read."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API).
+
+## What it means
+
+A large value could not be read.
+
+## When it happens
+
+- The value is gone, does not have its SHA-256 hash, or the server has no object storage.
+- An upload the server still did not have after one more try.
+
+## What to do
+
+- Check that the server has object storage set up.
+- Retry the run. If it keeps failing, report it with the run id.

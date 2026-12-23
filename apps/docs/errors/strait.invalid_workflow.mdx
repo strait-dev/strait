@@ -1,0 +1,18 @@
+---
+title: "strait.invalid_workflow"
+description: "A workflow in serve({ workflows }) cannot be registered with Strait."
+---
+
+**Raised as:** A `ServeConfigError` that `serve()` throws when it starts.
+
+## What it means
+
+A workflow in `serve({ workflows })` cannot be registered with Strait.
+
+## When it happens
+
+- A workflow whose definition Strait cannot take, for example a schema the SDK cannot turn into JSON Schema. The message says the cause.
+
+## What to do
+
+- Read the message for the cause, and fix that workflow's definition.

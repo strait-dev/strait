@@ -1,0 +1,20 @@
+---
+title: "reconnects_exhausted"
+description: "The worker could not keep a stream to the gateway after reconnect.maxAttempts failed streams in a row."
+---
+
+**Raised as:** A `WorkerError` from `createWorker()` (`@strait/ts/worker`). Its message links here. The worker stops.
+
+## What it means
+
+The worker could not keep a stream to the gateway after `reconnect.maxAttempts` failed streams in a row.
+
+## When it happens
+
+- The gateway is unreachable: a wrong `STRAIT_WORKER_ADDR`, a network block, or the gateway is down.
+- It happens only when you set `reconnect.maxAttempts`. By default the worker reconnects without limit.
+
+## What to do
+
+- Check `STRAIT_WORKER_ADDR` and the network.
+- Raise `reconnect.maxAttempts`, or leave it unset.

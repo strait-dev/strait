@@ -1,0 +1,20 @@
+---
+title: "not_implemented"
+description: "This server does not have the part the operation needs."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The server knows the route, but this deployment lacks the part it needs. Status 501.
+
+## When it happens
+
+- A large value is uploaded or read (`/v2/sdk/runs/{run_id}/values`) on a server with no object storage. The message says "this server has no object storage, so it takes no large values".
+- A usage, cost or anomaly route is called on a server without the usage service. The message names the missing service.
+
+## What to do
+
+- On a server you run, set up the missing part: object storage for large values, the usage service for usage and cost routes.
+- Otherwise keep values small enough to go inline, and do not call these routes on this server.

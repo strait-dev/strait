@@ -1,0 +1,18 @@
+---
+title: "strait.test_runaway"
+description: "The run took 1000 calls without waiting or ending."
+---
+
+**Raised as:** A `TestEngineError` from `@strait/ts/testing`.
+
+## What it means
+
+The run took 1000 calls without waiting or ending.
+
+## When it happens
+
+- A workflow that fails and is called again without end, or never reaches a wait.
+
+## What to do
+
+- Check the outcome in the message, and fix the loop in the workflow.

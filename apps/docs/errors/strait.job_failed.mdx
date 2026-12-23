@@ -1,0 +1,33 @@
+---
+title: "strait.job_failed"
+description: "The job threw an error that is not a declared error."
+---
+
+**Raised as:** An answer of `serve()` with `{ error: { code, message } }`. No job code runs. Status 500. Strait retries it by the job's retry policy.
+
+## What it means
+
+The job threw an error that is not a declared error.
+
+## When it happens
+
+- Any throw from the handler that is not a `defineError` class.
+
+## What to do
+
+- Read the message (the first 1024 characters of the error) in the run.
+- To stop retries for a known failure, throw a `defineError` class with `retry: false`.
+
+## Example
+
+```ts
+import { defineError, defineJob } from "@strait/ts";
+import { z } from "zod";
+
+export const InvalidEmail = defineError("invalid_email", { retry: false });
+
+export const sendEmail = defineJob({ slug: "send-email", input: z.object({ to: z.string() }) }, async (input) => {
+  if (!input.to.includes("@")) throw new InvalidEmail();
+  return { sent: true };
+});
+```

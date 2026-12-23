@@ -1,0 +1,19 @@
+---
+title: "strait.cleanup_failed"
+description: "A cleanup registered with step.defer used up its tries."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API).
+
+## What it means
+
+A cleanup registered with `step.defer` used up its tries.
+
+## When it happens
+
+- A `step.defer` cleanup that kept throwing after the run ended.
+
+## What to do
+
+- Read the errors on the cleanup steps of the run: each failed cleanup keeps its own.
+- Make the cleanup safe to repeat and fix what it throws.

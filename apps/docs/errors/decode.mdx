@@ -1,0 +1,19 @@
+---
+title: "strait.decode"
+description: "The answer of the server did not match the API contract the SDK was built from."
+---
+
+**Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here.
+
+## What it means
+
+The answer of the server did not match the API contract the SDK was built from.
+
+## When it happens
+
+- The SDK and the server are of different versions.
+
+## What to do
+
+- Upgrade `@strait/ts` to match the server.
+- If it keeps failing on the latest version, report it with the `requestId` of the error.

@@ -1,0 +1,18 @@
+---
+title: "server_older"
+description: "This SDK speaks a newer protocol version than the server."
+---
+
+**Raised as:** A `StraitError` from the API, or a `WorkerError` from `createWorker()`. Both link here.
+
+## What it means
+
+This SDK speaks a newer protocol version than the server.
+
+## When it happens
+
+- The SDK was upgraded before the server.
+
+## What to do
+
+- Upgrade the Strait server, or use a version of `@strait/ts` that speaks the server's maximum version.

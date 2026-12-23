@@ -1,0 +1,18 @@
+---
+title: "strait.already_finished"
+description: "The attempt was already ended: complete() or fail() was called for it before."
+---
+
+**Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here.
+
+## What it means
+
+The attempt was already ended: `complete()` or `fail()` was called for it before.
+
+## When it happens
+
+- A second `complete()` or `fail()` on one attempt.
+
+## What to do
+
+- Call one of them once per attempt.

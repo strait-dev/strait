@@ -1,0 +1,18 @@
+---
+title: "quota_exceeded"
+description: "A worker connection limit of the project or of the key is reached."
+---
+
+**Raised as:** A `WorkerError` from `createWorker()` (`@strait/ts/worker`). Its message links here. The worker stops, unless the gateway sends `retry_after_ms`: then it waits and reconnects.
+
+## What it means
+
+A worker connection limit of the project or of the key is reached.
+
+## When it happens
+
+- More live workers than the project or key allows.
+
+## What to do
+
+- Stop other workers of the project, or raise the limit of the project.

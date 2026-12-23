@@ -1,0 +1,20 @@
+---
+title: "strait.transport"
+description: "The request did not reach the Strait API, or the connection broke before an answer."
+---
+
+**Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here.
+
+## What it means
+
+The request did not reach the Strait API, or the connection broke before an answer.
+
+## When it happens
+
+- DNS, TLS or a network failure between your code and `baseUrl`.
+- A wrong `baseUrl` or `STRAIT_API_URL`.
+
+## What to do
+
+- Check `baseUrl` (or `STRAIT_API_URL`) and the network.
+- Reads and calls with an idempotency key were already retried by the client. Retry the call later.
