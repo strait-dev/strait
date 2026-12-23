@@ -4281,6 +4281,8 @@ POST /v2/runs/{run_id}/replay
 	requestTimeout
 	refuseUnwritableProject
 	requireUUIDPath
+	runs:write or dead-letters:replay or jobs:trigger or pipelines:trigger or workflows:trigger
+	idempotencyMiddleware
 
 POST /v2/runs/{run_id}/reschedule
 	customer

@@ -3,8 +3,10 @@ package rest
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/go-chi/chi/v5"
 
 	"strait/internal/access"
 	"strait/internal/domain"
@@ -80,13 +82,26 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 }
 
 // NeedsReplay is runs:write, or the permission to start what the run executes, or for a dead letter the permission to
-// replay it. Which one counts shows only when the run is read, so the handler checks it.
+// replay it. Which one counts shows only when the run is read. The guard checks it as the handler does, because a
+// repeat with an idempotency key gets the stored answer, which holds the run, and never reaches the handler.
 var NeedsReplay = Permission{
-	any: true,
-	scopes: []string{
-		domain.PermissionRunsWrite, domain.PermissionDeadLettersReplay,
-		domain.PermissionJobsTrigger, domain.PermissionPipelinesTrigger, domain.PermissionWorkflowsTrigger,
+	any: true, scopes: replayPermissions,
+	guard: func(s *Server) func(http.Handler) http.Handler {
+		return func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if _, err := s.runToReplay(r.Context(), chi.URLParam(r, pathParamRunID)); err != nil {
+					writeTypedError(w, r, err)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		}
 	},
+}
+
+var replayPermissions = []string{
+	domain.PermissionRunsWrite, domain.PermissionDeadLettersReplay,
+	domain.PermissionJobsTrigger, domain.PermissionPipelinesTrigger, domain.PermissionWorkflowsTrigger,
 }
 
 // runToReplay returns the run of the path to a caller that may replay it. One that holds none of the permissions is
@@ -100,9 +115,9 @@ func (s *Server) runToReplay(ctx context.Context, runID string) (*domain.Run, er
 		}
 		return err == nil, nil
 	}
-	held := make(map[string]bool, len(NeedsReplay.scopes))
+	held := make(map[string]bool, len(replayPermissions))
 	var holdsAny bool
-	for _, permission := range NeedsReplay.scopes {
+	for _, permission := range replayPermissions {
 		ok, err := holds(permission)
 		if err != nil {
 			return nil, err

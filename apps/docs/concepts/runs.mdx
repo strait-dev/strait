@@ -280,6 +280,8 @@ The answer is the new run, with the status `201`. `from` says where it starts:
 
 Replay a run after you fixed the cause: the endpoint, a service it needs, or a wrong setting.
 
+Send an [`Idempotency-Key`](/guides/idempotency#other-endpoints) header to make a retry safe. When the answer got lost and you send the same request again within 24 hours, you get the first answer and no second run starts.
+
 | Case | Answer |
 |---|---|
 | The run has not ended | `409` with `invalid_run_status`. Cancel it first. |

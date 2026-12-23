@@ -103,7 +103,7 @@ func (s *Server) registerJobs(t *Table) {
 	Add(t, Op[BulkTriggerJobInput, BulkTriggerJobOutput]{
 		ID: "bulk-trigger-job", Method: http.MethodPost, Path: "/v2/jobs/{job_id}/bulk-trigger",
 		Summary: "Bulk trigger a job", Tag: tagJobs,
-		Description: "Triggers multiple executions of a job with different payloads. With object storage, each payload over 256 KB is stored as a large value. The whole request keeps the size limit of every request, 1 MB by default.",
+		Description: "Triggers multiple executions of a job with different payloads, at most 500 in one request unless the server sets another limit with MAX_BULK_TRIGGER_ITEMS; more answer 400. With object storage, each payload over 256 KB is stored as a large value. The whole request keeps the size limit of every request, 1 MB by default.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionJobsTrigger), Limit: LimitBulkTrigger,
 		Status: http.StatusOK,
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeNotFound, CodeConflict, CodePayloadTooLarge, CodeRateLimited, CodeInternalError, CodeServiceUnavailable},
