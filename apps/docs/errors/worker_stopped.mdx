@@ -1,0 +1,21 @@
+---
+title: "worker_stopped"
+description: "The worker was stopped before it was ever connected."
+---
+
+**Raised as:** A `WorkerError` with this `code`. `worker.start()` rejects with it.
+
+## What it means
+
+`stop()` or `drain()` ended the worker before the gateway accepted its registration, so `start()` cannot say that the worker is connected.
+
+## When it happens
+
+- The process got a signal to end while the worker was still connecting.
+- `stop()` or `drain()` is called right after `start()`, without waiting for it.
+- The gateway could not be reached, and the process was ended. The message then has the reason of the last try.
+
+## What to do
+
+- Call `drain()` or `stop()` after `start()` resolved, or handle this error when the process ends early.
+- If the message has a reason, such as a refused connection, check `STRAIT_WORKER_ADDR` and the network.
