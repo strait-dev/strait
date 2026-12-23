@@ -47,6 +47,12 @@ An analytics route either answers from ClickHouse or says why it cannot. Read th
 
 `GET /v2/analytics/performance` reads its job counts and queue depth from PostgreSQL, because they describe this moment. It answers with one of these codes as well when ClickHouse does not answer the rest.
 
+## Failed Runs
+
+A run that used up its attempts and became a [dead letter](/concepts/runs#dead-letters) counts as failed in every report. A run that timed out has its own count.
+
+The tables keep the two apart. If you query them yourself, count failed runs with `status IN ('failed', 'dead_letter')` on `run_analytics`. The column `failed` of `run_stats_daily` does not hold the dead letters.
+
 ## Days and Environments
 
 Days and hours are in UTC. A run counts in the period it was created in, once it has finished.

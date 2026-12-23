@@ -16,6 +16,10 @@ const (
 	truncHour  = "toStartOfHour"
 	truncDay   = "toStartOfDay"
 	bucketHour = "hour"
+
+	// runFailed picks the runs that count as failed. A run that used up its attempts ends as a dead letter, and it is as
+	// failed as one that was not retried.
+	runFailed = "IN ('failed', 'dead_letter')"
 )
 
 // LiveCounter counts what is true now and is never exported: the jobs of a project and its waiting runs. Postgres holds
@@ -343,6 +347,9 @@ func (a *PgHealthAdapter) QueueDepth(ctx context.Context, projectID string) (int
 }
 
 // GetRunTimeline returns run status counts by hour, or by UTC day.
+//
+// The daily table counts a dead letter in its total and not as failed, so the read by day takes the dead letters of the
+// whole days from the rows. That is right for days stored by an older release too, which a new query of the view is not.
 func (s *AnalyticsStore) GetRunTimeline(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.RunTimelineBucket, error) {
 	query := `
 		SELECT toDateTime(date, 'UTC') AS period,
@@ -355,19 +362,25 @@ func (s *AnalyticsStore) GetRunTimeline(ctx context.Context, projectID string, f
 			FROM run_stats_daily
 			WHERE project_id = ? AND day >= ? AND day < ?
 			UNION ALL
-			SELECT toDate(created_at, 'UTC') AS date, toUInt64(status = 'completed') AS completed, toUInt64(status = 'failed') AS failed,
+			SELECT toDate(created_at, 'UTC') AS date, toUInt64(status = 'completed') AS completed, toUInt64(status ` + runFailed + `) AS failed,
 				toUInt64(status = 'timed_out') AS timed_out, toUInt64(1) AS total
 			FROM run_analytics
 			WHERE project_id = ? AND created_at >= ? AND created_at < ? AND NOT (created_at >= ? AND created_at < ?)
+			UNION ALL
+			SELECT toDate(created_at, 'UTC') AS date, toUInt64(0) AS completed, toUInt64(1) AS failed,
+				toUInt64(0) AS timed_out, toUInt64(0) AS total
+			FROM run_analytics
+			WHERE project_id = ? AND created_at >= ? AND created_at < ? AND status = 'dead_letter'
 		)
 		GROUP BY date
 		ORDER BY date`
-	args := slices.Concat(dailyArgs(projectID, from, to), edgeArgs(projectID, from, to))
+	first, end := wholeDays(from, to)
+	args := slices.Concat(dailyArgs(projectID, from, to), edgeArgs(projectID, from, to), []any{projectID, first, end})
 	if bucket == bucketHour {
 		query = `
 		SELECT toStartOfHour(created_at, 'UTC') AS period,
 			countIf(status = 'completed') AS completed,
-			countIf(status = 'failed') AS failed,
+			countIf(status ` + runFailed + `) AS failed,
 			countIf(status = 'timed_out') AS timed_out,
 			count() AS total
 		FROM run_analytics
@@ -532,7 +545,7 @@ func (s *AnalyticsStore) GetRunSummary(ctx context.Context, projectID string, fr
 		SELECT
 			count() AS total,
 			countIf(status = 'completed') AS completed,
-			countIf(status = 'failed') AS failed,
+			countIf(status ` + runFailed + `) AS failed,
 			countIf(status = 'timed_out') AS timed_out,
 			CASE WHEN count() > 0
 				THEN countIf(status = 'completed') / count()
@@ -596,7 +609,7 @@ func (s *AnalyticsStore) GetRunsByTrigger(ctx context.Context, projectID string,
 		SELECT triggered_by,
 			count() AS total,
 			countIf(status = 'completed') AS completed,
-			countIf(status = 'failed') AS failed,
+			countIf(status ` + runFailed + `) AS failed,
 			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
@@ -630,7 +643,7 @@ func (s *AnalyticsStore) GetJobHistory(ctx context.Context, projectID, jobID str
 	query := fmt.Sprintf(`
 		SELECT %s(created_at, 'UTC') AS period,
 			countIf(status = 'completed') AS completed,
-			countIf(status = 'failed') AS failed,
+			countIf(status `+runFailed+`) AS failed,
 			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms,
 			ifNotFinite(quantile(0.95)(duration_ms), 0) AS p95_duration_ms
 		FROM run_analytics
@@ -695,7 +708,7 @@ func (s *AnalyticsStore) GetJobComparison(ctx context.Context, projectID string,
 }
 
 // GetJobReliability ranks jobs by failure rate.
-func (s *AnalyticsStore) GetJobReliability(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.JobReliability, error) {
+func (s *AnalyticsStore) GetJobReliability(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.JobReliability, error) { //nolint:dupl // two reports over different groups; each keeps its columns in view
 	query := `
 		SELECT ra.job_id,
 			COALESCE(jm.slug, ra.job_id) AS slug,
@@ -704,7 +717,7 @@ func (s *AnalyticsStore) GetJobReliability(ctx context.Context, projectID string
 				THEN countIf(ra.status = 'completed') / count()
 				ELSE 0
 			END AS success_rate,
-			countIf(ra.status = 'failed') AS failed,
+			countIf(ra.status ` + runFailed + `) AS failed,
 			0 AS consecutive_failures
 		FROM run_analytics ra
 		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
@@ -737,7 +750,7 @@ func (s *AnalyticsStore) GetRunsByVersion(ctx context.Context, projectID, jobID 
 		SELECT job_version_id,
 			count() AS total,
 			countIf(status = 'completed') AS completed,
-			countIf(status = 'failed') AS failed,
+			countIf(status ` + runFailed + `) AS failed,
 			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM run_analytics
 		WHERE project_id = ? AND job_id = ? AND created_at >= ? AND created_at < ?
@@ -798,21 +811,21 @@ func (s *AnalyticsStore) GetJobCostRanking(ctx context.Context, projectID string
 }
 
 // GetTopFailingJobs returns jobs sorted by failure count.
-func (s *AnalyticsStore) GetTopFailingJobs(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TopFailingJob, error) {
+func (s *AnalyticsStore) GetTopFailingJobs(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TopFailingJob, error) { //nolint:dupl // two reports over different groups; each keeps its columns in view
 	query := `
 		SELECT ra.job_id,
 			COALESCE(jm.slug, ra.job_id) AS slug,
-			countIf(ra.status = 'failed') AS failed_count,
+			countIf(ra.status ` + runFailed + `) AS failed_count,
 			count() AS total,
 			CASE WHEN count() > 0
-				THEN countIf(ra.status = 'failed') / count()
+				THEN countIf(ra.status ` + runFailed + `) / count()
 				ELSE 0
 			END AS failure_rate
 		FROM run_analytics ra
 		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
 		GROUP BY ra.job_id, jm.slug
-		HAVING countIf(ra.status = 'failed') > 0
+		HAVING countIf(ra.status ` + runFailed + `) > 0
 		ORDER BY failed_count DESC
 		LIMIT ?`
 
@@ -834,14 +847,14 @@ func (s *AnalyticsStore) GetTopFailingJobs(ctx context.Context, projectID string
 }
 
 // GetTagSummary groups run stats by tag key/value pairs.
-func (s *AnalyticsStore) GetTagSummary(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TagSummary, error) {
+func (s *AnalyticsStore) GetTagSummary(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TagSummary, error) { //nolint:dupl // two reports over different groups; each keeps its columns in view
 	query := `
 		SELECT
 			tupleElement(kv, 1) AS tag_key,
 			tupleElement(kv, 2) AS tag_value,
 			count() AS total,
 			countIf(status = 'completed') AS completed,
-			countIf(status = 'failed') AS failed,
+			countIf(status ` + runFailed + `) AS failed,
 			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
 		FROM run_analytics
 		ARRAY JOIN JSONExtractKeysAndValues(tags, 'String') AS kv
@@ -871,15 +884,15 @@ func (s *AnalyticsStore) GetTagSummary(ctx context.Context, projectID string, fr
 // Tag Analytics.
 
 // GetTopFailingTags ranks tags by failure rate.
-func (s *AnalyticsStore) GetTopFailingTags(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TopFailingTag, error) {
+func (s *AnalyticsStore) GetTopFailingTags(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TopFailingTag, error) { //nolint:dupl // two reports over different groups; each keeps its columns in view
 	query := `
 		SELECT
 			tupleElement(kv, 1) AS tag_key,
 			tupleElement(kv, 2) AS tag_value,
-			countIf(status = 'failed') AS failed,
+			countIf(status ` + runFailed + `) AS failed,
 			count() AS total,
 			CASE WHEN count() > 0
-				THEN countIf(status = 'failed') / count()
+				THEN countIf(status ` + runFailed + `) / count()
 				ELSE 0
 			END AS failure_rate
 		FROM run_analytics
@@ -887,7 +900,7 @@ func (s *AnalyticsStore) GetTopFailingTags(ctx context.Context, projectID string
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 			AND tags != '{}'
 		GROUP BY tag_key, tag_value
-		HAVING countIf(status = 'failed') > 0
+		HAVING countIf(status ` + runFailed + `) > 0
 		ORDER BY failed DESC
 		LIMIT ?`
 
@@ -1349,7 +1362,7 @@ func (s *AnalyticsStore) slowestJobs(ctx context.Context, projectID string, sinc
 			ifNotFinite(avg(ra.duration_ms / 1000.0), 0) AS avg_duration,
 			ifNotFinite(quantile(0.95)(ra.duration_ms / 1000.0), 0) AS p95_duration,
 			count() AS total_runs,
-			countIf(ra.status = 'failed') AS failed_runs
+			countIf(ra.status ` + runFailed + `) AS failed_runs
 		FROM run_analytics ra
 		LEFT JOIN job_metadata AS jm FINAL ON jm.job_id = ra.job_id AND jm.project_id = ra.project_id
 		WHERE ra.project_id = ?
@@ -1386,7 +1399,7 @@ func (s *AnalyticsStore) scanThroughput(ctx context.Context, projectID string, s
 	throughputQuery := `
 		SELECT
 			countIf(status = 'completed') AS completed,
-			countIf(status = 'failed') AS failed,
+			countIf(status ` + runFailed + `) AS failed,
 			countIf(status = 'timed_out') AS timed_out,
 			countIf(status = 'canceled') AS canceled
 		FROM run_analytics
