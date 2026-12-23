@@ -1,0 +1,23 @@
+---
+title: "conflict"
+description: "The request conflicts with the current state of a resource."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The request is valid, but the state of something it touches does not allow it now. Status 409. The message says what conflicts.
+
+## When it happens
+
+- A trigger with an `Idempotency-Key` that an active run already has.
+- A trigger of a paused job or a disabled pipeline, or of a job that has too many dead letters.
+- A name or slug that is already in use, such as the slug of a project or an environment.
+- A change based on a state that changed since you read it, such as the members of a project.
+- A run that was already replayed, or whose job or workflow is gone or disabled.
+
+## What to do
+
+- Read the message, then the current state, and act on it: resume the job, pick another slug, or send the change again with what you read.
+- For a status of a run, the server answers [`invalid_run_status`](/errors/invalid_run_status) instead.

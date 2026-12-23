@@ -1,0 +1,39 @@
+---
+title: "strait.invalid_step"
+description: "A use of the step API against the rules."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API). Not retried.
+
+## What it means
+
+A use of the step API against the rules.
+
+## When it happens
+
+- Two steps at once on one branch, such as `Promise.all([step.run(...), step.run(...)])`.
+- The outer `step` used inside a branch of `step.all`, `step.race` or `step.select`.
+- A name with 0 or more than 255 characters, or with control characters.
+- A bad duration, or a patch id that a step of the same branch also uses.
+
+## What to do
+
+- Run parallel work through `step.all`, `step.race` or `step.select`, and use the `step` each branch gets.
+- Give a patch an id no step of its branch uses, such as `ship-v2`.
+
+## Example
+
+```ts
+import { defineWorkflow } from "@strait/ts";
+
+declare const chargeCard: (orderId: string) => Promise<{ id: string }>;
+declare const reserveStock: (orderId: string) => Promise<{ ok: boolean }>;
+
+export const order = defineWorkflow({ name: "order" }, async (input: { orderId: string }, step) => {
+  // Not Promise.all over step.run: each branch gets its own step.
+  return step.all("charge-and-reserve", {
+    charge: (s) => s.run("charge", () => chargeCard(input.orderId)),
+    stock: (s) => s.run("reserve", () => reserveStock(input.orderId)),
+  });
+});
+```

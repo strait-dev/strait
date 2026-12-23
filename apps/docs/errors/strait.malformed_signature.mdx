@@ -1,0 +1,18 @@
+---
+title: "strait.malformed_signature"
+description: "A signature header is not in the right form."
+---
+
+**Raised as:** A `SignatureRefusal` from `verifyRequest`, and the 401 answer of `serve()` with `{ error: { code, message } }`.
+
+## What it means
+
+A signature header is not in the right form.
+
+## When it happens
+
+- `X-Strait-Signature` is not `v1=` and 64 lowercase hex digits, or `X-Strait-Timestamp` is not a base-10 integer.
+
+## What to do
+
+- Check that no proxy rewrites these headers.

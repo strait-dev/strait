@@ -1,0 +1,20 @@
+---
+title: "strait.unknown_job"
+description: "The handler serves no job with the name of the call."
+---
+
+**Raised as:** An answer of `serve()` with `{ error: { code, message } }`. No job code runs. Status 404. The message lists the slugs the handler serves.
+
+## What it means
+
+The handler serves no job with the name of the call.
+
+## When it happens
+
+- The endpoint URL of the job lacks `?strait_job=<slug>`, and the handler serves more than one job.
+- The job is not in `serve({ jobs })`, or its slug differs.
+
+## What to do
+
+- Pass the job to `serve({ jobs })`.
+- Register each job at the endpoint URL with `?strait_job=<slug>`. `register()` does this for you.

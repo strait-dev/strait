@@ -1,0 +1,18 @@
+---
+title: "url_not_allowed"
+description: "Strait will not call this URL."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+Strait will not call this URL.
+
+## When it happens
+
+- An endpoint URL that is private, or not HTTPS where HTTPS is required.
+
+## What to do
+
+- Use a public `https://` URL for `register({ url })`.

@@ -1,0 +1,30 @@
+---
+title: "strait.wait_too_long"
+description: "A sleep is longer than 30 days."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API). Not retried.
+
+## What it means
+
+A sleep is longer than 30 days.
+
+## When it happens
+
+- `step.sleep` with more than 30 days, or `step.sleepUntil` with a time more than 30 days ahead.
+
+## What to do
+
+- Sleep in parts of at most 30 days, each its own step.
+
+## Example
+
+```ts
+import { defineWorkflow } from "@strait/ts";
+
+export const renew = defineWorkflow({ name: "renew" }, async (input: { userId: string }, step) => {
+  await step.sleep("wait-1", "30d");
+  await step.sleep("wait-2", "30d");
+  return step.run("remind", () => ({ reminded: input.userId }));
+});
+```

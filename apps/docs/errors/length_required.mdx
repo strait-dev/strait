@@ -1,0 +1,18 @@
+---
+title: "length_required"
+description: "The upload of a large value has no Content-Length."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The server needs the length of the request body before it reads it. Status 411.
+
+## When it happens
+
+- Only on the upload of a large value, `POST /v2/sdk/runs/{run_id}/values`, when the body is sent chunked, without a `Content-Length`. The server holds the size to the limits of the run before it stores the first byte.
+
+## What to do
+
+- Send the value with its `Content-Length`. A custom `fetch` or a proxy must not strip it or turn the body into a chunked stream.

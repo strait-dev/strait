@@ -1,0 +1,20 @@
+---
+title: "strait.http_status"
+description: "The server answered with an HTTP status the client could not read as a Strait error body."
+---
+
+**Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here.
+
+## What it means
+
+The server answered with an HTTP status the client could not read as a Strait error body.
+
+## When it happens
+
+- A proxy or gateway in front of the API answered with its own error page.
+- A status with no `code` in the body.
+
+## What to do
+
+- Read `status` and `requestId` on the error.
+- Check what sits between your code and the API.

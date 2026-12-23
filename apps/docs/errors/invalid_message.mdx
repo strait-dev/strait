@@ -1,0 +1,18 @@
+---
+title: "invalid_message"
+description: "The gateway refused a message of the worker as malformed."
+---
+
+**Raised as:** A notice to `onNotice` of `createWorker()`, with `kind: "refused"` and this `code`. The worker goes on.
+
+## What it means
+
+The gateway refused a message of the worker as malformed.
+
+## When it happens
+
+- An SDK and gateway that disagree on a message.
+
+## What to do
+
+- Upgrade `@strait/ts`. If it persists, report the field the notice names to Strait.

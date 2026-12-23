@@ -1,0 +1,18 @@
+---
+title: "output_too_large"
+description: "The output of a result is larger than Strait accepts, and the run failed."
+---
+
+**Raised as:** A notice to `onNotice` of `createWorker()`, with `kind: "refused"` and this `code`. The worker goes on.
+
+## What it means
+
+The output of a result is larger than Strait accepts, and the run failed.
+
+## When it happens
+
+- A job returned an output over the limit.
+
+## What to do
+
+- Return a smaller output. Store large data elsewhere and return a reference.

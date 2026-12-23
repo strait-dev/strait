@@ -1,0 +1,18 @@
+---
+title: "gone"
+description: "The run has ended, or the attempt was taken over."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. From a run route it ends the attempt: `ctx.signal` aborts.
+
+## What it means
+
+The run has ended, or the attempt was taken over.
+
+## When it happens
+
+- The run context of an attempt that no longer owns the run.
+
+## What to do
+
+- Stop the work of this attempt. The run goes on, or has ended, elsewhere.

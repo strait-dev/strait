@@ -1,0 +1,33 @@
+---
+title: "upgrade_required"
+description: "This SDK speaks a protocol version the server no longer accepts."
+---
+
+**Raised as:** A `StraitError` from the API, or a `WorkerError` from `createWorker()`. Both link here.
+
+## What it means
+
+This SDK speaks a protocol version the server no longer accepts.
+
+## When it happens
+
+- A worker connects with a protocol version the gateway refuses. The worker stops; the error has `minimumVersion` and `maximumVersion`.
+- A workflow save or registration with a client protocol that is too old. A save ends the call failed with `strait.protocol_error`.
+- `serve()` and the worker speak protocol 1.0 in 0.7.0.
+
+## What to do
+
+- Upgrade `@strait/ts` to a version that speaks the server's minimum version or later. The compatibility table is in `docs/compatibility.md`.
+
+## Example
+
+```ts
+import { createWorker, WorkerError } from "@strait/ts/worker";
+
+const worker = createWorker({ jobs: [] });
+worker.closed.catch((error: unknown) => {
+  if (error instanceof WorkerError && error.code === "upgrade_required") {
+    console.error(error.message, error.minimumVersion, error.maximumVersion);
+  }
+});
+```

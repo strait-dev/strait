@@ -1,0 +1,19 @@
+---
+title: "forbidden"
+description: "The key is valid but may not do this."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The API key is valid, but its permissions do not cover this operation, or the resource is out of its reach. Status 403.
+
+## When it happens
+
+- A key without the needed permission, such as `workflows:write` to register workflows, or `secrets:write` to change the address or the secret of a workflow.
+- A key of one environment that starts a run in another. Use a key of the whole project.
+
+## What to do
+
+- Use a key of the project with the needed permission.

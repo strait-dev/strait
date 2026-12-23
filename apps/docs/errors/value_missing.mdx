@@ -1,0 +1,18 @@
+---
+title: "value_missing"
+description: "A workflow save named a large value the server does not have."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+A workflow save named a large value the server does not have.
+
+## When it happens
+
+- An upload that did not land before the save.
+
+## What to do
+
+- The SDK uploads the value again and saves again, once. If that fails too, the step fails with [`strait.value_unavailable`](/errors/strait.value_unavailable).

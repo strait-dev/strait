@@ -1,0 +1,18 @@
+---
+title: "analytics_timeout"
+description: "An analytics query took too long."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+ClickHouse did not finish the query in time. Status 504.
+
+## When it happens
+
+- A query over a long time range or a large project.
+
+## What to do
+
+- Ask for a shorter time range, and try again.

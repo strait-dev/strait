@@ -1,0 +1,19 @@
+---
+title: "strait.call_too_large"
+description: "The body of the call is larger than the handler takes, or could not be read."
+---
+
+**Raised as:** An answer of `serve()` with `{ error: { code, message } }`. No job code runs. Status 413.
+
+## What it means
+
+The body of the call is larger than the handler takes, or could not be read.
+
+## When it happens
+
+- A body over the call limit (4 MiB). Strait sends a large payload as a value reference, so a normal call stays small.
+- A body the host could not read to the end, such as a stream that a proxy cut off or a host that limits the size of a body.
+
+## What to do
+
+- Check what sits between Strait and `serve()`: it must pass the body whole and unchanged. Strait itself sends large payloads by reference.

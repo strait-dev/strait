@@ -1,0 +1,21 @@
+---
+title: "not_supported_for_kind"
+description: "This operation does not apply to this kind of run."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+Runs are of a kind: job, pipeline or workflow. This operation exists only for some kinds. Status 422.
+
+## When it happens
+
+- A replay with a `version` or a `checkpoint` of a run that is not a job run.
+- A replay from a step, or of the unfinished steps, of a run that is not a pipeline run.
+- A replay of the cleanup run of a workflow, which works on the journal of its parent.
+- An operation of one kind on a run of another, such as an operation on the steps of a pipeline run called for a job run.
+
+## What to do
+
+- Use the operation that fits the kind of run. Read the run to see its kind.

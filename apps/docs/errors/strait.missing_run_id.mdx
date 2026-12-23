@@ -1,0 +1,19 @@
+---
+title: "strait.missing_run_id"
+description: "The request has no X-Run-Id header, so it is not a call from Strait."
+---
+
+**Raised as:** An answer of `serve()` with `{ error: { code, message } }`. No job code runs. Status 401.
+
+## What it means
+
+The request has no `X-Run-Id` header, so it is not a call from Strait.
+
+## When it happens
+
+- A request from something other than Strait.
+- A proxy that drops the header.
+
+## What to do
+
+- Only Strait can call this endpoint. Forward every `X-*` and `Strait-*` header unchanged.

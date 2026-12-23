@@ -1,0 +1,18 @@
+---
+title: "validation_failed"
+description: "A field of the request is not valid."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+A field of the request is not valid.
+
+## When it happens
+
+- A value the server's validation refused.
+
+## What to do
+
+- Fix the field named in `field` and `details`.

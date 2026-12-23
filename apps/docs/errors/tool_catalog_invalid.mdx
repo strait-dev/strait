@@ -1,0 +1,22 @@
+---
+title: "tool_catalog_invalid"
+description: "A typed tool of the worker breaks the gateway's rules."
+---
+
+**Raised as:** A `WorkerError` from `createWorker()` (`@strait/ts/worker`). Its message links here. `start()` fails.
+
+## What it means
+
+A typed tool of the worker breaks the gateway's rules.
+
+## When it happens
+
+- A tool name that is not 1 to 64 letters, digits, `_` or `-`.
+- Two tools with one name, or a tool named like a job's slug.
+- An input that is not a JSON Schema object, or a hidden field the input does not have.
+- A catalog over the size limits.
+
+## What to do
+
+- Read the message: it names the tool and the fix.
+- Wrap a Valibot schema with `toStandardJsonSchema` from `@valibot/to-json-schema` so it has a JSON Schema.

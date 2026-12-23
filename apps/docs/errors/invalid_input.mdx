@@ -1,0 +1,22 @@
+---
+title: "strait.invalid_input"
+description: "A value does not match its schema, or a value you gave a method is not valid. field names the first bad field."
+---
+
+**Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here. For a job, `serve()` answers it as a declared error that is not retried; a worker fails the call `NON_RETRYABLE`.
+
+## What it means
+
+A value does not match its schema, or a value you gave a method is not valid. `field` names the first bad field.
+
+## When it happens
+
+- A job run whose input does not match the job's `input` schema. The message lists the failing paths, not the values. The handler never runs.
+- A job result that does not match the job's `output` schema.
+- A run context call with a bad argument, such as `ctx.progress` with a percent outside 0 to 100.
+
+## What to do
+
+- Trigger the job with a payload that fits its `input` schema, or change the schema.
+- Fix the field named in `field` and `message`.
+- For a workflow's input, see [`strait.invalid_input`](/errors/strait.invalid_input).

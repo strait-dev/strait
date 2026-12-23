@@ -1,0 +1,18 @@
+---
+title: "strait.branch_canceled"
+description: "Another branch decided the race or the all, so this branch was canceled."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API). Set by Strait.
+
+## What it means
+
+Another branch decided the race or the all, so this branch was canceled.
+
+## When it happens
+
+- A branch of `step.race` that lost, or the other branches of `step.all` after one failed.
+
+## What to do
+
+- Nothing to fix. Do not rely on a canceled branch to finish its work.

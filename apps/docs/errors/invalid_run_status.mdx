@@ -1,0 +1,21 @@
+---
+title: "invalid_run_status"
+description: "The run is not in a status that allows this."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The status of the run refuses the operation. Status 409. The body names both: `run_status` is the status the run has, `operation` what it refused.
+
+## When it happens
+
+- Canceling a run that already ended other than canceled.
+- Replaying a run that has not ended.
+- Pausing or resuming a run whose status does not allow it, or rescheduling a run that is no longer waiting for its scheduled time.
+- The status of the run changed between the read and the write, such as a run that ended while you canceled it.
+
+## What to do
+
+- Read the run and act on its status.

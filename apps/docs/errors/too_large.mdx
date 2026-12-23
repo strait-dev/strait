@@ -1,0 +1,22 @@
+---
+title: "too_large"
+description: "A value of a workflow is above a size limit."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+The workflow API refused a value as too large. Status 413.
+
+## When it happens
+
+- An inline step result over 256 KiB. The SDK uploads a larger result as a value and saves its reference.
+- A value by reference over 10 MiB.
+- The input of a workflow run over 256 KiB on a server with no object storage, or over 10 MiB on any server.
+- The inputs of children that one save sends by reference, together over the limit of one save.
+
+## What to do
+
+- Store less in one value. In a workflow, a save the server refuses as too large ends the call with [`strait.protocol_error`](/errors/strait.protocol_error).
+- Keep large data outside Strait, and pass its address.

@@ -1,0 +1,18 @@
+---
+title: "strait.unsupported_step_type"
+description: "Strait does not know this type of step."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API).
+
+## What it means
+
+Strait does not know this type of step.
+
+## When it happens
+
+- An SDK newer than the server.
+
+## What to do
+
+- Upgrade the Strait server, or use the `@strait/ts` version the server supports.

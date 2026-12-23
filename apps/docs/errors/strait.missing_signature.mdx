@@ -1,0 +1,19 @@
+---
+title: "strait.missing_signature"
+description: "The request has no X-Strait-Signature or X-Strait-Timestamp header."
+---
+
+**Raised as:** A `SignatureRefusal` from `verifyRequest`, and the 401 answer of `serve()` with `{ error: { code, message } }`.
+
+## What it means
+
+The request has no `X-Strait-Signature` or `X-Strait-Timestamp` header.
+
+## When it happens
+
+- The request does not come from Strait.
+- A proxy strips these headers.
+
+## What to do
+
+- Only Strait can call this endpoint. Check that the request comes from Strait and that no proxy strips the headers.

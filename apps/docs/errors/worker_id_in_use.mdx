@@ -1,0 +1,18 @@
+---
+title: "worker_id_in_use"
+description: "Another live worker has this worker id."
+---
+
+**Raised as:** A `WorkerError` from `createWorker()` (`@strait/ts/worker`). Its message links here. The worker stops.
+
+## What it means
+
+Another live worker has this worker id.
+
+## When it happens
+
+- Two processes with the same `workerId`, such as replicas started with one fixed id.
+
+## What to do
+
+- Give each worker process its own `workerId`, or leave it out: the default is the host name and a random suffix. In Kubernetes, `process.env.HOSTNAME` is one per pod.

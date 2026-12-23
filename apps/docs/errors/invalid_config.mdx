@@ -1,0 +1,30 @@
+---
+title: "strait.invalid_config"
+description: "The options of the client, of register() or of resolveCodeVersion() are not valid. field names the option."
+---
+
+**Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here.
+
+## What it means
+
+The options of the client, of `register()` or of `resolveCodeVersion()` are not valid. `field` names the option.
+
+## When it happens
+
+- A `baseUrl` that is not `https://` (plain `http://` is allowed for localhost only), or an empty `apiKey`.
+- `createClientFromEnv()` with no `STRAIT_API_KEY`, or a `STRAIT_TIMEOUT_MS` that is not a whole number.
+- A code version the protocol refuses.
+
+## What to do
+
+- Fix the option named in `field`.
+- For the environment, set `STRAIT_API_KEY` and `STRAIT_API_URL`.
+
+## Example
+
+```ts
+import { createClient } from "@strait/ts";
+
+// baseUrl must be https://, or http:// for localhost.
+const client = createClient({ baseUrl: "https://api.strait.dev", apiKey: process.env.STRAIT_API_KEY ?? "" });
+```

@@ -1,0 +1,32 @@
+---
+title: "strait.raw_body_missing"
+description: "A JSON body parser consumed the body before the adapter, so the signature cannot be checked on the bytes Strait sent."
+---
+
+**Raised as:** An answer of `serve()` with `{ error: { code, message } }`. No job code runs. Status 500, so Strait retries after the fix. The adapter also logs the fix.
+
+## What it means
+
+A JSON body parser consumed the body before the adapter, so the signature cannot be checked on the bytes Strait sent.
+
+## When it happens
+
+- Express: the Strait route is mounted after `express.json()`.
+- Next.js Pages Router: the route has the default body parser.
+
+## What to do
+
+- Express: mount the Strait route before `express.json()`, or give it `express.raw({ type: "*/*" })`.
+- Next.js Pages Router: add `export const config = { api: { bodyParser: false } }` to the API route.
+
+## Example
+
+```ts
+import express from "express";
+import { toExpressHandler } from "@strait/ts/serve/express";
+import { sendEmail } from "./jobs";
+
+const app = express();
+app.post("/api/strait", toExpressHandler({ jobs: [sendEmail] }));
+app.use(express.json());
+```

@@ -1,0 +1,21 @@
+---
+title: "strait.deadline_exceeded"
+description: "The attempt reached its deadline (Strait-Deadline)."
+---
+
+**Raised as:** An answer of `serve()` with `{ error: { code, message } }`. No job code runs. Strait retries it.
+
+## What it means
+
+The attempt reached its deadline (`Strait-Deadline`).
+
+## When it happens
+
+- The job ran longer than its timeout. `ctx.signal` aborted at the deadline.
+- The deadline had already passed when the call came. Then no job code runs.
+
+## What to do
+
+- Make the job faster, or raise the job's timeout in Strait.
+- Pass `ctx.signal` to `fetch` and long calls, so they stop at the deadline.
+- Save progress with `ctx.checkpoint()` and resume from `ctx.lastCheckpoint` on the retry.

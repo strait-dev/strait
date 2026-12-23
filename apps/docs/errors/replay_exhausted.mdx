@@ -1,0 +1,18 @@
+---
+title: "strait.replay_exhausted"
+description: "The code under test sent more requests than the recording has."
+---
+
+**Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here. Raised by `createReplayFetch` from `@strait/ts/node`.
+
+## What it means
+
+The code under test sent more requests than the recording has.
+
+## When it happens
+
+- The code changed after the recording was made.
+
+## What to do
+
+- Record again with `createRecordingFetch`.

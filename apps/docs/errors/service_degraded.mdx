@@ -1,0 +1,19 @@
+---
+title: "service_degraded"
+description: "The usage service could not check a limit, so the call was refused."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here.
+
+## What it means
+
+A call that counts toward a per-project limit could not be checked, because the usage store did not answer. Hard limits fail closed, so the server refused the call instead of letting it pass unchecked. Status 503, with `Retry-After: 5`.
+
+## When it happens
+
+- A trigger or another counted call while the usage store of the server is slow or down.
+
+## What to do
+
+- Try again after `Retry-After`. The client retries a 503 for reads and for calls with an `Idempotency-Key` on its own.
+- If it keeps failing on a server you run, check the usage store. Otherwise contact support with the `requestId`.

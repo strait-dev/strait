@@ -1,0 +1,41 @@
+---
+title: "strait.child_failed"
+description: "The child run of step.invoke ended other than completed, and its error has no type."
+---
+
+**Raised as:** The error type of a workflow step or run. In code it is a `WorkflowError` with this `type` (an `UndeclaredError` in the Effect API). Set by Strait.
+
+## What it means
+
+The child run of `step.invoke` ended other than completed, and its error has no type.
+
+## When it happens
+
+- The child threw an error that is not a declared error.
+
+## What to do
+
+- Read the child run's error. To handle a failure by type in the parent, throw a `defineError` class in the child and list it in `errors`.
+
+## Example
+
+```ts
+import { defineError, defineWorkflow } from "@strait/ts";
+
+export const CardDeclined = defineError("card_declined", { retry: false });
+
+export const charge = defineWorkflow({ name: "charge", errors: [CardDeclined] }, async (_input: { orderId: string }, step) =>
+  step.run("charge", () => {
+    throw new CardDeclined();
+  })
+);
+
+export const checkout = defineWorkflow({ name: "checkout" }, async (input: { orderId: string }, step) => {
+  try {
+    return await step.invoke("charge", charge, input);
+  } catch (error) {
+    if (error instanceof CardDeclined) return { declined: true };
+    throw error;
+  }
+});
+```
