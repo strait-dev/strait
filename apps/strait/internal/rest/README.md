@@ -199,6 +199,7 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   An operation that the kind does not have answers 422 `not_supported_for_kind`.
 - A replay needs `runs:write`, the permission to trigger what ran, or for a dead letter `dead-letters:replay`
   (`runToReplay`). A caller with none of them is refused before the run is read.
+  The guard asks for it before the idempotency key is read, because a repeat gets the stored answer without the handler.
 - Idempotency applies to mutating routes that carry the middleware; bodies over 16 MiB are streamed
   and never memoized. A non-2xx response releases the key, and so does a 2xx whose handler called
   `forgetIdempotentResult` because the server failed part of the work.

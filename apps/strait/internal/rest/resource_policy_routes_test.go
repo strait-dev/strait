@@ -36,7 +36,10 @@ func TestREST572_PoliciesOfEveryRouteBelowAResource(t *testing.T) {
 				asked = append(asked, resourceType+"/"+resourceID)
 				return []string{domain.PermissionAll}, nil
 			},
-			GetJobFunc:      func(_ context.Context, id string) (*domain.Job, error) { return &domain.Job{ID: id}, nil },
+			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return &domain.Job{ID: id}, nil },
+			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateCompleted}, nil
+			},
 			GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) { return &domain.Pipeline{ID: id}, nil },
 		}
 		srv := newTestServer(t, ms, nil, nil)

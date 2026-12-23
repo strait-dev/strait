@@ -49,7 +49,7 @@ A trigger the API rejects before it creates a run, such as a `429` from the rate
 
 ## Other Endpoints
 
-The same header works on the other `POST` routes that create things, such as creating a job, a pipeline, or an environment. A repeat of a successful request within 24 hours gets the first response with the header `Idempotency-Replayed: true`, and a different request with the same key gets `422`. A request that failed does not hold its key. Endpoints that return a new secret, such as creating an API key, ignore the header.
+The same header works on the other `POST` routes that create things, such as creating a job, a pipeline, or an environment, and on the [replay of a run](/concepts/runs#replay). A repeat of a successful request within 24 hours gets the first response with the header `Idempotency-Replayed: true`, and a different request with the same key gets `422`. A request that failed does not hold its key. Endpoints that return a new secret, such as creating an API key, ignore the header.
 
 `X-Idempotency-Key` is an older name of the header and means the same. When a request has both, `Idempotency-Key` wins. An event has a name of its own, its [`dedupe_key`](/concepts/event-sources#send-an-event).
 

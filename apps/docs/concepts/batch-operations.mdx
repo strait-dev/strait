@@ -40,6 +40,8 @@ POST /v2/jobs/{job_id}/bulk-trigger
 
 The answer is `200` with the id of the bulk trigger and a result for each item. The `bulk_operation_id` of each run is the id of the bulk trigger.
 
+One request takes at most 500 items, and more answer `400`. A self-hosted server can set another limit with `MAX_BULK_TRIGGER_ITEMS`.
+
 The request is all or nothing. When any item is refused, no run is created and the error names the item.
 
 Each item passes the same checks as a single trigger and gets a run built the same way: the same limits on `priority`, `concurrency_key`, `ttl_secs` and the payload size, the same expiry counted from when the run is due, and the same [job dependencies](/concepts/job-chaining#job-dependencies). A run whose dependency is not met yet is created with the status `waiting`. The `Traceparent`, `Tracestate`, `Sentry-Trace` and `Baggage` headers of the request apply to every run of it.
@@ -82,7 +84,7 @@ If your job has a [deduplication window](/concepts/jobs) configured, duplicate p
 
 ## Error Handling
 
-Once the runs are created, individual items can fail without failing the others. Each item becomes its own run with independent retry and failure handling. A bulk trigger with 1,000 items where 3 fail gives you 997 successful runs and 3 failed runs to investigate.
+Once the runs are created, individual items can fail without failing the others. Each item becomes its own run with independent retry and failure handling. A bulk trigger with 500 items where 3 fail gives you 497 successful runs and 3 failed runs to investigate.
 
 ## Configuration Reference
 

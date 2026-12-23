@@ -160,8 +160,8 @@ func (s *Server) registerRuns(t *Table) {
 	Add(t, Op[ReplayRunInput, ReplayRunOutput]{
 		ID: "replay-run", Method: http.MethodPost, Path: "/v2/runs/{run_id}/replay",
 		Summary: "Replay a run", Tag: tagRuns,
-		Description: "Makes a new run of what an ended run executed, with the same input, and links it in replay_of_run_id. A run that has not ended answers 409 invalid_run_status. A dead letter is replayed once: the second time answers 409 with the id of the first replay in replay_run_id. It needs runs:write, or the permission to trigger what the run executes; dead-letters:replay is enough for a dead letter. A start that the kind does not have answers 422 not_supported_for_kind. The new run counts against the quotas of the project as a trigger does.",
-		Plane:       PlaneCustomer, Permission: NeedsReplay,
+		Description: "Makes a new run of what an ended run executed, with the same input, and links it in replay_of_run_id. A run that has not ended answers 409 invalid_run_status. A dead letter is replayed once: the second time answers 409 with the id of the first replay in replay_run_id. It needs runs:write, or the permission to trigger what the run executes; dead-letters:replay is enough for a dead letter. A start that the kind does not have answers 422 not_supported_for_kind. The new run counts against the quotas of the project as a trigger does. A repeated request with the same Idempotency-Key returns the first answer and starts no second run.",
+		Plane:       PlaneCustomer, Permission: NeedsReplay, Idempotent: true,
 		Status: http.StatusCreated,
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeConflict, CodeValidationFailed, CodeRateLimited, CodeInternalError, CodeServiceUnavailable},
 		Handle: s.handleReplayRun,
