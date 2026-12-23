@@ -1,0 +1,20 @@
+---
+title: "strait.trigger_buffered"
+description: "Strait accepted the trigger, but the job buffers it, so there is no run yet."
+---
+
+**Raised as:** A `StraitError` with this `code`. `strait.trigger` rejects with it.
+
+## What it means
+
+The job has a debounce window or a batch, and it holds the trigger. Strait accepted it, and a run starts later. The call was made without `debounceKey` or `batchKey`, so its types promised a run that does not exist yet.
+
+## When it happens
+
+- The job has a debounce or a batch setting, and the caller does not know it.
+- The setting was added to a job that is triggered from other code.
+
+## What to do
+
+- Do not trigger again: the trigger is not lost, and a second one may start a second run.
+- Pass `debounceKey` or `batchKey`. The result then has `started`, and there is a run only when it is `true`.

@@ -17,11 +17,15 @@ A `StraitError`. The page name drops the `strait.` prefix of the code.
 | [`strait.http_status`](/errors/http_status) | The server answered with an HTTP status the client could not read as a Strait error body. |
 | [`strait.invalid_config`](/errors/invalid_config) | The options of the client, of `register()` or of `resolveCodeVersion()` are not valid. `field` names the option. |
 | [`strait.invalid_input`](/errors/invalid_input) | A value does not match its schema, or a value you gave a method is not valid. `field` names the first bad field. |
+| [`strait.invalid_output`](/errors/invalid_output) | The output of a run does not fit the output schema of the definition that reads it. |
 | [`strait.missing_run_token`](/errors/missing_run_token) | A call was signed by Strait but came without its `X-Run-Token` header. The run context (`ctx.data`, checkpoints, memory, logs) cannot reach the run without it. |
 | [`strait.replay_exhausted`](/errors/replay_exhausted) | The code under test sent more requests than the recording has. |
 | [`strait.replay_mismatch`](/errors/replay_mismatch) | The code under test sent a request of another method or URL than the next one in the recording. |
+| [`strait.run_failed`](/errors/run_failed) | The run ended without an output, with an error that its definition does not declare. |
 | [`strait.timeout`](/errors/timeout) | One attempt of a call took longer than the client's timeout. |
 | [`strait.transport`](/errors/transport) | The request did not reach the Strait API, or the connection broke before an answer. |
+| [`strait.trigger_buffered`](/errors/trigger_buffered) | Strait accepted the trigger, but the job buffers it, so there is no run yet. |
+| [`strait.trigger_many_failed`](/errors/trigger_many_failed) | triggerMany started runs for some inputs, but not for all of them. |
 
 ## Server codes
 
