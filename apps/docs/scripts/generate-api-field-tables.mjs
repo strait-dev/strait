@@ -136,6 +136,12 @@ function escapeCell(value) {
     .trim();
 }
 
+// MDX reads a bare < as the start of a tag, so a type such as object<string, string> has to be code.
+function typeCell(schema) {
+  const type = escapeCell(typeOf(schema));
+  return type.includes("<") ? `\`${type}\`` : type;
+}
+
 function fieldsTable(schema) {
   const required = new Set(schema.required ?? []);
   const properties = Object.entries(schema.properties ?? {}).filter(
@@ -150,7 +156,7 @@ function fieldsTable(schema) {
   ];
   for (const [name, prop] of properties) {
     rows.push(
-      `| \`${name}\` | ${escapeCell(typeOf(prop))} | ${
+      `| \`${name}\` | ${typeCell(prop)} | ${
         required.has(name) ? "Yes" : "No"
       } | ${escapeCell(prop.description)} |`
     );

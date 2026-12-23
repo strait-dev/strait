@@ -25,7 +25,7 @@ bun run generate:api-fields
 | `batch_window_secs` | integer | No | Seconds triggers are collected into one batch run. At most 86400. |
 | `debounce_window_secs` | integer | No | Seconds a trigger waits for a newer one with the same debounce key. At most 86400. |
 | `dedup_window_secs` | integer | No |  |
-| `default_run_metadata` | object<string, string> | No |  |
+| `default_run_metadata` | `object<string, string>` | No |  |
 | `description` | string | No |  |
 | `dispatch_mode` | string | No |  |
 | `enabled` | boolean | No |  |
@@ -53,7 +53,7 @@ bun run generate:api-fields
 | `run_ttl_secs` | integer | No |  |
 | `run_window_cron` | string | No |  |
 | `slug` | string | Yes | Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 128 characters. |
-| `tags` | object<string, string> | No |  |
+| `tags` | `object<string, string>` | No |  |
 | `timeout_secs` | integer | No |  |
 | `timezone` | string | No | The time zone of the run window, an IANA name. Empty follows the project. |
 | `version_policy` | string | No |  |
@@ -74,7 +74,7 @@ bun run generate:api-fields
 | `priority` | integer | No |  |
 | `run_timeout_secs` | integer | No |  |
 | `scheduled_at` | string | No |  |
-| `tags` | object<string, string> | No |  |
+| `tags` | `object<string, string>` | No |  |
 | `timeout_secs` | integer | No | Attempt timeout of this run in seconds, in place of the job's. 0 keeps the job's. A value above the job's timeout_secs or the run timeout answers 400. |
 | `ttl_secs` | integer | No |  |
 | `version` | integer | No |  |
