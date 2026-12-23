@@ -90,6 +90,8 @@ analytics, webhook and event trigger events, and the summing rollups). Retention
   value is the text of a Unix time, which a column with milliseconds reads and a `Date` does not: cast it first.
 - **The daily tables hold counts and sums only.** They once summed averages, which gives no average; a read of durations
   uses the raw rows. Each start replaces the query of the views, which repairs the tables of an older release.
+- **A dead letter is a failed run** in every report (`runFailed`). The daily table counts it in `total` and not in `failed`,
+  so `GetRunTimeline` adds the dead letters of whole days from `run_analytics`.
 - The driver does not watch the context while it dials, so the URL carries a dial timeout of 5 seconds.
 - Record fields carry no payload bodies: `message_class` and `metadata_redacted` exist so a log line
   or a secret never lands in analytics.

@@ -191,6 +191,72 @@ func TestAnalyticsReadsOnClickHouse(t *testing.T) {
 		check(t)
 	})
 
+	t.Run("INS-123 a dead letter counts as a failed run in every report", func(t *testing.T) {
+		const project, job = "dead", "dead-job"
+		from, to := today.Add(-72*time.Hour), today.Add(6*time.Hour)
+		records := []any{}
+		for _, at := range []time.Time{today.Add(-36 * time.Hour), today.Add(time.Hour)} { // a whole day and the edge
+			for _, status := range []string{"completed", "failed", "dead_letter", "dead_letter", "timed_out"} {
+				records = append(records, clickhouse.RunAnalyticsRecord{
+					RunID: uuid.NewString(), JobID: job, ProjectID: project, Status: status, TriggeredBy: "api", Tags: `{"team":"a"}`,
+					JobVersionID: "v1", DurationMs: 1000, CreatedAt: at,
+				})
+			}
+		}
+		insertRows(t, ctx, f.exporter, records)
+
+		days, err := a.GetRunTimeline(ctx, project, from, to, "day")
+		require.NoError(t, err)
+		bucket := func(at time.Time) store.RunTimelineBucket {
+			return store.RunTimelineBucket{Period: at.Format(time.RFC3339), Completed: 1, Failed: 3, TimedOut: 1, Total: 5}
+		}
+		assert.Equal(t, []store.RunTimelineBucket{bucket(today.Add(-48 * time.Hour)), bucket(today)}, days)
+		hours, err := a.GetRunTimeline(ctx, project, from, to, "hour")
+		require.NoError(t, err)
+		assert.Equal(t, []store.RunTimelineBucket{bucket(today.Add(-36 * time.Hour)), bucket(today.Add(time.Hour))}, hours)
+
+		summary, err := a.GetRunSummary(ctx, project, from, to)
+		require.NoError(t, err)
+		assert.Equal(t, []int{10, 2, 6, 2}, []int{summary.Total, summary.Completed, summary.Failed, summary.TimedOut})
+
+		performance, err := a.GetPerformanceAnalytics(ctx, project, 96)
+		require.NoError(t, err)
+		assert.Equal(t, 6, performance.Throughput.Failed)
+		require.Len(t, performance.SlowestJobs, 1)
+		assert.Equal(t, 6, performance.SlowestJobs[0].FailedRuns)
+
+		triggers, err := a.GetRunsByTrigger(ctx, project, from, to)
+		require.NoError(t, err)
+		require.Len(t, triggers, 1)
+		assert.Equal(t, 6, triggers[0].Failed)
+		history, err := a.GetJobHistory(ctx, project, job, from, to, "day")
+		require.NoError(t, err)
+		require.Len(t, history, 2)
+		assert.Equal(t, []int{3, 3}, []int{history[0].Failed, history[1].Failed})
+		reliability, err := a.GetJobReliability(ctx, project, from, to, 10)
+		require.NoError(t, err)
+		require.Len(t, reliability, 1)
+		assert.Equal(t, 6, reliability[0].Failed)
+		versions, err := a.GetRunsByVersion(ctx, project, job, from, to)
+		require.NoError(t, err)
+		require.Len(t, versions, 1)
+		assert.Equal(t, 6, versions[0].Failed)
+		jobs, err := a.GetTopFailingJobs(ctx, project, from, to, 10)
+		require.NoError(t, err)
+		require.Len(t, jobs, 1)
+		assert.Equal(t, 6, jobs[0].FailedCount)
+		assert.InDelta(t, 0.6, jobs[0].FailureRate, 0.001)
+		tags, err := a.GetTagSummary(ctx, project, from, to, 10)
+		require.NoError(t, err)
+		require.Len(t, tags, 1)
+		assert.Equal(t, 6, tags[0].Failed)
+		failing, err := a.GetTopFailingTags(ctx, project, from, to, 10)
+		require.NoError(t, err)
+		require.Len(t, failing, 1)
+		assert.Equal(t, 6, failing[0].Failed)
+		assert.InDelta(t, 0.6, failing[0].FailureRate, 0.001)
+	})
+
 	t.Run("INS-005 INS-029 INS-032 every read stays in its project and answers the same twice", func(t *testing.T) {
 		const mine, theirs = "mine", "theirs"
 		at := today.Add(-36 * time.Hour)
