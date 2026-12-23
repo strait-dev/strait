@@ -29,6 +29,8 @@ import { fileURLToPath } from "node:url";
 
 // ---- regexes (top-level for performance) -----------------------------------
 const MDX_EXT_RE = /\.mdx$/;
+const CODE_SPAN_RE = /`[^`]*`/g;
+const BROKEN_TAG_RE = /<[A-Za-z]\w*,/;
 const TITLE_RE = /^title:\s*\S/;
 const DESC_RE = /^description:\s*\S/;
 const HEADING_RE = /^#{1,6}\s+(.*)$/;
@@ -275,6 +277,13 @@ function checkLinks(r, ln, line) {
 }
 
 function checkProse(r, ln, line) {
+  if (BROKEN_TAG_RE.test(line.replace(CODE_SPAN_RE, ""))) {
+    err(
+      r,
+      ln,
+      "MDX reads this < as a tag and the page fails to build: use code"
+    );
+  }
   checkDashes(r, ln, line);
   const low = line.toLowerCase();
   for (const w of BUZZWORDS) {
