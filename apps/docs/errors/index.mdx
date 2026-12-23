@@ -84,6 +84,7 @@ The `type` of a failed step or run.
 | [`strait.protocol_error`](/errors/strait.protocol_error) | Strait refused a message of the SDK as malformed, or as of a protocol version it does not take. |
 | [`strait.quota_exceeded`](/errors/strait.quota_exceeded) | The child of `step.invoke` found its project at a run quota until the invoke's timeout or the run's deadline passed. |
 | [`strait.target_not_found`](/errors/strait.target_not_found) | `step.invoke` names a job, pipeline, workflow or version that this project does not have. |
+| [`strait.step_not_awaited`](/errors/strait.step_not_awaited) | The workflow ended while a step that nobody awaited was started. |
 | [`strait.too_many_steps`](/errors/strait.too_many_steps) | The journal of the run is full. |
 | [`strait.unsupported_step_type`](/errors/strait.unsupported_step_type) | Strait does not know this type of step. |
 | [`strait.value_limit`](/errors/strait.value_limit) | The run may not upload more large values. |
@@ -134,6 +135,7 @@ From `createWorker()`.
 | [`version_invalid`](/errors/version_invalid) | The gateway could not read the protocol version of this SDK. |
 | [`worker_config_invalid`](/errors/worker_config_invalid) | The worker cannot start with its options. |
 | [`worker_id_in_use`](/errors/worker_id_in_use) | Another live worker has this worker id. |
+| [`worker_stopped`](/errors/worker_stopped) | The worker was stopped before it was ever connected. |
 
 ## Testing
 
@@ -143,6 +145,7 @@ A `TestEngineError` from `@strait/ts/testing`.
 | --- | --- |
 | [`strait.test_invalid_journal`](/errors/strait.test_invalid_journal) | A row of `options.journal` is not a row of the protocol. |
 | [`strait.test_invalid_option`](/errors/strait.test_invalid_option) | An option or a duration of `advance` cannot be read. |
+| [`strait.test_invalid_output`](/errors/strait.test_invalid_output) | `resolveInvoke` got an output that the output schema of the child refuses. |
 | [`strait.test_no_wait`](/errors/strait.test_no_wait) | `resolveInvoke` named a step with no open invoke. |
 | [`strait.test_not_a_workflow`](/errors/strait.test_not_a_workflow) | The value is not a workflow from `defineWorkflow`, or new code of another workflow. |
 | [`strait.test_not_json`](/errors/strait.test_not_json) | An input or a payload that JSON cannot carry. |

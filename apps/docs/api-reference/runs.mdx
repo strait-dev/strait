@@ -97,6 +97,8 @@ A [hidden dead letter](/concepts/runs#hidden-dead-letters) is in none of these l
 | Replay run | `POST /v2/runs/{run_id}/replay` |
 | List child runs | `GET /v2/runs?parent_run_id=` |
 | List steps | `GET /v2/runs/{run_id}/steps` |
+| Read the [journal](/concepts/durable-workflows#read-the-journal-of-a-run) of a workflow run | `GET /v2/runs/{run_id}/journal` |
+| Download a large value of a workflow run | `GET /v2/runs/{run_id}/values/{value_id}` |
 | Read the timeline | `GET /v2/runs/{run_id}/timeline` |
 | List events | `GET /v2/runs/{run_id}/events` |
 | List outputs | `GET /v2/runs/{run_id}/outputs` |

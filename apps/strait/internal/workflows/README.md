@@ -62,6 +62,8 @@ The call:
   read of a call. `Saver.SaveStreamSteps` is the same save for a `StepSave` on a worker stream.
   `Saver.ReadParentSteps` (a `ParentStepReader`) answers `GET .../steps?of=parent`: the next pages of the parent's
   journal for the call of a cleanup run.
+- `ReadJournalPage(ctx, JournalReader, scope, runID, after)`: one page of the journal of a run for a reader that is not
+  a call, in the wire form of `ReadSteps`. `internal/rest` serves it to an API key; the scope is the fence.
 - `NewStepRoutes(StepStore, tokenKey) *StepRoutes`: the HTTP handlers `Save` and `Read` of `POST` and
   `GET /sdk/v1/runs/{runID}/steps`, which `api` mounts (`Server.SetWorkflowStepRoutes`). They check the protocol
   header, read the caller from the bearer run token and refuse a token of another run.

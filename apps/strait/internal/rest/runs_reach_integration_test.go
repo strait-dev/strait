@@ -43,7 +43,7 @@ func TestRunsReach_REST567(t *testing.T) {
 		walked++
 		body, query := h.body(route.method, route.pattern), h.query(route.pattern)
 		path := func(id string) string {
-			return strings.NewReplacer("{run_id}", id, "{step_ref}", h.own["stepRef"]).Replace(route.pattern) + query
+			return strings.NewReplacer("{run_id}", id, "{step_ref}", h.own["stepRef"], "{value_id}", h.own["value"]).Replace(route.pattern) + query
 		}
 		missing := h.read(outside, route.method, path(h.missing), body)
 		assert.Equal(t, http.StatusNotFound, missing.Code, "%s: %s", route, missing.Body)

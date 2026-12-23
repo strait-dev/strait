@@ -4082,6 +4082,28 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/v2/runs/{run_id}/journal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the journal of a workflow run
+         * @description Returns a page of the steps that the code of a workflow run saved, in the form a call of the run carries them, so that a tool can replay the run on other code. A page ends at about 1 MiB of results; read the next one with after. A run of another kind gets 422. To show steps to a person, list the steps of the run.
+         *
+         *     Permission: `runs:read`.
+         */
+        get: operations["get-run-journal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/runs/{run_id}/lineage": {
         parameters: {
             query?: never;
@@ -4492,6 +4514,28 @@ export type paths = {
          *     Permission: `runs:read`.
          */
         get: operations["get-run-undo-plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/runs/{run_id}/values/{value_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a large value of a workflow run
+         * @description Streams a value that the journal of a workflow run names in result_ref. The id is the last part of the key of the reference. It needs runs:read, as the run does. A response shorter than its Content-Length failed the check of its hash.
+         *
+         *     Permission: `runs:read`.
+         */
+        get: operations["download-run-value"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6933,6 +6977,10 @@ export type components = {
             step_count: number;
             valid: boolean;
         };
+        ChildRun: {
+            run_id: string;
+            state?: string;
+        };
         CloneJobRequest: {
             /**
              * Format: uri
@@ -8641,6 +8689,51 @@ export type components = {
             version: number;
             version_id?: string;
             webhook_url?: string;
+        };
+        JournalStep: {
+            /**
+             * Format: int64
+             * @description The tries that were saved
+             */
+            attempt?: number;
+            /** @description The parallel branch the step is in */
+            branch?: string;
+            /** @description The run that an invoke started */
+            child?: components["schemas"]["ChildRun"];
+            /**
+             * Format: int64
+             * @description Tells the steps of one name apart. Absent for the first
+             */
+            counter?: number;
+            /** @description The branch or wait that decided a race or a select */
+            decided_by?: string;
+            error?: components["schemas"]["StepError"];
+            name: string;
+            /**
+             * Format: int64
+             * @description The place of a defer among the defers of the run
+             */
+            order?: number;
+            /** @description What the step returned. Absent together with result_ref when it returned nothing, which is not null */
+            result?: unknown;
+            /** @description In place of result for a value that is kept in object storage */
+            result_ref?: components["schemas"]["ValueRef"];
+            /**
+             * Format: int64
+             * @description For a running step: how long until its next try, counted from this answer
+             */
+            retry_in_ms?: number;
+            /**
+             * @description running is a failed step with tries left. waiting is an open wait
+             * @enum {string}
+             */
+            state: "running" | "waiting" | "completed" | "failed";
+            timed_out?: boolean;
+            /**
+             * @description What the step is
+             * @enum {string}
+             */
+            type: "run" | "sleep" | "sleep_until" | "wait_for_event" | "invoke" | "select" | "race" | "all" | "patched" | "defer" | "cleanup";
         };
         LogDrain: {
             /**
@@ -11098,6 +11191,18 @@ export type components = {
             /** @description The step of the pipeline run in parent_run_id that the run does, or null. */
             pipeline_step_run_id: string | null;
         };
+        RunJournal: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/RunJournal.json
+             */
+            readonly $schema?: string;
+            /** @description The key after which the next page starts. Absent on the last page */
+            next?: string;
+            /** @description The saved steps, in the order of their keys, which is not the order they ran in */
+            steps: components["schemas"]["JournalStep"][] | null;
+        };
         RunOutput: {
             /**
              * Format: uri
@@ -11902,6 +12007,16 @@ export type components = {
             /** Format: double */
             p95_ms: number;
             step_ref: string;
+        };
+        StepError: {
+            cut?: boolean;
+            data?: unknown;
+            message: string;
+            reason?: string;
+            retry?: boolean;
+            /** Format: int64 */
+            retry_after_ms?: number;
+            type?: string;
         };
         StepOverride: {
             enabled: boolean;
@@ -31591,6 +31706,85 @@ export interface operations {
             };
         };
     };
+    "get-run-journal": {
+        parameters: {
+            query?: {
+                /** @description The next key of the page before */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunJournal"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     "list-run-lineage": {
         parameters: {
             query?: {
@@ -32953,6 +33147,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Unprocessable Entity */
             422: {
                 headers: {
@@ -33210,6 +33413,114 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "download-run-value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Run ID */
+                run_id: string;
+                /** @description The last part of the key of the reference */
+                value_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    "Strait-Value-Sha256"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -35373,6 +35684,8 @@ export interface operations {
             query?: {
                 /** @description The next key of the page before */
                 after?: string;
+                /** @description Read the journal of the run whose cleanups this run carries out. Only for the token of a cleanup call */
+                of?: "parent";
                 /** @description Read the waits that resolved after this number instead of a page */
                 seen?: number;
             };

@@ -1,6 +1,7 @@
 package rest
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -55,5 +56,33 @@ func TestRouteRateLimitMultiplier(t *testing.T) {
 		limited := requestsUntilLimited(t, 5, 80)
 		require.NotZero(t, limited, "the scaled limit is still a limit")
 		assert.Equal(t, 51, limited)
+	})
+
+	t.Run("REST-592 a refusal of each limit has the error body and Retry-After", func(t *testing.T) {
+		t.Parallel()
+		for name, change := range map[string]func(*config.Config){
+			"the limit of a route":       func(c *config.Config) { c.RateLimitRequests = 100000 },
+			"the limit of every request": func(c *config.Config) { c.RateLimitRequests = 1 },
+		} {
+			cfg := &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey, RateLimitWindow: time.Minute}
+			change(cfg)
+			srv := NewServer(ServerDeps{Config: cfg, Store: &APIStoreMock{}, Queue: &mockQueue{}})
+			closeOnCleanup(t, srv)
+			w := httptest.NewRecorder()
+			for range 30 {
+				w = httptest.NewRecorder()
+				srv.ServeHTTP(w, authedRequest(http.MethodPost, path, `{}`))
+				if w.Code == http.StatusTooManyRequests {
+					break
+				}
+			}
+			require.Equal(t, http.StatusTooManyRequests, w.Code, name)
+			assert.Equal(t, "60", w.Header().Get("Retry-After"), name)
+			assert.Equal(t, "application/json", w.Header().Get("Content-Type"), name)
+			var body ErrorResponse
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body), "%s: %s", name, w.Body)
+			require.NotNil(t, body.Error, name)
+			assert.Equal(t, ErrorCodeRateLimited, body.Error.Code, name)
+		}
 	})
 }

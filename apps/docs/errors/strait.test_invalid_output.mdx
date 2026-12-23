@@ -1,0 +1,20 @@
+---
+title: "strait.test_invalid_output"
+description: "resolveInvoke got an output that the output schema of the child refuses."
+---
+
+**Raised as:** A `TestEngineError` of `@strait/ts/testing`. It is thrown in your test and never by a real run.
+
+## What it means
+
+The test gave an output for the child of a `step.invoke`, and the output schema of that child does not accept it. A real child cannot end with this value, so the test would prove nothing.
+
+## When it happens
+
+- `resolveInvoke(step, output)` with a missing field or a value of the wrong type.
+- The output schema of the child changed, and the test still gives the old output.
+- The test gives a decoded value, such as a `Date`, where a run of the child ends with JSON.
+
+## What to do
+
+- Give the JSON that a run of the child ends with. The message says which field is wrong.

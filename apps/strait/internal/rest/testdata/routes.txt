@@ -240,6 +240,7 @@ GET /v2/runs/{run_id}/dependencies get-run-dependencies customer 200 runs:read
 GET /v2/runs/{run_id}/events list-run-events customer 200 runs:read
 GET /v2/runs/{run_id}/graph get-run-graph customer 200 runs:read
 DELETE /v2/runs/{run_id}/idempotency-key delete-run-idempotency-key customer 204 runs:write
+GET /v2/runs/{run_id}/journal get-run-journal customer 200 runs:read
 GET /v2/runs/{run_id}/lineage list-run-lineage customer 200 runs:read
 GET /v2/runs/{run_id}/log-stream stream-run-logs stream 200 runs:read
 GET /v2/runs/{run_id}/outputs list-run-outputs customer 200 runs:read
@@ -259,6 +260,7 @@ GET /v2/runs/{run_id}/stream stream-run stream 200 runs:read
 GET /v2/runs/{run_id}/timeline get-run-timeline customer 200 runs:read
 POST /v2/runs/{run_id}/undo undo-run customer 200 runs:write
 GET /v2/runs/{run_id}/undo-plan get-run-undo-plan customer 200 runs:read
+GET /v2/runs/{run_id}/values/{value_id} download-run-value download 200 runs:read
 GET /v2/schedules list-schedules customer 200 schedules:read
 POST /v2/schedules create-schedule customer 201 named: schedules:write & (jobs:trigger | pipelines:trigger | workflows:trigger)
 DELETE /v2/schedules/{schedule_id} delete-schedule customer 204 schedules:write

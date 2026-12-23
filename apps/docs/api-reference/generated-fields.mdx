@@ -292,13 +292,13 @@ bun run generate:api-fields
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `environment_id` | string | No |  |
-| `expires_in_days` | integer | No |  |
+| `expires_in_days` | integer | No | Days until the key ends, 1 to 36500. Required unless the project sets max_key_lifetime_days, which then gives a key that names none that lifetime. |
 | `name` | string | Yes |  |
 | `organization_id` | string | No |  |
 | `project_id` | string | No | The project of the caller when it is left out |
 | `rotation_interval_days` | integer | No |  |
 | `rotation_webhook_url` | string | No |  |
-| `scopes` | array | No |  |
+| `scopes` | array | Yes | The permissions of the key, at least one |
 
 ### Rotate API key
 

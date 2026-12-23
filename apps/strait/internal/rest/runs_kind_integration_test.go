@@ -33,13 +33,17 @@ func TestRunsKind_REST565(t *testing.T) {
 		{http.MethodPost, "/replay", `{"from":"start","version":1}`},
 		{http.MethodPost, "/replay", `{"from":"start","from_checkpoint":1}`},
 	}
+	onlyWorkflows := []request{
+		{http.MethodGet, "/journal", ""},
+		{http.MethodGet, "/values/" + domain.NewIDString(), ""},
+	}
 	for _, tc := range []struct {
 		kind     domain.RunKind
 		requests []request
 	}{
-		{domain.RunKindJob, onlyPipelines},
+		{domain.RunKindJob, append(onlyPipelines[:len(onlyPipelines):len(onlyPipelines)], onlyWorkflows...)},
 		{domain.RunKindWorkflow, append(onlyPipelines[:len(onlyPipelines):len(onlyPipelines)], onlyJobs...)},
-		{domain.RunKindPipeline, onlyJobs},
+		{domain.RunKindPipeline, append(onlyJobs[:len(onlyJobs):len(onlyJobs)], onlyWorkflows...)},
 	} {
 		live, ended := k.run(t, tc.kind), k.ended(t, tc.kind, domain.RunStateCompleted)
 		for _, req := range tc.requests {

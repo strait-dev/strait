@@ -2183,6 +2183,21 @@
         ],
         "type": "object"
       },
+      "ChildRun": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "type": "object"
+      },
       "CloneJobRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6633,6 +6648,92 @@
           "max_attempts",
           "timeout_secs",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "JournalStep": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "description": "The tries that were saved",
+            "format": "int64",
+            "type": "integer"
+          },
+          "branch": {
+            "description": "The parallel branch the step is in",
+            "type": "string"
+          },
+          "child": {
+            "$ref": "#/components/schemas/ChildRun",
+            "description": "The run that an invoke started"
+          },
+          "counter": {
+            "description": "Tells the steps of one name apart. Absent for the first",
+            "format": "int64",
+            "type": "integer"
+          },
+          "decided_by": {
+            "description": "The branch or wait that decided a race or a select",
+            "type": "string"
+          },
+          "error": {
+            "$ref": "#/components/schemas/StepError"
+          },
+          "name": {
+            "type": "string"
+          },
+          "order": {
+            "description": "The place of a defer among the defers of the run",
+            "format": "int64",
+            "type": "integer"
+          },
+          "result": {
+            "description": "What the step returned. Absent together with result_ref when it returned nothing, which is not null"
+          },
+          "result_ref": {
+            "$ref": "#/components/schemas/ValueRef",
+            "description": "In place of result for a value that is kept in object storage"
+          },
+          "retry_in_ms": {
+            "description": "For a running step: how long until its next try, counted from this answer",
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "description": "running is a failed step with tries left. waiting is an open wait",
+            "enum": [
+              "running",
+              "waiting",
+              "completed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "timed_out": {
+            "type": "boolean"
+          },
+          "type": {
+            "description": "What the step is",
+            "enum": [
+              "run",
+              "sleep",
+              "sleep_until",
+              "wait_for_event",
+              "invoke",
+              "select",
+              "race",
+              "all",
+              "patched",
+              "defer",
+              "cleanup"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "state"
         ],
         "type": "object"
       },
@@ -13391,6 +13492,38 @@
         ],
         "type": "object"
       },
+      "RunJournal": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/RunJournal.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "next": {
+            "description": "The key after which the next page starts. Absent on the last page",
+            "type": "string"
+          },
+          "steps": {
+            "description": "The saved steps, in the order of their keys, which is not the order they ran in",
+            "items": {
+              "$ref": "#/components/schemas/JournalStep"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "type": "object"
+      },
       "RunOutput": {
         "additionalProperties": false,
         "properties": {
@@ -15300,6 +15433,35 @@
           "p95_ms",
           "count",
           "failure_rate"
+        ],
+        "type": "object"
+      },
+      "StepError": {
+        "additionalProperties": false,
+        "properties": {
+          "cut": {
+            "type": "boolean"
+          },
+          "data": {},
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "retry": {
+            "type": "boolean"
+          },
+          "retry_after_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
         ],
         "type": "object"
       },
@@ -44285,6 +44447,118 @@
         }
       }
     },
+    "/v2/runs/{run_id}/journal": {
+      "get": {
+        "description": "Returns a page of the steps that the code of a workflow run saved, in the form a call of the run carries them, so that a tool can replay the run on other code. A page ends at about 1 MiB of results; read the next one with after. A run of another kind gets 422. To show steps to a person, list the steps of the run.\n\nPermission: `runs:read`.",
+        "operationId": "get-run-journal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The next key of the page before",
+            "explode": false,
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "description": "The next key of the page before",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunJournal"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Read the journal of a workflow run",
+        "tags": [
+          "Runs"
+        ],
+        "x-strait-permission": {
+          "all": [
+            "runs:read"
+          ]
+        }
+      }
+    },
     "/v2/runs/{run_id}/lineage": {
       "get": {
         "description": "Lists the runs of the lineage of a run: those that each went on from the one before. A pipeline run answers 422 not_supported_for_kind.\n\nPermission: `runs:read`.",
@@ -46220,6 +46494,16 @@
             },
             "description": "Not Found"
           },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -46573,6 +46857,165 @@
           }
         ],
         "summary": "Get the undo plan of a pipeline run",
+        "tags": [
+          "Runs"
+        ],
+        "x-strait-permission": {
+          "all": [
+            "runs:read"
+          ]
+        }
+      }
+    },
+    "/v2/runs/{run_id}/values/{value_id}": {
+      "get": {
+        "description": "Streams a value that the journal of a workflow run names in result_ref. The id is the last part of the key of the reference. It needs runs:read, as the run does. A response shorter than its Content-Length failed the check of its hash.\n\nPermission: `runs:read`.",
+        "operationId": "download-run-value",
+        "parameters": [
+          {
+            "description": "Run ID",
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "description": "Run ID",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The last part of the key of the reference",
+            "in": "path",
+            "name": "value_id",
+            "required": true,
+            "schema": {
+              "description": "The last part of the key of the reference",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "contentEncoding": "base64",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "description": "attachment, with a file name",
+                  "type": "string"
+                }
+              },
+              "Strait-Value-Sha256": {
+                "schema": {
+                  "description": "Lowercase hex SHA-256 of a value kept in object storage",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Download a large value of a workflow run",
         "tags": [
           "Runs"
         ],
@@ -49555,6 +49998,19 @@
             "name": "after",
             "schema": {
               "description": "The next key of the page before",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Read the journal of the run whose cleanups this run carries out. Only for the token of a cleanup call",
+            "explode": false,
+            "in": "query",
+            "name": "of",
+            "schema": {
+              "description": "Read the journal of the run whose cleanups this run carries out. Only for the token of a cleanup call",
+              "enum": [
+                "parent"
+              ],
               "type": "string"
             }
           },

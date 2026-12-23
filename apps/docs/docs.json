@@ -332,6 +332,7 @@
                       "errors/strait.not_json",
                       "errors/strait.protocol_error",
                       "errors/strait.quota_exceeded",
+                      "errors/strait.step_not_awaited",
                       "errors/strait.target_not_found",
                       "errors/strait.too_many_steps",
                       "errors/strait.unsupported_step_type",
@@ -378,7 +379,8 @@
                       "errors/tool_catalog_invalid",
                       "errors/version_invalid",
                       "errors/worker_config_invalid",
-                      "errors/worker_id_in_use"
+                      "errors/worker_id_in_use",
+                      "errors/worker_stopped"
                     ]
                   },
                   {
@@ -386,6 +388,7 @@
                     "pages": [
                       "errors/strait.test_invalid_journal",
                       "errors/strait.test_invalid_option",
+                      "errors/strait.test_invalid_output",
                       "errors/strait.test_no_wait",
                       "errors/strait.test_not_a_workflow",
                       "errors/strait.test_not_json",

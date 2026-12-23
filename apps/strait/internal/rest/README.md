@@ -124,7 +124,7 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    only where it would have served its own, so a revoked key, a removed permission or a lowered quota holds
    for the next request.
    The routes of large values (`run_values.go`: upload and read for a run token, and the downloads
-   `/v2/runs/{run_id}/payload` and `/result`, in `PlaneDownload`) run without that transaction, because the bytes pass
+   `/v2/runs/{run_id}/payload`, `/result` and `/values/{value_id}`, in `PlaneDownload`) run without that transaction, because the bytes pass
    through the server while the request runs, for up to 5 minutes.
    So is the debug bundle (`debug_bundle.go`): it is read in a snapshot of its own and written to a temporary file,
    which is sent after the snapshot has ended. A support key goes to `handleReadSupportBundle` (`support_grants.go`)

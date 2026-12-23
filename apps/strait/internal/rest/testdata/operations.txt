@@ -2119,6 +2119,20 @@ GET /v2/runs/{run_id}/graph
 	requireUUIDPath
 	runs:read
 
+GET /v2/runs/{run_id}/journal
+	customer
+	apiKeyOrSecretAuth
+	requireJSONAccept
+	requireJSONContentType
+	projectRateLimit
+	usageHeaders
+	storeLargePayloads
+	rlsTxMiddleware
+	requestTimeout
+	refuseUnwritableProject
+	requireUUIDPath
+	runs:read
+
 GET /v2/runs/{run_id}/lineage
 	customer
 	apiKeyOrSecretAuth
@@ -2264,6 +2278,14 @@ GET /v2/runs/{run_id}/undo-plan
 	refuseUnwritableProject
 	requireUUIDPath
 	runs:read
+
+GET /v2/runs/{run_id}/values/{value_id}
+	download
+	apiKeyOrSecretAuth
+	projectContextMiddleware
+	projectRateLimit
+	runs:read
+	requireUUIDPath
 
 GET /v2/schedules
 	customer
