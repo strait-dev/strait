@@ -1,0 +1,21 @@
+---
+title: "strait.invalid_output"
+description: "The output of a run does not fit the output schema of the definition that reads it."
+---
+
+**Raised as:** A `StraitError` with this `code`. `run.output()` and `run.result()` reject with it. For the error of a workflow run with the same name, see [strait.invalid_output of a workflow](/errors/strait.invalid_output).
+
+## What it means
+
+The run completed, and the program that reads its output has a definition with another output schema. The output is stored in Strait and is not lost.
+
+## When it happens
+
+- The output schema changed, and only one of the two programs was deployed.
+- The run is older than the change of the schema.
+
+## What to do
+
+- Deploy the code that runs and the code that reads with the same definition.
+- Let the schema accept the old shape too while old runs are still read.
+- To get the output as it is stored, use `client.runs.get`.

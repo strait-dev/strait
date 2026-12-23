@@ -1,0 +1,21 @@
+---
+title: "strait.trigger_many_failed"
+description: "triggerMany started runs for some inputs, but not for all of them."
+---
+
+**Raised as:** A `StraitError` with this `code`. `strait.triggerMany` rejects with it. When no run was started at all, it rejects with the error of the first request instead.
+
+## What it means
+
+Some inputs have a run, and others do not. `items` of the error says what became of each input, in the order of the inputs: `started` with the `runId`, `buffered`, `not_started`, or `unknown` when Strait gave no answer.
+
+## When it happens
+
+- Strait refused some of the inputs, for example one that is too large.
+- The network failed, or a quota was reached, after the first requests got through.
+
+## What to do
+
+- Read `items`. Each one that failed has a `code` and a `message`.
+- Send the inputs that are `not_started` or `unknown` again, each with its `idempotencyKey` from `items`. An `unknown` one that did start gives the run it has, and no second run starts.
+- Do not send the whole list again with new keys: the runs that started would start twice.

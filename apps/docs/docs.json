@@ -270,11 +270,15 @@
                       "errors/http_status",
                       "errors/invalid_config",
                       "errors/invalid_input",
+                      "errors/invalid_output",
                       "errors/missing_run_token",
                       "errors/replay_exhausted",
                       "errors/replay_mismatch",
+                      "errors/run_failed",
                       "errors/timeout",
-                      "errors/transport"
+                      "errors/transport",
+                      "errors/trigger_buffered",
+                      "errors/trigger_many_failed"
                     ]
                   },
                   {
