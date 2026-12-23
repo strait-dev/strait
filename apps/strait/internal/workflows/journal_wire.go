@@ -81,20 +81,20 @@ type SavedStep struct {
 
 // JournalStep is one row of a journal, in a call, a page or the resolved rows of a reply.
 type JournalStep struct {
-	Branch    string           `json:"branch,omitempty"`
+	Branch    string           `json:"branch,omitempty" doc:"The parallel branch the step is in"`
 	Name      string           `json:"name"`
-	Counter   int              `json:"counter,omitempty"`
-	Type      string           `json:"type"`
-	State     string           `json:"state"`
-	Attempt   int              `json:"attempt,omitempty"`
-	Result    json.RawMessage  `json:"result,omitempty"`
-	ResultRef *domain.ValueRef `json:"result_ref,omitempty"`
+	Counter   int              `json:"counter,omitempty" doc:"Tells the steps of one name apart. Absent for the first"`
+	Type      string           `json:"type" enum:"run,sleep,sleep_until,wait_for_event,invoke,select,race,all,patched,defer,cleanup" doc:"What the step is"`
+	State     string           `json:"state" enum:"running,waiting,completed,failed" doc:"running is a failed step with tries left. waiting is an open wait"`
+	Attempt   int              `json:"attempt,omitempty" doc:"The tries that were saved"`
+	Result    json.RawMessage  `json:"result,omitempty" doc:"What the step returned. Absent together with result_ref when it returned nothing, which is not null"`
+	ResultRef *domain.ValueRef `json:"result_ref,omitempty" doc:"In place of result for a value that is kept in object storage"`
 	Error     *StepError       `json:"error,omitempty"`
-	RetryInMs *int64           `json:"retry_in_ms,omitempty"`
-	Order     int              `json:"order,omitempty"`
-	DecidedBy string           `json:"decided_by,omitempty"`
+	RetryInMs *int64           `json:"retry_in_ms,omitempty" doc:"For a running step: how long until its next try, counted from this answer"`
+	Order     int              `json:"order,omitempty" doc:"The place of a defer among the defers of the run"`
+	DecidedBy string           `json:"decided_by,omitempty" doc:"The branch or wait that decided a race or a select"`
 	TimedOut  bool             `json:"timed_out,omitempty"`
-	Child     *ChildRun        `json:"child,omitempty"`
+	Child     *ChildRun        `json:"child,omitempty" doc:"The run that an invoke started"`
 }
 
 // ChildRun is the run an invoke started.

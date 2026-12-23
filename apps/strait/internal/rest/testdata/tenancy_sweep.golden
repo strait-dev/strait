@@ -211,6 +211,12 @@ GET /v2/runs/{run_id}/graph (pipeline run) | key | 404 run not found
 GET /v2/runs/{run_id}/graph (pipeline run) | internal | 404 run not found
 GET /v2/runs/{run_id}/graph (workflow run) | key | 404 run not found
 GET /v2/runs/{run_id}/graph (workflow run) | internal | 404 run not found
+GET /v2/runs/{run_id}/journal | key | 404 run not found
+GET /v2/runs/{run_id}/journal | internal | 404 run not found
+GET /v2/runs/{run_id}/journal (pipeline run) | key | 404 run not found
+GET /v2/runs/{run_id}/journal (pipeline run) | internal | 404 run not found
+GET /v2/runs/{run_id}/journal (workflow run) | key | 404 run not found
+GET /v2/runs/{run_id}/journal (workflow run) | internal | 404 run not found
 GET /v2/runs/{run_id}/lineage | key | 404 run not found
 GET /v2/runs/{run_id}/lineage | internal | 404 run not found
 GET /v2/runs/{run_id}/lineage (pipeline run) | key | 404 run not found
@@ -283,6 +289,14 @@ GET /v2/runs/{run_id}/undo-plan (pipeline run) | key | 404 run not found
 GET /v2/runs/{run_id}/undo-plan (pipeline run) | internal | 404 run not found
 GET /v2/runs/{run_id}/undo-plan (workflow run) | key | 404 run not found
 GET /v2/runs/{run_id}/undo-plan (workflow run) | internal | 404 run not found
+GET /v2/runs/{run_id}/values/{value_id} | key | 404 run not found
+GET /v2/runs/{run_id}/values/{value_id} | internal | 404 run not found
+GET /v2/runs/{run_id}/values/{value_id} (own parent) | key | 422 runs of this kind do not support this
+GET /v2/runs/{run_id}/values/{value_id} (own parent) | internal | 422 runs of this kind do not support this
+GET /v2/runs/{run_id}/values/{value_id} (pipeline run) | key | 404 run not found
+GET /v2/runs/{run_id}/values/{value_id} (pipeline run) | internal | 404 run not found
+GET /v2/runs/{run_id}/values/{value_id} (workflow run) | key | 404 run not found
+GET /v2/runs/{run_id}/values/{value_id} (workflow run) | internal | 404 run not found
 GET /v2/schedules/{schedule_id} | key | 404 schedule not found
 GET /v2/schedules/{schedule_id} | internal | 404 schedule not found
 GET /v2/sdk/runs/{run_id}/memory | run token | 403 token does not match run ID

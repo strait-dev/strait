@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/httprate"
 
 	"strait/internal/domain"
 )
@@ -345,7 +344,7 @@ func newRouteLimits(s *Server) *routeLimits {
 		}
 		// rateLimitKeyByCaller reads X-Forwarded-For across the trusted proxies, as the lockout of failed sign-ins
 		// does. The remote address alone is the load balancer's, and every client would share one bucket.
-		return httprate.LimitBy(requests*multiplier, window, s.rateLimitKeyByCaller)
+		return limitRequests(requests*multiplier, window, s.rateLimitKeyByCaller)
 	}
 	limits.trigger = limits.perAddress(limits.triggerRequests, limits.triggerWindow)
 	limits.bulkTrigger = limits.perAddress(bulkTriggerRateLimit, time.Minute)

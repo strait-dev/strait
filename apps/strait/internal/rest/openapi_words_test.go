@@ -53,6 +53,10 @@ var oldParameters = []string{}
 // savedState is the data that a run saved under a key, which is no status of anything.
 var savedState = []string{"RunCheckpoint.state", "SDKCheckpointRequest.state"}
 
+// protocolState is the state of a row of a journal. The workflow protocol names it, and the SDKs read a journal of the
+// API with the code that reads one of a call.
+var protocolState = []string{"JournalStep.state", "ChildRun.state"}
+
 // Paths, ids, parameters and fields use one set of words, in one spelling.
 func TestREST581_OneSetOfWords(t *testing.T) {
 	t.Parallel()
@@ -97,7 +101,7 @@ func TestREST581_OneSetOfWords(t *testing.T) {
 	for name, schema := range schemas {
 		walkFields(name, schema, func(field string) {
 			short := field[strings.LastIndex(field, ".")+1:]
-			if slices.Contains(savedState, field) || short == "$schema" {
+			if slices.Contains(savedState, field) || slices.Contains(protocolState, field) || short == "$schema" {
 				return
 			}
 			if !snakeCase.MatchString(short) || retiredWords[short] != "" || retiredPart.MatchString(short) {

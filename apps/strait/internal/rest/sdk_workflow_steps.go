@@ -127,6 +127,7 @@ type workflowSaveStepsOutput struct{ Body workflowSaveReplyDoc }
 type workflowReadStepsInput struct {
 	RunID string `path:"run_id" doc:"Run ID"`
 	After string `query:"after" doc:"The next key of the page before"`
+	Of    string `query:"of" enum:"parent" doc:"Read the journal of the run whose cleanups this run carries out. Only for the token of a cleanup call"`
 	Seen  int    `query:"seen" doc:"Read the waits that resolved after this number instead of a page"`
 }
 

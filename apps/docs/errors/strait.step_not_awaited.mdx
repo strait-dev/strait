@@ -1,0 +1,22 @@
+---
+title: "strait.step_not_awaited"
+description: "The workflow ended while a step that nobody awaited was started."
+---
+
+**Raised as:** The error type of a workflow run. The run ends `dead_letter` and is not tried again, because another try does the same.
+
+## What it means
+
+The function of the workflow returned, and it had started a step whose result nobody asked for. The result or the error of that step would be lost, so the run fails, also when the step worked. The error names the step.
+
+## When it happens
+
+- `step.run("charge", ...)` without `await` in front of it.
+- A list of steps made with `items.map(...)` that nobody gave to `step.all`.
+- In the Effect API: a step in a forked fiber that the workflow does not join.
+
+## What to do
+
+- Put `await` in front of the step.
+- To run steps at the same time, give them to `step.all`, and await that.
+- An `await` you add changes no step key, so runs in flight go on with the new code.

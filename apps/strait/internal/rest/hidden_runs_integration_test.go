@@ -207,6 +207,7 @@ func TestHiddenRunIsNotFound(t *testing.T) {
 				continue
 			}
 			walked++
+			route.pattern = strings.Replace(route.pattern, "{value_id}", h.own["value"], 1) // Text that is no id is refused before the run is read.
 			body, query := h.body(route.method, route.pattern), h.query(route.pattern)
 			for name, caller := range h.callers {
 				missing := h.read(caller, route.method, strings.Replace(route.pattern, param, h.missing, 1)+query, body)

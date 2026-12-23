@@ -220,6 +220,18 @@ func (s *Saver) saveInGroup(ctx context.Context, save store.WorkflowSave) (store
 
 // readJournalPage reads the page of the journal of runID after the key after, or the first page when after is empty.
 func (s *Saver) readJournalPage(ctx context.Context, scope store.ProjectScope, runID, after string) (*StepsPage, error) {
+	return ReadJournalPage(ctx, s.db, scope, runID, after)
+}
+
+// JournalReader reads the saved steps of a run in the order of their keys.
+type JournalReader interface {
+	ReadWorkflowJournal(ctx context.Context, scope store.ProjectScope, runID string, after uuid.UUID, maxBytes int) (store.JournalPage, error)
+}
+
+// ReadJournalPage returns the page of the journal of a run of the scope after the key after, or the first page when
+// after is empty, in the form a call carries it. The caller has checked that it may read the run. A cursor that is no
+// key is a *ProtocolError.
+func ReadJournalPage(ctx context.Context, db JournalReader, scope store.ProjectScope, runID, after string) (*StepsPage, error) {
 	cursor := uuid.Nil
 	if after != "" {
 		var err error
@@ -227,7 +239,7 @@ func (s *Saver) readJournalPage(ctx context.Context, scope store.ProjectScope, r
 			return nil, refuse(CodeBadRequest, "after", "after is not the key of a step")
 		}
 	}
-	page, err := s.db.ReadWorkflowJournal(ctx, scope, runID, cursor, MaxSaveBytes)
+	page, err := db.ReadWorkflowJournal(ctx, scope, runID, cursor, MaxSaveBytes)
 	if err != nil {
 		return nil, err
 	}

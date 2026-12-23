@@ -20,7 +20,7 @@ func (s *Server) registerRuns(t *Table) {
 		Description: "Opens an SSE stream for real-time updates on a run's execution. A status_change message carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today.",
 		Plane:       PlaneStream, Permission: Needs(streamPermission),
 		Status: http.StatusOK,
-		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeNotFound, CodeValidationFailed, CodeInternalError},
+		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeNotFound, CodeGone, CodeValidationFailed, CodeInternalError},
 		Serve:  s.handleRunStream,
 	})
 

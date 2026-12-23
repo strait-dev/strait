@@ -53,6 +53,19 @@ The page of a run in the dashboard lists its steps in the order they started, wi
 
 The route pages the steps by key, not by time, so sort them by `started_at`. A step in its first try is not saved yet, so it is not in the list.
 
+### Read the journal of a run
+
+`GET /v2/runs/{run_id}/journal` returns the saved steps in the form a call of the run carries them. Use it to replay a run on other code, for example to check before a deploy that new code still fits the runs that wait. An API key with `runs:read` is enough, and the read changes nothing.
+
+- The answer has `steps`, and `next` when there are more. Send `next` as `after` to read the next page.
+- `type` is `run`, `sleep`, `sleep_until`, `wait_for_event`, `invoke`, `select`, `race`, `all`, `patched`, `defer` or `cleanup`.
+- `state` is `running` for a failed step with tries left, `waiting` for an open wait, `completed`, or `failed`. `retry_in_ms` says how long until the next try, and `order` is the place of a `defer`.
+- A step with no `result` and no `result_ref` returned nothing, which is not the same as `null`.
+- A result over 256 KB is in `result_ref`. Read its bytes with `GET /v2/runs/{run_id}/values/{value_id}`, where the id is the last part of `key`, and check them against `size` and `sha256`.
+- `child.run_id` is the run that an `invoke` started. Read its status with `GET /v2/runs/{run_id}`.
+
+A run of a job or a pipeline has no journal and answers `422` with `not_supported_for_kind`.
+
 ## Waits and Groups
 
 A step can wait: a sleep, an event, a child run, or the first of several waits. A wait is saved when it opens and resolves in Strait, so the run uses no compute while it waits. Steps can also run in parallel branches with `all` and `race`. See [Workflow Waits](/concepts/workflow-waits).

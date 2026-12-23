@@ -10,7 +10,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
-	"github.com/go-chi/httprate"
 	"github.com/riandyrn/otelchi"
 
 	"strait/internal/config"
@@ -67,6 +66,7 @@ func (s *Server) operations() *Table {
 		s.registerWorkflows,
 		workflowsAPI{s}.register,
 		schedulesAPI{s}.register,
+		runJournalAPI{s}.register,
 		eventsAPI{s}.register,
 		eventTriggersAPI{s}.register,
 		webhookSubscriptionsAPI{s}.register,
@@ -152,7 +152,7 @@ func (s *Server) routes() chi.Router {
 		requestTimeout = defaultRequestTimeout
 	}
 	if s.config.RateLimitRequests > 0 {
-		globalRateLimit := httprate.LimitBy(
+		globalRateLimit := limitRequests(
 			s.config.RateLimitRequests,
 			s.config.RateLimitWindow,
 			s.rateLimitKeyByCaller,

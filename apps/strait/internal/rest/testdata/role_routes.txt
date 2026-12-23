@@ -71,6 +71,7 @@ diff-pipeline-versions admin operator viewer triggerer - - -
 disconnect-worker admin operator - - - - -
 download-run-payload admin operator viewer triggerer - - -
 download-run-result admin operator viewer triggerer - - -
+download-run-value admin operator viewer triggerer - - -
 dry-run-pipeline admin operator viewer triggerer - - -
 export-audit-events admin - - - - - -
 export-jobs admin operator viewer triggerer - - -
@@ -139,6 +140,7 @@ get-run-dependencies admin operator viewer triggerer - - -
 get-run-duration-distribution admin operator viewer - - - -
 get-run-failure-reasons admin operator viewer - - - -
 get-run-graph admin operator viewer triggerer - - -
+get-run-journal admin operator viewer triggerer - - -
 get-run-summary admin operator viewer - - - -
 get-run-timeline admin operator viewer triggerer - - -
 get-run-undo-plan admin operator viewer triggerer - - -

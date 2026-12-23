@@ -19,6 +19,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/httprate"
 	"go.opentelemetry.io/otel/attribute"
 	oteltrace "go.opentelemetry.io/otel/trace"
 
@@ -241,6 +242,14 @@ func realIP(r *http.Request, trustedProxies []net.IPNet) string {
 		return candidate
 	}
 	return remote
+}
+
+// limitRequests is httprate.LimitBy whose refusal has the error body of every other answer. The limiter sets
+// Retry-After before it asks for the body.
+func limitRequests(requests int, window time.Duration, key httprate.KeyFunc) func(http.Handler) http.Handler {
+	return httprate.LimitBy(requests, window, key, httprate.WithLimitHandler(func(w http.ResponseWriter, r *http.Request) {
+		respondError(w, r, http.StatusTooManyRequests, "rate limit exceeded")
+	}))
 }
 
 // rateLimitKeyByIP is an httprate.KeyFunc that derives the rate-limit bucket
