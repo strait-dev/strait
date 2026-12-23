@@ -21,7 +21,7 @@ import (
 const maxExportWindowDays = 90
 
 type ExportJobsInput struct {
-	Format string `query:"format"`
+	Format string `query:"format" enum:"json,ndjson" doc:"json when it is not given"`
 }
 type ExportJobsOutput struct{ Body any }
 
@@ -70,7 +70,7 @@ func (s *Server) writeJobExport(ctx context.Context, w http.ResponseWriter, scop
 		}
 		return
 	}
-	setAttachmentHeaders(w, "application/x-ndjson", "jobs.ndjson")
+	setAttachmentHeaders(w, mediaTypeNDJSON, "jobs.ndjson")
 	if err := stream(ndjsonWriter(w)); err != nil {
 		slog.ErrorContext(ctx, "export stream interrupted", "type", "jobs", fieldProjectID, projectIDFromContext(ctx), fieldError, err)
 	}
@@ -97,7 +97,7 @@ func ndjsonWriter(w http.ResponseWriter) func(any) error {
 }
 
 type ExportRunsInput struct {
-	Format string `query:"format"`
+	Format string `query:"format" enum:"json,ndjson,csv" doc:"json when it is not given"`
 	From   string `query:"from"`
 	To     string `query:"to"`
 }
@@ -171,7 +171,7 @@ func (s *Server) writeRunExport(ctx context.Context, w http.ResponseWriter, scop
 	}
 	switch format {
 	case wordCSV:
-		setAttachmentHeaders(w, "text/csv", "runs.csv")
+		setAttachmentHeaders(w, mediaTypeCSV, "runs.csv")
 		cw := csv.NewWriter(w)
 		if err := cw.Write([]string{"id", fieldJobID, fieldStatus, "attempt", fieldTriggeredBy, fieldCreatedAt, fieldStartedAt, fieldFinishedAt, fieldError}); err != nil {
 			interrupted(err)
@@ -188,7 +188,7 @@ func (s *Server) writeRunExport(ctx context.Context, w http.ResponseWriter, scop
 			flusher.Flush()
 		}
 	case wordNDJSON:
-		setAttachmentHeaders(w, "application/x-ndjson", "runs.ndjson")
+		setAttachmentHeaders(w, mediaTypeNDJSON, "runs.ndjson")
 		write := ndjsonWriter(w)
 		if err := stream(func(run *domain.JobRun) error { return write(run) }); err != nil {
 			interrupted(err)
@@ -218,7 +218,7 @@ func runCSVRow(run *domain.JobRun) []string {
 }
 
 type ExportPipelinesInput struct {
-	Format string `query:"format"`
+	Format string `query:"format" enum:"json,ndjson" doc:"json when it is not given"`
 }
 type ExportPipelinesOutput struct{ Body any }
 
@@ -259,7 +259,7 @@ func (s *Server) writePipelineExport(ctx context.Context, w http.ResponseWriter,
 	}
 	switch format {
 	case wordNDJSON:
-		setAttachmentHeaders(w, "application/x-ndjson", "pipelines.ndjson")
+		setAttachmentHeaders(w, mediaTypeNDJSON, "pipelines.ndjson")
 		write := ndjsonWriter(w)
 		if err := s.exportStore().StreamPipelinesScoped(ctx, scope, func(wf *domain.Pipeline) error {
 			return write(newPipeline(wf))

@@ -33,9 +33,10 @@ func (a runJournalAPI) register(t *Table) {
 		Summary: "Download a large value of a workflow run", Tag: tagRuns,
 		Description: "Streams a value that the journal of a workflow run names in result_ref. The id is the last part of the key of the reference. It needs runs:read, as the run does. A response shorter than its Content-Length failed the check of its hash.",
 		Plane:       PlaneDownload, Permission: Needs(domain.PermissionRunsRead),
-		Status: http.StatusOK,
-		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeValidationFailed, CodeRateLimited, CodeInternalError, CodeNotImplemented, CodeServiceUnavailable},
-		Serve:  a.value,
+		Status:  http.StatusOK,
+		Answers: []string{mediaTypeBytes},
+		Errors:  []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeValidationFailed, CodeRateLimited, CodeInternalError, CodeNotImplemented, CodeServiceUnavailable},
+		Serve:   a.value,
 	})
 }
 

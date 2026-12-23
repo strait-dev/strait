@@ -12,9 +12,10 @@ func (s *Server) registerExport(t *Table) {
 		Summary: "Export jobs", Tag: tagExport,
 		Description: "Streams all job definitions for the current project as JSON or NDJSON.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionJobsRead),
-		Status: http.StatusOK,
-		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeInternalError},
-		Handle: s.handleExportJobs,
+		Status:  http.StatusOK,
+		Answers: []string{mediaTypeJSON, mediaTypeNDJSON},
+		Errors:  []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeInternalError},
+		Handle:  s.handleExportJobs,
 	})
 
 	Add(t, Op[ExportRunsInput, ExportRunsOutput]{
@@ -22,9 +23,10 @@ func (s *Server) registerExport(t *Table) {
 		Summary: "Export runs", Tag: tagExport,
 		Description: "Streams run history for the current project within a time window as JSON, NDJSON, or CSV.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionRunsRead),
-		Status: http.StatusOK,
-		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeInternalError},
-		Handle: s.handleExportRuns,
+		Status:  http.StatusOK,
+		Answers: []string{mediaTypeJSON, mediaTypeNDJSON, mediaTypeCSV},
+		Errors:  []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeInternalError},
+		Handle:  s.handleExportRuns,
 	})
 
 	Add(t, Op[ExportPipelinesInput, ExportPipelinesOutput]{
@@ -32,8 +34,9 @@ func (s *Server) registerExport(t *Table) {
 		Summary: "Export pipelines", Tag: tagExport,
 		Description: "Streams all pipeline definitions for the current project as JSON or NDJSON.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionPipelinesRead),
-		Status: http.StatusOK,
-		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeInternalError},
-		Handle: s.handleExportPipelines,
+		Status:  http.StatusOK,
+		Answers: []string{mediaTypeJSON, mediaTypeNDJSON},
+		Errors:  []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeInternalError},
+		Handle:  s.handleExportPipelines,
 	})
 }

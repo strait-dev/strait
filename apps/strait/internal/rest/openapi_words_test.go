@@ -135,7 +135,7 @@ func walkFields(at string, schema any, visit func(string)) {
 }
 
 // untypedAnswers are the answers whose shape is the customer's own, or a file.
-var untypedAnswers = []string{"export-jobs", "export-pipelines", "export-runs", "export-usage", "export-audit-events", "sdk-get-payload"}
+var untypedAnswers = []string{"export-jobs", "export-pipelines", "export-runs", "export-audit-events", "sdk-get-payload"}
 
 // Every other answer says in the document which fields it has: the SDKs and the dashboard take their types from it.
 func TestREST577_EveryAnswerHasAType(t *testing.T) {

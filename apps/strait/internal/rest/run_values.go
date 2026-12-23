@@ -160,7 +160,7 @@ func (s *Server) sendValue(ctx context.Context, w http.ResponseWriter, r *http.R
 // setValueHeaders describes bytes a customer chose: no browser may guess a type for them and render
 // them, and no cache may keep them.
 func setValueHeaders(header http.Header, size int64) {
-	header.Set("Content-Type", "application/octet-stream")
+	header.Set("Content-Type", mediaTypeBytes)
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Content-Length", strconv.FormatInt(size, 10))
 	header.Set("Cache-Control", "private, no-store")
@@ -378,7 +378,7 @@ type readValueInput struct {
 
 type readValueOutput struct {
 	SHA256 string `header:"Strait-Value-Sha256" doc:"Lowercase hex SHA-256 of the value"`
-	Body   []byte `contentType:"application/octet-stream"`
+	Body   []byte
 }
 
 type downloadRunValueInput struct {
@@ -388,5 +388,5 @@ type downloadRunValueInput struct {
 type downloadRunValueOutput struct {
 	Disposition string `header:"Content-Disposition" doc:"attachment, with a file name"`
 	SHA256      string `header:"Strait-Value-Sha256" doc:"Lowercase hex SHA-256 of a value kept in object storage"`
-	Body        []byte `contentType:"application/octet-stream"`
+	Body        []byte
 }

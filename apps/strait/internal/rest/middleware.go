@@ -122,7 +122,7 @@ func acceptsJSONResponse(accept string) bool {
 			part = part[:semi]
 		}
 		switch strings.TrimSpace(part) {
-		case mediaTypeJSON, "application/*", "application/x-ndjson", "text/csv", "*/*":
+		case mediaTypeJSON, "application/*", mediaTypeNDJSON, mediaTypeCSV, "*/*":
 			return true
 		}
 	}

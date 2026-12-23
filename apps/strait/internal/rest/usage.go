@@ -224,7 +224,7 @@ type ExportUsageInput struct {
 	OrgID  string `path:"organization_id"`
 	From   string `query:"from"`
 	To     string `query:"to"`
-	Format string `query:"format"`
+	Format string `query:"format" enum:"csv" doc:"csv when it is not given"`
 }
 
 // ExportUsageOutput uses any Body because the handler writes raw CSV bytes
@@ -265,7 +265,7 @@ func (s *Server) handleExportUsage(ctx context.Context, input *ExportUsageInput)
 			}
 			return nil, internalError("failed to export usage", csvErr)
 		}
-		w.Header().Set("Content-Type", "text/csv")
+		w.Header().Set("Content-Type", mediaTypeCSV)
 		w.Header().Set("Content-Disposition", "attachment; filename="+usageExportFilename(orgID))
 		w.WriteHeader(http.StatusOK)
 		w.Write(csvData) //nolint:errcheck,gosec // The response is committed; a failed write means the client left.

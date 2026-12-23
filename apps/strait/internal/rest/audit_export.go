@@ -61,7 +61,7 @@ const maxExportsPerProjectPerHour = 10
 type ExportAuditEventsInput struct {
 	From         string `query:"from"`
 	To           string `query:"to"`
-	Format       string `query:"format"`
+	Format       string `query:"format" enum:"json,ndjson,csv" doc:"json when it is not given"`
 	ActorID      string `query:"actor_id"`
 	ResourceType string `query:"resource_type"`
 	Cursor       string `query:"cursor" doc:"The next value of a capped export, to continue it"`
@@ -254,10 +254,10 @@ func (s *Server) emitExportCappedIfNeeded(ctx context.Context, page record.Expor
 func setExportFormatHeaders(w http.ResponseWriter, format string) {
 	switch format {
 	case wordCSV:
-		w.Header().Set("Content-Type", "text/csv")
+		w.Header().Set("Content-Type", mediaTypeCSV)
 		w.Header().Set("Content-Disposition", "attachment; filename=audit-events.csv")
 	case wordNDJSON:
-		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.Header().Set("Content-Type", mediaTypeNDJSON)
 		w.Header().Set("Content-Disposition", "attachment; filename=audit-events.ndjson")
 	default:
 		w.Header().Set("Content-Type", mediaTypeJSON)

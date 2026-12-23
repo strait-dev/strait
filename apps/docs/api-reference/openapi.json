@@ -24621,10 +24621,17 @@
             }
           },
           {
+            "description": "json when it is not given",
             "explode": false,
             "in": "query",
             "name": "format",
             "schema": {
+              "description": "json when it is not given",
+              "enum": [
+                "json",
+                "ndjson",
+                "csv"
+              ],
               "type": "string"
             }
           },
@@ -24660,6 +24667,16 @@
             "content": {
               "application/json": {
                 "schema": {}
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "description": "OK"
@@ -31385,10 +31402,16 @@
         "operationId": "export-jobs",
         "parameters": [
           {
+            "description": "json when it is not given",
             "explode": false,
             "in": "query",
             "name": "format",
             "schema": {
+              "description": "json when it is not given",
+              "enum": [
+                "json",
+                "ndjson"
+              ],
               "type": "string"
             }
           }
@@ -31398,6 +31421,11 @@
             "content": {
               "application/json": {
                 "schema": {}
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "description": "OK"
@@ -37321,10 +37349,15 @@
             }
           },
           {
+            "description": "csv when it is not given",
             "explode": false,
             "in": "query",
             "name": "format",
             "schema": {
+              "description": "csv when it is not given",
+              "enum": [
+                "csv"
+              ],
               "type": "string"
             }
           }
@@ -37332,8 +37365,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "description": "OK"
@@ -38239,10 +38274,16 @@
         "operationId": "export-pipelines",
         "parameters": [
           {
+            "description": "json when it is not given",
             "explode": false,
             "in": "query",
             "name": "format",
             "schema": {
+              "description": "json when it is not given",
+              "enum": [
+                "json",
+                "ndjson"
+              ],
               "type": "string"
             }
           }
@@ -38252,6 +38293,11 @@
             "content": {
               "application/json": {
                 "schema": {}
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "description": "OK"
@@ -43036,10 +43082,17 @@
         "operationId": "export-runs",
         "parameters": [
           {
+            "description": "json when it is not given",
             "explode": false,
             "in": "query",
             "name": "format",
             "schema": {
+              "description": "json when it is not given",
+              "enum": [
+                "json",
+                "ndjson",
+                "csv"
+              ],
               "type": "string"
             }
           },
@@ -43065,6 +43118,16 @@
             "content": {
               "application/json": {
                 "schema": {}
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "description": "OK"
@@ -45029,9 +45092,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "application/octet-stream": {
                 "schema": {
-                  "contentEncoding": "base64",
+                  "contentMediaType": "application/octet-stream",
+                  "format": "binary",
                   "type": "string"
                 }
               }
@@ -45555,9 +45619,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "application/octet-stream": {
                 "schema": {
-                  "contentEncoding": "base64",
+                  "contentMediaType": "application/octet-stream",
+                  "format": "binary",
                   "type": "string"
                 }
               }
@@ -46896,9 +46961,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "application/octet-stream": {
                 "schema": {
-                  "contentEncoding": "base64",
+                  "contentMediaType": "application/octet-stream",
+                  "format": "binary",
                   "type": "string"
                 }
               }
@@ -50494,9 +50560,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "application/octet-stream": {
                 "schema": {
-                  "contentEncoding": "base64",
+                  "contentMediaType": "application/octet-stream",
+                  "format": "binary",
                   "type": "string"
                 }
               }

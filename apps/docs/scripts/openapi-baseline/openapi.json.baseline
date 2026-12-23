@@ -1973,6 +1973,21 @@
     ],
     "type": "object"
    },
+   "ChildRun": {
+    "additionalProperties": false,
+    "properties": {
+     "run_id": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "run_id"
+    ],
+    "type": "object"
+   },
    "CloneJobRequest": {
     "additionalProperties": false,
     "properties": {
@@ -6016,6 +6031,80 @@
      "max_attempts",
      "timeout_secs",
      "created_at"
+    ],
+    "type": "object"
+   },
+   "JournalStep": {
+    "additionalProperties": false,
+    "properties": {
+     "attempt": {
+      "format": "int64",
+      "type": "integer"
+     },
+     "branch": {
+      "type": "string"
+     },
+     "child": {
+      "$ref": "#/components/schemas/ChildRun"
+     },
+     "counter": {
+      "format": "int64",
+      "type": "integer"
+     },
+     "decided_by": {
+      "type": "string"
+     },
+     "error": {
+      "$ref": "#/components/schemas/StepError"
+     },
+     "name": {
+      "type": "string"
+     },
+     "order": {
+      "format": "int64",
+      "type": "integer"
+     },
+     "result": {},
+     "result_ref": {
+      "$ref": "#/components/schemas/ValueRef"
+     },
+     "retry_in_ms": {
+      "format": "int64",
+      "type": "integer"
+     },
+     "state": {
+      "enum": [
+       "running",
+       "waiting",
+       "completed",
+       "failed"
+      ],
+      "type": "string"
+     },
+     "timed_out": {
+      "type": "boolean"
+     },
+     "type": {
+      "enum": [
+       "run",
+       "sleep",
+       "sleep_until",
+       "wait_for_event",
+       "invoke",
+       "select",
+       "race",
+       "all",
+       "patched",
+       "defer",
+       "cleanup"
+      ],
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "type",
+     "state"
     ],
     "type": "object"
    },
@@ -12148,6 +12237,32 @@
     ],
     "type": "object"
    },
+   "RunJournal": {
+    "additionalProperties": false,
+    "properties": {
+     "$schema": {
+      "format": "uri",
+      "readOnly": true,
+      "type": "string"
+     },
+     "next": {
+      "type": "string"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/JournalStep"
+      },
+      "type": [
+       "array",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "steps"
+    ],
+    "type": "object"
+   },
    "RunOutput": {
     "additionalProperties": false,
     "properties": {
@@ -12591,8 +12706,16 @@
      "kind": {
       "type": "string"
      },
+     "next_try_at": {
+      "format": "date-time",
+      "type": "string"
+     },
      "timed_out": {
       "type": "boolean"
+     },
+     "wait_until": {
+      "format": "date-time",
+      "type": "string"
      }
     },
     "required": [
@@ -13827,6 +13950,35 @@
      "p95_ms",
      "count",
      "failure_rate"
+    ],
+    "type": "object"
+   },
+   "StepError": {
+    "additionalProperties": false,
+    "properties": {
+     "cut": {
+      "type": "boolean"
+     },
+     "data": {},
+     "message": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "retry": {
+      "type": "boolean"
+     },
+     "retry_after_ms": {
+      "format": "int64",
+      "type": "integer"
+     },
+     "type": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "message"
     ],
     "type": "object"
    },
@@ -22079,6 +22231,11 @@
       "in": "query",
       "name": "format",
       "schema": {
+       "enum": [
+        "json",
+        "ndjson",
+        "csv"
+       ],
        "type": "string"
       }
      },
@@ -22112,6 +22269,16 @@
       "content": {
        "application/json": {
         "schema": {}
+       },
+       "application/x-ndjson": {
+        "schema": {
+         "type": "string"
+        }
+       },
+       "text/csv": {
+        "schema": {
+         "type": "string"
+        }
        }
       }
      },
@@ -28041,6 +28208,10 @@
       "in": "query",
       "name": "format",
       "schema": {
+       "enum": [
+        "json",
+        "ndjson"
+       ],
        "type": "string"
       }
      }
@@ -28050,6 +28221,11 @@
       "content": {
        "application/json": {
         "schema": {}
+       },
+       "application/x-ndjson": {
+        "schema": {
+         "type": "string"
+        }
        }
       }
      },
@@ -33303,6 +33479,9 @@
       "in": "query",
       "name": "format",
       "schema": {
+       "enum": [
+        "csv"
+       ],
        "type": "string"
       }
      }
@@ -33310,8 +33489,10 @@
     "responses": {
      "200": {
       "content": {
-       "application/json": {
-        "schema": {}
+       "text/csv": {
+        "schema": {
+         "type": "string"
+        }
        }
       }
      },
@@ -34118,6 +34299,10 @@
       "in": "query",
       "name": "format",
       "schema": {
+       "enum": [
+        "json",
+        "ndjson"
+       ],
        "type": "string"
       }
      }
@@ -34127,6 +34312,11 @@
       "content": {
        "application/json": {
         "schema": {}
+       },
+       "application/x-ndjson": {
+        "schema": {
+         "type": "string"
+        }
        }
       }
      },
@@ -38379,6 +38569,11 @@
       "in": "query",
       "name": "format",
       "schema": {
+       "enum": [
+        "json",
+        "ndjson",
+        "csv"
+       ],
        "type": "string"
       }
      },
@@ -38404,6 +38599,16 @@
       "content": {
        "application/json": {
         "schema": {}
+       },
+       "application/x-ndjson": {
+        "schema": {
+         "type": "string"
+        }
+       },
+       "text/csv": {
+        "schema": {
+         "type": "string"
+        }
        }
       }
      },
@@ -39621,6 +39826,104 @@
     }
    }
   },
+  "/v2/runs/{run_id}/journal": {
+   "get": {
+    "operationId": "get-run-journal",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "explode": false,
+      "in": "query",
+      "name": "after",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RunJournal"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "500": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-strait-permission": {
+     "all": [
+      "runs:read"
+     ]
+    }
+   }
+  },
   "/v2/runs/{run_id}/lineage": {
    "get": {
     "operationId": "list-run-lineage",
@@ -40030,9 +40333,10 @@
     "responses": {
      "200": {
       "content": {
-       "application/json": {
+       "application/octet-stream": {
         "schema": {
-         "contentEncoding": "base64",
+         "contentMediaType": "application/octet-stream",
+         "format": "binary",
          "type": "string"
         }
        }
@@ -40496,9 +40800,10 @@
     "responses": {
      "200": {
       "content": {
-       "application/json": {
+       "application/octet-stream": {
         "schema": {
-         "contentEncoding": "base64",
+         "contentMediaType": "application/octet-stream",
+         "format": "binary",
          "type": "string"
         }
        }
@@ -41330,6 +41635,15 @@
        }
       }
      },
+     "410": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
      "422": {
       "content": {
        "application/json": {
@@ -41628,6 +41942,145 @@
       }
      },
      "500": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-strait-permission": {
+     "all": [
+      "runs:read"
+     ]
+    }
+   }
+  },
+  "/v2/runs/{run_id}/values/{value_id}": {
+   "get": {
+    "operationId": "download-run-value",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "value_id",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/octet-stream": {
+        "schema": {
+         "contentMediaType": "application/octet-stream",
+         "format": "binary",
+         "type": "string"
+        }
+       }
+      },
+      "headers": {
+       "Content-Disposition": {
+        "schema": {
+         "type": "string"
+        }
+       },
+       "Strait-Value-Sha256": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "500": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "501": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "503": {
       "content": {
        "application/json": {
         "schema": {
@@ -44284,6 +44737,17 @@
      {
       "explode": false,
       "in": "query",
+      "name": "of",
+      "schema": {
+       "enum": [
+        "parent"
+       ],
+       "type": "string"
+      }
+     },
+     {
+      "explode": false,
+      "in": "query",
       "name": "seen",
       "schema": {
        "format": "int64",
@@ -44701,9 +45165,10 @@
     "responses": {
      "200": {
       "content": {
-       "application/json": {
+       "application/octet-stream": {
         "schema": {
-         "contentEncoding": "base64",
+         "contentMediaType": "application/octet-stream",
+         "format": "binary",
          "type": "string"
         }
        }
