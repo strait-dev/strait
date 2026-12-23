@@ -17336,7 +17336,8 @@ export interface operations {
             query?: {
                 from?: string;
                 to?: string;
-                format?: string;
+                /** @description json when it is not given */
+                format?: "json" | "ndjson" | "csv";
                 actor_id?: string;
                 resource_type?: string;
                 /** @description The next value of a capped export, to continue it */
@@ -17355,6 +17356,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/x-ndjson": string;
+                    "text/csv": string;
                 };
             };
             /** @description Bad Request */
@@ -22316,7 +22319,8 @@ export interface operations {
     "export-jobs": {
         parameters: {
             query?: {
-                format?: string;
+                /** @description json when it is not given */
+                format?: "json" | "ndjson";
             };
             header?: never;
             path?: never;
@@ -22331,6 +22335,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/x-ndjson": string;
                 };
             };
             /** @description Bad Request */
@@ -26617,7 +26622,8 @@ export interface operations {
             query?: {
                 from?: string;
                 to?: string;
-                format?: string;
+                /** @description csv when it is not given */
+                format?: "csv";
             };
             header?: never;
             path: {
@@ -26633,7 +26639,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "text/csv": string;
                 };
             };
             /** @description Bad Request */
@@ -27272,7 +27278,8 @@ export interface operations {
     "export-pipelines": {
         parameters: {
             query?: {
-                format?: string;
+                /** @description json when it is not given */
+                format?: "json" | "ndjson";
             };
             header?: never;
             path?: never;
@@ -27287,6 +27294,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/x-ndjson": string;
                 };
             };
             /** @description Bad Request */
@@ -30694,7 +30702,8 @@ export interface operations {
     "export-runs": {
         parameters: {
             query?: {
-                format?: string;
+                /** @description json when it is not given */
+                format?: "json" | "ndjson" | "csv";
                 from?: string;
                 to?: string;
             };
@@ -30711,6 +30720,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/x-ndjson": string;
+                    "text/csv": string;
                 };
             };
             /** @description Bad Request */
@@ -32123,7 +32134,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": string;
+                    "application/octet-stream": string;
                 };
             };
             /** @description Bad Request */
@@ -32487,7 +32498,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": string;
+                    "application/octet-stream": string;
                 };
             };
             /** @description Bad Request */
@@ -33444,7 +33455,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": string;
+                    "application/octet-stream": string;
                 };
             };
             /** @description Bad Request */
@@ -36057,7 +36068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": string;
+                    "application/octet-stream": string;
                 };
             };
             /** @description Unauthorized */

@@ -24,9 +24,10 @@ func (s *Server) registerAudit(t *Table) {
 		Summary: "Export audit events", Tag: tagAudit,
 		Description: "Exports audit events in chain order as CSV, JSON or NDJSON, with their hashes and signatures. A response cut short by the row cap ends with a marker whose next value continues the export.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionAuditRead),
-		Status: http.StatusOK,
-		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeNotFound, CodeInternalError},
-		Handle: s.handleExportAuditEvents,
+		Status:  http.StatusOK,
+		Answers: []string{mediaTypeJSON, mediaTypeNDJSON, mediaTypeCSV},
+		Errors:  []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeNotFound, CodeInternalError},
+		Handle:  s.handleExportAuditEvents,
 	})
 
 	Add(t, Op[VerifyAuditChainInput, VerifyAuditChainOutput]{

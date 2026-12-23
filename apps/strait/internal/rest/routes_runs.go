@@ -50,9 +50,10 @@ func (s *Server) registerRuns(t *Table) {
 		Summary: "Download the payload of a run", Tag: tagRuns,
 		Description: "Streams the payload of a run as a file, both one that is in the run and one that is kept in object storage, where the run holds payload_ref. It needs runs:read, as the run does. A response shorter than its Content-Length failed the check of its hash.",
 		Plane:       PlaneDownload, Permission: Needs(domain.PermissionRunsRead),
-		Status: http.StatusOK,
-		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeRateLimited, CodeInternalError, CodeNotImplemented, CodeServiceUnavailable},
-		Serve:  s.handleReadRunPayload,
+		Status:  http.StatusOK,
+		Answers: []string{mediaTypeBytes},
+		Errors:  []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeRateLimited, CodeInternalError, CodeNotImplemented, CodeServiceUnavailable},
+		Serve:   s.handleReadRunPayload,
 	})
 
 	Add(t, Op[downloadRunValueInput, downloadRunValueOutput]{
@@ -60,9 +61,10 @@ func (s *Server) registerRuns(t *Table) {
 		Summary: "Download the result of a run", Tag: tagRuns,
 		Description: "Streams the result of a run as a file, both one that is in the run and one that is kept in object storage, where the run holds result_ref. It needs runs:read, as the run does. A response shorter than its Content-Length failed the check of its hash.",
 		Plane:       PlaneDownload, Permission: Needs(domain.PermissionRunsRead),
-		Status: http.StatusOK,
-		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeRateLimited, CodeInternalError, CodeNotImplemented, CodeServiceUnavailable},
-		Serve:  s.handleReadRunResult,
+		Status:  http.StatusOK,
+		Answers: []string{mediaTypeBytes},
+		Errors:  []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeRateLimited, CodeInternalError, CodeNotImplemented, CodeServiceUnavailable},
+		Serve:   s.handleReadRunResult,
 	})
 
 	Add(t, Op[GetDebugBundleInput, GetDebugBundleOutput]{

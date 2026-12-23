@@ -53,9 +53,10 @@ func (s *Server) registerSDK(t *Table) {
 		Summary: "Read a large value", Tag: tagSDK,
 		Description: "Streams a value the run uploaded or refers to, such as its payload. The id is the last part of the key of the reference. A response shorter than its Content-Length failed the check of its hash.",
 		Plane:       PlaneRun, Permission: runTokenIsEnough,
-		Status: http.StatusOK,
-		Errors: []ErrorCode{CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeConflict, CodeGone, CodeInternalError, CodeNotImplemented, CodeServiceUnavailable},
-		Serve:  s.handleSDKReadValue,
+		Status:  http.StatusOK,
+		Answers: []string{mediaTypeBytes},
+		Errors:  []ErrorCode{CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeConflict, CodeGone, CodeInternalError, CodeNotImplemented, CodeServiceUnavailable},
+		Serve:   s.handleSDKReadValue,
 	})
 
 	Add(t, Op[SDKEventsInput, SDKEventsOutput]{

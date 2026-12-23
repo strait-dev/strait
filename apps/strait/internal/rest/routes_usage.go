@@ -52,9 +52,10 @@ func (s *Server) registerUsage(t *Table) {
 		Summary: "Export usage data", Tag: tagUsage,
 		Description: "Exports the daily run cost of an organization as CSV with the columns date, project, runs, orchestration_cost_usd, total_usd, and reported_cost_usd. reported_cost_usd is what runs reported they spent themselves and is not part of total_usd. It needs an organization key that is not bound to an environment, a signed-in owner or admin of the organization, or the management secret.",
 		Plane:       PlaneOrganization, Permission: NeedsForOrg(domain.PermissionUsageRead),
-		Status: http.StatusOK,
-		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodePayloadTooLarge, CodeInternalError, CodeNotImplemented},
-		Handle: s.handleExportUsage,
+		Status:  http.StatusOK,
+		Answers: []string{mediaTypeCSV},
+		Errors:  []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodePayloadTooLarge, CodeInternalError, CodeNotImplemented},
+		Handle:  s.handleExportUsage,
 	})
 
 	Add(t, Op[ListCostBudgetsInput, ListCostBudgetsOutput]{

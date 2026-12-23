@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,7 +39,9 @@ type Op[I, O any] struct {
 
 	// Status is the answer of a request that worked. The encoder writes it and the OpenAPI file names it.
 	Status int
-	Errors []ErrorCode
+	// Answers are the content types that the answer of Status can have. None means JSON alone, with the schema of O.
+	Answers []string
+	Errors  []ErrorCode
 	// Deprecated is set on a route that another one replaced.
 	Deprecated *Deprecation
 	// Security is how the OpenAPI file says the caller signs in. Nil is what the plane takes.
@@ -61,6 +64,7 @@ type operation struct {
 	keepsOwnKey  func(body []byte) bool
 	limit        RateLimit
 	status       int
+	answers      []string
 	errors       []ErrorCode
 	deprecated   *Deprecation
 	security     []map[string][]string
@@ -108,7 +112,7 @@ func Add[I, O any](t *Table, op Op[I, O]) {
 	entry := &operation{
 		id: op.ID, method: op.Method, path: op.Path, summary: op.Summary, description: op.Description, tag: op.Tag,
 		plane: op.Plane, needsProject: op.NeedsProject, permission: op.Permission, idempotent: op.Idempotent, keepsOwnKey: op.KeepsOwnKey,
-		limit: op.Limit, status: op.Status, errors: slices.Clone(op.Errors), deprecated: op.Deprecated, security: op.Security,
+		limit: op.Limit, status: op.Status, answers: slices.Clone(op.Answers), errors: slices.Clone(op.Errors), deprecated: op.Deprecated, security: op.Security,
 		handler: op.Serve, in: reflect.TypeFor[I](), out: reflect.TypeFor[O](),
 		document: func(api huma.API, doc huma.Operation) {
 			huma.Register(api, doc, func(context.Context, *I) (*O, error) { return noBody[O]() })
@@ -227,9 +231,30 @@ func (o *operation) openAPI() huma.Operation {
 		Security:      security,
 		Deprecated:    o.deprecated != nil,
 		DefaultStatus: o.status,
+		Responses:     o.contents(),
 		Errors:        statusesOf(o.errors),
 		Extensions:    map[string]any{"x-strait-permission": o.permission.document()},
 	}
+}
+
+// contents describes the content types of the answer, or is nil for JSON alone. The schema of JSON is left for huma to
+// fill in from the type of the answer.
+func (o *operation) contents() map[string]*huma.Response {
+	if len(o.answers) == 0 {
+		return nil
+	}
+	content := make(map[string]*huma.MediaType, len(o.answers))
+	for _, mediaType := range o.answers {
+		content[mediaType] = &huma.MediaType{}
+		switch mediaType {
+		case mediaTypeJSON:
+		case mediaTypeBytes:
+			content[mediaType].Schema = &huma.Schema{Type: huma.TypeString, Format: "binary"}
+		default:
+			content[mediaType].Schema = &huma.Schema{Type: huma.TypeString}
+		}
+	}
+	return map[string]*huma.Response{strconv.Itoa(o.status): {Content: content}}
 }
 
 // RateLimit is the limit of one route for each client address, beside the limit of the project. The zero value
