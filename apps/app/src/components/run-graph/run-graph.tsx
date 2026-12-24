@@ -23,7 +23,7 @@ const GraphCanvas = lazy(() => import("./graph-canvas"));
 const STEP: Size = { width: 184, height: 56 };
 /** Two of these fit next to each other in the side sheet and on a phone. */
 const COMPACT_STEP_WIDTH = 164;
-const END: Size = { width: 128, height: 56 };
+const END: Size = { width: 144, height: 56 };
 const ERROR_HEIGHT = 36;
 const FIXED_KINDS = new Set(["trigger", "queue", "result", "between_steps"]);
 
