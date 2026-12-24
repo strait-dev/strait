@@ -278,7 +278,8 @@
                       "errors/timeout",
                       "errors/transport",
                       "errors/trigger_buffered",
-                      "errors/trigger_many_failed"
+                      "errors/trigger_many_failed",
+                      "errors/workflow_not_registered"
                     ]
                   },
                   {
@@ -390,13 +391,19 @@
                   {
                     "group": "Testing",
                     "pages": [
+                      "errors/strait.test_invalid_error",
                       "errors/strait.test_invalid_journal",
                       "errors/strait.test_invalid_option",
                       "errors/strait.test_invalid_output",
+                      "errors/strait.test_invalid_payload",
+                      "errors/strait.test_invalid_tool",
+                      "errors/strait.test_missing_package",
                       "errors/strait.test_no_wait",
                       "errors/strait.test_not_a_workflow",
                       "errors/strait.test_not_json",
-                      "errors/strait.test_runaway"
+                      "errors/strait.test_not_on_worker",
+                      "errors/strait.test_runaway",
+                      "errors/strait.test_worker_stopped"
                     ]
                   }
                 ]

@@ -1,0 +1,23 @@
+---
+title: "strait.test_worker_stopped"
+description: "The test worker stopped before the call ended, or before it began."
+---
+
+**Raised as:** A `TestEngineError` of `@strait/ts/testing`. It is thrown in your test and never by a real run.
+
+## What it means
+
+The test called `drain()` or `stop()` on the worker of `testWorker`, and a job or a tool call had not ended.
+
+## When it happens
+
+- The test does not await `worker.run(...)` before it stops the worker.
+- The job takes longer than `drainTimeout`, so the worker stopped it.
+- The test uses the worker again after it stopped.
+
+## What to do
+
+- Await each call before `drain()` or `stop()`.
+- Raise `drainTimeout` when the test is about a long job.
+- Pass `ctx.signal` on in the job, so that it ends when the worker stops.
+- Make a new test worker for each test.
