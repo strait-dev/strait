@@ -61,7 +61,7 @@ const CreateOrganizationDialog = ({
     validators: { onChange: insertOrganizationSchema },
     onSubmit: ({ value }) => {
       if (!user.id) {
-        toast.error("User not found, please contact support.");
+        toast.error("Unable to create organization. Sign in again.");
         return;
       }
 
@@ -90,8 +90,7 @@ const CreateOrganizationDialog = ({
           onClose();
           return "Organization created";
         },
-        error:
-          "Error creating organization. Please try again. If the problem persists, contact support.",
+        error: "Unable to create organization. Try again.",
       });
     },
   });

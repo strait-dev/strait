@@ -22,15 +22,15 @@ const EntityNotFound = ({ entity, backTo, backLabel }: EntityNotFoundProps) => {
   const label = backLabel ?? `Back to ${entity}s`;
 
   return (
-    <Empty border={false} className="min-h-[350px]">
+    <Empty border={false} className="min-h-[60dvh]">
       <EmptyHeader>
         <EmptyMedia media="icon" size="lg">
           <HugeiconsIcon className="size-6 text-foreground" icon={SearchIcon} />
         </EmptyMedia>
-        <EmptyTitle>{entity} not found</EmptyTitle>
+        <EmptyTitle className="type-section">{entity} not found</EmptyTitle>
         <EmptyDescription>
-          This {entity.toLowerCase()} doesn't exist or was removed. Check the
-          address.
+          This {entity.toLowerCase()} does not exist in this project, or it was
+          removed. It may be in another project.
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>

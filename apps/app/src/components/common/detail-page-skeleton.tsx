@@ -7,11 +7,11 @@ const TAB_KEYS = ["tab-0", "tab-1", "tab-2"];
 const ROW_KEYS = ["row-0", "row-1", "row-2", "row-3", "row-4", "row-5"];
 
 const DetailPageSkeleton = () => (
-  <Shell>
-    <div className="flex items-start justify-between pb-4">
+  <Shell aria-busy="true" data-page-skeleton="">
+    <div className="flex items-start justify-between pb-1">
       <div className="flex flex-col gap-2">
         <Skeleton className="h-7 w-64 max-w-full" />
-        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-3.5 w-40" />
       </div>
       <Skeleton className="h-9 w-24" />
     </div>

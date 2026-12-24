@@ -62,7 +62,7 @@ const CreateProjectDialog = ({
           {
             loading: "Creating project…",
             success: "Project created",
-            error: "Failed to create project. Please try again.",
+            error: "Unable to create project. Try again.",
           }
         );
 

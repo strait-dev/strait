@@ -12,17 +12,17 @@ import { Link } from "@tanstack/react-router";
 import { AlertIcon } from "@/lib/icons";
 
 const NotFound = () => (
-  <Empty border={false} className="min-h-[400px]">
+  <Empty border={false} className="min-h-[60dvh]">
     <EmptyHeader>
       <EmptyMedia media="icon" size="lg">
-        <HugeiconsIcon className="size-6 text-foreground" icon={AlertIcon} />
+        <HugeiconsIcon className="size-6" icon={AlertIcon} />
       </EmptyMedia>
-      <EmptyTitle>Page not found</EmptyTitle>
+      <EmptyTitle className="type-section">Page not found</EmptyTitle>
       <EmptyDescription>
-        This URL doesn't match any page. It may have been moved or removed.
+        No page has this address. Check it for a typo, or start again from home.
       </EmptyDescription>
     </EmptyHeader>
-    <EmptyContent>
+    <EmptyContent className="flex-row justify-center">
       <Button
         onClick={() => window.history.back()}
         type="button"
@@ -30,7 +30,7 @@ const NotFound = () => (
       >
         Go back
       </Button>
-      <Button render={<Link preload="intent" to="/" />}>Home</Button>
+      <Button render={<Link to="/" />}>Go home</Button>
     </EmptyContent>
   </Empty>
 );

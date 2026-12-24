@@ -25,7 +25,7 @@ export function PageHeading({
   title,
 }: PageHeadingProps) {
   return (
-    <PageHeader className="pb-4">
+    <PageHeader className="pb-1">
       <PageHeaderContent>
         <PageHeaderHeading className="flex-wrap items-center">
           <PageHeaderTitle>{title}</PageHeaderTitle>

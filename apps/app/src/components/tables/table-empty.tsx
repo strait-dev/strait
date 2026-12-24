@@ -9,6 +9,7 @@ import {
   EmptyTitle,
 } from "@setluca/ui/components/empty";
 import type { ReactNode } from "react";
+import { DocsLink } from "@/components/common/docs-link";
 import type { SearchIcon } from "@/lib/icons";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "./resource-table";
 
@@ -16,6 +17,8 @@ type TableEmptyProps = {
   /** What to do next. */
   children?: ReactNode;
   description: string;
+  /** The page of the documentation that teaches this, and the text of its link. */
+  docs?: { label: string; path: string };
   icon: typeof SearchIcon;
   /** Set while a search or a filter is on, so that the table offers a way back to every row. */
   onClearFilters?: () => void;
@@ -26,6 +29,7 @@ type TableEmptyProps = {
 export function TableEmpty({
   children,
   description,
+  docs,
   icon,
   onClearFilters,
   title,
@@ -40,21 +44,26 @@ export function TableEmpty({
             icon={icon}
           />
         </EmptyMedia>
-        <EmptyTitle>{onClearFilters ? "Nothing matches" : title}</EmptyTitle>
+        <EmptyTitle className="type-section">
+          {onClearFilters ? "Nothing matches" : title}
+        </EmptyTitle>
         <EmptyDescription>
           {onClearFilters
-            ? "No row of this page matches the search and the filters."
+            ? "No row on this page matches the search and the filters."
             : description}
         </EmptyDescription>
       </EmptyHeader>
-      {onClearFilters || children ? (
+      {onClearFilters || children || docs ? (
         <EmptyContent>
           {onClearFilters ? (
             <Button onClick={onClearFilters} variant="outline">
               Clear filters
             </Button>
           ) : (
-            children
+            <>
+              {children}
+              {docs ? <DocsLink path={docs.path}>{docs.label}</DocsLink> : null}
+            </>
           )}
         </EmptyContent>
       ) : null}

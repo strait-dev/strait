@@ -15,9 +15,14 @@ const InlineError = ({
   <Alert variant="destructive">
     <HugeiconsIcon className="size-4" icon={AlertIcon} />
     <AlertDescription className="flex items-center justify-between gap-3">
-      <span>{message}</span>
+      <span className="min-w-0">{message}</span>
       {onRetry && (
-        <Button onClick={onRetry} variant="outline">
+        <Button
+          className="shrink-0"
+          onClick={onRetry}
+          size="sm"
+          variant="outline"
+        >
           Retry
         </Button>
       )}

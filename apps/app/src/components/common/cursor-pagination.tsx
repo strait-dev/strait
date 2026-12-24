@@ -43,17 +43,49 @@ export const CursorPagination = <TData extends RowData>({
   const visibleCount =
     "table" in rows ? rows.table.getRowModel().rows.length : rows.rowCount;
   const pageSize = String(cursor.pageSize);
+  // A list that fits on its smallest page has nothing to page through.
+  const canPage =
+    cursor.canGoBack || cursor.hasMore || visibleCount > PAGE_SIZE_OPTIONS[0];
+  // A table has no rows until the browser takes over, which is not the same as an empty one.
+  let summary = "";
+  if (selectedCount > 0) {
+    summary = `${selectedCount} of ${visibleCount} selected`;
+  } else if (isHydrated) {
+    summary = `${visibleCount} row${visibleCount === 1 ? "" : "s"}`;
+  }
 
   return (
-    <div className="flex w-full flex-col gap-2 self-center pt-3 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex-1 text-muted-foreground text-sm tabular-nums">
-        {selectedCount > 0
-          ? `${selectedCount} of ${visibleCount} row(s) selected`
-          : `${visibleCount} row${visibleCount === 1 ? "" : "s"}`}
-      </div>
+    <div className="flex w-full flex-col gap-2 self-center pt-1 sm:flex-row sm:items-center sm:justify-between">
+      <p className="min-h-5 flex-1 text-label text-muted-foreground tabular-nums">
+        {summary}
+      </p>
 
-      <div className="flex items-center justify-between gap-4">
-        <p className="text-muted-foreground text-sm">Results per page</p>
+      {canPage ? (
+        <PageControls
+          cursor={cursor}
+          isHydrated={isHydrated}
+          pageSize={pageSize}
+        />
+      ) : null}
+    </div>
+  );
+};
+
+function PageControls({
+  cursor,
+  isHydrated,
+  pageSize,
+}: {
+  cursor: CursorPaginationProps;
+  isHydrated: boolean;
+  pageSize: string;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div className="flex items-center gap-2">
+        <span className="text-label text-muted-foreground" id="page-size">
+          Rows per page
+        </span>
         <Select
           onValueChange={(value) => {
             if (!value) {
@@ -63,7 +95,7 @@ export const CursorPagination = <TData extends RowData>({
           }}
           value={pageSize}
         >
-          <SelectTrigger className="w-[70px]">
+          <SelectTrigger aria-labelledby="page-size" className="w-16" size="sm">
             <SelectValue placeholder={pageSize} />
           </SelectTrigger>
           <SelectContent side="top">
@@ -83,7 +115,7 @@ export const CursorPagination = <TData extends RowData>({
               aria-label="Go to previous page"
               disabled={!(isHydrated && cursor.canGoBack)}
               onClick={cursor.onPrev}
-              size="icon"
+              size="icon-sm"
               variant="outline"
             >
               <HugeiconsIcon
@@ -98,7 +130,7 @@ export const CursorPagination = <TData extends RowData>({
               aria-label="Go to next page"
               disabled={!(isHydrated && cursor.hasMore)}
               onClick={cursor.onNext}
-              size="icon"
+              size="icon-sm"
               variant="outline"
             >
               <HugeiconsIcon
@@ -112,4 +144,4 @@ export const CursorPagination = <TData extends RowData>({
       </Pagination>
     </div>
   );
-};
+}

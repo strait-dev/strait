@@ -10,7 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import Account from "@/components/(settings)/account";
 import { AuthorizedApps } from "@/components/(settings)/authorized-apps";
-import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
+import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
 import { PageHeading } from "@/components/common/page-heading";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
@@ -30,7 +30,7 @@ export const Route = createFileRoute("/app/settings/")({
     };
   },
   head: () => ({ meta: seo({ title: "Settings" }) }),
-  errorComponent: DefaultCatchBoundary,
+  errorComponent: ErrorComponent,
   notFoundComponent: () => <NotFound />,
   component: RouteComponent,
 });
@@ -48,20 +48,28 @@ function RouteComponent() {
         title="Settings"
       />
       <Tabs className="w-full" defaultValue="account">
-        <TabsList>
-          <TabsTrigger className="flex items-center gap-2" value="account">
-            <HugeiconsIcon className="size-4" icon={UserIcon} />
-            Account
-          </TabsTrigger>
-          {showApps ? (
-            <TabsTrigger className="flex items-center gap-2" value="apps">
-              <HugeiconsIcon className="size-4" icon={LinkSquareIcon} />
-              Authorized apps
+        {/* One tab alone is no choice. A screen reader still finds the name of the panel. */}
+        <div className={showApps ? undefined : "sr-only"}>
+          {" "}
+          <TabsList>
+            <TabsTrigger className="flex items-center gap-2" value="account">
+              <HugeiconsIcon className="size-4" icon={UserIcon} />
+              Account
             </TabsTrigger>
-          ) : null}
-        </TabsList>
+            {showApps ? (
+              <TabsTrigger className="flex items-center gap-2" value="apps">
+                <HugeiconsIcon className="size-4" icon={LinkSquareIcon} />
+                Authorized apps
+              </TabsTrigger>
+            ) : null}
+          </TabsList>
+        </div>
 
-        <TabsContent className="mt-6 max-w-3xl space-y-6" value="account">
+        <TabsContent
+          className="max-w-3xl space-y-6 data-[apps]:mt-6"
+          data-apps={showApps || undefined}
+          value="account"
+        >
           <Account user={session.user} />
         </TabsContent>
 

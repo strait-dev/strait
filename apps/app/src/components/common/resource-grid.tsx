@@ -24,6 +24,8 @@ type ResourceGridProps<Row extends { id: string }> = {
     icon: typeof SearchIcon;
     title: string;
     description: string;
+    /** The page of the documentation that teaches this, and the text of its link. */
+    docs?: { label: string; path: string };
     /** Set while a search or a filter is on. */
     onClearFilters?: () => void;
   };

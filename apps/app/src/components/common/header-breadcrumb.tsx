@@ -6,9 +6,13 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@setluca/ui/components/breadcrumb";
+import { useSidebar } from "@setluca/ui/components/sidebar";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Fragment } from "react";
+import { projectsQueryOptions } from "@/hooks/api/use-projects";
 import { shortRunId } from "@/lib/run-id";
+import type { AuthUser } from "@/routes/__root";
 
 const ROUTE_LABELS: Record<string, string> = {
   app: "Home",
@@ -45,7 +49,30 @@ function idSegmentLabel(segment: string) {
   return shortRunId(segment);
 }
 
-const HeaderBreadcrumb = () => {
+/** The project is named in the side menu, and here when that menu is out of sight. A phone has room for the page only. */
+function ProjectCrumb({ user }: { user: AuthUser }) {
+  const { isMobile, state } = useSidebar();
+  const { data: projects } = useQuery(
+    projectsQueryOptions(user.defaultOrganizationId ?? "")
+  );
+  const project = projects?.find(({ id }) => id === user.activeProjectId);
+
+  if (!project || (state === "expanded" && !isMobile)) {
+    return null;
+  }
+  return (
+    <>
+      <BreadcrumbItem className="hidden min-w-0 max-w-32 sm:inline-flex">
+        <span className="truncate" title={project.name}>
+          {project.name}
+        </span>
+      </BreadcrumbItem>
+      <BreadcrumbSeparator className="hidden sm:inline-flex" />
+    </>
+  );
+}
+
+const HeaderBreadcrumb = ({ user }: { user: AuthUser }) => {
   const pathname = useRouterState({
     select: (s) => s.location.pathname,
   });
@@ -59,7 +86,7 @@ const HeaderBreadcrumb = () => {
 
   const crumbs =
     segments.length === 0
-      ? [{ label: "Overview", href: "/app", isPage: true }]
+      ? [{ label: "Getting started", href: "/app", isPage: true }]
       : [];
 
   for (let i = 0; i < segments.length; i++) {
@@ -103,13 +130,17 @@ const HeaderBreadcrumb = () => {
 
   return (
     <Breadcrumb className="min-w-0">
-      <BreadcrumbList className="flex-nowrap overflow-hidden">
+      <BreadcrumbList className="flex-nowrap overflow-hidden text-label">
+        <ProjectCrumb user={user} />
         {crumbs.map((crumb, i) => (
           <Fragment key={crumb.href}>
             {i > 0 && <BreadcrumbSeparator />}
             <BreadcrumbItem className={crumb.isPage ? "min-w-0" : "shrink-0"}>
               {crumb.isPage ? (
-                <BreadcrumbPage className="truncate" title={crumb.label}>
+                <BreadcrumbPage
+                  className="truncate font-medium"
+                  title={crumb.label}
+                >
                   {crumb.label}
                 </BreadcrumbPage>
               ) : (

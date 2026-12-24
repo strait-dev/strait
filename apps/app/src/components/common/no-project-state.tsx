@@ -35,11 +35,11 @@ const NoProjectState = ({ user }: Props) => {
             icon={BriefcaseIcon}
           />
         </EmptyMedia>
-        <EmptyTitle>No project selected</EmptyTitle>
+        <EmptyTitle className="type-section">No project selected</EmptyTitle>
         <EmptyDescription>
           {mustAsk
             ? "Ask an owner or admin of your organization for a role in a project."
-            : "Create a project to start managing your jobs and pipelines."}
+            : "A project holds your jobs, pipelines and workflows. Create one to start."}
         </EmptyDescription>
       </EmptyHeader>
 

@@ -13,7 +13,7 @@ import DeleteOrganization from "@/components/(settings)/delete-organization";
 import OrganizationInfo from "@/components/(settings)/organization-info";
 import PendingInvitations from "@/components/(settings)/pending-invitations";
 import TeamMembers from "@/components/(settings)/team-members";
-import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
+import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
 import { PageHeading } from "@/components/common/page-heading";
 import { organizationQueryOptions } from "@/hooks/auth/use-organization";
@@ -35,7 +35,7 @@ export const Route = createFileRoute("/app/org/$id")({
     return { session };
   },
   head: () => ({ meta: seo({ title: "Organization" }) }),
-  errorComponent: DefaultCatchBoundary,
+  errorComponent: ErrorComponent,
   notFoundComponent: () => <NotFound />,
   component: RouteComponent,
 });
