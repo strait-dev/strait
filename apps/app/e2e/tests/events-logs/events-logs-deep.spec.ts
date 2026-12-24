@@ -69,7 +69,7 @@ test.describe("Waits deep coverage", () => {
     const eventRow = page.getByRole("row", { name: new RegExp(eventKey) });
     await expect(eventRow).toBeVisible();
     await expect(
-      eventRow.getByRole("cell", { name: "pipeline_step" })
+      eventRow.getByRole("cell", { name: "pipeline step" })
     ).toBeVisible();
     await expect(
       eventRow.getByRole("cell", { name: "event", exact: true })
@@ -117,7 +117,7 @@ test.describe("Waits deep coverage", () => {
 
     const row = page.getByRole("row", { name: new RegExp(eventKey) });
     await expect(row).toBeVisible();
-    await expect(row).toContainText("pipeline_step");
+    await expect(row).toContainText("pipeline step");
     await expect(row).toContainText("event");
   });
 });

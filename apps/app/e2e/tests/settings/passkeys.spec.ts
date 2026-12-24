@@ -14,7 +14,9 @@ test.describe("Passkeys", () => {
     const panel = page.getByRole("tabpanel", { name: "Account" });
     await expect(panel.getByText("Passkeys", { exact: true })).toBeVisible();
     await expect(
-      panel.getByText("Manage passkeys for passwordless sign in.")
+      panel.getByText(
+        "Sign in with your fingerprint, your face or a security key."
+      )
     ).toBeVisible();
   });
 
@@ -23,9 +25,7 @@ test.describe("Passkeys", () => {
   }) => {
     const panel = page.getByRole("tabpanel", { name: "Account" });
     await expect(
-      panel.getByText(
-        "No passkeys registered. Add one to enable passwordless sign in."
-      )
+      panel.getByText("No passkeys yet. Add one to sign in without a password.")
     ).toBeVisible();
     await expect(
       panel.getByRole("button", { name: "Add passkey" })

@@ -99,11 +99,11 @@ test.describe("Webhook delivery lifecycle", () => {
       .getByRole("table");
     await expect(deliveriesTable).toBeVisible();
     await expect(
-      deliveriesTable.getByRole("row", { name: /Failed\s+500\s+3\/3/ })
+      deliveriesTable.getByRole("row", { name: /Gave up\s+500\s+3 of 3/ })
     ).toBeVisible();
 
     await chooseRowAction(
-      deliveriesTable.getByRole("row", { name: /Failed/ }).first(),
+      deliveriesTable.getByRole("row", { name: /Gave up/ }).first(),
       "Send again"
     );
     await expect(page.getByText("Sending it again.")).toBeVisible();

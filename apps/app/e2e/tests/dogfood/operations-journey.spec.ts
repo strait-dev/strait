@@ -225,7 +225,7 @@ test.describe("Dogfood operations journeys", () => {
       await page.getByLabel("Search").fill(eventKey);
       const receivedRow = page.getByRole("row", { name: new RegExp(eventKey) });
       await expect(receivedRow).toBeVisible({ timeout: 15_000 });
-      await expect(receivedRow).toContainText("pipeline_step");
+      await expect(receivedRow).toContainText("pipeline step");
       await expect(receivedRow).toContainText("event");
     } finally {
       await data.cleanup.run();

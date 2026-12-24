@@ -19,6 +19,9 @@ type FacetedStatusFilterProps = {
  * filter that it edits by its id, so the id of the last pick is kept: with
  * another id the menu forgets its ticks. A pick from a menu that was opened
  * again arrives as a second filter, and joins the values of the first.
+ *
+ * `values` often come back through the address of the page, which takes a
+ * moment. The picks are shown at once, so a fast second pick keeps the first.
  */
 export function FacetedStatusFilter({
   field = "status",
@@ -28,14 +31,20 @@ export function FacetedStatusFilter({
   values,
 }: FacetedStatusFilterProps) {
   const [filterId, setFilterId] = useState(field);
+  const [picks, setPicks] = useState(values);
+  const [seen, setSeen] = useState(values.join());
+  if (seen !== values.join()) {
+    setSeen(values.join());
+    setPicks(values);
+  }
   const filters: Filter[] =
-    values.length > 0
+    picks.length > 0
       ? [
           {
             field,
             id: filterId,
             operator: "is_any_of",
-            values,
+            values: picks,
           },
         ]
       : [];
@@ -53,9 +62,11 @@ export function FacetedStatusFilter({
       filters={filters}
       i18n={{ addFilter: "Filter" }}
       onChange={(nextFilters) => {
-        const picked = nextFilters.filter((filter) => filter.field === field);
-        setFilterId(picked.at(-1)?.id ?? field);
-        onChange([...new Set(picked.flatMap((filter) => filter.values))]);
+        const own = nextFilters.filter((filter) => filter.field === field);
+        const next = [...new Set(own.flatMap((filter) => filter.values))];
+        setFilterId(own.at(-1)?.id ?? field);
+        setPicks(next);
+        onChange(next);
       }}
     />
   );

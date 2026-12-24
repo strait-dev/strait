@@ -91,7 +91,7 @@ test.describe("Runs List", () => {
       page.getByRole("option", { name: "Status" })
     );
     await page.getByRole("option", { name: "Status" }).click();
-    await page.getByRole("option", { name: "completed", exact: true }).click();
+    await page.getByRole("option", { name: "Completed", exact: true }).click();
     await page.keyboard.press("Escape");
 
     await expect(runRow(page, completedRunId)).toBeVisible();
@@ -104,10 +104,12 @@ test.describe("Runs List", () => {
       page.getByRole("option", { name: "Status" })
     );
     await page.getByRole("option", { name: "Status" }).click();
-    await page.getByRole("option", { name: "completed", exact: true }).click();
+    await page.getByRole("option", { name: "Completed", exact: true }).click();
     await expect(runRow(page, failedRunId)).toHaveCount(0);
 
-    await page.getByRole("option", { name: "failed", exact: true }).click();
+    await page
+      .getByRole("option", { name: "Dead letter", exact: true })
+      .click();
     await page.keyboard.press("Escape");
     await expect(runRow(page, completedRunId)).toBeVisible();
     await expect(runRow(page, failedRunId)).toBeVisible();
@@ -156,7 +158,10 @@ test.describe("Runs List", () => {
   test("clicking a row opens the run detail sheet", async ({ page }) => {
     const sheet = page.getByTestId("run-detail-sheet");
     await clickUntilVisible(
-      runRow(page, completedRunId).getByRole("cell").nth(3),
+      runRow(page, completedRunId).getByRole("cell", {
+        name: "Job",
+        exact: true,
+      }),
       sheet
     );
 

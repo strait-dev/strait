@@ -107,9 +107,7 @@ test.describe("Jobs and runs lifecycle", () => {
     await page.goto(`/app/runs/${completedRunId}`, {
       waitUntil: "domcontentloaded",
     });
-    await expect(
-      page.getByRole("heading", { name: completedRunId })
-    ).toBeVisible();
+    await expect(page.getByText(completedRunId).first()).toBeVisible();
 
     await page.goto(`/app/runs/${failedRunId}`, {
       waitUntil: "domcontentloaded",

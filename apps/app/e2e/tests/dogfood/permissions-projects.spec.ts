@@ -211,9 +211,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await page.goto(`/app/runs/${readableFailedRun.id}`, {
       waitUntil: "domcontentloaded",
     });
-    await expect(
-      page.getByRole("heading", { name: readableFailedRun.id })
-    ).toBeVisible();
+    await expect(page.getByText(readableFailedRun.id).first()).toBeVisible();
 
     const replayButton = page.getByRole("button", { name: "Replay" });
     await expect(replayButton).toBeHidden();

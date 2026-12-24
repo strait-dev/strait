@@ -40,7 +40,7 @@ test.describe("Dead letters", () => {
     for (const fixture of [first, second]) {
       const row = dlqRow(page, fixture.run.id);
       await expect(row).toBeVisible();
-      await expect(row).toContainText(fixture.job.id.slice(-8));
+      await expect(row).toContainText(fixture.job.name);
       await expect(row).toContainText(
         /exhausted retries in e2e|endpoint returned 400/
       );

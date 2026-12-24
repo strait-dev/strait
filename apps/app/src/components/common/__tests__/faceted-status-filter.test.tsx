@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { FacetedStatusFilter } from "../faceted-status-filter";
@@ -8,12 +8,15 @@ const OPTIONS = ["Failed", "Queued", "Waiting"].map((label) => ({
   value: label.toLowerCase(),
 }));
 
-function List() {
+/** A list whose filter goes through the address, which can take a moment. */
+function List({ delay = 0 }: { delay?: number }) {
   const [values, setValues] = useState<string[]>([]);
   return (
     <>
       <FacetedStatusFilter
-        onChange={setValues}
+        onChange={(next) =>
+          delay ? setTimeout(() => setValues(next), delay) : setValues(next)
+        }
         options={OPTIONS}
         values={values}
       />
@@ -22,7 +25,17 @@ function List() {
   );
 }
 
-const option = (name: string) => screen.findByRole("option", { name });
+const shown = () => screen.getByRole("status").textContent;
+
+/** Picks an option, again if the menu was not listening yet. */
+async function pick(name: string, result: string) {
+  await waitFor(() => {
+    if (shown() !== result) {
+      fireEvent.click(screen.getByRole("option", { name }));
+    }
+    expect(shown()).toBe(result);
+  });
+}
 
 async function openStatuses() {
   fireEvent.click(screen.getByRole("button", { name: "Filter" }));
@@ -47,24 +60,29 @@ describe("FacetedStatusFilter", () => {
     render(<List />);
 
     await openStatuses();
-    fireEvent.click(await option("Failed"));
-    fireEvent.click(await option("Queued"));
-    expect(screen.getByRole("status").textContent).toBe("failed,queued");
-
-    fireEvent.click(await option("Failed"));
-    expect(screen.getByRole("status").textContent).toBe("queued");
+    await pick("Failed", "failed");
+    await pick("Queued", "failed,queued");
+    await pick("Failed", "queued");
   });
 
   it("adds to the chosen statuses when the menu is opened again", async () => {
     render(<List />);
 
     await openStatuses();
-    fireEvent.click(await option("Failed"));
+    await pick("Failed", "failed");
     fireEvent.keyDown(document.activeElement ?? document.body, {
       key: "Escape",
     });
     await openStatuses();
-    fireEvent.click(await option("Waiting"));
-    expect(screen.getByRole("status").textContent).toBe("failed,waiting");
+    await pick("Waiting", "failed,waiting");
+  });
+
+  it("keeps the first of two fast picks", async () => {
+    render(<List delay={50} />);
+
+    await openStatuses();
+    fireEvent.click(await screen.findByRole("option", { name: "Failed" }));
+    fireEvent.click(screen.getByRole("option", { name: "Queued" }));
+    await waitFor(() => expect(shown()).toBe("failed,queued"));
   });
 });

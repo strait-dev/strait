@@ -60,8 +60,10 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
 
     try {
       await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
-      await expect(page.getByText("Total runs (24h)")).toBeVisible();
-      await expect(page.getByText("Queued", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "Runs over time" })
+      ).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Queued/ })).toBeVisible();
 
       await navigateViaSidebar(page, "Jobs", "/app/jobs");
       await page.getByLabel("Search").fill(job.name);
