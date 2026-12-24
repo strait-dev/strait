@@ -52,7 +52,7 @@ var sourceGuards = []guard{
 		"TestNewCallRequest_SignedEnvelope_PROTO039_WFL163", "TestProtocolMessages_WFL231_WhatTheServerSendsFitsTheSchemas",
 	}},
 	{dir: "internal/workflowclient"},
-	{dir: "internal/workers/protocol", tests: []string{"TestProtocolBreakingChanges", "TestProtocolFixtures"}},
+	{dir: "internal/workers/protocol", tests: []string{"TestProtocolBreakingChanges", "TestProtocolFixtures", "TestSDK163_EverySharedErrorCodeHasAPage", "TestSDK163_TheSharedNamesStandAlone"}},
 	{dir: "internal/config", tests: []string{
 		"TestCFG042OnlyConfigReadsTheEnvironment", "TestCFG043EnvDocsListEveryVariable", "TestCFG121_ZeroLoadsWhereTheDocsGiveItAMeaning", "TestCFG123_EverySettingIsRead",
 		"TestEnvExample_ListsAllAuditVars",
