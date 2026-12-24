@@ -161,6 +161,10 @@ async function switchProject(
   const option = page.getByRole("menuitemcheckbox", { name: targetName });
   await openProjectMenu(page, currentName, option);
   await option.click();
+  // The menu shows the new name before the switch is saved.
+  await expect(page.getByText(`Now in ${targetName}`)).toBeVisible({
+    timeout: 15_000,
+  });
 }
 
 async function openProjectMenu(
