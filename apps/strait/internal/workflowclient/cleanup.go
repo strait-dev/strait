@@ -20,7 +20,7 @@ func (cs *callState) executeCleanup(ctx context.Context, workflow Workflow, inpu
 	if err := cs.loadJournal(ctx, cs.call.Journal, cs.call.Next, nil); err != nil {
 		return &Outcome{Outcome: OutcomeStopped, Message: "the journal of the cleanup run could not be read"}
 	}
-	failed := cs.runDefers(ctx, defers)
+	failed, stopped := cs.runDefers(ctx, defers)
 
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
@@ -30,8 +30,9 @@ func (cs *callState) executeCleanup(ctx context.Context, workflow Workflow, inpu
 		out := *cs.end
 		out.Met = &met
 		return &out
-	case cs.halted || cs.pause:
-		return &Outcome{Outcome: OutcomeContinue, Met: &met}
+	case stopped || cs.halted || cs.pause:
+		// A cleanup waits for its next try, or the call stopped to save: the cleanups are not over.
+		return cs.pausedOutcomeLocked(met)
 	case failed > 0:
 		return &Outcome{Outcome: OutcomeFailed, Met: &met, Error: clientError(TypeCleanupFailed, strconv.Itoa(failed)+" cleanups failed").body()}
 	}
@@ -68,11 +69,10 @@ func (cs *callState) collectDefers(ctx context.Context, workflow Workflow, input
 	return defers, nil
 }
 
-// runDefers runs the cleanups in order and returns how many failed. A control error stops them:
-// the call ended, or must stop to save.
-func (cs *callState) runDefers(ctx context.Context, defers []deferred) int {
+// runDefers runs the cleanups in order and returns how many failed, and whether a control error
+// stopped them: the call ended, must stop to save, or a cleanup waits for its next try.
+func (cs *callState) runDefers(ctx context.Context, defers []deferred) (failed int, stopped bool) {
 	root := &Context{cs: cs, ctx: ctx}
-	failed := 0
 	for _, d := range defers {
 		fn := d.fn
 		//nolint:contextcheck // saves run under the context the call owns, which ctx is
@@ -80,11 +80,11 @@ func (cs *callState) runDefers(ctx context.Context, defers []deferred) int {
 			return nil, fn(ctx, step)
 		}, stepOptions{})
 		if isControl(err) {
-			break
+			return failed, true
 		}
 		if err != nil {
 			failed++
 		}
 	}
-	return failed
+	return failed, false
 }

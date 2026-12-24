@@ -1050,6 +1050,44 @@
       }
     },
     {
+      "name": "a cleanup that must wait for its next try ends the call with waiting, before the next cleanup",
+      "call": {
+        "run_id": "run_01h455vb4pex5vsknk084sn03c",
+        "cleanup": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "journal": [
+            {
+              "name": "release",
+              "type": "defer",
+              "state": "completed",
+              "order": 1
+            },
+            {
+              "name": "refund",
+              "type": "defer",
+              "state": "completed",
+              "order": 2
+            }
+          ],
+          "steps": 2
+        }
+      },
+      "strait": {
+        "tries": { "refund": 3 },
+        "retry_in_ms": { "refund": 60000 }
+      },
+      "code": [
+        { "op": "defer", "name": "release" },
+        { "op": "defer", "name": "refund", "fails": true }
+      ],
+      "want": {
+        "outcome": "waiting",
+        "met": 1,
+        "blocked": [{ "name": "refund" }],
+        "ran": ["cleanup:refund"]
+      }
+    },
+    {
       "name": "a cleanup call does not run a cleanup that the journal of the cleanup run has already",
       "call": {
         "run_id": "run_01h455vb4pex5vsknk084sn03c",

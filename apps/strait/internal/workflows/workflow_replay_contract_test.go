@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -34,6 +35,10 @@ func (j refJournal) ReadResolvedWorkflowSteps(context.Context, store.ProjectScop
 
 func (refJournal) GetWorkflowRetryPolicy(context.Context, string) (json.RawMessage, error) {
 	return nil, nil
+}
+
+func (refJournal) ReadWorkflowRunTimeLeft(context.Context, store.TenantScope, string) (time.Duration, bool, error) {
+	return 0, false, nil
 }
 
 func (j refJournal) ReadWorkflowJournal(context.Context, store.ProjectScope, string, uuid.UUID, int) (store.JournalPage, error) {

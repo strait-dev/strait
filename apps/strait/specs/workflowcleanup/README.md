@@ -41,7 +41,9 @@ parent that may wait between calls and end `completed`, `failed`, `canceled`, `t
    under the lock of the attempt. Cleanups run from the highest number down. `created_at` does not work: all rows of one
    group commit have the same `now()`.
 6. **Each cleanup is a step of the cleanup run**, saved before the next one starts, with its own tries. One that fails for good
-   is saved as `failed`, and the next one runs. The cleanup run then ends `failed`.
+   is saved as `failed`, and the next one runs. The cleanup run then ends `failed`. A next try waits before the cleanups
+   after it, so one that would start only after the deadline of the cleanup run is not made: that cleanup is `failed`
+   at once (`workflows.Saver.Save`). Else the deadline ends the run before the others had their turn.
 7. **A cleanup call replays the parent first.** The cleanups are functions inside the customer's code, so the request holds two journals:
    the one of the parent, to build the functions again, and the one of the cleanup run. The client stops the replay at the
    first step that has no row, and never runs it. The request has a flag for this mode.

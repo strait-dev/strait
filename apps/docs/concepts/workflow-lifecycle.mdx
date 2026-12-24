@@ -41,7 +41,8 @@ When the run ends in any way but `code_changed`, Strait creates one cleanup run.
 1. The call of the cleanup run carries the journal of the ended run.
 2. Your code walks the workflow over that journal, runs none of its steps, and collects the cleanup functions.
 3. It runs them from the highest order down, each with the idempotency key of its `defer` step, and saves each as a step of type `cleanup`.
-4. A cleanup that fails for good does not stop the next one. When any failed, the cleanup run ends `failed` with `strait.cleanup_failed`. The run whose cleanups they were keeps its own end.
+4. A cleanup that fails is tried again by the retry policy of the workflow, before the next cleanup runs. An error with `retry: false` ends it at once. So does a next try that would start after the timeout of the cleanup run.
+5. A cleanup that fails for good does not stop the next one. When any failed, the cleanup run ends `failed` with `strait.cleanup_failed`. The run whose cleanups they were keeps its own end.
 
 A cleanup function may not run steps, and the call of a cleanup run can save only `cleanup` steps. A cleanup run has a run timeout of 5 minutes. A project can [set another one](/reference/workflow-limits#limits-a-project-sets) with `workflow_cleanup_timeout_secs`, from 1 minute to 1 hour. A cleanup run cannot be replayed.
 
