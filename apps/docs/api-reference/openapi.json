@@ -16866,12 +16866,7 @@
           "name": {
             "type": "string"
           },
-          "schema": {
-            "type": [
-              "",
-              "null"
-            ]
-          },
+          "schema": {},
           "signature_algorithm": {
             "type": [
               "string",
@@ -16909,11 +16904,7 @@
             "type": "boolean"
           },
           "filter": {
-            "description": "Replaces the filter. Null removes it, and then every event of the source starts the target.",
-            "type": [
-              "",
-              "null"
-            ]
+            "description": "Replaces the filter. Null removes it, and then every event of the source starts the target."
           },
           "target": {
             "$ref": "#/components/schemas/Target"
@@ -17065,12 +17056,7 @@
           "name": {
             "type": "string"
           },
-          "payload_schema": {
-            "type": [
-              "",
-              "null"
-            ]
-          },
+          "payload_schema": {},
           "poison_pill_threshold": {
             "description": "Consecutive identical errors before a run goes to the dead letters. null or 0 turns this off.",
             "format": "int64",
@@ -17099,12 +17085,7 @@
               "null"
             ]
           },
-          "result_schema": {
-            "type": [
-              "",
-              "null"
-            ]
-          },
+          "result_schema": {},
           "retry_delays_secs": {
             "items": {
               "format": "int64",
@@ -17713,11 +17694,7 @@
             "type": "string"
           },
           "payload": {
-            "description": "Replaces the payload. Null removes it.",
-            "type": [
-              "",
-              "null"
-            ]
+            "description": "Replaces the payload. Null removes it."
           },
           "timezone": {
             "description": "Empty or null follows the time zone of the project.",
@@ -42704,10 +42681,12 @@
             }
           },
           {
+            "description": "Lists the runs in any of these states, with commas between them, such as failed,timed_out.",
             "explode": false,
             "in": "query",
             "name": "statuses",
             "schema": {
+              "description": "Lists the runs in any of these states, with commas between them, such as failed,timed_out.",
               "items": {
                 "type": "string"
               },
@@ -48350,7 +48329,7 @@
     },
     "/v2/sdk/runs/{run_id}/continue": {
       "post": {
-        "description": "Signals that the run should continue with a new execution step. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.\n\nPermission: none. The token of the run is enough.",
+        "description": "Starts the next run of a chain. The calling run does not end: it goes on until its code returns. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.\n\nPermission: none. The token of the run is enough.",
         "operationId": "sdk-continue",
         "parameters": [
           {

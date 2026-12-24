@@ -15263,12 +15263,7 @@
      "name": {
       "type": "string"
      },
-     "schema": {
-      "type": [
-       "",
-       "null"
-      ]
-     },
+     "schema": {},
      "signature_algorithm": {
       "type": [
        "string",
@@ -15301,12 +15296,7 @@
      "enabled": {
       "type": "boolean"
      },
-     "filter": {
-      "type": [
-       "",
-       "null"
-      ]
-     },
+     "filter": {},
      "target": {
       "$ref": "#/components/schemas/Target"
      }
@@ -15447,12 +15437,7 @@
      "name": {
       "type": "string"
      },
-     "payload_schema": {
-      "type": [
-       "",
-       "null"
-      ]
-     },
+     "payload_schema": {},
      "poison_pill_threshold": {
       "format": "int64",
       "type": [
@@ -15480,12 +15465,7 @@
        "null"
       ]
      },
-     "result_schema": {
-      "type": [
-       "",
-       "null"
-      ]
-     },
+     "result_schema": {},
      "retry_delays_secs": {
       "items": {
        "format": "int64",
@@ -16043,12 +16023,7 @@
       ],
       "type": "string"
      },
-     "payload": {
-      "type": [
-       "",
-       "null"
-      ]
-     },
+     "payload": {},
      "timezone": {
       "type": [
        "string",

@@ -78,6 +78,29 @@ func TestREST581_ANullResetsASettingAndTheSchemaSaysSo(t *testing.T) {
 	}
 }
 
+// No schema of the document names a type that JSON Schema does not have.
+func TestREST581_EveryTypeOfTheDocumentHasAName(t *testing.T) {
+	t.Parallel()
+	known := []any{"array", "boolean", "integer", "null", "number", "object", "string"}
+	var check func(path string, node any)
+	check = func(path string, node any) {
+		switch value := node.(type) {
+		case map[string]any:
+			for name, child := range value {
+				if kinds, ok := child.([]any); ok && name == "type" {
+					assert.Subset(t, known, kinds, path)
+				}
+				check(path+"/"+name, child)
+			}
+		case []any:
+			for i, child := range value {
+				check(fmt.Sprintf("%s/%d", path, i), child)
+			}
+		}
+	}
+	check("", wholeOpenAPI(t, newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)))
+}
+
 func mustBeOr(value any) []any {
 	list, _ := value.([]any)
 	return list
