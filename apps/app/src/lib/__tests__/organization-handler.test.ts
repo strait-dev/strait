@@ -39,6 +39,7 @@ vi.mock("@tanstack/react-start", async (original) => ({
 }));
 
 vi.mock("@tanstack/react-start/server", () => ({
+  getRequest: () => new Request("http://app.test/"),
   getRequestHeaders: () => new Headers(),
 }));
 

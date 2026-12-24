@@ -1,4 +1,3 @@
-import { getRequestHeaders } from "@tanstack/react-start/server";
 import { Data, Effect } from "effect";
 import type {
   ApiAnswer,
@@ -11,7 +10,7 @@ import {
   apiFailureMessage,
   REFUSED_PATH_SEGMENT,
 } from "@/lib/api-error-status";
-import { getAuth } from "@/lib/auth.server";
+import { requestSession } from "@/lib/request-session.server";
 import { runPromiseUnwrapped } from "@/lib/run-unwrapped";
 import {
   issueSessionToken,
@@ -202,7 +201,7 @@ type PersonCredentials = { token: string; activeProjectId?: string };
 
 /**
  * The token and the active project of the person who sent the current request.
- * The session is read again for each call, so that a sign-out counts at once.
+ * The session is read again for each request, so that a sign-out counts at once.
  * Without a session the call fails: nothing else may call the API for a person.
  */
 function personCredentialsEffect(
@@ -215,12 +214,7 @@ function personCredentialsEffect(
 
   return Effect.gen(function* () {
     const session = yield* Effect.tryPromise({
-      try: async () =>
-        (await (
-          await getAuth()
-        ).api.getSession({
-          headers: getRequestHeaders(),
-        })) as SignedInSession | null,
+      try: async () => (await requestSession()) as SignedInSession | null,
       catch: failWith("session_resolution_error", "Unable to read the session"),
     });
     if (!(session?.user && session.session)) {

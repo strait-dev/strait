@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeaders } from "@tanstack/react-start/server";
-import { getAuth } from "./auth.server";
+import type { getAuth } from "./auth.server";
+import { requestSession } from "./request-session.server";
 import { reuseSession } from "./session-reuse";
 
 type BetterAuthSession = NonNullable<
@@ -26,8 +26,7 @@ function toPublicSession(
 }
 
 const readSession = createServerFn({ method: "GET" }).handler(async () => {
-  const headers = getRequestHeaders();
-  const session = await (await getAuth()).api.getSession({ headers });
+  const session = await requestSession();
   return toPublicSession(session ?? null);
 });
 
