@@ -656,7 +656,7 @@ type WorkerRegistration struct {
 	Name     string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Queues   []string               `protobuf:"bytes,3,rep,name=queues,proto3" json:"queues,omitempty"`
 	// The jobs the worker runs, at most 256. It gets runs of no other job, and a run of a job that no
-	// worker lists stays queued. None means every job of its queues.
+	// worker lists stays queued. None means every job of its queues, unless no_jobs is set.
 	JobSlugs       []string          `protobuf:"bytes,4,rep,name=job_slugs,json=jobSlugs,proto3" json:"job_slugs,omitempty"`
 	SdkVersion     string            `protobuf:"bytes,5,opt,name=sdk_version,json=sdkVersion,proto3" json:"sdk_version,omitempty"`
 	SdkLanguage    string            `protobuf:"bytes,6,opt,name=sdk_language,json=sdkLanguage,proto3" json:"sdk_language,omitempty"`
@@ -671,7 +671,10 @@ type WorkerRegistration struct {
 	// lists the workflow and the code version of the run.
 	Workflows []*WorkflowDefinition `protobuf:"bytes,13,rep,name=workflows,proto3" json:"workflows,omitempty"`
 	// The name the customer gives this build of the code. Required with workflows.
-	CodeVersion   string `protobuf:"bytes,14,opt,name=code_version,json=codeVersion,proto3" json:"code_version,omitempty"`
+	CodeVersion string `protobuf:"bytes,14,opt,name=code_version,json=codeVersion,proto3" json:"code_version,omitempty"`
+	// The worker runs no job, such as one that serves only workflows or tools. Not together with job_slugs. A
+	// gateway that is older ignores it and may send the worker any job of its queues.
+	NoJobs        bool `protobuf:"varint,15,opt,name=no_jobs,json=noJobs,proto3" json:"no_jobs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -802,6 +805,13 @@ func (x *WorkerRegistration) GetCodeVersion() string {
 		return x.CodeVersion
 	}
 	return ""
+}
+
+func (x *WorkerRegistration) GetNoJobs() bool {
+	if x != nil {
+		return x.NoJobs
+	}
+	return false
 }
 
 // Connected is the gateway's answer to a registration it accepted.
@@ -990,7 +1000,8 @@ func (x *TokenRefresh) GetToken() string {
 
 // Credits is how many calls the worker can hold at once, running ones included. It is the total, not
 // an addition, so a message that is lost or sent twice does not move the count. Zero pauses the
-// worker. Until the first one, the total is the registration's slots_total.
+// worker. Calls that run go on when the total falls below them. Until the first one on a stream, the total
+// is the registration's slots_total.
 type Credits struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Total         int32                  `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"`
@@ -3991,7 +4002,7 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\x05error\x18\a \x01(\v2\x1d.strait.worker.v1.ErrorDetailH\x00R\x05error\x12K\n" +
 	"\x0fdrain_confirmed\x18\b \x01(\v2 .strait.worker.v1.DrainConfirmedH\x00R\x0edrainConfirmed\x12I\n" +
 	"\x0fstep_save_reply\x18\t \x01(\v2\x1f.strait.worker.v1.StepSaveReplyH\x00R\rstepSaveReplyB\t\n" +
-	"\apayload\"\x8b\x05\n" +
+	"\apayload\"\xa4\x05\n" +
 	"\x12WorkerRegistration\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -4009,7 +4020,8 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\bmetadata\x18\v \x03(\v22.strait.worker.v1.WorkerRegistration.MetadataEntryR\bmetadata\x12)\n" +
 	"\x10protocol_version\x18\f \x01(\tR\x0fprotocolVersion\x12B\n" +
 	"\tworkflows\x18\r \x03(\v2$.strait.worker.v1.WorkflowDefinitionR\tworkflows\x12!\n" +
-	"\fcode_version\x18\x0e \x01(\tR\vcodeVersion\x1a;\n" +
+	"\fcode_version\x18\x0e \x01(\tR\vcodeVersion\x12\x17\n" +
+	"\ano_jobs\x18\x0f \x01(\bR\x06noJobs\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xef\x01\n" +

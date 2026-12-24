@@ -30,13 +30,17 @@ type ConnectedWorker struct {
 	// ProtocolVersion is the worker protocol version the worker stated.
 	ProtocolVersion string
 	Queues          []string
-	// JobSlugs are the jobs the worker said it runs. With none it takes every job of its queues.
+	// JobSlugs are the jobs the worker said it runs. With none it takes every job of its queues, and with noJob
+	// alone it takes no job.
 	JobSlugs []string
 	// CodeVersion is the build the worker runs, and Workflows the slugs of it that it may be called
 	// for: those its registration listed and Strait accepted. Neither changes after Register.
-	CodeVersion    string
-	Workflows      map[string]struct{}
-	SlotsTotal     int32
+	CodeVersion string
+	Workflows   map[string]struct{}
+	// SlotsTotal is what the registration said, and then what the last credits of the worker said.
+	SlotsTotal int32
+	// SlotsAvailable is SlotsTotal without the slots that calls hold. It is below zero while a worker that
+	// lowered its credits still runs more calls than that.
 	SlotsAvailable int32
 	Status         string                         // active | draining
 	SendCh         chan<- *workerv1.ServerMessage // populated by stream goroutine on Register
@@ -229,7 +233,7 @@ func (r *ConnectionRegistry) Register(w *ConnectedWorker) error {
 	}
 	w.tasks, w.canceled = map[string]string{}, map[string]struct{}{}
 	w.carried = max(w.SlotsTotal-w.SlotsAvailable, 0)
-	w.live.storedCarried = w.carried
+	w.live.storedCarried, w.live.storedTotal = w.carried, w.SlotsTotal
 	w.regToken = r.nextToken.Add(1)
 	r.addLocked(key, w)
 	return nil

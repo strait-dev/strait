@@ -23,17 +23,21 @@ CONSTANTS
     SlowStop,       \* a call runs on for a while after the worker was told to stop it
     NamesStopped,   \* a registration names such a call. If not, it only counts its slot
     SettleFails,    \* the settlement of a registration may fail, and the stream goes on
-    Surplus         \* a worker that names more calls than it has slots taken gets no slot
+    Surplus,        \* a worker that names more calls than it has slots taken gets no slot
                     \* back for the first of them to end
+    Totals,         \* the totals a credits message may state, none for a worker that sends none
+    MaxCredits,     \* credits messages of the worker
+    KeepsTaken      \* a new total leaves the slots of the calls taken. If not, it frees them all
 
-ASSUME {ByStream, LateAnswers, AsksIfSent, SlowStop, NamesStopped, SettleFails, Surplus} \subseteq BOOLEAN
+ASSUME {ByStream, LateAnswers, AsksIfSent, SlowStop, NamesStopped, SettleFails, Surplus, KeepsTaken} \subseteq BOOLEAN
+ASSUME Totals \subseteq Nat
 
 VARIABLES
     disp,       \* per call, where WorkerDispatch is, see DispStates
     row,        \* worker_tasks.status: "none", "open" or "closed", with an answer or without
     sent,       \* calls the send loop of some stream claimed (streamHandoff.claimed)
     on,         \* calls that hold a slot of the stream that is registered now
-    entry,      \* the registered stream: avail, carried, reported, canceled
+    entry,      \* the registered stream: total, avail, carried, reported, canceled
     live,       \* "none", or how far the registration of the stream is
     settling,   \* calls the worker named as running, until they are settled
     queue,      \* the stream's send channel
@@ -42,30 +46,31 @@ VARIABLES
     counted,    \* calls the worker counted at its last registration and was not told to stop since
     answers,    \* answers a receive loop has read and not stored
     late,       \* answers stored or dropped, whose slot is not given back yet
-    connects
+    connects,
+    credited    \* credits messages so far
 
 vars == <<disp, row, sent, on, entry, live, settling, queue, up, work,
-          counted, answers, late, connects>>
+          counted, answers, late, connects, credited>>
 
 \* "closing": no answer is handed over any more. "closed": its row is closed too.
 \* "told": the cancel is queued. "got": an answer lies in the result channel.
 DispStates == {"none", "reserved", "waiting", "got", "closing", "closed", "told", "done"}
 WorkStates == {"none", "running", "stopping", "finished", "gone"}
 
-NoEntry == [avail |-> 0, carried |-> 0, reported |-> {}, canceled |-> {}]
+NoEntry == [total |-> 0, avail |-> 0, carried |-> 0, reported |-> {}, canceled |-> {}]
 
 Init ==
     /\ disp = [c \in Calls |-> "none"] /\ row = [c \in Calls |-> "none"]
     /\ sent = {} /\ on = {}
-    /\ entry = [NoEntry EXCEPT !.avail = Slots] /\ live = "live" /\ settling = {}
+    /\ entry = [NoEntry EXCEPT !.total = Slots, !.avail = Slots] /\ live = "live" /\ settling = {}
     /\ queue = <<>> /\ up = TRUE
     /\ work = [c \in Calls |-> "none"] /\ counted = {}
-    /\ answers = {} /\ late = {} /\ connects = 0
+    /\ answers = {} /\ late = {} /\ connects = 0 /\ credited = 0
 
 -------------------------------------------------------------------------------
 (* The registry, one critical section each *)
 
-Credit(e) == [e EXCEPT !.avail = IF @ < Slots THEN @ + 1 ELSE @]
+Credit(e) == [e EXCEPT !.avail = IF @ < e.total THEN @ + 1 ELSE @]
 Unnamed(e) == e.carried - Cardinality(e.reported)
 
 \* endCarriedLocked
@@ -249,7 +254,7 @@ Connect ==
            named == IF NamesStopped THEN has ELSE {c \in has : work[c] = "running"}
            taken == IF Cardinality(has) < Slots THEN Cardinality(has) ELSE Slots
        IN /\ counted' = has /\ settling' = named
-          /\ entry' = [avail |-> Slots - taken, carried |-> taken, reported |-> named, canceled |-> {}]
+          /\ entry' = [total |-> Slots, avail |-> Slots - taken, carried |-> taken, reported |-> named, canceled |-> {}]
     /\ live' = "registered" /\ on' = {} /\ queue' = <<>>
     /\ UNCHANGED <<disp, row, sent, work, answers, late>>
 
@@ -282,13 +287,22 @@ StartLoops ==
     /\ live = "settled" /\ settling = {} /\ live' = "live"
     /\ UNCHANGED <<disp, row, sent, on, entry, settling, queue, up, work, counted, answers, late, connects>>
 
+\* setCredits: the gateway reads how many calls the worker holds at once from now on.
+SetCredits(total) ==
+    /\ live = "live" /\ up /\ credited < MaxCredits /\ total # entry.total
+    /\ credited' = credited + 1
+    /\ entry' = [entry EXCEPT !.total = total, !.avail = IF KeepsTaken THEN @ + total - entry.total ELSE total]
+    /\ UNCHANGED <<disp, row, sent, on, live, settling, queue, up, work, counted, answers, late, connects>>
+
 -------------------------------------------------------------------------------
-Next ==
+Others ==
     \/ \E c \in Calls :
         \/ Reserve(c) \/ Queue(c) \/ NotSent(c) \/ Superseded(c) \/ GraceEnds(c) \/ TakeAnswer(c)
         \/ StopWaiting(c) \/ CloseTask(c) \/ SendCancel(c) \/ EndDispatch(c)
         \/ Finish(c) \/ StoreAnswer(c) \/ CreditLate(c) \/ Drop(c)
     \/ Deliver \/ Break \/ StreamEnds \/ StreamLost \/ Connect \/ Reconcile \/ Settle \/ StartLoops
+
+Next == (Others /\ UNCHANGED credited) \/ \E total \in Totals : SetCredits(total)
 
 Spec == Init /\ [][Next]_vars
 
@@ -300,10 +314,13 @@ TypeOK ==
     /\ entry.reported \subseteq Calls /\ entry.canceled \subseteq Calls
     /\ live \in {"none", "registered", "reconciled", "settled", "live"}
 
-SlotsInRange == entry.avail \in 0..Slots /\ entry.carried \in 0..Slots
+\* A worker that lowered its total below the calls it runs has less than no slot free.
+SlotsInRange ==
+    /\ entry.avail <= entry.total /\ entry.carried \in 0..Slots
+    /\ Totals = {} => entry.avail >= 0
 
 \* Each call takes one slot and gives it back once.
-SlotsConserved == live # "none" => entry.avail + entry.carried + Cardinality(on) = Slots
+SlotsConserved == live # "none" => entry.avail + entry.carried + Cardinality(on) = entry.total
 
 \* The calls that take a slot of the worker: those it runs, and those it counted
 \* at its registration and still winds down. A call it was told to stop on this
@@ -314,12 +331,17 @@ Load == {c \in Calls : work[c] = "running" \/ (work[c] = "stopping" /\ c \in cou
 NoCallWhileFull ==
     [][(\E c \in Calls : work[c] = "none" /\ work'[c] = "running") => Cardinality(Load) < Slots]_vars
 
+\* A worker that runs as many calls as its total, or more, and one that is paused, is given no other.
+NoCallOverTotal ==
+    [][\A c \in Calls : (disp[c] = "none" /\ disp'[c] = "reserved") =>
+        Cardinality(on) + entry.carried < entry.total]_vars
+
 \* Once every call has ended, every slot is free again.
 Quiet ==
     /\ live = "live" /\ up /\ queue = <<>> /\ answers = {} /\ late = {}
     /\ \A c \in Calls : disp[c] \in {"none", "done"} /\ work[c] \notin {"running", "stopping"}
 
-AllSlotsComeBack == Quiet => entry.avail = Slots /\ entry.carried = 0
+AllSlotsComeBack == Quiet => entry.avail = entry.total /\ entry.carried = 0
 
 Symmetric == Permutations(Calls)
 ===============================================================================

@@ -73,8 +73,7 @@ var workerMessageRules = []WorkerMessageRule{
 	{Message: "task_result", Connecting: ActionClose, Registered: ActionHandle, Draining: ActionHandle},
 	{Message: "log_line", Connecting: ActionClose, Registered: ActionHandle, Draining: ActionHandle},
 	{Message: "ack", Connecting: ActionClose, Registered: ActionHandle, Draining: ActionHandle},
-	// Part of version 1.0, which the gateway does not act on yet.
-	{Message: "credits", Connecting: ActionClose, Registered: ActionIgnore, Draining: ActionIgnore},
+	{Message: "credits", Connecting: ActionClose, Registered: ActionHandle, Draining: ActionHandle},
 	{Message: "token_refresh", Connecting: ActionClose, Registered: ActionHandle, Draining: ActionHandle},
 	// A second drain is answered like the first.
 	{Message: "drain", Connecting: ActionClose, Registered: ActionHandle, Draining: ActionHandle},

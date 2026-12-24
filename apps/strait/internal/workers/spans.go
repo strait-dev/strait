@@ -26,10 +26,11 @@ var workerMessageSpans = map[workerMessageKind]string{
 	workerMessageDrain:        telemetry.SpanWorkerDrain,
 }
 
-// workerMessagesWithoutSpan are the messages that only note something in memory and come many times a second. A span for
+// workerMessagesWithoutSpan are the messages that only note something in memory and may come many times a second. A span for
 // each would push the spans of runs out of the export queue, so metrics count them.
 var workerMessagesWithoutSpan = map[workerMessageKind]string{
 	workerMessageHeartbeat: "notes a time in memory",
+	workerMessageCredits:   "changes a number in memory",
 	workerMessageLogLine:   "is published to the live log of the run",
 }
 

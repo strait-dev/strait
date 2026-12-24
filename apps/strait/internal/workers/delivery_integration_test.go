@@ -132,6 +132,7 @@ type workerOptions struct {
 	// used is how many of slots the worker says are taken.
 	used     int32
 	jobs     []string
+	noJobs   bool
 	inFlight []*workerv1.InFlightTask
 	// work is how long the worker takes for a task. A negative one never answers.
 	work time.Duration
@@ -168,7 +169,7 @@ func (g *liveGateway) connect(workerID string, o workerOptions) *fakeWorker {
 		Registration: &workerv1.WorkerRegistration{
 			ProtocolVersion: testProtocolVersion, WorkerId: workerID, Name: workerID, Hostname: "host", SdkVersion: "1.0.0", SdkLanguage: "go",
 			Queues: []string{g.r.job.Queue}, JobSlugs: o.jobs, SlotsTotal: o.slots, SlotsAvailable: o.slots - o.used, InFlightTasks: o.inFlight,
-			Workflows: workflows, CodeVersion: o.codeVersion,
+			Workflows: workflows, CodeVersion: o.codeVersion, NoJobs: o.noJobs,
 		},
 	}}))
 	connected := make(chan struct{})
