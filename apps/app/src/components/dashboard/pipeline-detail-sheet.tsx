@@ -25,6 +25,7 @@ import { Skeleton } from "@setluca/ui/components/skeleton";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { Tags } from "@/components/run-history/tags";
 import { RecentRuns } from "@/components/runs/recent-runs";
 import type {
   Pipeline,
@@ -36,7 +37,7 @@ import {
   useTriggerPipeline,
 } from "@/hooks/api/use-pipelines";
 import { formatLimit } from "@/lib/format";
-import { ClockIcon, PlayActionIcon, TagIcon } from "@/lib/icons";
+import { ClockIcon, PlayActionIcon } from "@/lib/icons";
 
 type PipelineDetailSheetProps = {
   pipeline: Pipeline | null;
@@ -117,7 +118,7 @@ const PipelineDetailSheet = ({
           <SheetTitle>{pipeline.name}</SheetTitle>
         </SheetHeader>
 
-        <div className="mt-4 flex-1 space-y-6 overflow-y-auto px-6">
+        <div className="mt-4 flex-1 space-y-6 overflow-y-auto overscroll-contain px-6">
           {/* Status */}
           <div className="flex items-center gap-2">
             <StatusBadge
@@ -129,16 +130,16 @@ const PipelineDetailSheet = ({
             </span>
           </div>
 
-          {/* Steps */}
-          <div>
-            <h3 className="mb-3 text-section-title">Steps</h3>
-            <PipelineSteps pipelineId={pipeline.id} />
-          </div>
-
           {/* Recent runs */}
           <div>
             <h3 className="mb-3 text-section-title">Recent runs</h3>
             <RecentRuns targetId={pipeline.id} />
+          </div>
+
+          {/* Steps */}
+          <div>
+            <h3 className="mb-3 text-section-title">Steps</h3>
+            <PipelineSteps pipelineId={pipeline.id} />
           </div>
 
           {/* Configuration */}
@@ -160,22 +161,7 @@ const PipelineDetailSheet = ({
             </DescriptionList>
           </div>
 
-          {/* Tags */}
-          {pipeline.tags && Object.keys(pipeline.tags).length > 0 && (
-            <div>
-              <h3 className="mb-3 flex items-center gap-1.5 text-section-title">
-                <HugeiconsIcon className="size-4" icon={TagIcon} />
-                Tags
-              </h3>
-              <div className="flex flex-wrap gap-1.5">
-                {Object.entries(pipeline.tags).map(([key, val]) => (
-                  <Badge key={key} variant="secondary">
-                    {key}: {val}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-          )}
+          <Tags tags={pipeline.tags} />
         </div>
 
         <SheetFooter>

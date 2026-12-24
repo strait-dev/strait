@@ -32,6 +32,8 @@ import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import JobDetailSheet from "@/components/dashboard/job-detail-sheet";
 import JobFormDialog from "@/components/jobs/job-form-dialog";
+import { withHistory } from "@/components/run-history/columns";
+import { RunHistoryProvider } from "@/components/run-history/list-history";
 import { createJobColumns } from "@/components/tables/jobs-columns";
 import {
   getResourceTableInitialState,
@@ -193,33 +195,36 @@ function JobsPage() {
 
   const table = useAppReactTable({
     data: tableData.data,
-    columns: createJobColumns({
-      onView: (job) => {
-        setSelectedJob(job);
-        setSheetOpen(true);
-      },
-      onEdit: actionPermissions.canEdit
-        ? (job) => {
-            setEditingJob(job);
-            setFormOpen(true);
-          }
-        : undefined,
-      onTrigger: actionPermissions.canTrigger
-        ? (job) => triggerJob.mutate({ id: job.id })
-        : undefined,
-      onPauseResume: actionPermissions.canPauseResume
-        ? (job) => {
-            if (job.paused_at || !job.enabled) {
-              resumeJob.mutate({ id: job.id });
-            } else {
-              pauseJob.mutate({ id: job.id });
+    columns: withHistory(
+      createJobColumns({
+        onView: (job) => {
+          setSelectedJob(job);
+          setSheetOpen(true);
+        },
+        onEdit: actionPermissions.canEdit
+          ? (job) => {
+              setEditingJob(job);
+              setFormOpen(true);
             }
-          }
-        : undefined,
-      onDelete: actionPermissions.canDelete
-        ? (job) => setDeleteTarget(job)
-        : undefined,
-    }),
+          : undefined,
+        onTrigger: actionPermissions.canTrigger
+          ? (job) => triggerJob.mutate({ id: job.id })
+          : undefined,
+        onPauseResume: actionPermissions.canPauseResume
+          ? (job) => {
+              if (job.paused_at || !job.enabled) {
+                resumeJob.mutate({ id: job.id });
+              } else {
+                pauseJob.mutate({ id: job.id });
+              }
+            }
+          : undefined,
+        onDelete: actionPermissions.canDelete
+          ? (job) => setDeleteTarget(job)
+          : undefined,
+      }),
+      { after: "enabled", without: ["max_attempts", "version"] }
+    ),
     manualPagination: true,
     enableRowSelection: true,
     initialState: getResourceTableInitialState(),
@@ -316,94 +321,98 @@ function JobsPage() {
         />
       </div>
 
-      <section aria-label="Jobs">
-        <DataGrid
-          emptyMessage={emptyState}
-          loading={tableData.isLoading}
-          onRowClick={handleRowClick}
-          recordCount={
-            tableData.isHydrated ? table.getRowModel().rows.length : 0
-          }
-          table={table}
-          tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
-        >
-          <DataGridContainer>
-            <DataGridScrollArea>
-              <DataGridTable />
-            </DataGridScrollArea>
-          </DataGridContainer>
-          <CursorPagination
-            cursor={{
-              pageSize: pagination.perPage,
-              hasMore: typed?.has_more ?? false,
-              canGoBack: pagination.canGoBack,
-              onNext: () => {
-                if (typed?.next_cursor) {
-                  pagination.goNext(typed.next_cursor);
-                }
-              },
-              onPrev: pagination.goPrev,
-              onPageSizeChange: pagination.setPerPage,
-            }}
+      <RunHistoryProvider enabled={!!typed} source="job">
+        <section aria-label="Jobs">
+          <DataGrid
+            emptyMessage={emptyState}
+            loading={tableData.isLoading}
+            onRowClick={handleRowClick}
+            recordCount={
+              tableData.isHydrated ? table.getRowModel().rows.length : 0
+            }
             table={table}
-          />
-          <DataGridSelectionBar
-            actions={[
-              ...(selectedIds.length === 1
-                ? [
-                    {
-                      label: "View",
-                      icon: EyeIcon,
-                      onClick: () => {
-                        const job = table
-                          .getRowModel()
-                          .rows.find((r) => r.id === selectedIds[0])?.original;
-                        if (job) {
-                          handleRowClick(job);
-                        }
+            tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
+          >
+            <DataGridContainer>
+              <DataGridScrollArea>
+                <DataGridTable />
+              </DataGridScrollArea>
+            </DataGridContainer>
+            <CursorPagination
+              cursor={{
+                pageSize: pagination.perPage,
+                hasMore: typed?.has_more ?? false,
+                canGoBack: pagination.canGoBack,
+                onNext: () => {
+                  if (typed?.next_cursor) {
+                    pagination.goNext(typed.next_cursor);
+                  }
+                },
+                onPrev: pagination.goPrev,
+                onPageSizeChange: pagination.setPerPage,
+              }}
+              table={table}
+            />
+            <DataGridSelectionBar
+              actions={[
+                ...(selectedIds.length === 1
+                  ? [
+                      {
+                        label: "View",
+                        icon: EyeIcon,
+                        onClick: () => {
+                          const job = table
+                            .getRowModel()
+                            .rows.find(
+                              (r) => r.id === selectedIds[0]
+                            )?.original;
+                          if (job) {
+                            handleRowClick(job);
+                          }
+                        },
                       },
-                    },
-                  ]
-                : []),
-              ...(actionPermissions.canTrigger
-                ? [
-                    {
-                      label: "Trigger",
-                      icon: PlayActionIcon,
-                      onClick: () => {
-                        for (const id of selectedIds) {
-                          triggerJob.mutate({ id });
-                        }
+                    ]
+                  : []),
+                ...(actionPermissions.canTrigger
+                  ? [
+                      {
+                        label: "Trigger",
+                        icon: PlayActionIcon,
+                        onClick: () => {
+                          for (const id of selectedIds) {
+                            triggerJob.mutate({ id });
+                          }
+                        },
                       },
-                    },
-                  ]
-                : []),
-              ...(actionPermissions.canPauseResume
-                ? [
-                    {
-                      label: "Pause",
-                      icon: PauseActionIcon,
-                      onClick: () => {
-                        for (const id of selectedIds) {
-                          pauseJob.mutate({ id });
-                        }
+                    ]
+                  : []),
+                ...(actionPermissions.canPauseResume
+                  ? [
+                      {
+                        label: "Pause",
+                        icon: PauseActionIcon,
+                        onClick: () => {
+                          for (const id of selectedIds) {
+                            pauseJob.mutate({ id });
+                          }
+                        },
                       },
-                    },
-                    {
-                      label: "Resume",
-                      icon: PlayActionIcon,
-                      onClick: () => {
-                        for (const id of selectedIds) {
-                          resumeJob.mutate({ id });
-                        }
+                      {
+                        label: "Resume",
+                        icon: PlayActionIcon,
+                        onClick: () => {
+                          for (const id of selectedIds) {
+                            resumeJob.mutate({ id });
+                          }
+                        },
                       },
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </DataGrid>
-      </section>
+                    ]
+                  : []),
+              ]}
+            />
+          </DataGrid>
+        </section>
+      </RunHistoryProvider>
 
       <JobDetailSheet
         job={selectedJob}

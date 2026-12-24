@@ -32,6 +32,8 @@ import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import PipelineDetailSheet from "@/components/dashboard/pipeline-detail-sheet";
 import PipelineFormDialog from "@/components/pipelines/pipeline-form-dialog";
+import { withHistory } from "@/components/run-history/columns";
+import { RunHistoryProvider } from "@/components/run-history/list-history";
 import { createPipelineColumns } from "@/components/tables/pipelines-columns";
 import {
   getResourceTableInitialState,
@@ -185,27 +187,30 @@ function PipelinesPage() {
 
   const table = useAppReactTable({
     data: tableData.data,
-    columns: createPipelineColumns({
-      onView: (pipeline) => {
-        setSelectedPipeline(pipeline);
-        setSheetOpen(true);
-      },
-      onTrigger: actionPermissions.canTrigger
-        ? (pipeline) => triggerPipeline.mutate({ pipelineId: pipeline.id })
-        : undefined,
-      onPauseResume: actionPermissions.canPauseResume
-        ? (pipeline) => {
-            if (pipeline.enabled) {
-              pausePipeline.mutate({ pipelineId: pipeline.id });
-            } else {
-              resumePipeline.mutate({ pipelineId: pipeline.id });
+    columns: withHistory(
+      createPipelineColumns({
+        onView: (pipeline) => {
+          setSelectedPipeline(pipeline);
+          setSheetOpen(true);
+        },
+        onTrigger: actionPermissions.canTrigger
+          ? (pipeline) => triggerPipeline.mutate({ pipelineId: pipeline.id })
+          : undefined,
+        onPauseResume: actionPermissions.canPauseResume
+          ? (pipeline) => {
+              if (pipeline.enabled) {
+                pausePipeline.mutate({ pipelineId: pipeline.id });
+              } else {
+                resumePipeline.mutate({ pipelineId: pipeline.id });
+              }
             }
-          }
-        : undefined,
-      onDelete: actionPermissions.canDelete
-        ? (pipeline) => setDeleteTarget(pipeline)
-        : undefined,
-    }),
+          : undefined,
+        onDelete: actionPermissions.canDelete
+          ? (pipeline) => setDeleteTarget(pipeline)
+          : undefined,
+      }),
+      { after: "enabled", without: ["version"] }
+    ),
     manualPagination: true,
     enableRowSelection: true,
     initialState: getResourceTableInitialState(),
@@ -302,94 +307,98 @@ function PipelinesPage() {
         />
       </div>
 
-      <section aria-label="Pipelines">
-        <DataGrid
-          emptyMessage={emptyState}
-          loading={tableData.isLoading}
-          onRowClick={handleRowClick}
-          recordCount={
-            tableData.isHydrated ? table.getRowModel().rows.length : 0
-          }
-          table={table}
-          tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
-        >
-          <DataGridContainer>
-            <DataGridScrollArea>
-              <DataGridTable />
-            </DataGridScrollArea>
-          </DataGridContainer>
-          <CursorPagination
-            cursor={{
-              pageSize: pagination.perPage,
-              hasMore: typed?.has_more ?? false,
-              canGoBack: pagination.canGoBack,
-              onNext: () => {
-                if (typed?.next_cursor) {
-                  pagination.goNext(typed.next_cursor);
-                }
-              },
-              onPrev: pagination.goPrev,
-              onPageSizeChange: pagination.setPerPage,
-            }}
+      <RunHistoryProvider enabled={!!typed} source="pipeline">
+        <section aria-label="Pipelines">
+          <DataGrid
+            emptyMessage={emptyState}
+            loading={tableData.isLoading}
+            onRowClick={handleRowClick}
+            recordCount={
+              tableData.isHydrated ? table.getRowModel().rows.length : 0
+            }
             table={table}
-          />
-          <DataGridSelectionBar
-            actions={[
-              ...(selectedIds.length === 1
-                ? [
-                    {
-                      label: "View",
-                      icon: EyeIcon,
-                      onClick: () => {
-                        const pipeline = table
-                          .getRowModel()
-                          .rows.find((r) => r.id === selectedIds[0])?.original;
-                        if (pipeline) {
-                          handleRowClick(pipeline);
-                        }
+            tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
+          >
+            <DataGridContainer>
+              <DataGridScrollArea>
+                <DataGridTable />
+              </DataGridScrollArea>
+            </DataGridContainer>
+            <CursorPagination
+              cursor={{
+                pageSize: pagination.perPage,
+                hasMore: typed?.has_more ?? false,
+                canGoBack: pagination.canGoBack,
+                onNext: () => {
+                  if (typed?.next_cursor) {
+                    pagination.goNext(typed.next_cursor);
+                  }
+                },
+                onPrev: pagination.goPrev,
+                onPageSizeChange: pagination.setPerPage,
+              }}
+              table={table}
+            />
+            <DataGridSelectionBar
+              actions={[
+                ...(selectedIds.length === 1
+                  ? [
+                      {
+                        label: "View",
+                        icon: EyeIcon,
+                        onClick: () => {
+                          const pipeline = table
+                            .getRowModel()
+                            .rows.find(
+                              (r) => r.id === selectedIds[0]
+                            )?.original;
+                          if (pipeline) {
+                            handleRowClick(pipeline);
+                          }
+                        },
                       },
-                    },
-                  ]
-                : []),
-              ...(actionPermissions.canTrigger
-                ? [
-                    {
-                      label: "Trigger",
-                      icon: PlayActionIcon,
-                      onClick: () => {
-                        for (const id of selectedIds) {
-                          triggerPipeline.mutate({ pipelineId: id });
-                        }
+                    ]
+                  : []),
+                ...(actionPermissions.canTrigger
+                  ? [
+                      {
+                        label: "Trigger",
+                        icon: PlayActionIcon,
+                        onClick: () => {
+                          for (const id of selectedIds) {
+                            triggerPipeline.mutate({ pipelineId: id });
+                          }
+                        },
                       },
-                    },
-                  ]
-                : []),
-              ...(actionPermissions.canPauseResume
-                ? [
-                    {
-                      label: "Pause",
-                      icon: PauseActionIcon,
-                      onClick: () => {
-                        for (const id of selectedIds) {
-                          pausePipeline.mutate({ pipelineId: id });
-                        }
+                    ]
+                  : []),
+                ...(actionPermissions.canPauseResume
+                  ? [
+                      {
+                        label: "Pause",
+                        icon: PauseActionIcon,
+                        onClick: () => {
+                          for (const id of selectedIds) {
+                            pausePipeline.mutate({ pipelineId: id });
+                          }
+                        },
                       },
-                    },
-                    {
-                      label: "Resume",
-                      icon: PlayActionIcon,
-                      onClick: () => {
-                        for (const id of selectedIds) {
-                          resumePipeline.mutate({ pipelineId: id });
-                        }
+                      {
+                        label: "Resume",
+                        icon: PlayActionIcon,
+                        onClick: () => {
+                          for (const id of selectedIds) {
+                            resumePipeline.mutate({ pipelineId: id });
+                          }
+                        },
                       },
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </DataGrid>
-      </section>
+                    ]
+                  : []),
+              ]}
+            />
+          </DataGrid>
+        </section>
+      </RunHistoryProvider>
 
       <PipelineDetailSheet
         onOpenChange={setSheetOpen}

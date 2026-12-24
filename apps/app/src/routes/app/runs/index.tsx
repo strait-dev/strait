@@ -1,3 +1,4 @@
+import { Button } from "@setluca/ui/components/button";
 import { Checkbox } from "@setluca/ui/components/checkbox";
 import {
   DataGrid,
@@ -15,7 +16,7 @@ import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { z } from "zod/v4";
 import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
@@ -25,6 +26,16 @@ import { PageHeading } from "@/components/common/page-heading";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
+import {
+  withDurationBars,
+  withTargetNames,
+} from "@/components/run-history/columns";
+import { DurationScale } from "@/components/run-history/run-duration";
+import { TargetNames } from "@/components/run-history/target-names";
+import {
+  useRowHighlights,
+  useSteadyRows,
+} from "@/components/run-history/use-live-rows";
 import {
   getResourceTableInitialState,
   RESOURCE_TABLE_CLASS_NAMES,
@@ -117,6 +128,55 @@ function getRunSummary(runs: RunSummary[]) {
   };
 }
 
+/** What the runs on the page say together. */
+function RunsSummary({
+  onShowNew,
+  runs,
+  waiting,
+}: {
+  onShowNew: () => void;
+  runs: RunSummary[];
+  /** How many new runs wait for the mouse to leave the table. */
+  waiting: number;
+}) {
+  if (runs.length === 0) {
+    return null;
+  }
+  const summary = getRunSummary(runs);
+  const counts = [
+    { label: "succeeded", status: "completed", value: summary.succeeded },
+    { label: "failed", status: "failed", value: summary.failed },
+    { label: "not ended", status: "running", value: summary.active },
+  ] as const;
+  return (
+    <div className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 pb-3 text-sm">
+      <span className="text-muted-foreground">
+        {runs.length === 1 ? "1 run" : `${runs.length} runs`}
+      </span>
+      {counts.map(({ label, status, value }) => (
+        <span className="flex items-center gap-1.5" key={status}>
+          <StatusBadge dotOnly size="xs" status={status} />
+          <span className="tabular-nums">{value}</span>
+          <span className="text-muted-foreground">{label}</span>
+        </span>
+      ))}
+      {waiting > 0 ? (
+        <Button onClick={onShowNew} variant="outline">
+          {waiting === 1 ? "Show 1 new run" : `Show ${waiting} new runs`}
+        </Button>
+      ) : null}
+      {summary.successRate === null ? null : (
+        <span className="ml-auto text-muted-foreground">
+          <span className="font-medium text-foreground tabular-nums">
+            {summary.successRate}%
+          </span>{" "}
+          success rate
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** The part of the page's address that the API filters by. */
 function runFilter(search: z.infer<typeof searchSchema>): RunFilter {
   return {
@@ -142,7 +202,7 @@ function RunsPage() {
     { cursor: search.cursor, perPage: search.perPage },
     navigate
   );
-  const { data } = useQuery({
+  const { data, isPlaceholderData } = useQuery({
     ...runsQueryOptions({
       ...runFilter(search),
       limit: pagination.perPage,
@@ -172,23 +232,38 @@ function RunsPage() {
     }
     return runs;
   })();
-  const tableData = useHydratedTableData(filteredData);
-
-  const summary = getRunSummary(filteredData);
+  const scope = JSON.stringify([
+    runFilter(search),
+    search.query,
+    pagination.cursor,
+    pagination.perPage,
+  ]);
+  const steady = useSteadyRows(filteredData, scope);
+  const tableData = useHydratedTableData(steady.rows);
+  const tableRef = useRef<HTMLElement>(null);
+  useRowHighlights(
+    tableRef,
+    isPlaceholderData ? undefined : (typed?.data ?? undefined),
+    scope
+  );
 
   const table = useAppReactTable({
     data: tableData.data,
-    columns: createRunColumns({
-      onView: (run) => {
-        setSelectedRun(run);
-        setSheetOpen(true);
-      },
-      canReplay: (run) => canReplayRun(permissions, run),
-      onReplay: (run) => replayRun.mutate({ run_id: run.id }),
-      onCancel: permissions.canWriteRuns
-        ? (run) => cancelRun.mutate({ run_id: run.id })
-        : undefined,
-    }),
+    columns: withTargetNames(
+      withDurationBars(
+        createRunColumns({
+          onView: (run) => {
+            setSelectedRun(run);
+            setSheetOpen(true);
+          },
+          canReplay: (run) => canReplayRun(permissions, run),
+          onReplay: (run) => replayRun.mutate({ run_id: run.id }),
+          onCancel: permissions.canWriteRuns
+            ? (run) => cancelRun.mutate({ run_id: run.id })
+            : undefined,
+        })
+      )
+    ),
     manualPagination: true,
     enableRowSelection: true,
     initialState: getResourceTableInitialState(),
@@ -262,36 +337,11 @@ function RunsPage() {
         description="Every time a job, a pipeline or a workflow started."
         title="Runs"
       />
-      {filteredData.length > 0 && (
-        <div className="flex flex-wrap items-center gap-4 pb-3 text-sm">
-          <span className="text-muted-foreground">
-            {filteredData.length} run{filteredData.length === 1 ? "" : "s"}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <StatusBadge dotOnly size="xs" status="completed" />
-            <span className="tabular-nums">{summary.succeeded}</span>
-            <span className="text-muted-foreground">succeeded</span>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <StatusBadge dotOnly size="xs" status="failed" />
-            <span className="tabular-nums">{summary.failed}</span>
-            <span className="text-muted-foreground">failed</span>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <StatusBadge dotOnly size="xs" status="running" />
-            <span className="tabular-nums">{summary.active}</span>
-            <span className="text-muted-foreground">not ended</span>
-          </span>
-          {summary.successRate !== null && (
-            <span className="ml-auto text-muted-foreground">
-              <span className="font-medium text-foreground tabular-nums">
-                {summary.successRate}%
-              </span>{" "}
-              success rate
-            </span>
-          )}
-        </div>
-      )}
+      <RunsSummary
+        onShowNew={steady.release}
+        runs={filteredData}
+        waiting={steady.waiting}
+      />
 
       <div className="flex flex-wrap items-center gap-3 pb-2.5">
         <SearchField
@@ -357,79 +407,88 @@ function RunsPage() {
         </label>
       </div>
 
-      <section aria-label="Runs" onClickCapture={rowClickGuard.onClickCapture}>
-        <DataGrid
-          emptyMessage={emptyState}
-          loading={tableData.isLoading}
-          onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
-          recordCount={
-            tableData.isHydrated ? table.getRowModel().rows.length : 0
-          }
-          table={table}
-          tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
-        >
-          <DataGridContainer>
-            <DataGridScrollArea>
-              <DataGridTable />
-            </DataGridScrollArea>
-          </DataGridContainer>
-          <CursorPagination
-            cursor={{
-              pageSize: pagination.perPage,
-              hasMore: typed?.has_more ?? false,
-              canGoBack: pagination.canGoBack,
-              onNext: () => {
-                if (typed?.next_cursor) {
-                  pagination.goNext(typed.next_cursor);
-                }
-              },
-              onPrev: pagination.goPrev,
-              onPageSizeChange: pagination.setPerPage,
-            }}
-            table={table}
-          />
-          <DataGridSelectionBar
-            actions={[
-              ...(selectedRuns.length === 1
-                ? [
-                    {
-                      label: "View",
-                      icon: EyeIcon,
-                      onClick: () => handleRowClick(selectedRuns[0]),
-                    },
-                  ]
-                : []),
-              ...(replayable.length > 0
-                ? [
-                    {
-                      label: "Replay",
-                      icon: RefreshIcon,
-                      onClick: () => {
-                        for (const run of replayable) {
-                          replayRun.mutate({ run_id: run.id });
-                        }
-                      },
-                    },
-                  ]
-                : []),
-              ...(cancelable.length > 0
-                ? [
-                    {
-                      label: "Cancel",
-                      icon: XCircleIcon,
-                      onClick: () => {
-                        for (const run of cancelable) {
-                          cancelRun.mutate({ run_id: run.id });
-                        }
-                      },
-                      variant: "destructive" as const,
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </DataGrid>
-      </section>
+      <TargetNames kinds={[...new Set(filteredData.map(({ kind }) => kind))]}>
+        <DurationScale runs={steady.rows}>
+          <section
+            aria-label="Runs"
+            onClickCapture={rowClickGuard.onClickCapture}
+            ref={tableRef}
+            {...steady.holders}
+          >
+            <DataGrid
+              emptyMessage={emptyState}
+              loading={tableData.isLoading}
+              onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
+              recordCount={
+                tableData.isHydrated ? table.getRowModel().rows.length : 0
+              }
+              table={table}
+              tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
+            >
+              <DataGridContainer>
+                <DataGridScrollArea>
+                  <DataGridTable />
+                </DataGridScrollArea>
+              </DataGridContainer>
+              <CursorPagination
+                cursor={{
+                  pageSize: pagination.perPage,
+                  hasMore: typed?.has_more ?? false,
+                  canGoBack: pagination.canGoBack,
+                  onNext: () => {
+                    if (typed?.next_cursor) {
+                      pagination.goNext(typed.next_cursor);
+                    }
+                  },
+                  onPrev: pagination.goPrev,
+                  onPageSizeChange: pagination.setPerPage,
+                }}
+                table={table}
+              />
+              <DataGridSelectionBar
+                actions={[
+                  ...(selectedRuns.length === 1
+                    ? [
+                        {
+                          label: "View",
+                          icon: EyeIcon,
+                          onClick: () => handleRowClick(selectedRuns[0]),
+                        },
+                      ]
+                    : []),
+                  ...(replayable.length > 0
+                    ? [
+                        {
+                          label: "Replay",
+                          icon: RefreshIcon,
+                          onClick: () => {
+                            for (const run of replayable) {
+                              replayRun.mutate({ run_id: run.id });
+                            }
+                          },
+                        },
+                      ]
+                    : []),
+                  ...(cancelable.length > 0
+                    ? [
+                        {
+                          label: "Cancel",
+                          icon: XCircleIcon,
+                          onClick: () => {
+                            for (const run of cancelable) {
+                              cancelRun.mutate({ run_id: run.id });
+                            }
+                          },
+                          variant: "destructive" as const,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            </DataGrid>
+          </section>
+        </DurationScale>
+      </TargetNames>
 
       <RunDetailSheet
         onOpenChange={setSheetOpen}

@@ -12,6 +12,8 @@ import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
+import { withHistory } from "@/components/run-history/columns";
+import { RunHistoryProvider } from "@/components/run-history/list-history";
 import { WorkflowStatus } from "@/components/workflows/workflow-status";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { PaginatedResponse } from "@/hooks/api/types";
@@ -19,7 +21,6 @@ import {
   type Workflow,
   workflowsQueryOptions,
 } from "@/hooks/api/use-workflows";
-import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { WorkflowIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
@@ -60,53 +61,49 @@ export const Route = createFileRoute("/app/workflows/")({
   component: WorkflowsPage,
 });
 
-const columns: AppColumnDef<Workflow>[] = [
-  {
-    accessorKey: "slug",
-    size: 300,
-    header: "Name",
-    cell: ({ row }) => {
-      const { current_version: version, slug } = row.original;
-      return (
-        <div className="flex flex-col gap-0.5">
-          <span className="font-medium">{version?.name || slug}</span>
-          <span className="font-mono text-muted-foreground text-xs">
-            {slug}
-          </span>
-        </div>
-      );
+const columns = withHistory<Workflow>(
+  [
+    {
+      accessorKey: "slug",
+      size: 300,
+      header: "Name",
+      cell: ({ row }) => {
+        const { current_version: version, slug } = row.original;
+        return (
+          <div className="flex flex-col gap-0.5">
+            <span className="font-medium">{version?.name || slug}</span>
+            <span className="font-mono text-muted-foreground text-xs">
+              {slug}
+            </span>
+          </div>
+        );
+      },
     },
-  },
-  {
-    id: "status",
-    size: 110,
-    header: "Status",
-    cell: ({ row }) => <WorkflowStatus workflow={row.original} />,
-  },
-  {
-    id: "version",
-    size: 140,
-    header: "Code version",
-    cell: ({ row }) => (
-      <Badge className="font-mono" variant="secondary-light">
-        {row.original.current_version?.code_version ?? "-"}
-      </Badge>
-    ),
-  },
-  {
-    id: "mode",
-    size: 100,
-    header: "Runs on",
-    cell: ({ row }) =>
-      row.original.current_version?.mode === "worker" ? "Worker" : "HTTP",
-  },
-  {
-    accessorKey: "updated_at",
-    size: 120,
-    header: "Last updated",
-    cell: ({ row }) => <RelativeTime value={row.original.updated_at} />,
-  },
-];
+    {
+      id: "status",
+      size: 110,
+      header: "Status",
+      cell: ({ row }) => <WorkflowStatus workflow={row.original} />,
+    },
+    {
+      id: "version",
+      size: 140,
+      header: "Code version",
+      cell: ({ row }) => (
+        <Badge className="font-mono" variant="secondary-light">
+          {row.original.current_version?.code_version ?? "-"}
+        </Badge>
+      ),
+    },
+    {
+      accessorKey: "updated_at",
+      size: 120,
+      header: "Last updated",
+      cell: ({ row }) => <RelativeTime value={row.original.updated_at} />,
+    },
+  ],
+  { after: "status" }
+);
 
 function WorkflowsPage() {
   usePageEvent("workflows_list_viewed");
@@ -161,29 +158,31 @@ function WorkflowsPage() {
           Archived
         </label>
       </div>
-      <ResourceGrid
-        columns={columns}
-        empty={
-          archived
-            ? {
-                icon: WorkflowIcon,
-                title: "No archived workflows",
-                description: "A workflow that you archive goes here.",
-              }
-            : {
-                icon: WorkflowIcon,
-                title: "No workflows yet",
-                description:
-                  "Write one with @strait/ts and deploy it to see it here.",
-              }
-        }
-        footer={<ListFooter page={data} pagination={pagination} />}
-        label="Workflows"
-        onRowClick={({ id }) =>
-          navigate({ to: "/app/workflows/$id", params: { id } })
-        }
-        rows={rows}
-      />
+      <RunHistoryProvider enabled={!!data} source="workflow">
+        <ResourceGrid
+          columns={columns}
+          empty={
+            archived
+              ? {
+                  icon: WorkflowIcon,
+                  title: "No archived workflows",
+                  description: "A workflow that you archive goes here.",
+                }
+              : {
+                  icon: WorkflowIcon,
+                  title: "No workflows yet",
+                  description:
+                    "Write one with @strait/ts and deploy it to see it here.",
+                }
+          }
+          footer={<ListFooter page={data} pagination={pagination} />}
+          label="Workflows"
+          onRowClick={({ id }) =>
+            navigate({ to: "/app/workflows/$id", params: { id } })
+          }
+          rows={rows}
+        />
+      </RunHistoryProvider>
     </Shell>
   );
 }

@@ -6,6 +6,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@setluca/ui/components/card";
+import { Skeleton } from "@setluca/ui/components/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import InlineError from "@/components/common/inline-error";
@@ -73,6 +74,7 @@ export function TargetSchedules({
             onRetry={refetch}
           />
         ) : null}
+        {data || isError ? null : <Skeleton className="h-5 w-48" />}
         {data && schedules.length === 0 ? (
           <p className="text-muted-foreground text-sm">
             {except ? "No other schedule." : "No schedule starts it."}
