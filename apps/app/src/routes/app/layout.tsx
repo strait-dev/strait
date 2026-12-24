@@ -33,7 +33,6 @@ export type AppRouteContext = RouterContext & {
 };
 
 export const Route = createFileRoute("/app")({
-  codeSplitGroupings: [],
   beforeLoad: ({ context, location }) => {
     // The root route has just read the session for this same visit.
     const { session } = context;
