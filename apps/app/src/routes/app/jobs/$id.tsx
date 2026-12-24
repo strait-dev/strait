@@ -1,5 +1,4 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@setluca/ui/components/badge";
 import { Button } from "@setluca/ui/components/button";
 import {
   Card,
@@ -7,7 +6,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@setluca/ui/components/card";
-import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
 import { ConfigRow } from "@setluca/ui/components/config-row";
 import {
   DataGrid,
@@ -17,7 +15,6 @@ import {
   DataGridSelectionBar,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import { MetricCard } from "@setluca/ui/components/metric-card";
 import { Shell } from "@setluca/ui/components/shell";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
@@ -28,21 +25,32 @@ import {
 } from "@setluca/ui/components/tabs";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import { PageHeading } from "@/components/common/page-heading";
 import { PeriodPicker } from "@/components/common/period-picker";
 import { PlainValue } from "@/components/common/plain-value";
-import { StatusDonut } from "@/components/common/status-donut";
 import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
+import { withDurationBars } from "@/components/run-history/columns";
+import type { HealthNumbers } from "@/components/run-history/health-numbers";
+import { DurationScale } from "@/components/run-history/run-duration";
+import { RunHealth } from "@/components/run-history/run-health";
+import { Tags } from "@/components/run-history/tags";
+import { useRowHighlights } from "@/components/run-history/use-live-rows";
+import { RunRows } from "@/components/runs/recent-runs";
 import { TargetSchedules } from "@/components/schedules/target-schedules";
 import { RESOURCE_TABLE_CLASS_NAMES } from "@/components/tables/resource-table";
 import { createRunColumns } from "@/components/tables/runs-columns";
 import { TableEmpty } from "@/components/tables/table-empty";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { Job, PaginatedResponse, RunSummary } from "@/hooks/api/types";
+import type {
+  Job,
+  JobHealthResponse,
+  PaginatedResponse,
+  RunSummary,
+} from "@/hooks/api/types";
 import {
   jobHealthQueryOptions,
   jobQueryOptions,
@@ -62,6 +70,7 @@ import {
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
+import { formatMillis } from "@/lib/format";
 import {
   ActivityIcon,
   ClockIcon,
@@ -70,7 +79,6 @@ import {
   PauseActionIcon,
   PlayActionIcon,
   RefreshIcon,
-  TagIcon,
   XCircleIcon,
 } from "@/lib/icons";
 import { loadEntityOrNotFound } from "@/lib/missing-entity";
@@ -84,6 +92,9 @@ import { seo } from "@/lib/seo";
 import { useInteractiveRowClickGuard } from "@/lib/table-interactions";
 import type { AppRouteContext } from "@/routes/app/layout";
 
+/** How many of the newest runs the page reads, for its chart and its table. */
+const SHOWN_RUNS = 100;
+
 export const Route = createFileRoute("/app/jobs/$id")({
   params: idParams("job"),
   loader: async ({ context, params }) => {
@@ -94,7 +105,7 @@ export const Route = createFileRoute("/app/jobs/$id")({
       () => context.queryClient.ensureQueryData(jobQueryOptions(params.id)),
       () =>
         context.queryClient.ensureQueryData(
-          runsQueryOptions({ target_id: params.id })
+          runsQueryOptions({ target_id: params.id, limit: SHOWN_RUNS })
         ),
       () =>
         context.queryClient.ensureQueryData(
@@ -122,6 +133,38 @@ const HEALTH_WINDOWS: { value: HealthWindow; label: string }[] = [
   { value: "7d", label: "7 days" },
   { value: "30d", label: "30 days" },
 ];
+
+const SECOND = 1000;
+
+/** The totals that the API counts for the period, whatever the number of runs in it. */
+function healthNumbers(health: JobHealthResponse): HealthNumbers {
+  const others = [
+    { label: "timed out", count: health.timed_out_runs },
+    { label: "canceled", count: health.canceled_runs },
+    { label: "expired", count: health.expired_runs },
+  ].filter(({ count }) => count > 0);
+  const duration = (seconds: number) =>
+    health.total_runs > 0 ? formatMillis(seconds * SECOND) : "-";
+  return {
+    successRate: health.total_runs > 0 ? health.success_rate : null,
+    detail:
+      health.total_runs > 0
+        ? `${health.completed_runs.toLocaleString()} completed`
+        : "No runs in this period",
+    others: [
+      { label: "Total runs", value: health.total_runs.toLocaleString() },
+      { label: "Avg duration", value: duration(health.avg_duration_secs) },
+      { label: "95% end within", value: duration(health.p95_duration_secs) },
+      {
+        label: "Failed runs",
+        value: health.failed_runs.toLocaleString(),
+        note: others
+          .map(({ count, label }) => `${count.toLocaleString()} ${label}`)
+          .join(", "),
+      },
+    ],
+  };
+}
 
 type JobHeaderActionsProps = {
   isHydrated: boolean;
@@ -192,7 +235,7 @@ function JobDetailPage() {
     data: Job | undefined;
   };
   const { data: runsData } = useSuspenseQuery(
-    runsQueryOptions({ target_id: id })
+    runsQueryOptions({ target_id: id, limit: SHOWN_RUNS })
   ) as {
     data: PaginatedResponse<RunSummary> | undefined;
   };
@@ -215,17 +258,21 @@ function JobDetailPage() {
 
   const jobRuns = runsData?.data ?? [];
   const tableData = useHydratedTableData(jobRuns);
+  const tableRef = useRef<HTMLDivElement>(null);
+  useRowHighlights(tableRef, runsData?.data, id);
 
   const table = useAppReactTable({
     data: tableData.data,
-    columns: createRunColumns({
-      onView: (run) => handleRowClick(run),
-      canReplay: (run) => canReplayRun(permissions, run),
-      onReplay: (run) => replayRun.mutate({ run_id: run.id }),
-      onCancel: permissions.canWriteRuns
-        ? (run) => cancelRun.mutate({ run_id: run.id })
-        : undefined,
-    }),
+    columns: withDurationBars(
+      createRunColumns({
+        onView: (run) => handleRowClick(run),
+        canReplay: (run) => canReplayRun(permissions, run),
+        onReplay: (run) => replayRun.mutate({ run_id: run.id }),
+        onCancel: permissions.canWriteRuns
+          ? (run) => cancelRun.mutate({ run_id: run.id })
+          : undefined,
+      })
+    ),
     enableRowSelection: true,
     onRowSelectionChange: setRowSelection,
     state: { rowSelection },
@@ -239,47 +286,6 @@ function JobDetailPage() {
   const cancelable = permissions.canWriteRuns
     ? selectedRuns.filter((run) => !runEnded(run.status))
     : [];
-
-  const stats = (() => {
-    if (!health) {
-      return {
-        successRate: "0%",
-        totalRuns: "0",
-        avgDuration: "0s",
-        failedRuns: "0",
-      };
-    }
-    return {
-      successRate: `${health.success_rate.toFixed(1)}%`,
-      totalRuns: health.total_runs.toLocaleString(),
-      avgDuration: `${health.avg_duration_secs.toFixed(1)}s`,
-      failedRuns: health.failed_runs.toLocaleString(),
-    };
-  })();
-
-  const chartData = (() => {
-    if (!health) {
-      return [];
-    }
-    return [
-      {
-        name: "Completed" as const,
-        value: health.completed_runs,
-      },
-      {
-        name: "Failed" as const,
-        value: health.failed_runs,
-      },
-      {
-        name: "Timed out" as const,
-        value: health.timed_out_runs,
-      },
-      {
-        name: "Canceled" as const,
-        value: health.canceled_runs,
-      },
-    ].filter((d) => d.value > 0);
-  })();
 
   function handleRowClick(run: RunSummary) {
     setSelectedRun(run);
@@ -323,164 +329,129 @@ function JobDetailPage() {
         </TabsList>
 
         <TabsContent className="mt-6 space-y-6" value="overview">
-          {/* Time window selector */}
-          <PeriodPicker
-            onChange={setHealthWindow}
-            options={HEALTH_WINDOWS}
-            value={healthWindow}
+          <RunHealth
+            emptyHint="Trigger the job to start one."
+            numbers={health ? healthNumbers(health) : undefined}
+            period={
+              <PeriodPicker
+                onChange={setHealthWindow}
+                options={HEALTH_WINDOWS}
+                value={healthWindow}
+              />
+            }
+            runs={jobRuns}
           />
 
-          {/* Stats row */}
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <MetricCard
-              size="sm"
-              title="Success rate"
-              value={stats.successRate}
-            />
-            <MetricCard size="sm" title="Total runs" value={stats.totalRuns} />
-            <MetricCard
-              size="sm"
-              title="Avg duration"
-              value={stats.avgDuration}
-            />
-            <MetricCard
-              size="sm"
-              title="Failed runs"
-              value={stats.failedRuns}
-            />
-          </div>
-
-          {/* Run status distribution */}
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle>Run status distribution</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {chartData.length > 0 ? (
-                <StatusDonut data={chartData} />
-              ) : (
-                <ChartEmptyState message="No run data available for this time window." />
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Configuration card */}
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle>Configuration</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <ConfigRow
-                icon={GlobeIcon}
-                label="Endpoint"
-                value={job.endpoint_url || "-"}
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div className="flex flex-col gap-6">
+              <Card>
+                <CardHeader className="pb-1">
+                  <CardTitle>Latest runs</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <RunRows runs={jobRuns} />
+                </CardContent>
+              </Card>
+              <TargetSchedules
+                canCreate={scheduleResourcePermissions(
+                  permissions
+                ).kinds.includes("job")}
+                target={{ kind: "job", id }}
               />
-              <ConfigRow
-                icon={RefreshIcon}
-                label="Retry"
-                value={<PlainValue>{retrySummary(job)}</PlainValue>}
-              />
-              <ConfigRow
-                icon={ClockIcon}
-                label="Timeout"
-                value={<PlainValue>{job.timeout_secs}s</PlainValue>}
-              />
-            </CardContent>
-          </Card>
+            </div>
 
-          <TargetSchedules
-            canCreate={scheduleResourcePermissions(permissions).kinds.includes(
-              "job"
-            )}
-            target={{ kind: "job", id }}
-          />
-
-          {/* Tags */}
-          {job.tags && Object.keys(job.tags).length > 0 && (
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="flex items-center gap-1.5">
-                  <HugeiconsIcon icon={TagIcon} size={14} />
-                  Tags
-                </CardTitle>
+                <CardTitle>Configuration</CardTitle>
               </CardHeader>
-              <CardContent>
-                <div className="flex flex-wrap gap-1.5">
-                  {Object.entries(job.tags).map(([key, val]) => (
-                    <Badge key={key} variant="secondary">
-                      {key}: {String(val)}
-                    </Badge>
-                  ))}
-                </div>
+              <CardContent className="space-y-3">
+                <ConfigRow
+                  icon={GlobeIcon}
+                  label="Endpoint"
+                  value={job.endpoint_url || "-"}
+                />
+                <ConfigRow
+                  icon={RefreshIcon}
+                  label="Retry"
+                  value={<PlainValue>{retrySummary(job)}</PlainValue>}
+                />
+                <ConfigRow
+                  icon={ClockIcon}
+                  label="Timeout"
+                  value={<PlainValue>{job.timeout_secs}s</PlainValue>}
+                />
+                <Tags tags={job.tags} />
               </CardContent>
             </Card>
-          )}
+          </div>
         </TabsContent>
 
         <TabsContent className="mt-6" value="runs">
-          <div onClickCapture={rowClickGuard.onClickCapture}>
-            <DataGrid
-              emptyMessage={
-                <TableEmpty
-                  description="No runs yet. Trigger this job to start an execution."
-                  icon={ActivityIcon}
-                  title="No runs found"
+          <DurationScale runs={jobRuns}>
+            <div onClickCapture={rowClickGuard.onClickCapture} ref={tableRef}>
+              <DataGrid
+                emptyMessage={
+                  <TableEmpty
+                    description="No runs yet. Trigger this job to start an execution."
+                    icon={ActivityIcon}
+                    title="No runs found"
+                  />
+                }
+                loading={tableData.isLoading}
+                onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
+                recordCount={tableData.isHydrated ? jobRuns.length : 0}
+                table={table}
+                tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
+              >
+                <DataGridContainer>
+                  <DataGridScrollArea>
+                    <DataGridTable />
+                  </DataGridScrollArea>
+                  <DataGridPagination />
+                </DataGridContainer>
+                <DataGridSelectionBar
+                  actions={[
+                    ...(selectedRuns.length === 1
+                      ? [
+                          {
+                            label: "View",
+                            icon: EyeIcon,
+                            onClick: () => handleRowClick(selectedRuns[0]),
+                          },
+                        ]
+                      : []),
+                    ...(replayable.length > 0
+                      ? [
+                          {
+                            label: "Replay",
+                            icon: RefreshIcon,
+                            onClick: () => {
+                              for (const run of replayable) {
+                                replayRun.mutate({ run_id: run.id });
+                              }
+                            },
+                          },
+                        ]
+                      : []),
+                    ...(cancelable.length > 0
+                      ? [
+                          {
+                            label: "Cancel",
+                            icon: XCircleIcon,
+                            onClick: () => {
+                              for (const run of cancelable) {
+                                cancelRun.mutate({ run_id: run.id });
+                              }
+                            },
+                            variant: "destructive" as const,
+                          },
+                        ]
+                      : []),
+                  ]}
                 />
-              }
-              loading={tableData.isLoading}
-              onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
-              recordCount={tableData.isHydrated ? jobRuns.length : 0}
-              table={table}
-              tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
-            >
-              <DataGridContainer>
-                <DataGridScrollArea>
-                  <DataGridTable />
-                </DataGridScrollArea>
-                <DataGridPagination />
-              </DataGridContainer>
-              <DataGridSelectionBar
-                actions={[
-                  ...(selectedRuns.length === 1
-                    ? [
-                        {
-                          label: "View",
-                          icon: EyeIcon,
-                          onClick: () => handleRowClick(selectedRuns[0]),
-                        },
-                      ]
-                    : []),
-                  ...(replayable.length > 0
-                    ? [
-                        {
-                          label: "Replay",
-                          icon: RefreshIcon,
-                          onClick: () => {
-                            for (const run of replayable) {
-                              replayRun.mutate({ run_id: run.id });
-                            }
-                          },
-                        },
-                      ]
-                    : []),
-                  ...(cancelable.length > 0
-                    ? [
-                        {
-                          label: "Cancel",
-                          icon: XCircleIcon,
-                          onClick: () => {
-                            for (const run of cancelable) {
-                              cancelRun.mutate({ run_id: run.id });
-                            }
-                          },
-                          variant: "destructive" as const,
-                        },
-                      ]
-                    : []),
-                ]}
-              />
-            </DataGrid>
-          </div>
+              </DataGrid>
+            </div>
+          </DurationScale>
 
           <RunDetailSheet
             onOpenChange={setSheetOpen}

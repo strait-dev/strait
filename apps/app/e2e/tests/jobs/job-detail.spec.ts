@@ -38,7 +38,8 @@ test.describe("Job Detail", () => {
     await expect(page.getByRole("button", { name: "7 days" })).toBeVisible();
     await expect(page.getByText("Success rate")).toBeVisible();
     await expect(page.getByText("Total runs")).toBeVisible();
-    await expect(page.getByText("Run status distribution")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Health" })).toBeVisible();
+    await expect(page.getByText("Latest runs")).toBeVisible();
     await expect(page.getByText("Configuration")).toBeVisible();
     await expect(page.getByText(api.shownURL(endpointUrl))).toBeVisible();
   });

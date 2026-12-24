@@ -21,7 +21,13 @@ import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import { PageHeading } from "@/components/common/page-heading";
 import { ResourceGrid } from "@/components/common/resource-grid";
-import { RunLink, RunTargetLink } from "@/components/runs/run-target";
+import { withDurationBars } from "@/components/run-history/columns";
+import { numbersOfRuns } from "@/components/run-history/health-numbers";
+import { DurationScale } from "@/components/run-history/run-duration";
+import { RunHealth } from "@/components/run-history/run-health";
+import { TargetNames } from "@/components/run-history/target-names";
+import { RunTargetLink } from "@/components/runs/run-target";
+import { NextRun } from "@/components/schedules/next-runs";
 import { PauseScheduleDialog } from "@/components/schedules/pause-schedule-dialog";
 import {
   OVERLAP_LABELS,
@@ -29,7 +35,6 @@ import {
 } from "@/components/schedules/schedule-form-dialog";
 import {
   LastRefusal,
-  NextFire,
   ScheduleStatus,
 } from "@/components/schedules/schedule-status";
 import { TargetSchedules } from "@/components/schedules/target-schedules";
@@ -85,6 +90,12 @@ export const Route = createFileRoute("/app/schedules/$id")({
 /** How many of the newest runs of the schedule the page shows. */
 const SHOWN_RUNS = 100;
 
+const RUN_COLUMNS = withDurationBars(
+  createRunColumns().filter(
+    ({ id }) => id !== "select" && id !== "actions" && id !== "target"
+  )
+);
+
 function ScheduleDetailPage() {
   const { id } = Route.useParams();
   const { session } = Route.useLoaderData();
@@ -94,10 +105,20 @@ function ScheduleDetailPage() {
   const { data: schedule } = useSuspenseQuery(scheduleQueryOptions(id)) as {
     data: Schedule;
   };
-  const { data: runs } = useQuery({
+  const {
+    data: runs,
+    isError,
+    refetch,
+  } = useQuery({
     ...runsQueryOptions({ schedule_id: id, limit: SHOWN_RUNS }),
+    // The runs of the schedule shown before must not stand in for these.
+    placeholderData: undefined,
     throwOnError: false,
-  }) as { data: PaginatedResponse<RunSummary> | undefined };
+  }) as {
+    data: PaginatedResponse<RunSummary> | undefined;
+    isError: boolean;
+    refetch: () => void;
+  };
   const resumeSchedule = useResumeSchedule();
   const deleteSchedule = useDeleteSchedule();
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
@@ -166,76 +187,77 @@ function ScheduleDetailPage() {
       />
 
       <div className="flex flex-col gap-6">
-        <Card>
-          <CardHeader>
-            <CardTitle>Configuration</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <DescriptionList orientation="horizontal" size="sm">
-              <DescriptionTerm>Starts</DescriptionTerm>
-              <DescriptionDetails>
-                {RUN_KIND_LABELS[schedule.target.kind]}{" "}
-                <RunTargetLink full run={schedule} />
-              </DescriptionDetails>
-              <DescriptionTerm>Cron</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
-                {schedule.cron}
-              </DescriptionDetails>
-              <DescriptionTerm>Timezone</DescriptionTerm>
-              <DescriptionDetails>
-                {schedule.timezone || "That of the project"}
-              </DescriptionDetails>
-              <DescriptionTerm>Overlap</DescriptionTerm>
-              <DescriptionDetails>
-                {OVERLAP_LABELS[schedule.overlap_policy]}
-              </DescriptionDetails>
-              <DescriptionTerm>Next fire</DescriptionTerm>
-              <DescriptionDetails>
-                <NextFire schedule={schedule} />
-              </DescriptionDetails>
-              <DescriptionTerm>Last run</DescriptionTerm>
-              <DescriptionDetails>
-                {schedule.last_run_id ? (
-                  <RunLink id={schedule.last_run_id} />
-                ) : (
-                  "-"
-                )}
-              </DescriptionDetails>
-              <DescriptionTerm>Last refusal</DescriptionTerm>
-              <DescriptionDetails>
-                <LastRefusal schedule={schedule} />
-              </DescriptionDetails>
-            </DescriptionList>
-            {schedule.payload === undefined ||
-            schedule.payload === null ? null : (
-              <pre className="mt-4 overflow-auto rounded-md border p-4 font-mono text-xs">
-                {JSON.stringify(schedule.payload, null, 2)}
-              </pre>
-            )}
-          </CardContent>
-        </Card>
-
-        <TargetSchedules
-          canCreate={canCreate && mayStart}
-          except={schedule.id}
-          target={schedule.target}
-          title="Other schedules of its target"
+        <TargetNames kinds={[schedule.target.kind]}>
+          <NextRun schedule={schedule} />
+        </TargetNames>
+        <RunHealth
+          emptyHint="The first one starts at the next time of the schedule."
+          isError={isError}
+          numbers={runs ? numbersOfRuns(runs.data, runs.has_more) : undefined}
+          onRetry={refetch}
+          runs={runs?.data}
         />
+
+        <div className="grid items-start gap-6 lg:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>Configuration</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <DescriptionList orientation="horizontal" size="sm">
+                <DescriptionTerm>Starts</DescriptionTerm>
+                <DescriptionDetails>
+                  {RUN_KIND_LABELS[schedule.target.kind]}{" "}
+                  <RunTargetLink full run={schedule} />
+                </DescriptionDetails>
+                <DescriptionTerm>Cron</DescriptionTerm>
+                <DescriptionDetails className="font-mono">
+                  {schedule.cron}
+                </DescriptionDetails>
+                <DescriptionTerm>Timezone</DescriptionTerm>
+                <DescriptionDetails>
+                  {schedule.timezone || "That of the project"}
+                </DescriptionDetails>
+                <DescriptionTerm>Overlap</DescriptionTerm>
+                <DescriptionDetails>
+                  {OVERLAP_LABELS[schedule.overlap_policy]}
+                </DescriptionDetails>
+                <DescriptionTerm>Last refusal</DescriptionTerm>
+                <DescriptionDetails>
+                  <LastRefusal schedule={schedule} />
+                </DescriptionDetails>
+              </DescriptionList>
+              {schedule.payload === undefined ||
+              schedule.payload === null ? null : (
+                <pre className="mt-4 overflow-auto rounded-md border p-4 font-mono text-xs">
+                  {JSON.stringify(schedule.payload, null, 2)}
+                </pre>
+              )}
+            </CardContent>
+          </Card>
+
+          <TargetSchedules
+            canCreate={canCreate && mayStart}
+            except={schedule.id}
+            target={schedule.target}
+            title="Other schedules of its target"
+          />
+        </div>
 
         <div>
           <h2 className="pb-3 text-section-title">Runs it started</h2>
-          <ResourceGrid
-            columns={createRunColumns().filter(
-              (column) => column.id !== "select" && column.id !== "actions"
-            )}
-            empty={{
-              icon: ActivityIcon,
-              title: "No runs found",
-              description: "This schedule has started no run yet.",
-            }}
-            label="Runs it started"
-            rows={runs?.data ?? []}
-          />
+          <DurationScale runs={runs?.data ?? []}>
+            <ResourceGrid
+              columns={RUN_COLUMNS}
+              empty={{
+                icon: ActivityIcon,
+                title: "No runs found",
+                description: "This schedule has started no run yet.",
+              }}
+              label="Runs it started"
+              rows={runs?.data ?? []}
+            />
+          </DurationScale>
         </div>
       </div>
 

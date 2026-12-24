@@ -11,6 +11,7 @@ import {
   DescriptionTerm,
 } from "@setluca/ui/components/description-list";
 import { Shell } from "@setluca/ui/components/shell";
+import { Skeleton } from "@setluca/ui/components/skeleton";
 import {
   Table,
   TableBody,
@@ -27,12 +28,15 @@ import ErrorComponent from "@/components/common/error-component";
 import InlineError from "@/components/common/inline-error";
 import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
-import { RecentRuns } from "@/components/runs/recent-runs";
+import { numbersOfRuns } from "@/components/run-history/health-numbers";
+import { RunHealth } from "@/components/run-history/run-health";
+import { RunRows } from "@/components/runs/recent-runs";
 import { TargetSchedules } from "@/components/schedules/target-schedules";
 import { TriggerWorkflow } from "@/components/workflows/trigger-workflow";
 import { WorkflowStatus } from "@/components/workflows/workflow-status";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { PaginatedResponse } from "@/hooks/api/types";
+import type { PaginatedResponse, RunSummary } from "@/hooks/api/types";
+import { runsQueryOptions } from "@/hooks/api/use-runs";
 import {
   useSetWorkflowArchived,
   useSetWorkflowEnabled,
@@ -53,10 +57,17 @@ import { scheduleResourcePermissions } from "@/lib/resource-permissions";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
+/** How many of the newest runs the page reads. */
+const SHOWN_RUNS = 100;
+
 export const Route = createFileRoute("/app/workflows/$id")({
   params: idParams("wf"),
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
+    // Not waited for: the page has its name and its buttons before the runs come.
+    context.queryClient.prefetchQuery(
+      runsQueryOptions({ target_id: params.id, limit: SHOWN_RUNS })
+    );
     await loadEntityOrNotFound("wf", params.id, () =>
       context.queryClient.ensureQueryData(workflowQueryOptions(params.id))
     );
@@ -128,6 +139,20 @@ function WorkflowDetailPage() {
     data: Workflow;
   };
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
+  const {
+    data: runs,
+    isError,
+    refetch,
+  } = useQuery({
+    ...runsQueryOptions({ target_id: id, limit: SHOWN_RUNS }),
+    // The runs of the workflow shown before must not stand in for these.
+    placeholderData: undefined,
+    throwOnError: false,
+  }) as {
+    data: PaginatedResponse<RunSummary> | undefined;
+    isError: boolean;
+    refetch: () => void;
+  };
   const version = workflow.current_version;
   const isArchived = !!workflow.archived_at;
 
@@ -153,7 +178,47 @@ function WorkflowDetailPage() {
         </p>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <RunHealth
+        emptyHint="Trigger the workflow to start one."
+        isError={isError}
+        numbers={runs ? numbersOfRuns(runs.data, runs.has_more) : undefined}
+        onRetry={refetch}
+        runs={runs?.data}
+      />
+
+      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="flex flex-col gap-6">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between pb-1">
+              <CardTitle>Latest runs</CardTitle>
+              <Button
+                render={
+                  <Link
+                    search={{ kind: "workflow", target: id, nested: true }}
+                    to="/app/runs"
+                  />
+                }
+                variant="outline"
+              >
+                See all runs
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {runs ? (
+                <RunRows runs={runs.data} />
+              ) : (
+                <Skeleton className="h-40 w-full" />
+              )}
+            </CardContent>
+          </Card>
+          <TargetSchedules
+            canCreate={scheduleResourcePermissions(permissions).kinds.includes(
+              "workflow"
+            )}
+            target={{ kind: "workflow", id }}
+          />
+          <WorkflowVersions current={version?.id} id={id} />
+        </div>
         <Card>
           <CardHeader className="pb-3">
             <CardTitle>Configuration</CardTitle>
@@ -198,36 +263,6 @@ function WorkflowDetailPage() {
             </DescriptionList>
           </CardContent>
         </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-3">
-            <CardTitle>Recent runs</CardTitle>
-            <Button
-              render={
-                <Link
-                  search={{ kind: "workflow", target: id, nested: true }}
-                  to="/app/runs"
-                />
-              }
-              variant="outline"
-            >
-              See all runs
-            </Button>
-          </CardHeader>
-          <CardContent>
-            <RecentRuns targetId={id} />
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="mt-6 space-y-6">
-        <WorkflowVersions current={version?.id} id={id} />
-        <TargetSchedules
-          canCreate={scheduleResourcePermissions(permissions).kinds.includes(
-            "workflow"
-          )}
-          target={{ kind: "workflow", id }}
-        />
       </div>
     </Shell>
   );
