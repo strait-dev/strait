@@ -1,0 +1,20 @@
+---
+title: "strait.test_not_on_worker"
+description: "The test worker does not have this job or tool."
+---
+
+**Raised as:** A `TestEngineError` of `@strait/ts/testing`. It is thrown in your test and never by a real run.
+
+## What it means
+
+The test asked a worker of `testWorker` to run a job or call a tool that it was not given. In Strait such a run would wait for another worker.
+
+## When it happens
+
+- A new job is in the app, but not in the list the test gives.
+- The test makes the worker with other definitions than the program does.
+
+## What to do
+
+- Add it to `jobs` or `tools` of `testWorker`. The message says which.
+- Give the lists of your app, `testWorker({ jobs: app.jobs })`, so that a new job is in the test too.
