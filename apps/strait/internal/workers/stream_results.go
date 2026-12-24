@@ -181,13 +181,14 @@ func valueRefused(err error) bool {
 }
 
 // handleHeartbeat only notes the time. The liveness flush renews the stream
-// lease from it, so a heartbeat costs no round trip. The slot hint in hb is
-// informational; the server is authoritative on slot accounting.
+// lease from it, so a heartbeat costs no round trip. The server counts the slots
+// of the calls it knows; the free slots in hb only take away from that.
 func (s *workerService) handleHeartbeat(workerID, projectID string, hb *workerv1.Heartbeat) {
 	if hb == nil {
 		return
 	}
 	s.registry.recordHeartbeat(projectID, workerID, time.Now())
+	s.registry.heartbeatSlots(projectID, workerID, hb.GetSlotsAvailable(), hb.GetSentAt() != nil)
 }
 
 // handleTaskResult reconciles a completed/failed run from the worker.

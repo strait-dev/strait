@@ -68,6 +68,9 @@ Three calls of one worker, with one or two slots.
 - The worker counts right: it says that the calls it has take their slots, at most all of them.
 - Rows that fail to be written and the order of several statements of one settlement are left out. Whether a
   worker is told about a closed call is [stoppedcalls](../stoppedcalls/README.md).
+- The slots that a heartbeat says are held (`heartbeatSlots`) are not in the model. They are kept beside the counts
+  and only take away from what a worker is offered. They are free again with the first heartbeat after the code
+  has stopped.
 - A drain and a revoked key end a stream like any other.
 
 ## A recorded run

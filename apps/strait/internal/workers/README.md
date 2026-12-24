@@ -197,6 +197,14 @@ answers to calls the gateway does not know. They are in `slots_carried` until th
 still open counts as an open task instead: the take-over of the tasks takes it out of `slots_carried` in the
 same statement, so an engine never counts it twice.
 
+A call that was canceled or ran out of time gives its slot back at once, but its code may go on in the worker. The
+free slots of a heartbeat say so. What the worker has taken beyond the calls the gateway knows is `held`
+(`heartbeatSlots`): these slots get no call, and `slots_carried` in the row includes them for the engines. A
+heartbeat only takes slots away, and a later one gives them back. A 0 counts from a
+worker that sends `sent_at`, as protocol 1.0 has it, or that named a free slot before. From another one it may be a field
+that is not set, and holds nothing. Between the cancel and the next heartbeat a call can still go to
+a worker whose slot is held.
+
 ### Two streams of one worker
 
 A worker often connects again before its old stream is cleaned up. Two things keep the old one from touching
