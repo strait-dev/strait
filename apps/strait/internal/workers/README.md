@@ -101,14 +101,15 @@ An `all` process is an engine for the workers of every `gateway`, and hands its 
 memory. It writes no `gateway_id`, so no other process sends to its workers: several `all` processes behind one
 load balancer each run the jobs of the workers connected to them.
 
-**Columns of `workers`.** The registration writes `queues`, `job_slugs` (empty: every job, one empty
-slug alone: none) and `slots_total`, which the liveness flush writes again when `credits` change it. `slots_carried` is how many slots calls of earlier streams hold; the registration and the
-liveness flush write it, and engines offer no call for these slots. `gateway_id` is the gateway that
-delivers for the worker, null when none does. A gateway writes it when it registers a worker, and clears it
-on a disconnect only while it still holds its own name. `registration_id` names the stream that wrote the row, in every
-process that holds streams, and is null once that stream has ended. `api_key_id` names the API key that owns the
-live stream: a registration under the same worker id with a different key is refused while the row is live or
-holds an open task, and the liveness flush fills the identity of a row written before the column existed.
+**Columns of `workers`.** The registration writes `queues`, `job_slugs` (empty: every job, one empty slug
+alone: none) and `slots_total`, which the liveness flush writes again when `credits` change it.
+`slots_carried` is how many slots calls of earlier streams hold; the registration and the liveness flush write
+it, and engines offer no call for these slots. `gateway_id` is the gateway that delivers for the worker, null
+when none does. A gateway writes it when it registers a worker, and clears it on a disconnect only while it
+still holds its own name. `registration_id` names the stream that wrote the row, in every process that holds
+streams, and is null once that stream has ended. `api_key_id` names the API key that owns the live stream: a
+registration under the same worker id with a different key is refused while the row is live or holds an open
+task, and the liveness flush fills the identity of a row written before the column existed.
 
 The liveness flush writes the rows of all workers of the process, of every project, in one statement. The names
 a worker registers with are checked for control characters first (`validateRegisteredText`), its host name and
@@ -458,8 +459,8 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   room is answered `rate_limited` with `retry_after_ms` and nothing is written. A `TaskResult` waits for the
   saves of its run that are being written, for at most 10 seconds. A reply that does not fit the send queue
   is dropped: the worker sends the save again and gets the saved rows.
-- `credits` and `tool_catalog` are part of the protocol, but nothing handles them yet: a registered
-  worker may send them, and they are ignored and counted against one of the stream's message rates. A
+- `tool_catalog` is part of the protocol, but nothing handles it yet: a registered worker may send it, and it is
+  ignored and counted against one of the stream's message rates. A
   message this build does not know is refused, and a stream that keeps sending one closes.
 - `sent_at` and `logged_at` win over the older number fields of a heartbeat and a log line.
 
