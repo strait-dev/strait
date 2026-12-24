@@ -65,11 +65,12 @@ customer's host deployed it, so CI needs no signing secret and the SDK no start-
    The route is therefore in `bypassRLSTxBuffer`, like the routes that test a customer's address.
 3. In one transaction of the project (`inSyncTx`, the same as the request transaction) it registers the workflows
    with `Activate`, at the per-build URL when the answer has one, keeps an endpoint row for the address it called so
-   the next sync finds the secret, creates or updates the jobs through the checks and the admission of the job
-   routes, and lists the workflows the answer lacks. Any refusal rolls all of it back.
+   the next sync finds the secret, creates or updates the jobs, with the settings their code sets, through the checks
+   and the admission of the job routes, creates, updates or deletes the schedules made by code (their names start with
+   `code:`), and lists the workflows the answer lacks. Any refusal rolls all of it back.
 
 A sync that changes the address of a workflow or a job that has secrets needs `secrets:write`, as a registration
-does. A host that gives a new per-build URL to each build therefore needs a key with `secrets:write` to sync.
+does. One that changes a schedule needs `schedules:write` and the permission to trigger its target. A host that gives a new per-build URL to each build therefore needs a key with `secrets:write` to sync.
 
 ## The rules that keep it correct
 

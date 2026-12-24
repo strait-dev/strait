@@ -15669,6 +15669,16 @@
             "description": "The address of this one build, which the code version and the jobs are registered at. Absent when the host of the endpoint gives none.",
             "type": "string"
           },
+          "schedules": {
+            "description": "One entry for each schedule the code declares for its jobs and workflows, and one for each that left the code.",
+            "items": {
+              "$ref": "#/components/schemas/SyncedSchedule"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "status": {
             "description": "created when a code version is new for the environment, updated when the sync changed something else, unchanged when it changed nothing.",
             "enum": [
@@ -15699,6 +15709,7 @@
           "status",
           "workflows",
           "jobs",
+          "schedules",
           "missing_workflows"
         ],
         "type": "object"
@@ -15706,11 +15717,21 @@
       "SyncedItem": {
         "additionalProperties": false,
         "properties": {
+          "changed_fields": {
+            "description": "The fields of an updated job that changed.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "slug": {
             "type": "string"
           },
           "status": {
-            "description": "created: a new code version or job. updated: a known code version made current again or moved, or a job whose address, schemas or secret changed. unchanged: nothing.",
+            "description": "created: a new code version or job. updated: a known code version made current again or moved, or a job whose address, schemas, settings or secret changed. unchanged: nothing.",
             "enum": [
               "created",
               "updated",
@@ -15721,6 +15742,52 @@
         },
         "required": [
           "slug",
+          "status"
+        ],
+        "type": "object"
+      },
+      "SyncedSchedule": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_fields": {
+            "description": "The fields of an updated schedule that changed.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name of the schedule in Strait. It starts with code:.",
+            "type": "string"
+          },
+          "status": {
+            "description": "deleted: the code has the schedule no more.",
+            "enum": [
+              "created",
+              "updated",
+              "unchanged",
+              "deleted"
+            ],
+            "type": "string"
+          },
+          "target_kind": {
+            "enum": [
+              "job",
+              "workflow"
+            ],
+            "type": "string"
+          },
+          "target_slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "target_kind",
+          "target_slug",
           "status"
         ],
         "type": "object"
@@ -27560,7 +27627,7 @@
     },
     "/v2/endpoints/sync": {
       "post": {
-        "description": "Makes the signed describe call to the address where serve() answers and registers what it answers with: its code version, its per-build URL, its workflows and its jobs, all or none. The code version becomes current, also a known one, so a sync of an older build rolls back; running runs keep their version. The same code version with the same definitions changes nothing. Workflows the endpoint no longer has are listed in missing_workflows and stay. A new endpoint needs signing_secret, and setting it needs secrets:write, as does moving a workflow or a job with secrets to another address. Errors: 404 environment_not_found, 422 ssrf_blocked, signing_secret_required or describe_invalid, 502 endpoint_unreachable or describe_signature_invalid.\n\nPermission: `deployments:write`.",
+        "description": "Makes the signed describe call to the address where serve() answers and registers what it answers with: its code version, its per-build URL, its workflows and its jobs, all or none. The code version becomes current, also a known one, so a sync of an older build rolls back; running runs keep their version. The same code version with the same definitions changes nothing. A setting of a job that the code sets is applied, and one it does not set stays. The schedules the code declares, whose names start with code:, are created, updated or deleted to match it, which needs schedules:write and the permission to trigger each job or workflow whose schedules change. Workflows the endpoint no longer has are listed in missing_workflows and stay. A new endpoint needs signing_secret, and setting it needs secrets:write, as does moving a workflow or a job with secrets to another address. Errors: 404 environment_not_found, 422 ssrf_blocked, signing_secret_required or describe_invalid, 502 endpoint_unreachable or describe_signature_invalid.\n\nPermission: `deployments:write`.",
         "operationId": "sync-endpoint",
         "requestBody": {
           "content": {

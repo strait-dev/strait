@@ -1453,7 +1453,7 @@ export type paths = {
         put?: never;
         /**
          * Sync an endpoint
-         * @description Makes the signed describe call to the address where serve() answers and registers what it answers with: its code version, its per-build URL, its workflows and its jobs, all or none. The code version becomes current, also a known one, so a sync of an older build rolls back; running runs keep their version. The same code version with the same definitions changes nothing. Workflows the endpoint no longer has are listed in missing_workflows and stay. A new endpoint needs signing_secret, and setting it needs secrets:write, as does moving a workflow or a job with secrets to another address. Errors: 404 environment_not_found, 422 ssrf_blocked, signing_secret_required or describe_invalid, 502 endpoint_unreachable or describe_signature_invalid.
+         * @description Makes the signed describe call to the address where serve() answers and registers what it answers with: its code version, its per-build URL, its workflows and its jobs, all or none. The code version becomes current, also a known one, so a sync of an older build rolls back; running runs keep their version. The same code version with the same definitions changes nothing. A setting of a job that the code sets is applied, and one it does not set stays. The schedules the code declares, whose names start with code:, are created, updated or deleted to match it, which needs schedules:write and the permission to trigger each job or workflow whose schedules change. Workflows the endpoint no longer has are listed in missing_workflows and stay. A new endpoint needs signing_secret, and setting it needs secrets:write, as does moving a workflow or a job with secrets to another address. Errors: 404 environment_not_found, 422 ssrf_blocked, signing_secret_required or describe_invalid, 502 endpoint_unreachable or describe_signature_invalid.
          *
          *     Permission: `deployments:write`.
          */
@@ -12086,6 +12086,8 @@ export type components = {
             missing_workflows: string[] | null;
             /** @description The address of this one build, which the code version and the jobs are registered at. Absent when the host of the endpoint gives none. */
             per_build_url?: string;
+            /** @description One entry for each schedule the code declares for its jobs and workflows, and one for each that left the code. */
+            schedules: components["schemas"]["SyncedSchedule"][] | null;
             /**
              * @description created when a code version is new for the environment, updated when the sync changed something else, unchanged when it changed nothing.
              * @enum {string}
@@ -12097,12 +12099,28 @@ export type components = {
             workflows: components["schemas"]["SyncedItem"][] | null;
         };
         SyncedItem: {
+            /** @description The fields of an updated job that changed. */
+            changed_fields?: string[] | null;
             slug: string;
             /**
-             * @description created: a new code version or job. updated: a known code version made current again or moved, or a job whose address, schemas or secret changed. unchanged: nothing.
+             * @description created: a new code version or job. updated: a known code version made current again or moved, or a job whose address, schemas, settings or secret changed. unchanged: nothing.
              * @enum {string}
              */
             status: "created" | "updated" | "unchanged";
+        };
+        SyncedSchedule: {
+            /** @description The fields of an updated schedule that changed. */
+            changed_fields?: string[] | null;
+            /** @description The name of the schedule in Strait. It starts with code:. */
+            name: string;
+            /**
+             * @description deleted: the code has the schedule no more.
+             * @enum {string}
+             */
+            status: "created" | "updated" | "unchanged" | "deleted";
+            /** @enum {string} */
+            target_kind: "job" | "workflow";
+            target_slug: string;
         };
         TagCost: {
             /** Format: int64 */

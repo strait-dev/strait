@@ -183,7 +183,8 @@ _In code today_: `workflow_versions.code_version`, registered by `workflows.Serv
 **Sync**:
 Telling Strait which code is live at an endpoint after the customer's host deployed it: Strait makes a describe call
 to the endpoint and registers what it answers with, its code version, workflows and jobs, all or none. A sync makes
-that code version current, so a sync of an older build rolls back; it removes nothing.
+that code version current, so a sync of an older build rolls back. It applies the job settings and the schedules of the
+code, and removes nothing but a schedule that left the code.
 _Avoid_: Deploy, push, publish
 _In code today_: `POST /v2/endpoints/sync`, the CLI's `strait sync`, `rest.endpointSyncAPI`.
 "Deployment" names only the `/v2/deployments` routes, which stay until a decision before launch; a sync does not use

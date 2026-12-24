@@ -45,6 +45,10 @@ A job, a pipeline or a workflow has at most 100 schedules.
 
 To create, change or resume a schedule, a key or a person needs `schedules:write` and the `trigger` permission of the target, such as `jobs:trigger`. Without the second one, a schedule would be a way around it. To list and read schedules, `schedules:read` is enough. `schedules:write` alone can pause and delete one.
 
+### Schedules of Your Code
+
+With the TypeScript SDK you can declare a schedule beside its job or workflow. `register` and [`strait sync`](/guides/sync-endpoint#settings-and-schedules-of-your-code) keep it in step with the code: they create it, change it and delete it. Its name in Strait starts with `code:`, so do not give a schedule you make yourself such a name.
+
 ## Manage Schedules
 
 | Operation | Method and path |
