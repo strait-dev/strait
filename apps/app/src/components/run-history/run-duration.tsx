@@ -51,7 +51,12 @@ export function RunDuration({
   }
   const text = ticking ? formatElapsed(millis) : formatMillis(millis);
   if (!bar) {
-    return <span className="tabular-nums">{text}</span>;
+    return (
+      // The time so far of a run that goes on is not the same on the server and in the browser.
+      <span className="tabular-nums" suppressHydrationWarning>
+        {text}
+      </span>
+    );
   }
   const part = scale > 0 ? millis / scale : 1;
   const isOver = part > 1;
