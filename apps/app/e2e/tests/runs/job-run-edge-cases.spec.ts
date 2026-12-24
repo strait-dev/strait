@@ -53,7 +53,12 @@ test.describe("Job run edge cases", () => {
         .getByText(/queued|waiting|delayed|completed|succeeded|dead letter/i)
         .first()
     ).toBeVisible();
-    await expect(page.getByText("Attempt")).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Timeline" })
+        .getByText("Attempt")
+        .first()
+    ).toBeVisible();
   });
 
   test("times out slow endpoints and exposes timeout context in run detail", async ({
@@ -78,7 +83,9 @@ test.describe("Job run edge cases", () => {
     await expect(
       page.getByText(/failed|timed out|dead letter/i).first()
     ).toBeVisible();
-    await expect(page.getByText("What happened")).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "What happened" })
+    ).toBeVisible();
   });
 
   test("cancels an active long-running job run through the Go API", async () => {

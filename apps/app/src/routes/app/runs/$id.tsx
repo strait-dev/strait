@@ -1,29 +1,12 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from "@setluca/ui/components/alert";
 import { Button } from "@setluca/ui/components/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@setluca/ui/components/card";
 import { CodeBlock } from "@setluca/ui/components/code-block";
-import {
-  DescriptionDetails,
-  DescriptionList,
-  DescriptionTerm,
-} from "@setluca/ui/components/description-list";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
 } from "@setluca/ui/components/empty";
-import { ExecutionTraceBar } from "@setluca/ui/components/execution-trace-bar";
 import { Shell } from "@setluca/ui/components/shell";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
@@ -33,32 +16,23 @@ import {
   TabsTrigger,
 } from "@setluca/ui/components/tabs";
 import {
-  Timeline,
-  TimelineDate,
-  TimelineHeader,
-  TimelineIndicator,
-  TimelineItem,
-  TimelineSeparator,
-  TimelineTitle,
-} from "@setluca/ui/components/timeline";
-import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@setluca/ui/components/toggle-group";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import { PageHeading } from "@/components/common/page-heading";
 import { RunValue } from "@/components/dashboard/run-value";
+import { RunStory } from "@/components/run-graph/run-story";
 import { ReplayRun } from "@/components/runs/replay-run";
-import { RunKindBlock } from "@/components/runs/run-kind-block";
-import { RunLink, RunTargetLink } from "@/components/runs/run-target";
+import { RunDetails } from "@/components/runs/run-kind-block";
+import { RunTargetLink } from "@/components/runs/run-target";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type {
-  ExecutionTrace,
   PaginatedResponse,
   Run,
   RunEvent,
@@ -66,31 +40,44 @@ import type {
 } from "@/hooks/api/types";
 import {
   runEventsQueryOptions,
+  runGraphQueryOptions,
   runQueryOptions,
   runStepsQueryOptions,
   useCancelRun,
 } from "@/hooks/api/use-runs";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import { capitalize, formatDuration } from "@/lib/format";
-import { AlertCircleIcon, XCircleIcon } from "@/lib/icons";
+import { capitalize } from "@/lib/format";
+import { XCircleIcon } from "@/lib/icons";
 import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { idParams } from "@/lib/public-id";
 import { canReplayRun } from "@/lib/resource-permissions";
-import { runEnded, runFailed } from "@/lib/run-status";
+import { runEnded } from "@/lib/run-status";
 import { seo } from "@/lib/seo";
-import { FAILURE_REASON_LABELS, RUN_KIND_LABELS } from "@/lib/status";
+import { RUN_KIND_LABELS } from "@/lib/status";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/runs/$id")({
   params: idParams("run"),
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
+    const { queryClient } = context;
+    const loadRun = () =>
+      queryClient.ensureQueryData(runQueryOptions(params.id));
     await loadEntityOrNotFound(
       "run",
       params.id,
-      () => context.queryClient.ensureQueryData(runQueryOptions(params.id)),
-      () => context.queryClient.prefetchQuery(runEventsQueryOptions(params.id))
+      loadRun,
+      () => queryClient.prefetchQuery(runEventsQueryOptions(params.id)),
+      async () => {
+        const { kind } = (await loadRun()) as Run;
+        await Promise.all([
+          kind !== "job" &&
+            queryClient.prefetchQuery(runStepsQueryOptions(params.id)),
+          kind === "pipeline" &&
+            queryClient.prefetchQuery(runGraphQueryOptions(params.id)),
+        ]);
+      }
     );
     return { session };
   },
@@ -109,23 +96,6 @@ const LEVEL_FILTERS = ["all", "error", "warn", "info", "debug"] as const;
 type LevelFilter = (typeof LEVEL_FILTERS)[number];
 
 const EMPTY_ARRAY: never[] = [];
-
-const DISPATCH_TRACE_SEGMENTS: {
-  key: keyof ExecutionTrace;
-  label: string;
-  color: string;
-}[] = [
-  {
-    key: "queue_wait_ms",
-    label: "Queue wait",
-    color: "var(--warning)",
-  },
-  { key: "dequeue_ms", label: "Dequeue", color: "var(--chart-5)" },
-  { key: "dispatch_ms", label: "Dispatch", color: "var(--chart-4)" },
-  { key: "connect_ms", label: "Connect", color: "var(--chart-3)" },
-  { key: "ttfb_ms", label: "TTFB", color: "var(--brand)" },
-  { key: "transfer_ms", label: "Transfer", color: "var(--chart-1)" },
-];
 
 function RunDetailPage() {
   const { id } = Route.useParams();
@@ -184,7 +154,6 @@ function RunDetailPage() {
     );
   }
 
-  const isFailed = runFailed(run.status);
   const hasEnded = runEnded(run.status);
   const canCancel = !hasEnded && permissions.canWriteRuns;
 
@@ -249,56 +218,8 @@ function RunDetailPage() {
         title={<span className="break-all font-mono text-h4">{run.id}</span>}
       />
 
-      {/* Dominant error banner */}
-      {isFailed && run.error && (
-        <Alert variant="destructive">
-          <HugeiconsIcon icon={AlertCircleIcon} size={20} />
-          <AlertTitle>
-            {run.failure_reason
-              ? FAILURE_REASON_LABELS[run.failure_reason]
-              : "Run failed"}
-          </AlertTitle>
-          <AlertDescription className="mt-1 font-mono text-sm">
-            {run.error}
-          </AlertDescription>
-        </Alert>
-      )}
-
-      <RunKindBlock
-        hasMoreSteps={stepsData?.has_more ?? false}
-        run={run}
-        steps={steps}
-      />
-
-      {/* Dispatch trace, above the fold */}
-      {run.dispatch_trace && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Dispatch trace</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ExecutionTraceBar
-              formatValue={(value) => `${value}ms`}
-              segments={DISPATCH_TRACE_SEGMENTS.map((segment) => ({
-                label: segment.label,
-                value: run.dispatch_trace?.[segment.key] ?? 0,
-                color: segment.color,
-              }))}
-              total={run.dispatch_trace?.total_ms || 1}
-            />
-          </CardContent>
-        </Card>
-      )}
-
-      {/* What happened: horizontal timeline */}
-      <Card>
-        <CardHeader>
-          <CardTitle>What happened</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <RunTimeline run={run} />
-        </CardContent>
-      </Card>
+      {/* Another run starts with nothing selected. */}
+      <RunStory key={run.id} run={run} />
 
       {/* Tabs */}
       <Tabs className="w-full" onValueChange={setActiveTab} value={activeTab}>
@@ -364,95 +285,9 @@ function RunDetailPage() {
           />
         </TabsContent>
       </Tabs>
+
+      <RunDetails run={run} />
     </Shell>
-  );
-}
-
-type TimelineStep = {
-  label: string;
-  at: string | null | undefined;
-};
-
-function formatTimelineTimestamp(value: string) {
-  return `${new Date(value).toISOString().replace("T", " ").slice(0, 19)} UTC`;
-}
-
-function RunTimeline({ run }: { run: Run }) {
-  const isHydrated = useIsHydrated();
-  const steps: TimelineStep[] = [
-    { label: "Created", at: run.created_at },
-    ...(run.scheduled_at ? [{ label: "Scheduled", at: run.scheduled_at }] : []),
-    { label: "Started", at: run.started_at },
-    { label: "Finished", at: run.finished_at },
-  ];
-  const activeStep = steps.reduce(
-    (last, step, index) => (step.at ? index + 1 : last),
-    0
-  );
-  const duration =
-    run.finished_at || isHydrated
-      ? formatDuration(run.started_at ?? null, run.finished_at ?? null)
-      : "In progress";
-
-  return (
-    <div className="flex flex-col gap-4">
-      <Timeline
-        orientation="horizontal"
-        size="sm"
-        value={activeStep}
-        variant="primary"
-      >
-        {steps.map((step, index) => (
-          <TimelineItem key={step.label} step={index + 1}>
-            <TimelineHeader>
-              <TimelineSeparator />
-              <TimelineIndicator />
-              <TimelineDate dateTime={step.at ?? undefined}>
-                {step.at ? formatTimelineTimestamp(step.at) : "-"}
-              </TimelineDate>
-            </TimelineHeader>
-            <TimelineTitle>{step.label}</TimelineTitle>
-          </TimelineItem>
-        ))}
-      </Timeline>
-
-      <DescriptionList orientation="horizontal" size="sm">
-        <DescriptionTerm>Duration</DescriptionTerm>
-        <DescriptionDetails className="tabular-nums">
-          {duration}
-        </DescriptionDetails>
-        {run.parent_run_id ? (
-          <>
-            <DescriptionTerm>Started by run</DescriptionTerm>
-            <DescriptionDetails>
-              <RunLink id={run.parent_run_id} />
-            </DescriptionDetails>
-          </>
-        ) : null}
-        {run.replay_of_run_id ? (
-          <>
-            <DescriptionTerm>Replay of</DescriptionTerm>
-            <DescriptionDetails>
-              <RunLink id={run.replay_of_run_id} />
-            </DescriptionDetails>
-          </>
-        ) : null}
-        {run.schedule_id ? (
-          <>
-            <DescriptionTerm>Schedule</DescriptionTerm>
-            <DescriptionDetails>
-              {run.schedule_name || run.schedule_id}
-            </DescriptionDetails>
-          </>
-        ) : null}
-        {Object.entries(run.labels ?? {}).map(([name, value]) => (
-          <Fragment key={name}>
-            <DescriptionTerm>{name}</DescriptionTerm>
-            <DescriptionDetails>{value}</DescriptionDetails>
-          </Fragment>
-        ))}
-      </DescriptionList>
-    </div>
   );
 }
 

@@ -1,11 +1,16 @@
-import type { RunStep } from "@/hooks/api/types";
+/** What the axis needs to know of a step, an attempt or a wait. */
+type Timed = {
+  status?: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+};
 
 /** Where the bar of a step sits on the time axis of its run, in percent. */
 export type StepBar = { left: number; width: number };
 
-export type StepTimeline = {
+export type StepTimeline<Step extends Timed> = {
   /** The steps, in the order they started. Those that have not started come last. */
-  rows: { step: RunStep; bar: StepBar | null }[];
+  rows: { step: Step; bar: StepBar | null }[];
   /** How long the axis is. */
   totalMs: number;
 };
@@ -13,14 +18,16 @@ export type StepTimeline = {
 const STEP_ENDED = new Set([
   "canceled",
   "completed",
+  "dead_letter",
+  "expired",
   "failed",
   "skipped",
   "timed_out",
 ]);
 
 /** Whether nothing more happens to the step. */
-export const stepEnded = (step: RunStep) =>
-  Boolean(step.finished_at) || STEP_ENDED.has(step.status);
+export const stepEnded = (step: Timed) =>
+  Boolean(step.finished_at) || STEP_ENDED.has(step.status ?? "");
 
 const millis = (at: string | null | undefined) =>
   at ? new Date(at).getTime() : undefined;
@@ -32,11 +39,11 @@ const known = (value: number | undefined): value is number =>
  * Places the steps of a run on one time axis. It starts with the run and ends with it, or now for a run that goes on.
  * Leave `now` out where the clock may not be read, as on the server: the axis then ends at the last time that is known.
  */
-export function stepTimeline(
-  steps: readonly RunStep[],
+export function stepTimeline<Step extends Timed>(
+  steps: readonly Step[],
   run: { started_at?: string | null; finished_at?: string | null },
   now?: number
-): StepTimeline {
+): StepTimeline<Step> {
   const times = steps.map((step) => ({
     step,
     start: millis(step.started_at),

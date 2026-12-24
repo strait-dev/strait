@@ -17,12 +17,13 @@ test("a workflow run shows its steps in the order they ran, and the saved result
 
   await page.goto(`/app/runs/${run}`, { waitUntil: "domcontentloaded" });
 
-  const steps = page.getByRole("region", { name: "Steps" });
+  const steps = page.getByRole("region", { name: "Timeline" });
+  const selected = page.getByRole("region", { name: "Selected step" });
   await expect(steps.getByRole("listitem")).toHaveText([RESERVE, CHARGE]);
   await expect(steps.getByRole("listitem").nth(0)).toContainText("40.0s");
   await expect(steps.getByRole("listitem").nth(1)).toContainText("50.0s");
 
   await steps.getByRole("button", { name: CHARGE }).click();
-  await expect(steps.getByText("Saved result")).toBeVisible();
-  await expect(steps.getByText("ch_1")).toBeVisible();
+  await expect(selected.getByText("Saved result")).toBeVisible();
+  await expect(selected.getByText("ch_1")).toBeVisible();
 });

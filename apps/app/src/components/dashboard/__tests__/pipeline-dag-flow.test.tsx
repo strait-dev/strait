@@ -1,24 +1,14 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GraphModel } from "@/components/run-graph/model";
 
-vi.mock("@xyflow/react", async () => {
-  const React = await import("react");
-  const useListState = <T,>(initial: T[]) => {
-    const [items, setItems] = React.useState(initial);
-    return [items, setItems, () => undefined] as const;
-  };
-  return {
-    Background: () => null,
-    Controls: () => null,
-    Handle: () => null,
-    Position: { Top: "top", Bottom: "bottom" },
-    ReactFlow: ({ nodes }: { nodes: unknown[] }) => (
-      <div data-testid="flow">{nodes.length}</div>
-    ),
-    useEdgesState: useListState,
-    useNodesState: useListState,
-  };
-});
+const models: GraphModel[] = [];
+vi.mock("@/components/run-graph/run-graph", () => ({
+  RunGraphView: ({ model }: { model: GraphModel }) => {
+    models.push(model);
+    return <div data-testid="flow">{model.nodes.length}</div>;
+  },
+}));
 
 import PipelineDAGFlow from "../pipeline-dag-flow";
 
@@ -40,14 +30,24 @@ const buildSteps = () => [
 ];
 
 describe("PipelineDAGFlow", () => {
-  it("renders a graph from a steps array that is rebuilt on every render", () => {
+  afterEach(cleanup);
+
+  it("keeps one graph for a steps array that is rebuilt on every render", () => {
     // WF-DAG-001: the pipeline page maps API steps into a new array on each
-    // render. Rebuilding the graph from that identity re-ran the sync effect
-    // on every commit and crashed the tab with React error 185.
+    // render. A new graph each time would lay it out and move it again.
     const { rerender } = render(<PipelineDAGFlow steps={buildSteps()} />);
     rerender(<PipelineDAGFlow steps={buildSteps()} />);
 
     expect(screen.getByTestId("flow").textContent).toBe("2");
+    expect(new Set(models).size).toBe(1);
+  });
+
+  it("says the order of the steps in words", () => {
+    render(<PipelineDAGFlow steps={buildSteps()} />);
+
+    expect(
+      screen.getAllByRole("listitem").map(({ textContent }) => textContent)
+    ).toEqual(["fetch, Job, first", "load, Job, after fetch"]);
   });
 
   it("shows the empty state when there are no steps", () => {

@@ -21,14 +21,8 @@ import {
 } from "@setluca/ui/components/table";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode } from "react";
-import { RunSteps } from "@/components/runs/run-steps";
 import { RunLink, RunTargetLink } from "@/components/runs/run-target";
-import type {
-  PaginatedResponse,
-  Run,
-  RunStep,
-  RunSummary,
-} from "@/hooks/api/types";
+import type { PaginatedResponse, Run, RunSummary } from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
 import { RUN_KIND_LABELS } from "@/lib/status";
 
@@ -102,24 +96,19 @@ const FACTS = {
   workflow: workflowFacts,
 } as const;
 
-/** What only a run of this kind has: its facts, its steps and its runs. */
-export function RunKindBlock({
-  run,
-  steps,
-  hasMoreSteps,
-}: {
-  run: Run;
-  steps: RunStep[];
-  /** Whether the run has more steps than `steps`. */
-  hasMoreSteps: boolean;
-}) {
-  const facts = FACTS[run.kind](run).filter(
-    ({ value }) => value !== undefined && value !== ""
-  );
+/** What a run is and how it was set up. Its story is told by the graph, the selected step and the timeline. */
+export function RunDetails({ run }: { run: Run }) {
+  const facts = [
+    ...FACTS[run.kind](run),
+    ...Object.entries(run.labels ?? {}).map(([label, value]) => ({
+      label,
+      value,
+    })),
+  ].filter(({ value }) => value !== undefined && value !== "");
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{RUN_KIND_LABELS[run.kind]}</CardTitle>
+        <CardTitle>Details</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
         <DescriptionList orientation="horizontal" size="sm">
@@ -136,9 +125,6 @@ export function RunKindBlock({
             </Fragment>
           ))}
         </DescriptionList>
-        {run.kind === "job" ? null : (
-          <RunSteps hasMore={hasMoreSteps} run={run} steps={steps} />
-        )}
         <ChildRuns runId={run.id} />
       </CardContent>
     </Card>

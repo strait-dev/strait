@@ -5,11 +5,6 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@setluca/ui/components/accordion";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from "@setluca/ui/components/alert";
 import { Button } from "@setluca/ui/components/button";
 import { CodeBlock } from "@setluca/ui/components/code-block";
 import {
@@ -30,12 +25,13 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@setluca/ui/components/sheet";
+import { Skeleton } from "@setluca/ui/components/skeleton";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Fragment } from "react";
 import { RelativeTime } from "@/components/common/relative-time";
 import { RunValue } from "@/components/dashboard/run-value";
+import { RunStory } from "@/components/run-graph/run-story";
 import { RunTargetLink } from "@/components/runs/run-target";
 import type {
   PaginatedResponse,
@@ -52,14 +48,13 @@ import {
 import type { ProjectPermissionFlags } from "@/hooks/auth/use-project-permissions";
 import { formatDuration } from "@/lib/format";
 import {
-  AlertIcon,
   BriefcaseIcon,
   ClockIcon,
   RefreshIcon,
   XCircleIcon,
 } from "@/lib/icons";
 import { canReplayRun } from "@/lib/resource-permissions";
-import { runEnded, runFailed } from "@/lib/run-status";
+import { runEnded } from "@/lib/run-status";
 import { RUN_KIND_LABELS } from "@/lib/status";
 
 type RunDetailSheetProps = {
@@ -92,7 +87,6 @@ const RunDetailSheet = ({
     return null;
   }
 
-  const isFailed = runFailed(run.status);
   const canReplay = canReplayRun(permissions, run);
 
   return (
@@ -122,13 +116,11 @@ const RunDetailSheet = ({
             </DescriptionDetails>
           </DescriptionList>
 
-          {/* Error Alert */}
-          {isFailed && run.error && (
-            <Alert variant="destructive">
-              <HugeiconsIcon className="size-4" icon={AlertIcon} />
-              <AlertTitle>Error</AlertTitle>
-              <AlertDescription>{String(run.error)}</AlertDescription>
-            </Alert>
+          {detail ? (
+            // Another run starts with nothing selected.
+            <RunStory compact key={detail.id} run={detail} />
+          ) : (
+            <Skeleton className="h-64 w-full" />
           )}
 
           {/* Execution details */}
@@ -168,32 +160,6 @@ const RunDetailSheet = ({
               </DescriptionDetails>
             </DescriptionList>
           </div>
-
-          {/* Dispatch trace */}
-          {detail?.dispatch_trace && (
-            <div>
-              <h3 className="mb-3 text-section-title">Dispatch trace</h3>
-              <DescriptionList orientation="horizontal" size="sm">
-                {(
-                  [
-                    ["Queue wait", detail.dispatch_trace.queue_wait_ms],
-                    ["Dequeue", detail.dispatch_trace.dequeue_ms],
-                    ["Connect", detail.dispatch_trace.connect_ms],
-                    ["TTFB", detail.dispatch_trace.ttfb_ms],
-                    ["Transfer", detail.dispatch_trace.transfer_ms],
-                    ["Total", detail.dispatch_trace.total_ms],
-                  ] as const
-                ).map(([label, ms]) => (
-                  <Fragment key={label}>
-                    <DescriptionTerm>{label}</DescriptionTerm>
-                    <DescriptionDetails className="tabular-nums">
-                      {ms}ms
-                    </DescriptionDetails>
-                  </Fragment>
-                ))}
-              </DescriptionList>
-            </div>
-          )}
 
           <Accordion
             defaultValue={["logs", "payload"]}
