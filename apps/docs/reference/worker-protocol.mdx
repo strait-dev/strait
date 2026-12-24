@@ -86,7 +86,7 @@ A server that is older than this message sends no new call either, but it does n
 | Message | Meaning |
 |---|---|
 | `registration` | Who the worker is, the [queues and jobs](#queues-and-jobs) it serves, how many calls it can hold, and the calls it still has from an earlier stream. |
-| `heartbeat` | The worker is alive. A stream that stays silent is closed. |
+| `heartbeat` | The worker is alive, and `slots_available` calls fit in it. A stream that stays silent is closed. See [Free Slots](#free-slots). |
 | `task_result` | The outcome of one call. |
 | `step_save` | Steps that a call of a [code-first workflow](/guides/private-workers) saves. |
 | `log_line` | One log line of a running call. |
@@ -109,6 +109,12 @@ A server that is older than this message sends no new call either, but it does n
 | `drain` | This server is shutting down. Finish the running calls, then connect again. |
 | `drain_confirmed` | The answer to the worker's `drain`. No assignment follows on this stream. |
 | `error` | Something was refused and the stream stays open. |
+
+## Free Slots
+
+Strait counts the slots of a worker from the calls it sent and the answers it got. A call that is canceled or runs out of time gives its slot back at once, although its code may still run in the worker.
+
+Count such a call as taken in the `slots_available` of each heartbeat, until its code has stopped. Strait then sends that many calls less, and other workers get them. Send a heartbeat as soon as the number changes, so that no call goes to a worker without room. In a heartbeat with `sent_at`, a `slots_available` of `0`, or none, means that the worker is full. A number above what Strait counts changes nothing.
 
 ## Reconnecting with Calls
 

@@ -203,6 +203,44 @@ func (r *ConnectionRegistry) creditLocked(w *ConnectedWorker) {
 	}
 }
 
+// heartbeatSlots takes the free slots a heartbeat names. The messages of a worker come in order, so a call it
+// answered before the heartbeat is over here too, and what the worker has taken beyond the calls known here is
+// code that went on after its call was over. A call that is still on its way to the worker, or a cancel, makes the
+// count wrong until the next heartbeat at most. counts says that a 0 of this worker is a number, and not a field
+// it does not set.
+func (r *ConnectionRegistry) heartbeatSlots(projectID, workerID string, free int32, counts bool) {
+	counts = counts || free > 0
+	key := workerRegistryKey(projectID, workerID)
+	r.mu.RLock()
+	w, ok := r.workers[key]
+	same := !ok || ((w.countsSlots || !counts) && w.held == w.heldAt(free))
+	r.mu.RUnlock()
+	if same {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if w, ok = r.workers[key]; !ok {
+		return
+	}
+	w.countsSlots = w.countsSlots || counts
+	if held := w.heldAt(free); held != w.held {
+		r.changeLocked(w, func() { w.held = held })
+	}
+}
+
+// heldAt is the held slots of a worker that says free of its slots are free. Caller holds the registry's lock.
+func (w *ConnectedWorker) heldAt(free int32) int32 {
+	if free <= 0 && !w.countsSlots {
+		return 0
+	}
+	return max(w.SlotsAvailable-max(free, 0), 0)
+}
+
+// slotsCarried is how many slots the row of the worker says are taken by no open task, so that engines in other
+// processes offer no call for them.
+func (w *ConnectedWorker) slotsCarried() int32 { return min(w.carried+w.held, w.SlotsTotal) }
+
 // endingLocked reports whether the stream has been told to close. Its cleanup may still be waiting
 // for a result to be stored. Caller holds r.mu.
 func (w *ConnectedWorker) endingLocked() bool {

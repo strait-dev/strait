@@ -110,6 +110,13 @@ type ConnectedWorker struct {
 	// canceled are tasks whose slot a cancel gave back while carried was not zero, so that a late
 	// answer to one is not taken for the end of a carried call.
 	canceled map[string]struct{}
+	// held is how many more slots the last heartbeat said are taken than the server knows of: calls that were
+	// canceled or ran out of time, whose code went on. They get no call. The count of the slots above leaves them
+	// out, because no answer gives them back: a later heartbeat does.
+	held int32
+	// countsSlots is true once a heartbeat of the stream named a free slot or had the sent_at of protocol 1.0.
+	// Before that a 0 may be a field that an older worker does not set.
+	countsSlots bool
 	// unsent are the tasks queued on the stream this one replaced, which that stream never sent.
 	unsent []string
 	// takenOver is true once the tasks of earlier streams are settled, so tasks is complete.
@@ -406,10 +413,10 @@ type readyWorkers struct {
 
 // readyFree is the bucket a worker belongs in, or 0 when it takes no dispatch.
 func readyFree(w *ConnectedWorker) int {
-	if w.ended || w.Status != wordActive || w.SlotsAvailable <= 0 {
+	if w.ended || w.Status != wordActive {
 		return 0
 	}
-	return int(w.SlotsAvailable)
+	return int(max(w.SlotsAvailable-w.held, 0))
 }
 
 func (x *readyWorkers) add(w *ConnectedWorker) {
