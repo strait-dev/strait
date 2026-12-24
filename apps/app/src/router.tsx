@@ -9,6 +9,7 @@ import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query
 import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
 import { PostHogProvider } from "@/components/providers/posthog-provider";
+import { forgetSession } from "@/lib/auth-handler";
 import { queryRetryDelay, shouldRetryQuery } from "@/lib/query-retry";
 import { captureException, initializeSentry } from "@/lib/sentry";
 import { routeTree } from "./routeTree.gen";
@@ -26,7 +27,10 @@ export const getRouter = () => {
       },
     }),
     mutationCache: new MutationCache({
+      // The active project and organization are part of the session.
+      onSuccess: forgetSession,
       onError: (error, _variables, _context, mutation) => {
+        forgetSession();
         captureException(error, {
           tags: {
             location: "mutation",
@@ -66,6 +70,12 @@ export const getRouter = () => {
       </QueryClientProvider>
     ),
   });
+
+  const { invalidate } = router;
+  router.invalidate = (options) => {
+    forgetSession();
+    return invalidate(options);
+  };
 
   setupRouterSsrQueryIntegration({
     router,

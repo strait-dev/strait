@@ -21,11 +21,10 @@ import {
   organizationQueryOptions,
   organizationsQueryOptions,
 } from "@/hooks/auth/use-organization";
-import { ensureSession } from "@/lib/auth-handler";
 import { startLiveUpdates } from "@/lib/live-updates";
 import { setSentryUser } from "@/lib/sentry";
 import { consumeUtmParams, utmToSetOnce } from "@/lib/utm";
-import type { AuthUser, RouterContext, Session } from "@/routes/__root";
+import type { RouterContext, Session } from "@/routes/__root";
 
 export type AppRouteContext = RouterContext & {
   session: NonNullable<Session>;
@@ -33,8 +32,10 @@ export type AppRouteContext = RouterContext & {
 
 export const Route = createFileRoute("/app")({
   codeSplitGroupings: [],
-  beforeLoad: async ({ context, location }) => {
-    if (!context.isAuthenticated) {
+  beforeLoad: ({ context, location }) => {
+    // The root route has just read the session for this same visit.
+    const { session } = context;
+    if (!session) {
       throw redirect({
         to: "/login",
         search: {
@@ -42,20 +43,6 @@ export const Route = createFileRoute("/app")({
         },
       });
     }
-
-    const sessionData = await ensureSession().catch(() => null);
-
-    if (!sessionData) {
-      throw redirect({
-        to: "/login",
-        search: { redirect: location.href },
-      });
-    }
-
-    const session: NonNullable<Session> = {
-      user: sessionData.user as AuthUser,
-      session: sessionData.session,
-    };
 
     // Legacy users who signed up before auto-workspace creation may not
     // have an organization yet. The user.create.after hook handles new
