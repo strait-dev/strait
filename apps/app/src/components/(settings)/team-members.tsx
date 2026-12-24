@@ -122,7 +122,9 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
       toast.success("Invitation cancelled.");
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to cancel invitation."
+        error instanceof Error
+          ? error.message
+          : "Unable to cancel invitation. Try again."
       );
     }
   };
@@ -133,7 +135,9 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
       toast.success("Member removed.");
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to remove member."
+        error instanceof Error
+          ? error.message
+          : "Unable to remove member. Try again."
       );
     }
   };
@@ -148,7 +152,9 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
       navigate({ to: "/app" });
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to leave organization."
+        error instanceof Error
+          ? error.message
+          : "Unable to leave organization. Try again."
       );
     }
   };
@@ -163,7 +169,9 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
       toast.success(`Invitation resent to ${email}.`);
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to resend invitation."
+        error instanceof Error
+          ? error.message
+          : "Unable to resend invitation. Try again."
       );
     }
   };
@@ -259,8 +267,8 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
                   <AlertDialogHeader>
                     <AlertDialogTitle>Leave organization?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      You will lose access to this organization immediately. You
-                      will need a new invitation to rejoin.
+                      You lose access to its projects now. To come back you need
+                      a new invitation.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -290,8 +298,8 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
                   <AlertDialogHeader>
                     <AlertDialogTitle>Remove {member.name}?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      This will remove {member.name} from the organization. They
-                      will lose access immediately.
+                      They lose access to every project now. To come back they
+                      need a new invitation.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -343,7 +351,7 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
         const isExpired = new Date(row.original.expiresAt) < new Date();
         return (
           <Badge variant={isExpired ? "destructive" : "outline"}>
-            {isExpired ? "expired" : "pending"}
+            {isExpired ? "Expired" : "Pending"}
           </Badge>
         );
       },
@@ -423,14 +431,13 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
 
   return (
     <div className="space-y-6">
-      {/* Members */}
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <CardTitle>Team members</CardTitle>
               <CardDescription>
-                Manage who has access to your organization.
+                Manage who has access to your organization, and their role.
               </CardDescription>
             </div>
             {isAdmin && <InviteMemberDialog organizationId={organizationId} />}
@@ -446,7 +453,7 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
           {!membersLoading && (!members || members.length === 0) && (
             <Empty border={false} className="py-4">
               <EmptyHeader>
-                <EmptyTitle>No members found</EmptyTitle>
+                <EmptyTitle>No members yet</EmptyTitle>
                 <EmptyDescription>
                   Invite teammates to give them access to this organization.
                 </EmptyDescription>
@@ -469,14 +476,11 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
         </CardContent>
       </Card>
 
-      {/* Pending Invitations */}
       {isAdmin && (
         <Card>
           <CardHeader>
             <CardTitle>Pending invitations</CardTitle>
-            <CardDescription>
-              Invitations that have been sent but not yet accepted.
-            </CardDescription>
+            <CardDescription>Sent, and not accepted yet.</CardDescription>
           </CardHeader>
           <CardContent>
             {invitationsLoading && (

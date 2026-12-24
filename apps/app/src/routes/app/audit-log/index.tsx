@@ -15,6 +15,7 @@ import { AuditCheckResult } from "@/components/audit/check-audit-log";
 import ErrorComponent from "@/components/common/error-component";
 import { ListFooter } from "@/components/common/list-footer";
 import NoProjectState from "@/components/common/no-project-state";
+import { Nothing } from "@/components/common/nothing";
 import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
@@ -103,9 +104,7 @@ function auditColumns(people: Map<string, string>): AppColumnDef<AuditEvent>[] {
       header: "Action",
       size: 220,
       cell: ({ row }) => (
-        <span className="break-all font-mono text-xs">
-          {row.original.action}
-        </span>
+        <span className="type-id break-all">{row.original.action}</span>
       ),
     },
     {
@@ -114,7 +113,7 @@ function auditColumns(people: Map<string, string>): AppColumnDef<AuditEvent>[] {
       size: 260,
       cell: ({ row }) => (
         <span
-          className="block truncate font-mono text-muted-foreground text-xs"
+          className="type-id block truncate text-muted-foreground"
           title={row.original.resource_id}
         >
           {row.original.resource_id || row.original.resource_type}
@@ -125,9 +124,7 @@ function auditColumns(people: Map<string, string>): AppColumnDef<AuditEvent>[] {
       accessorKey: "remote_ip",
       header: "Address",
       cell: ({ row }) => (
-        <span className="font-mono text-xs">
-          {row.original.remote_ip || "-"}
-        </span>
+        <span className="type-id">{row.original.remote_ip || <Nothing />}</span>
       ),
     },
   ];
@@ -204,7 +201,7 @@ function AuditLogPage() {
         description="Who changed what in this project, and when."
         title="Audit log"
       />
-      <div className="flex flex-wrap items-center gap-3 pb-2.5">
+      <div className="flex flex-wrap items-center gap-3">
         <NativeSelect
           aria-label="Period"
           disabled={!isHydrated}
@@ -248,17 +245,14 @@ function AuditLogPage() {
           ))}
         </NativeSelect>
       </div>
-      {check.data ? (
-        <div className="pb-3">
-          <AuditCheckResult check={check.data} />
-        </div>
-      ) : null}
+      {check.data ? <AuditCheckResult check={check.data} /> : null}
       <ResourceGrid
         columns={auditColumns(people)}
         empty={{
           icon: AuditIcon,
-          title: "Nothing found",
-          description: "No change matches these filters.",
+          title: "Nothing changed here",
+          description:
+            "No change matches this period, person and kind. Try a longer period.",
         }}
         footer={<ListFooter page={data} pagination={pagination} />}
         label="Audit log"

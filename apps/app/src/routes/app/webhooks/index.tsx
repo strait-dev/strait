@@ -18,7 +18,6 @@ import {
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
 import { Shell } from "@setluca/ui/components/shell";
-import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
@@ -176,10 +175,6 @@ function WebhooksPage() {
     (id) => rowSelection[id]
   );
 
-  const active = filteredData.filter((webhook) => webhook.enabled).length;
-  const inactive = filteredData.length - active;
-  const summary = { active, inactive };
-
   function handleStatusFiltersChange(statuses: string[]) {
     navigate({
       search: (prev) => ({
@@ -196,7 +191,8 @@ function WebhooksPage() {
 
   const emptyState = hasProject ? (
     <TableEmpty
-      description="Create a webhook to receive notifications about run events."
+      description="Strait can call an address of yours when a run ends, an approval waits or a budget runs low."
+      docs={{ label: "What a webhook sends", path: "/concepts/webhooks" }}
       icon={WebhookIcon}
       onClearFilters={
         search.query || selectedStatuses.length > 0
@@ -235,26 +231,7 @@ function WebhooksPage() {
         description="Strait calls these addresses when something happens to your runs."
         title="Webhooks"
       />
-      {filteredData.length > 0 && (
-        <div className="flex flex-wrap items-center gap-4 pb-3 text-sm">
-          <span className="text-muted-foreground">
-            {filteredData.length} subscription
-            {filteredData.length === 1 ? "" : "s"}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <StatusBadge dotOnly size="xs" status="enabled" />
-            <span className="tabular-nums">{summary.active}</span>
-            <span className="text-muted-foreground">active</span>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <StatusBadge dotOnly size="xs" status="inactive" />
-            <span className="tabular-nums">{summary.inactive}</span>
-            <span className="text-muted-foreground">inactive</span>
-          </span>
-        </div>
-      )}
-
-      <div className="flex items-center gap-3 pb-2.5">
+      <div className="flex items-center gap-3">
         <SearchField
           onQueryChange={(query) =>
             navigate({
@@ -361,9 +338,9 @@ function WebhooksPage() {
               ?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete the selected webhook
-              {deleteTarget && deleteTarget.length > 1 ? "s" : ""}. Deliveries
-              in progress will not be affected.
+              Strait stops calling{" "}
+              {deleteTarget?.length === 1 ? "this address" : "these addresses"}.
+              Deliveries on their way still arrive.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

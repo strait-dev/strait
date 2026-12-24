@@ -67,7 +67,7 @@ function EnvironmentsPage() {
       cell: ({ row }) => (
         <div className="flex flex-col gap-0.5">
           <span className="font-medium">{row.original.name}</span>
-          <span className="font-mono text-muted-foreground text-xs">
+          <span className="type-id text-muted-foreground">
             {row.original.slug}
           </span>
         </div>
@@ -105,7 +105,11 @@ function EnvironmentsPage() {
         columns={columns}
         empty={{
           icon: GlobeIcon,
-          title: "No environments",
+          title: "No environments yet",
+          docs: {
+            label: "How environments work",
+            path: "/concepts/environments",
+          },
           description: "Create one to keep its endpoint and its secrets apart.",
         }}
         label="Environments"

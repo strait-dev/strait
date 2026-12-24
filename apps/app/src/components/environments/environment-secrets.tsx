@@ -109,7 +109,7 @@ export function EnvironmentSecrets({
   return (
     <section aria-label="Secrets">
       <div className="flex items-center justify-between gap-3 pb-3">
-        <h2 className="text-section-title">Secrets</h2>
+        <h2 className="type-section">Secrets</h2>
         {canWriteSecrets && (canWriteEnvironments || jobsHere.length > 0) ? (
           <Button
             disabled={!isHydrated}
@@ -123,7 +123,7 @@ export function EnvironmentSecrets({
       {isPending ? <Skeleton className="h-32 w-full rounded-lg" /> : null}
       {isError ? (
         <InlineError
-          message="The secrets could not be read"
+          message="Unable to load the secrets. Try again."
           onRetry={() => refetch()}
         />
       ) : null}

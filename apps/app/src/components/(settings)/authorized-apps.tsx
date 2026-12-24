@@ -45,11 +45,11 @@ export function AuthorizedApps() {
     setRevokingId(consentId);
     revokeMutation.mutate(consentId, {
       onSuccess: () => {
-        toast.success("Access revoked successfully");
+        toast.success("Access revoked");
         setRevokingId(null);
       },
       onError: () => {
-        toast.error("Failed to revoke access");
+        toast.error("Unable to revoke access. Try again.");
         setRevokingId(null);
       },
     });

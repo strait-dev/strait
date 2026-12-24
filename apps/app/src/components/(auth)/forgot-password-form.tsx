@@ -42,10 +42,11 @@ const ForgotPasswordForm = ({ disabled }: ForgotPasswordFormProps) => {
           provider: "email",
         });
         toast.error(
-          result.error.message ??
-            "Failed to send reset email. Please try again."
+          result.error.message ?? "Unable to send reset email. Try again."
         );
-        throw new Error(result.error.message ?? "Failed to send reset email");
+        throw new Error(
+          result.error.message ?? "Unable to send reset email. Try again."
+        );
       }
     },
   });

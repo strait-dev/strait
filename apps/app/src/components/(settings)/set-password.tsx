@@ -59,7 +59,9 @@ const SetPassword = ({ email }: Props) => {
       });
 
       if (result.error) {
-        toast.error(result.error.message ?? "Failed to send setup email.");
+        toast.error(
+          result.error.message ?? "Unable to send setup email. Try again."
+        );
         setIsLoading(false);
         return;
       }
@@ -68,7 +70,7 @@ const SetPassword = ({ email }: Props) => {
       startCooldown();
     } catch (error) {
       captureException(error);
-      toast.error("Something went wrong. Please try again.");
+      toast.error("Unable to send setup email. Try again.");
     }
     setIsLoading(false);
   };

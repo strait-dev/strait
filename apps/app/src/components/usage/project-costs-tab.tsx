@@ -56,7 +56,7 @@ const ProjectCostsTab = () => {
     return (
       <Card>
         <CardContent className="flex h-48 items-center justify-center">
-          <ChartEmptyState message="No project cost data for this month." />
+          <ChartEmptyState message="No costs yet this month." />
         </CardContent>
       </Card>
     );

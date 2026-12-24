@@ -60,7 +60,7 @@ function secretDates(dates: WebhookSecretDates): string {
   }
   if (dates.previous_expires_at) {
     parts.push(
-      `The secret before it signs too until ${when(dates.previous_expires_at)} UTC.`
+      `The old secret also signs until ${when(dates.previous_expires_at)} UTC.`
     );
   }
   return parts.join(" ");
@@ -93,7 +93,7 @@ export function ProjectWebhookSecret({ canRotate }: { canRotate: boolean }) {
   }
 
   return (
-    <Card className="mt-6">
+    <Card>
       <CardHeader>
         <CardTitle>Webhook secret of the project</CardTitle>
         <CardDescription>
@@ -104,7 +104,7 @@ export function ProjectWebhookSecret({ canRotate }: { canRotate: boolean }) {
       <CardContent className="flex flex-col gap-4">
         {isError ? (
           <InlineError
-            message="The dates of the secret could not be read"
+            message="Unable to load the dates of the secret. Try again."
             onRetry={() => refetch()}
           />
         ) : null}

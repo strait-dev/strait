@@ -39,7 +39,9 @@ const PendingInvitations = () => {
       toast.success("Invitation accepted");
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to accept invitation."
+        error instanceof Error
+          ? error.message
+          : "Unable to accept invitation. Try again."
       );
     }
   };
@@ -50,7 +52,9 @@ const PendingInvitations = () => {
       toast.success("Invitation rejected.");
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to reject invitation."
+        error instanceof Error
+          ? error.message
+          : "Unable to reject invitation. Try again."
       );
     }
   };
@@ -69,12 +73,10 @@ const PendingInvitations = () => {
         <CardTitle>
           <div className="flex items-center gap-2">
             <HugeiconsIcon className="size-4" icon={MailIcon} />
-            Organization Invitations
+            Invitations
           </div>
         </CardTitle>
-        <CardDescription>
-          You have pending invitations to join organizations.
-        </CardDescription>
+        <CardDescription>Organizations that asked you to join.</CardDescription>
       </CardHeader>
       <CardContent>
         <ItemGroup>

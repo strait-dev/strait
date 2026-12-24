@@ -21,7 +21,7 @@ const changePasswordSchema = z
   .object({
     currentPassword: z.string().min(1, "Current password is required"),
     newPassword: z.string().min(8, "Password must be at least 8 characters"),
-    confirmPassword: z.string().min(1, "Please confirm your password"),
+    confirmPassword: z.string().min(1, "Enter the password again"),
   })
   .refine((data) => data.newPassword === data.confirmPassword, {
     message: "Passwords don't match",
@@ -45,15 +45,17 @@ const ChangePassword = () => {
         });
 
         if (result.error) {
-          toast.error(result.error.message ?? "Failed to change password.");
+          toast.error(
+            result.error.message ?? "Unable to change password. Try again."
+          );
           return;
         }
 
-        toast.success("Password changed successfully.");
+        toast.success("Password changed.");
         form.reset();
       } catch (error) {
         captureException(error);
-        toast.error("Something went wrong while changing your password.");
+        toast.error("Unable to change password. Try again.");
       }
     },
   });

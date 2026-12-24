@@ -1,4 +1,3 @@
-import { Badge } from "@setluca/ui/components/badge";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { toast } from "@setluca/ui/components/toast";
 import { RelativeTime } from "@/components/common/relative-time";
@@ -29,7 +28,7 @@ export const waitColumns: AppColumnDef<Wait>[] = [
     accessorKey: "event_key",
     header: "Event key",
     cell: ({ row }) => (
-      <span className="line-clamp-1 max-w-[400px] font-mono text-sm">
+      <span className="type-id line-clamp-1 max-w-[400px]">
         {row.original.event_key}
       </span>
     ),
@@ -38,18 +37,18 @@ export const waitColumns: AppColumnDef<Wait>[] = [
     accessorKey: "source_type",
     header: "Source",
     cell: ({ row }) => (
-      <Badge className="capitalize" variant="outline">
-        {row.original.source_type}
-      </Badge>
+      <span className="text-muted-foreground capitalize">
+        {row.original.source_type.replaceAll("_", " ")}
+      </span>
     ),
   },
   {
     accessorKey: "trigger_type",
     header: "Type",
     cell: ({ row }) => (
-      <Badge className="capitalize" variant="outline">
-        {row.original.trigger_type}
-      </Badge>
+      <span className="text-muted-foreground capitalize">
+        {row.original.trigger_type?.replaceAll("_", " ")}
+      </span>
     ),
   },
   {

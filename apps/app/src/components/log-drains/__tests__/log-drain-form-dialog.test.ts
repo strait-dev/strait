@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { logDrainInput } from "../log-drain-form-dialog";
+import { logDrainInput } from "../log-drain-input";
 
 const form = {
   name: " Logs ",

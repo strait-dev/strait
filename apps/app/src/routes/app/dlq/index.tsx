@@ -50,6 +50,7 @@ import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
+import { capitalize } from "@/lib/format";
 import { AlertIcon, RefreshIcon, TrashIcon } from "@/lib/icons";
 import {
   canReplayRun,
@@ -216,6 +217,10 @@ function DlqPage() {
   const emptyState = hasProject ? (
     <TableEmpty
       description="A run that failed for good shows up here, to replay or to purge."
+      docs={{
+        label: "How failed runs are handled",
+        path: "/guides/handle-failed-runs",
+      }}
       icon={AlertIcon}
       onClearFilters={
         search.query || selectedErrorTypes.length > 0
@@ -242,8 +247,7 @@ function DlqPage() {
         description="Runs that failed for good. Replay them, or purge them."
         title="Dead letters"
       />
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-3 pb-2.5">
+      <div className="flex flex-wrap items-center gap-3">
         <SearchField
           onQueryChange={(query) =>
             navigate({
@@ -259,14 +263,14 @@ function DlqPage() {
           label="Reason"
           onChange={handleErrorTypeFiltersChange}
           options={DLQ_ERROR_TYPES.map((errorType) => ({
-            label: errorType,
+            label: capitalize(errorType.replaceAll("_", " ")),
             value: errorType,
           }))}
           values={selectedErrorTypes}
         />
 
         {hasSelection ? (
-          <>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             {actionPermissions.canReplayMany ? (
               <Button
                 disabled={bulkReplay.isPending}
@@ -287,7 +291,7 @@ function DlqPage() {
                 Purge selected ({selectedIds.length})
               </Button>
             ) : null}
-          </>
+          </div>
         ) : (
           actionPermissions.canReplayMany &&
           totalCount > 0 && (
@@ -327,7 +331,6 @@ function DlqPage() {
         )}
       </div>
 
-      {/* Table */}
       <section aria-label="Dead letters">
         <div>
           <DataGrid

@@ -54,7 +54,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
       });
 
       if (result.error) {
-        setError(result.error.message ?? "Failed to enable 2FA.");
+        setError(result.error.message ?? "Unable to enable 2FA. Try again.");
         setIsLoading(false);
         return;
       }
@@ -73,7 +73,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
       setStep("qr");
     } catch (err) {
       captureException(err);
-      setError("Something went wrong.");
+      setError("Unable to change two-factor sign-in. Try again.");
     }
     setIsLoading(false);
   };
@@ -119,7 +119,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
       });
 
       if (result.error) {
-        setError(result.error.message ?? "Failed to disable 2FA.");
+        setError(result.error.message ?? "Unable to disable 2FA. Try again.");
         setIsLoading(false);
         return;
       }
@@ -131,7 +131,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.auth._def });
     } catch (err) {
       captureException(err);
-      setError("Something went wrong.");
+      setError("Unable to change two-factor sign-in. Try again.");
     }
     setIsLoading(false);
   };

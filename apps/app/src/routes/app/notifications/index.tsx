@@ -9,6 +9,7 @@ import { ConfirmDelete } from "@/components/common/confirm-delete";
 import ErrorComponent from "@/components/common/error-component";
 import { ListFooter } from "@/components/common/list-footer";
 import NoProjectState from "@/components/common/no-project-state";
+import { Nothing } from "@/components/common/nothing";
 import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
@@ -116,7 +117,7 @@ function deliveryColumns(
       header: "Notification",
       size: 220,
       cell: ({ row }) => (
-        <span className="font-mono text-xs">{row.original.event_type}</span>
+        <span className="type-id">{row.original.event_type}</span>
       ),
     },
     {
@@ -150,7 +151,7 @@ function deliveryColumns(
           className="line-clamp-1 text-muted-foreground text-xs"
           title={row.original.last_error}
         >
-          {row.original.last_error || "-"}
+          {row.original.last_error || <Nothing />}
         </span>
       ),
     },
@@ -239,7 +240,11 @@ function NotificationsPage() {
         }
         empty={{
           icon: NotificationIcon,
-          title: "No channels",
+          title: "No channels yet",
+          docs: {
+            label: "What a channel receives",
+            path: "/concepts/notifications",
+          },
           description:
             "Create one to hear from Strait in Slack, Discord, PagerDuty or email.",
         }}
@@ -247,20 +252,22 @@ function NotificationsPage() {
         rows={rows}
       />
 
-      <h2 className="pt-8 pb-3 text-section-title">Recent notifications</h2>
-      <ResourceGrid
-        columns={deliveryColumns(
-          new Map(rows.map(({ id, name }) => [id, name]))
-        )}
-        empty={{
-          icon: MailIcon,
-          title: "Nothing sent yet",
-          description: "What Strait sends to your channels goes here.",
-        }}
-        footer={<ListFooter page={deliveries} pagination={pagination} />}
-        label="Recent notifications"
-        rows={deliveries?.data ?? []}
-      />
+      <div className="flex flex-col gap-3 pt-4">
+        <h2 className="type-section">Recent notifications</h2>
+        <ResourceGrid
+          columns={deliveryColumns(
+            new Map(rows.map(({ id, name }) => [id, name]))
+          )}
+          empty={{
+            icon: MailIcon,
+            title: "Nothing sent yet",
+            description: "What Strait sends to your channels goes here.",
+          }}
+          footer={<ListFooter page={deliveries} pagination={pagination} />}
+          label="Recent notifications"
+          rows={deliveries?.data ?? []}
+        />
+      </div>
       <ConfirmDelete
         description="Strait sends nothing more to it, and its past notifications leave this page."
         onClose={() => setTarget(null)}

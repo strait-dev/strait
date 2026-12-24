@@ -39,14 +39,12 @@ const SocialProviders = ({
           operation: "signin",
           provider,
         });
-        toast.error(
-          result.error.message ?? "Failed to sign in. Please try again."
-        );
+        toast.error(result.error.message ?? "Unable to sign in. Try again.");
         setLoadingProvider(null);
       }
     } catch (error) {
       captureSentryAuthError(error, { operation: "signin", provider });
-      toast.error("Failed to sign in. Please try again.");
+      toast.error("Unable to sign in. Try again.");
       setLoadingProvider(null);
     }
   };

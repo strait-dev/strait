@@ -40,6 +40,8 @@ import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
+import InlineError from "@/components/common/inline-error";
+import { Nothing } from "@/components/common/nothing";
 import { PageHeading } from "@/components/common/page-heading";
 import { PlainValue } from "@/components/common/plain-value";
 import { RelativeTime } from "@/components/common/relative-time";
@@ -97,41 +99,40 @@ export const Route = createFileRoute("/app/webhooks/$id")({
   component: WebhookDetailPage,
 });
 
+const DELIVERY_STATUS: Record<string, { label: string; status: string }> = {
+  delivered: { label: "Delivered", status: "completed" },
+  failed: { label: "Failed", status: "failed" },
+  dead: { label: "Gave up", status: "failed" },
+  canceled: { label: "Canceled", status: "canceled" },
+};
+
 const deliveryColumns: AppColumnDef<WebhookDelivery>[] = [
   {
     accessorKey: "status",
     header: "Status",
     cell: ({ row }: { row: { original: WebhookDelivery } }) => {
-      let mapped: "canceled" | "completed" | "failed" | "pending" = "pending";
-      if (row.original.status === "delivered") {
-        mapped = "completed";
-      } else if (
-        row.original.status === "failed" ||
-        row.original.status === "dead"
-      ) {
-        mapped = "failed";
-      } else if (row.original.status === "canceled") {
-        mapped = "canceled";
-      }
-      return <StatusBadge status={mapped} />;
+      const { status } = row.original;
+      return (
+        <StatusBadge {...(DELIVERY_STATUS[status] ?? { status: "pending" })} />
+      );
     },
   },
   {
     accessorKey: "last_status_code",
     header: "HTTP status",
     cell: ({ row }: { row: { original: WebhookDelivery } }) => (
-      <Badge className="font-mono" variant="secondary-light">
-        {row.original.last_status_code ?? "-"}
-      </Badge>
+      <span className="type-id">
+        {row.original.last_status_code ?? <Nothing />}
+      </span>
     ),
   },
   {
     accessorKey: "attempts",
     header: "Attempts",
     cell: ({ row }: { row: { original: WebhookDelivery } }) => (
-      <Badge className="font-mono" variant="secondary-light">
-        {row.original.attempts}/{row.original.max_attempts}
-      </Badge>
+      <span className="tabular-nums">
+        {row.original.attempts} of {row.original.max_attempts}
+      </span>
     ),
   },
   {
@@ -139,7 +140,7 @@ const deliveryColumns: AppColumnDef<WebhookDelivery>[] = [
     header: "Error",
     cell: ({ row }: { row: { original: WebhookDelivery } }) => (
       <span className="max-w-[300px] truncate text-muted-foreground text-xs">
-        {row.original.last_error || "-"}
+        {row.original.last_error || <Nothing />}
       </span>
     ),
   },
@@ -182,7 +183,7 @@ function WebhookActions({ webhook }: { webhook: WebhookSubscription }) {
           render={
             <Button
               disabled={!isHydrated || deleteWebhook.isPending}
-              variant="destructive"
+              variant="outline"
             />
           }
         >
@@ -193,8 +194,8 @@ function WebhookActions({ webhook }: { webhook: WebhookSubscription }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete webhook?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete this webhook subscription. Deliveries
-              in progress will not be affected.
+              Strait stops calling this address. Deliveries on their way still
+              arrive.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -225,11 +226,12 @@ function WebhookDetailPage() {
   usePageEvent("webhook_detail_viewed", { webhook_id: id });
 
   const { data: webhook } = useSuspenseQuery(webhookQueryOptions(id));
-  const [activeTab, setActiveTab] = useState("settings");
+  const [activeTab, setActiveTab] = useState("deliveries");
   const {
     data: deliveriesData,
     isError: deliveriesError,
     isLoading: deliveriesLoading,
+    refetch: refetchDeliveries,
   } = useQuery({
     ...webhookDeliveriesQueryOptions(id),
     enabled: activeTab === "deliveries",
@@ -262,7 +264,7 @@ function WebhookDetailPage() {
   });
 
   if (!webhook) {
-    return <EntityNotFound entity="webhook" />;
+    return <EntityNotFound entity="Webhook" />;
   }
 
   return (
@@ -293,24 +295,17 @@ function WebhookDetailPage() {
 
         <TabsContent className="mt-6" value="deliveries">
           {deliveriesError ? (
-            <TableEmpty
-              description="Webhook deliveries are unavailable right now."
-              icon={WebhookIcon}
-              title="Deliveries unavailable"
+            <InlineError
+              message="Unable to load the deliveries. Try again."
+              onRetry={() => refetchDeliveries()}
             />
           ) : (
             <DataGrid
               emptyMessage={
                 <TableEmpty
-                  description={
-                    deliveriesLoading
-                      ? "Loading deliveries…"
-                      : "No deliveries have been sent to this webhook yet."
-                  }
+                  description="Send a test to check that your address answers."
                   icon={WebhookIcon}
-                  title={
-                    deliveriesLoading ? "Loading deliveries" : "No deliveries"
-                  }
+                  title="Nothing sent yet"
                 />
               }
               loading={deliveriesLoading || tableData.isLoading}
@@ -348,15 +343,6 @@ function WebhookDetailPage() {
                       <RelativeTime value={webhook.created_at} />
                     </PlainValue>
                   }
-                />
-                <ConfigRow
-                  action={
-                    <StatusBadge
-                      label={webhook.enabled ? "Enabled" : "Disabled"}
-                      status={webhook.enabled ? "enabled" : "disabled"}
-                    />
-                  }
-                  label="Status"
                 />
               </CardContent>
             </Card>

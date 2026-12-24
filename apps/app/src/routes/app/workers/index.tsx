@@ -7,6 +7,7 @@ import { z } from "zod/v4";
 import ErrorComponent from "@/components/common/error-component";
 import { ListFooter } from "@/components/common/list-footer";
 import NoProjectState from "@/components/common/no-project-state";
+import { Nothing } from "@/components/common/nothing";
 import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
@@ -66,7 +67,7 @@ const columns: AppColumnDef<Worker>[] = [
         <span className="font-medium">
           {row.original.hostname || row.original.id}
         </span>
-        <span className="break-all font-mono text-muted-foreground text-xs">
+        <span className="type-id break-all text-muted-foreground">
           {row.original.id}
         </span>
       </div>
@@ -83,7 +84,7 @@ const columns: AppColumnDef<Worker>[] = [
     header: "Queue",
     size: 140,
     cell: ({ row }) => (
-      <span className="font-mono text-xs">{row.original.queue_name}</span>
+      <span className="type-id">{row.original.queue_name}</span>
     ),
   },
   {
@@ -91,7 +92,7 @@ const columns: AppColumnDef<Worker>[] = [
     header: "Version",
     size: 110,
     cell: ({ row }) => (
-      <span className="font-mono text-xs">{row.original.version || "-"}</span>
+      <span className="type-id">{row.original.version || <Nothing />}</span>
     ),
   },
   {
@@ -160,6 +161,10 @@ function WorkersPage() {
         empty={{
           icon: WorkerIcon,
           title: "No workers yet",
+          docs: {
+            label: "Run a private worker",
+            path: "/guides/private-workers",
+          },
           description:
             "Start a worker with @strait/ts and an API key to see it here.",
         }}

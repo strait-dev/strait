@@ -38,6 +38,10 @@ const parseUserAgent = (ua: string | null): string => {
   if (!ua) {
     return "Unknown device";
   }
+  // Edge also names Chrome, so it is asked first.
+  if (ua.includes("Edg")) {
+    return "Edge";
+  }
   if (ua.includes("Chrome")) {
     return "Chrome";
   }
@@ -46,9 +50,6 @@ const parseUserAgent = (ua: string | null): string => {
   }
   if (ua.includes("Safari")) {
     return "Safari";
-  }
-  if (ua.includes("Edge")) {
-    return "Edge";
   }
   return "Unknown browser";
 };
@@ -78,7 +79,9 @@ const SessionManagement = () => {
       toast.success("Session revoked.");
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to revoke session."
+        error instanceof Error
+          ? error.message
+          : "Unable to revoke session. Try again."
       );
     }
   };
@@ -91,7 +94,7 @@ const SessionManagement = () => {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Failed to revoke other sessions."
+          : "Unable to revoke other sessions. Try again."
       );
     }
   };
@@ -106,7 +109,7 @@ const SessionManagement = () => {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Failed to sign out of all sessions."
+          : "Unable to sign out of all sessions. Try again."
       );
     }
   };
@@ -114,14 +117,14 @@ const SessionManagement = () => {
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <CardTitle>Active sessions</CardTitle>
             <CardDescription>
-              Manage your active sessions across devices.
+              The browsers that are signed in to your account.
             </CardDescription>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {sessions.length > 1 && (
               <Button
                 disabled={revokeOtherSessions.isPending}
@@ -135,7 +138,7 @@ const SessionManagement = () => {
             <Button
               disabled={revokeAllSessions.isPending}
               onClick={handleSignOutEverywhere}
-              variant="destructive"
+              variant="outline"
             >
               {revokeAllSessions.isPending ? (
                 <Spinner size="xs" />

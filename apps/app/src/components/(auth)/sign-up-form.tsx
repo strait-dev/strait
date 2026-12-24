@@ -47,9 +47,11 @@ const SignUpForm = ({ redirectTo, disabled }: SignUpFormProps) => {
           provider: "email",
         });
         toast.error(
-          result.error.message ?? "Failed to create account. Please try again."
+          result.error.message ?? "Unable to create account. Try again."
         );
-        throw new Error(result.error.message ?? "Failed to create account");
+        throw new Error(
+          result.error.message ?? "Unable to create account. Try again."
+        );
       }
 
       const utm = consumeUtmParams();

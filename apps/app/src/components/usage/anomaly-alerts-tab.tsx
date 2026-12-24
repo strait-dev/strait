@@ -36,7 +36,7 @@ const amounts = (alert: AnomalyAlert) => {
     alert.kind === "reported_cost"
       ? [alert.reported_cost_microusd, alert.avg_7d_reported_cost_microusd]
       : [alert.today_spend, alert.avg_7d_spend];
-  return `Today: ${formatMicroUsd(today ?? 0)} vs 7d avg: ${formatMicroUsd(average ?? 0)}`;
+  return `Today ${formatMicroUsd(today ?? 0)}, average of 7 days ${formatMicroUsd(average ?? 0)}`;
 };
 
 const AnomalyAlertsTab = () => {
@@ -45,7 +45,6 @@ const AnomalyAlertsTab = () => {
 
   return (
     <div className="space-y-6">
-      {/* Anomaly alerts */}
       <Card>
         <CardHeader>
           <CardTitle>Anomaly alerts</CardTitle>
@@ -53,7 +52,8 @@ const AnomalyAlertsTab = () => {
         <CardContent>
           {!alerts || alerts.length === 0 ? (
             <p className="text-muted-foreground text-sm">
-              No anomalies detected. Spending patterns look normal.
+              No unusual costs. Today is close to the average of the last 7
+              days.
             </p>
           ) : (
             <div className="space-y-3">
@@ -71,7 +71,7 @@ const AnomalyAlertsTab = () => {
                             {alert.severity}
                           </Badge>
                           <span className="text-muted-foreground text-xs">
-                            {(alert.spike_ratio ?? 0).toFixed(1)}x spike
+                            {(alert.spike_ratio ?? 0).toFixed(1)}x the average
                             {alert.kind === "reported_cost"
                               ? " in reported cost"
                               : ""}
@@ -79,7 +79,7 @@ const AnomalyAlertsTab = () => {
                         </div>
                         <p className="text-sm">{amounts(alert)}</p>
                         <p className="text-muted-foreground text-xs">
-                          Top contributor: {alert.top_contributor}
+                          Most of it from {alert.top_contributor}
                         </p>
                       </div>
                     </div>
@@ -90,13 +90,11 @@ const AnomalyAlertsTab = () => {
           )}
 
           <p className="mt-3 text-muted-foreground text-xs">
-            Anomaly alerts are automatically sent to your configured
-            notification channels (webhooks, Slack, Discord).
+            An alert also goes to your notification channels.
           </p>
         </CardContent>
       </Card>
 
-      {/* Configure Thresholds */}
       <ThresholdConfigCard
         criticalThreshold={config?.critical_threshold ?? 10.0}
         warningThreshold={config?.warning_threshold ?? 3.0}
@@ -118,8 +116,8 @@ const ThresholdConfigCard = ({
     </CardHeader>
     <CardContent>
       <p className="mb-4 text-muted-foreground text-sm">
-        Configure the spike ratio thresholds that trigger anomaly alerts. A
-        spike ratio compares today&apos;s spend against the 7-day average.
+        An alert starts when the spend of today is this many times the average
+        of the last 7 days.
       </p>
       <ThresholdForm
         criticalThreshold={criticalThreshold}
@@ -181,7 +179,7 @@ const ThresholdForm = ({
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
           <Label htmlFor="warning-threshold">Warning threshold (x)</Label>
           <NumberInputWithChevrons
@@ -192,9 +190,7 @@ const ThresholdForm = ({
             step={0.5}
             value={warning}
           />
-          <p className="text-muted-foreground text-xs">
-            Triggers a warning-level alert (default: 3x)
-          </p>
+          <p className="text-muted-foreground text-xs">The default is 3x.</p>
         </div>
         <div className="space-y-2">
           <Label htmlFor="critical-threshold">Critical threshold (x)</Label>
@@ -206,9 +202,7 @@ const ThresholdForm = ({
             step={1}
             value={critical}
           />
-          <p className="text-muted-foreground text-xs">
-            Triggers a critical-level alert (default: 10x)
-          </p>
+          <p className="text-muted-foreground text-xs">The default is 10x.</p>
         </div>
       </div>
       {isDirty && (
@@ -221,10 +215,10 @@ const ThresholdForm = ({
       {mutation.isSuccess && (
         <NoticeBanner
           className="mt-4"
-          title="Thresholds updated"
+          title="Thresholds saved"
           variant="success"
         >
-          Anomaly detection thresholds are saved.
+          The next alerts use them.
         </NoticeBanner>
       )}
     </>

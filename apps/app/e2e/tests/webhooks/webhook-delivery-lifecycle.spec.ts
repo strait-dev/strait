@@ -62,7 +62,7 @@ test.describe("Webhook delivery lifecycle", () => {
       page.getByRole("tabpanel", { name: "Deliveries" }).getByRole("table")
     ).toBeVisible();
     await expect(
-      page.getByRole("row", { name: /Completed\s+200/ })
+      page.getByRole("row", { name: /Delivered\s+200/ })
     ).toBeVisible();
   });
 

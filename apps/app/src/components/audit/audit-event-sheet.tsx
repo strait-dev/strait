@@ -49,7 +49,7 @@ export function AuditEventSheet({
     >
       <SheetContent className="flex flex-col overflow-y-auto">
         <SheetHeader>
-          <SheetTitle className="font-mono text-sm">{event?.action}</SheetTitle>
+          <SheetTitle className="type-id break-all">{event?.action}</SheetTitle>
         </SheetHeader>
         <div className="space-y-6 px-6 pb-6">
           <DescriptionList orientation="horizontal" size="sm">
@@ -64,7 +64,7 @@ export function AuditEventSheet({
           </DescriptionList>
           {event?.details ? (
             <div>
-              <h3 className="mb-3 text-section-title">Details</h3>
+              <h3 className="type-section mb-3">Details</h3>
               <JsonViewer
                 copyable
                 data={event.details}

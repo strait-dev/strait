@@ -35,7 +35,7 @@ const SupportDialog = () => (
 
     <CredenzaContent>
       <CredenzaHeader>
-        <CredenzaTitle>Need help?</CredenzaTitle>
+        <CredenzaTitle>Get help</CredenzaTitle>
         <CredenzaDescription>
           Start with the documentation. For anything else, ask the community on
           GitHub.

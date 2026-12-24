@@ -1,4 +1,5 @@
 import { Button } from "@setluca/ui/components/button";
+import { Nothing } from "@/components/common/nothing";
 import { RelativeTime } from "@/components/common/relative-time";
 import { RunKindBadge, RunTargetLink } from "@/components/runs/run-target";
 import type { RunSummary } from "@/hooks/api/types";
@@ -58,7 +59,12 @@ export const createDlqColumns = (
     size: 280,
     header: "Error",
     cell: ({ row }) => (
-      <span className="line-clamp-1 text-sm">{row.original.error || "-"}</span>
+      <span
+        className="line-clamp-1 text-muted-foreground text-sm"
+        title={row.original.error}
+      >
+        {row.original.error || <Nothing />}
+      </span>
     ),
   },
   {

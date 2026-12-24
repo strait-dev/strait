@@ -78,8 +78,8 @@ function DeviceAuthPage() {
         title="Device authorization"
       >
         <p className="text-center text-muted-foreground text-sm">
-          No authorization code provided. Run <Kbd>strait login</Kbd> in your
-          terminal to get started.
+          This link has no code. Run <Kbd>strait login</Kbd> in your terminal to
+          get one.
         </p>
       </AuthLayout>
     );
@@ -108,7 +108,9 @@ function DeviceAuthPage() {
     } catch (err) {
       setStatus("error");
       setError(
-        err instanceof Error ? err.message : "Failed to authorize device"
+        err instanceof Error
+          ? err.message
+          : "Unable to authorize device. Try again."
       );
     }
   }
@@ -124,9 +126,7 @@ function DeviceAuthPage() {
             <HugeiconsIcon className="size-6" icon={CheckCircleIcon} />
           </EmptyMedia>
           <p className="text-center text-muted-foreground text-sm">
-            The Strait CLI has been authorized successfully.
-            <br />
-            You can close this tab and return to your terminal.
+            The Strait CLI now has a key to this project.
           </p>
         </div>
       </AuthLayout>

@@ -98,7 +98,7 @@ test.describe("Dead letters", () => {
   test("the error type filter hides runs with a different failure reason", async ({
     page,
   }) => {
-    await filterByErrorType(page, "crash");
+    await filterByErrorType(page, "Crash");
 
     await expect(dlqRow(page, first.run.id)).toHaveCount(0);
     await expect(dlqRow(page, second.run.id)).toHaveCount(0);
@@ -107,7 +107,7 @@ test.describe("Dead letters", () => {
   test("the error type filter keeps runs with the matching failure reason", async ({
     page,
   }) => {
-    await filterByErrorType(page, "non_retryable");
+    await filterByErrorType(page, "Non retryable");
 
     await expect(dlqRow(page, first.run.id)).toBeVisible();
     await expect(dlqRow(page, second.run.id)).toBeVisible();

@@ -18,49 +18,15 @@ import {
 import { PasswordInput } from "@setluca/ui/components/password-input";
 import { useState } from "react";
 import {
-  type CreateLogDrainInput,
-  useCreateLogDrain,
-} from "@/hooks/api/use-log-drains";
+  DRAIN_TYPE_LABELS,
+  type DrainType,
+  EMPTY_FORM,
+  type LogDrainForm,
+  logDrainInput,
+} from "@/components/log-drains/log-drain-input";
+import { useCreateLogDrain } from "@/hooks/api/use-log-drains";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { PlusIcon } from "@/lib/icons";
-
-type DrainType = CreateLogDrainInput["drain_type"];
-
-export const DRAIN_TYPE_LABELS = {
-  http: "HTTP endpoint",
-  datadog: "Datadog",
-  splunk: "Splunk",
-} as const satisfies Record<DrainType, string>;
-
-type FormState = { name: string; type: DrainType; url: string; token: string };
-
-const EMPTY_FORM: FormState = { name: "", type: "http", url: "", token: "" };
-
-/** The call for the form, or what is missing from it. */
-export function logDrainInput(
-  form: FormState
-): CreateLogDrainInput | { error: string } {
-  const name = form.name.trim();
-  const url = form.url.trim();
-  const token = form.token.trim();
-  if (!name) {
-    return { error: "Enter a name." };
-  }
-  if (!url) {
-    return { error: "Enter the endpoint URL." };
-  }
-  if (form.type !== "http" && !token) {
-    return { error: `${DRAIN_TYPE_LABELS[form.type]} needs a token.` };
-  }
-  const authType = form.type === "http" ? "bearer" : "token";
-  return {
-    name,
-    drain_type: form.type,
-    endpoint_url: url,
-    auth_type: token ? authType : "none",
-    auth_config: token ? { token } : undefined,
-  };
-}
 
 export function LogDrainFormDialog() {
   const isHydrated = useIsHydrated();
@@ -68,7 +34,7 @@ export function LogDrainFormDialog() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState<string | null>(null);
-  const update = (change: Partial<FormState>) =>
+  const update = (change: Partial<LogDrainForm>) =>
     setForm((current) => ({ ...current, ...change }));
 
   function handleOpenChange(next: boolean) {

@@ -7,6 +7,7 @@ import { z } from "zod/v4";
 import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import NoProjectState from "@/components/common/no-project-state";
+import { Nothing } from "@/components/common/nothing";
 import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
@@ -63,16 +64,14 @@ const columns: AppColumnDef<StoredEvent>[] = [
   {
     accessorKey: "id",
     header: "Event ID",
-    cell: ({ row }) => (
-      <span className="font-mono text-xs">{row.original.id}</span>
-    ),
+    cell: ({ row }) => <span className="type-id">{row.original.id}</span>,
   },
   {
     accessorKey: "event_source_id",
     header: "Source",
     cell: ({ row }) => (
-      <span className="font-mono text-xs">
-        {row.original.event_source_id || "-"}
+      <span className="type-id">
+        {row.original.event_source_id || <Nothing />}
       </span>
     ),
   },
@@ -80,8 +79,8 @@ const columns: AppColumnDef<StoredEvent>[] = [
     accessorKey: "key",
     header: "Key",
     cell: ({ row }) => (
-      <span className="line-clamp-1 max-w-[400px] font-mono text-xs">
-        {row.original.key || "-"}
+      <span className="type-id line-clamp-1 max-w-[400px]">
+        {row.original.key || <Nothing />}
       </span>
     ),
   },
@@ -90,7 +89,7 @@ const columns: AppColumnDef<StoredEvent>[] = [
     header: "Sent by",
     cell: ({ row }) => (
       <span className="text-muted-foreground text-xs">
-        {row.original.sent_by || "-"}
+        {row.original.sent_by || <Nothing />}
       </span>
     ),
   },
@@ -149,7 +148,7 @@ function EventsPage() {
         description="What your systems sent to Strait, and the runs that each event started."
         title="Events"
       />
-      <div className="flex items-center gap-3 pb-2.5">
+      <div className="flex items-center gap-3">
         <SearchField
           onQueryChange={(query) =>
             navigate({ search: (prev) => ({ ...prev, query }) })
@@ -159,9 +158,7 @@ function EventsPage() {
         />
       </div>
 
-      <div className="pb-2.5">
-        <EventStorage />
-      </div>
+      <EventStorage />
 
       <ResourceGrid
         columns={columns}
@@ -171,7 +168,8 @@ function EventsPage() {
             ? () =>
                 navigate({ search: (prev) => ({ ...prev, query: undefined }) })
             : undefined,
-          title: "No events",
+          title: "No events yet",
+          docs: { label: "Send an event", path: "/guides/webhooks-and-events" },
           description:
             "An event that you send shows up here, with the runs it started and the waits it ended.",
         }}

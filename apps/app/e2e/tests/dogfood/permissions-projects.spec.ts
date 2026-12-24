@@ -348,7 +348,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await page.getByText("Run completed", { exact: true }).click();
     await page.getByRole("button", { name: "Create webhook" }).last().click();
     await expect(
-      page.getByText(/Failed to create webhook/i).first()
+      page.getByText(/Unable to create webhook/i).first()
     ).toBeVisible({
       timeout: 15_000,
     });

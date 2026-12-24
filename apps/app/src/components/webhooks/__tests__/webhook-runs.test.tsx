@@ -9,7 +9,8 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WebhookDetail } from "@/hooks/api/types";
 import type * as Webhooks from "@/hooks/api/use-webhooks";
-import { EVERY_RUN, runChoiceFields, WebhookRunsCard } from "../webhook-runs";
+import { EVERY_RUN, runChoiceFields } from "../run-choice";
+import { WebhookRunsCard } from "../webhook-runs";
 
 const api = vi.hoisted(() => ({ update: vi.fn() }));
 
