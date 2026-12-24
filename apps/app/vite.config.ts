@@ -5,7 +5,7 @@ import { devtools } from "@tanstack/devtools-vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { nitro } from "nitro/vite";
-import type { Plugin, Rollup } from "vite";
+import type { Plugin } from "vite";
 import { defineConfig } from "vite";
 import { ngrok } from "vite-plugin-ngrok";
 import { resolveSentryRelease } from "./scripts/sentry-release";
@@ -159,7 +159,11 @@ export default defineConfig(({ command }) => {
         },
         srcDirectory: "src",
       }),
-      nitro({ preset: "node-server" }),
+      nitro({
+        preset: "node-server",
+        // The server does not compress by itself. It sends these copies.
+        compressPublicAssets: { brotli: true, gzip: true },
+      }),
       viteReact(),
       sentryTanstackStart({
         org: process.env.SENTRY_ORG,
@@ -198,15 +202,6 @@ export default defineConfig(({ command }) => {
     build: {
       sourcemap: emitSourcemapsForSentry,
       rollupOptions: {
-        output: {
-          assetFileNames(assetInfo: Rollup.PreRenderedAsset) {
-            if (assetInfo.names.some((name) => name.endsWith(".css"))) {
-              return "assets/[name][extname]";
-            }
-
-            return "assets/[name]-[hash][extname]";
-          },
-        },
         // Externalize PGlite and test-only dependencies to prevent bundling
         // PGlite is a 20MB in-memory PostgreSQL used only for API tests
         external: [
