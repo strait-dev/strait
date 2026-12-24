@@ -70,7 +70,7 @@ const PendingInvitations = () => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>
+        <CardTitle level={2}>
           <div className="flex items-center gap-2">
             <HugeiconsIcon className="size-4" icon={MailIcon} />
             Invitations

@@ -119,7 +119,7 @@ const SessionManagement = () => {
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <CardTitle>Active sessions</CardTitle>
+            <CardTitle level={2}>Active sessions</CardTitle>
             <CardDescription>
               The browsers that are signed in to your account.
             </CardDescription>

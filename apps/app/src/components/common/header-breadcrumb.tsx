@@ -74,7 +74,8 @@ function ProjectCrumb({ user }: { user: AuthUser }) {
 
 const HeaderBreadcrumb = ({ user }: { user: AuthUser }) => {
   const pathname = useRouterState({
-    select: (s) => s.location.pathname,
+    // The address changes before the page does, and this names what is on the page.
+    select: (s) => (s.resolvedLocation ?? s.location).pathname,
   });
 
   const segments = pathname.split("/").filter(Boolean);

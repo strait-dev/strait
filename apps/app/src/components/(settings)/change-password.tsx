@@ -63,7 +63,7 @@ const ChangePassword = () => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Change password</CardTitle>
+        <CardTitle level={2}>Change password</CardTitle>
         <CardDescription>
           Update your password. You'll be signed out of other devices.
         </CardDescription>

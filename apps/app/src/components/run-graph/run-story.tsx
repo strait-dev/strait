@@ -1,4 +1,5 @@
 import { Alert, AlertDescription } from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
 import { cn } from "@setluca/ui/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
@@ -13,7 +14,8 @@ import {
   runGraphQueryOptions,
   runStepsQueryOptions,
 } from "@/hooks/api/use-runs";
-import { focusOf, hasFailed, isOpen, runGraph } from "./model";
+import { foldFinished, isFold } from "./fold";
+import { focusOf, type GraphModel, hasFailed, isOpen, runGraph } from "./model";
 import { NodePanel } from "./node-panel";
 import { RunGraphView } from "./run-graph";
 import { StatusGlyph } from "./status-glyph";
@@ -26,6 +28,31 @@ type RunStoryProps = {
   /** For a side sheet: a smaller graph, and no timeline. */
   compact?: boolean;
 };
+
+/** Folds the long lines of finished steps until a person opens one. */
+function useFold(
+  model: GraphModel,
+  pickedId: string | undefined,
+  onPick: (id: string | undefined) => void
+) {
+  const [showsAll, setShowsAll] = useState(false);
+  const folded = useMemo(
+    () => foldFinished(model, pickedId),
+    [model, pickedId]
+  );
+  return {
+    drawn: showsAll ? model : folded,
+    foldAgain:
+      showsAll && folded !== model ? () => setShowsAll(false) : undefined,
+    pickInGraph: (id: string | undefined) => {
+      if (id && isFold(id)) {
+        setShowsAll(true);
+      } else {
+        onPick(id);
+      }
+    },
+  };
+}
 
 /**
  * What happened in a run: where it is or ended in one line, its graph, the selected step and the timeline. The live
@@ -49,6 +76,11 @@ export function RunStory({ run, compact = false }: RunStoryProps) {
   const model = useMemo(() => runGraph(run, steps, graph), [run, steps, graph]);
   const focus = focusOf(run, model);
   const [pickedId, setPickedId] = useState<string>();
+  const { drawn, foldAgain, pickInGraph } = useFold(
+    model,
+    pickedId,
+    setPickedId
+  );
   const panel = useRef<HTMLDivElement>(null);
   const pickInTimeline = (id: string) => {
     setPickedId(id);
@@ -71,18 +103,13 @@ export function RunStory({ run, compact = false }: RunStoryProps) {
       aria-label="What happened"
       className="@container overflow-hidden rounded-lg border bg-card"
     >
-      <p
-        className={cn(
-          "flex min-w-0 items-center gap-2 border-b px-4 py-3 font-medium",
-          compact ? "text-sm" : "text-base"
-        )}
-        role="status"
+      <StoryHeadline
+        compact={compact}
+        onFold={foldAgain}
+        status={isMissing ? run.status : tone}
       >
-        <StatusGlyph status={isMissing ? run.status : tone} />
-        <span className="min-w-0 break-words">
-          {isLoading ? "Loading what happened" : headlineOf(run, model, focus)}
-        </span>
-      </p>
+        {isLoading ? "Loading what happened" : headlineOf(run, model, focus)}
+      </StoryHeadline>
       {failedToLoad ? (
         <Alert className="m-4 w-auto" variant="destructive">
           <AlertDescription>
@@ -96,8 +123,8 @@ export function RunStory({ run, compact = false }: RunStoryProps) {
           focusId={focus?.id}
           isLoading={isLoading}
           label="Graph of the run"
-          model={model}
-          onSelect={setPickedId}
+          model={drawn}
+          onSelect={pickInGraph}
           pickedId={picked?.id}
         />
       )}
@@ -128,5 +155,39 @@ export function RunStory({ run, compact = false }: RunStoryProps) {
         </div>
       )}
     </section>
+  );
+}
+
+/** Where the run is or ended, in one line. */
+function StoryHeadline({
+  children,
+  compact,
+  onFold,
+  status,
+}: {
+  children: string;
+  compact: boolean;
+  /** Folds the finished steps again. Left out while nothing is unfolded. */
+  onFold?: () => void;
+  status: string;
+}) {
+  return (
+    <div className="flex min-h-12 items-center gap-2 border-b px-4 py-2">
+      <p
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-2 font-medium",
+          compact ? "text-sm" : "text-base"
+        )}
+        role="status"
+      >
+        <StatusGlyph status={status} />
+        <span className="min-w-0 break-words">{children}</span>
+      </p>
+      {onFold ? (
+        <Button onClick={onFold} size="xs" variant="outline">
+          Fold finished steps
+        </Button>
+      ) : null}
+    </div>
   );
 }

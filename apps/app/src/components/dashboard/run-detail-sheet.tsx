@@ -29,9 +29,12 @@ import { Skeleton } from "@setluca/ui/components/skeleton";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { RelativeTime } from "@/components/common/relative-time";
 import { RunValue } from "@/components/dashboard/run-value";
+import { useRunTargetNames } from "@/components/dashboard/use-run-target-names";
 import { RunStory } from "@/components/run-graph/run-story";
+import { CancelRunsDialog } from "@/components/runs/cancel-runs-dialog";
 import { RunTargetLink } from "@/components/runs/run-target";
 import type {
   PaginatedResponse,
@@ -42,7 +45,6 @@ import type {
 import {
   runEventsQueryOptions,
   runQueryOptions,
-  useCancelRun,
   useReplayRun,
 } from "@/hooks/api/use-runs";
 import type { ProjectPermissionFlags } from "@/hooks/auth/use-project-permissions";
@@ -54,7 +56,7 @@ import {
   XCircleIcon,
 } from "@/lib/icons";
 import { canReplayRun } from "@/lib/resource-permissions";
-import { runEnded } from "@/lib/run-status";
+import { runEnded, shownStatus } from "@/lib/run-status";
 import { RUN_KIND_LABELS, triggerLabel } from "@/lib/status";
 
 type RunDetailSheetProps = {
@@ -71,7 +73,8 @@ const RunDetailSheet = ({
   permissions,
 }: RunDetailSheetProps) => {
   const replayRun = useReplayRun();
-  const cancelRun = useCancelRun();
+  const [cancelIds, setCancelIds] = useState<string[]>([]);
+  const nameOf = useRunTargetNames();
   const { data: eventsData } = useQuery({
     ...runEventsQueryOptions(run?.id ?? ""),
     enabled: Boolean(run?.id) && open,
@@ -96,15 +99,16 @@ const RunDetailSheet = ({
         data-testid="run-detail-sheet"
       >
         <SheetHeader>
-          <SheetTitle className="break-all font-mono text-sm">
+          <SheetTitle>{nameOf(run.target)}</SheetTitle>
+          <p className="break-all font-mono text-muted-foreground text-xs">
             {run.id}
-          </SheetTitle>
+          </p>
         </SheetHeader>
 
         <div className="mt-4 flex-1 space-y-6 overflow-y-auto px-6">
           {/* Status */}
           <div className="flex items-center gap-2">
-            <StatusBadge status={run.status} />
+            <StatusBadge status={shownStatus(run)} />
           </div>
 
           <DescriptionList orientation="horizontal" size="sm">
@@ -225,7 +229,7 @@ const RunDetailSheet = ({
         </div>
         <SheetFooter>
           <Button
-            className="flex-1"
+            className="sm:flex-1"
             render={<Link params={{ id: run.id }} to="/app/runs/$id" />}
             variant="outline"
           >
@@ -233,7 +237,7 @@ const RunDetailSheet = ({
           </Button>
           {canReplay && runEnded(run.status) && (
             <Button
-              className="flex-1"
+              className="sm:flex-1"
               disabled={replayRun.isPending}
               onClick={() => replayRun.mutate({ run_id: run.id })}
               variant="outline"
@@ -244,9 +248,8 @@ const RunDetailSheet = ({
           )}
           {permissions.canWriteRuns && !runEnded(run.status) && (
             <Button
-              className="flex-1"
-              disabled={cancelRun.isPending}
-              onClick={() => cancelRun.mutate({ run_id: run.id })}
+              className="sm:flex-1"
+              onClick={() => setCancelIds([run.id])}
               variant="outline"
             >
               <HugeiconsIcon className="size-4" icon={XCircleIcon} />
@@ -254,6 +257,7 @@ const RunDetailSheet = ({
             </Button>
           )}
         </SheetFooter>
+        <CancelRunsDialog ids={cancelIds} onClose={() => setCancelIds([])} />
       </SheetContent>
     </Sheet>
   );

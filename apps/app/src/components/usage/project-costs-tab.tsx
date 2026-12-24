@@ -5,9 +5,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@setluca/ui/components/card";
-import type { ChartConfig } from "@setluca/ui/components/chart";
 import { ChartEmptyState } from "@setluca/ui/components/chart-empty-state";
-import { BarChart } from "@setluca/ui/components/charts";
 import { MetricCard } from "@setluca/ui/components/metric-card";
 import {
   Table,
@@ -19,8 +17,9 @@ import {
 } from "@setluca/ui/components/table";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { RankedList } from "@/components/charts/ranked-list";
 import { projectCostsQueryOptions } from "@/hooks/usage/use-project-costs";
-import { BAR_SIZE, shortLabel } from "@/lib/charts";
+import { formatRate } from "@/lib/charts";
 import { formatMicroUsd } from "@/lib/format";
 import ProjectBudgetDialog from "./project-budget-dialog";
 
@@ -28,10 +27,6 @@ type BudgetDialogState = {
   projectId: string;
   projectName: string;
 } | null;
-
-const COST_BY_PROJECT_CONFIG = {
-  total_microusd: { label: "Total cost", color: "chart-1" },
-} satisfies ChartConfig;
 
 const ProjectCostsTab = () => {
   const { data: costs } = useQuery(projectCostsQueryOptions());
@@ -84,26 +79,28 @@ const ProjectCostsTab = () => {
 
       <Card>
         <CardHeader>
-          <CardTitle>Cost by project</CardTitle>
+          <CardTitle level={2}>Cost by project</CardTitle>
         </CardHeader>
         <CardContent>
-          <BarChart
-            barSize={BAR_SIZE}
-            config={COST_BY_PROJECT_CONFIG}
-            containerHeight={Math.max(200, costs.length * 36)}
-            data={sortedCosts}
-            dataKey="name"
-            layout="vertical"
-            legend={false}
-            valueFormatter={formatMicroUsd}
-            yAxisProps={{ tickFormatter: shortLabel, width: 160 }}
+          <RankedList
+            label="Cost by project"
+            rows={sortedCosts.map((entry) => ({
+              key: entry.project_id,
+              label: entry.name,
+              note:
+                totals.total > 0
+                  ? formatRate((entry.total_microusd / totals.total) * 100)
+                  : undefined,
+              share: totals.total > 0 ? entry.total_microusd / totals.total : 0,
+              value: formatMicroUsd(entry.total_microusd),
+            }))}
           />
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>Breakdown by project</CardTitle>
+          <CardTitle level={2}>Breakdown by project</CardTitle>
         </CardHeader>
         <CardContent>
           <Table>

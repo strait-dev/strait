@@ -100,7 +100,7 @@ export function WebhookRunsCard({
   return (
     <Card className="md:col-span-2">
       <CardHeader>
-        <CardTitle>Runs</CardTitle>
+        <CardTitle level={2}>Runs</CardTitle>
         <CardDescription>
           Which runs the run events are about. The other events do not look at
           this.

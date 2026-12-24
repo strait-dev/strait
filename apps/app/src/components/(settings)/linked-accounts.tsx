@@ -87,7 +87,7 @@ const LinkedAccounts = () => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Linked accounts</CardTitle>
+        <CardTitle level={2}>Linked accounts</CardTitle>
         <CardDescription>Other accounts that can sign you in.</CardDescription>
       </CardHeader>
       <CardContent>

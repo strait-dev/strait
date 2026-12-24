@@ -20,13 +20,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import InlineError from "@/components/common/inline-error";
 import { RelativeTime } from "@/components/common/relative-time";
-import { RunningFor } from "@/components/dashboard/running-for";
 import { useRunTargetNames } from "@/components/dashboard/use-run-target-names";
+import { RunDuration } from "@/components/run-history/run-duration";
 import type { PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
-import { formatDuration } from "@/lib/format";
 import { ActivityIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
+import { shownStatus } from "@/lib/run-status";
 import { RUN_KIND_LABELS } from "@/lib/status";
 
 const SHOWN_RUNS = 8;
@@ -42,7 +42,7 @@ const RecentRunsTable = () => {
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle>Recent runs</CardTitle>
+        <CardTitle level={2}>Recent runs</CardTitle>
         <CardAction>
           <Link
             className="rounded-sm text-muted-foreground text-sm hover:text-foreground hover:underline"
@@ -121,14 +121,10 @@ function Runs({ runs }: { runs: RunSummary[] }) {
               </div>
             </TableCell>
             <TableCell>
-              <StatusBadge status={run.status} />
+              <StatusBadge status={shownStatus(run)} />
             </TableCell>
             <TableCell className="hidden text-end tabular-nums sm:table-cell">
-              {run.status === "running" && run.started_at ? (
-                <RunningFor since={run.started_at} />
-              ) : (
-                <Duration run={run} />
-              )}
+              <RunDuration bar={false} run={run} />
             </TableCell>
             <TableCell className="pe-4 text-end text-muted-foreground sm:pe-2">
               <RelativeTime value={run.created_at} />
@@ -149,16 +145,5 @@ function Runs({ runs }: { runs: RunSummary[] }) {
     </Table>
   );
 }
-
-/** Only a run that ended has a duration. One that waits or retries would seem to count while nothing runs. */
-const Duration = ({ run }: { run: RunSummary }) =>
-  run.started_at && run.finished_at ? (
-    formatDuration(run.started_at, run.finished_at)
-  ) : (
-    <span className="text-muted-foreground">
-      <span aria-hidden="true">-</span>
-      <span className="sr-only">Not known</span>
-    </span>
-  );
 
 export default RecentRunsTable;

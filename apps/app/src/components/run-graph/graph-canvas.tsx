@@ -34,6 +34,7 @@ import { statusColor } from "@/lib/status-color";
 import { Took } from "./elapsed";
 import {
   type Box,
+  BUTTON_ROW,
   type Direction,
   fits,
   type GraphLayout,
@@ -207,7 +208,8 @@ function StepNode({ data: { node, isNew } }: NodeProps<StepFlowNode>) {
           aria-pressed={selectedId === node.id}
           className={cn(
             className,
-            "nopan cursor-pointer outline-none transition-[background-color,border-color] duration-(--duration-base) hover:border-muted-foreground focus-visible:outline-focus"
+            // The library turns the mouse off for a node that nothing can drag or select.
+            "nopan pointer-events-auto cursor-pointer outline-none transition-[background-color,border-color] duration-(--duration-base) hover:border-muted-foreground focus-visible:outline-focus"
           )}
           data-node-id={node.id}
           onClick={() => onSelect(node.id)}
@@ -451,9 +453,43 @@ function Canvas({
     setViewport(viewOf(layout, frame, undefined), { duration });
   };
 
+  const hasButtons = !compact;
+  const isDown = direction === "down";
+  const buttons = (
+    <>
+      <Button
+        aria-label="Zoom in"
+        onClick={() => {
+          setMoved(true);
+          zoomIn({ duration });
+        }}
+        size="icon-xs"
+        variant="outline"
+      >
+        <HugeiconsIcon icon={PlusIcon} />
+      </Button>
+      <Button
+        aria-label="Zoom out"
+        onClick={() => {
+          setMoved(true);
+          zoomOut({ duration });
+        }}
+        size="icon-xs"
+        variant="outline"
+      >
+        <span aria-hidden="true" className="h-0.5 w-2.5 bg-current" />
+      </Button>
+      {wholeFits && !moved ? null : (
+        <Button onClick={showWhole} size="xs" variant="outline">
+          Show all
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <SelectionContext.Provider value={selection}>
-      <div className="size-full" ref={holder}>
+      <div ref={holder} style={{ height: frame.height }}>
         <ReactFlow
           // It puts the class of the theme on the canvas, which would else turn a dark page light.
           colorMode={resolvedTheme === "light" ? "light" : "dark"}
@@ -501,37 +537,11 @@ function Canvas({
               </Button>
             </Panel>
           ) : null}
-          {compact ? null : (
+          {hasButtons && !isDown ? (
             <Panel className="flex gap-1" position="bottom-left">
-              <Button
-                aria-label="Zoom in"
-                onClick={() => {
-                  setMoved(true);
-                  zoomIn({ duration });
-                }}
-                size="icon-xs"
-                variant="outline"
-              >
-                <HugeiconsIcon icon={PlusIcon} />
-              </Button>
-              <Button
-                aria-label="Zoom out"
-                onClick={() => {
-                  setMoved(true);
-                  zoomOut({ duration });
-                }}
-                size="icon-xs"
-                variant="outline"
-              >
-                <span aria-hidden="true" className="h-0.5 w-2.5 bg-current" />
-              </Button>
-              {wholeFits && !moved ? null : (
-                <Button onClick={showWhole} size="xs" variant="outline">
-                  Show all
-                </Button>
-              )}
+              {buttons}
             </Panel>
-          )}
+          ) : null}
           {hasMap ? (
             <MiniMap
               aria-hidden="true"
@@ -550,6 +560,15 @@ function Canvas({
           ) : null}
         </ReactFlow>
       </div>
+      {/* A phone has no free corner in the graph, so they get a row of their own. */}
+      {hasButtons && isDown ? (
+        <div
+          className="flex items-center gap-1 border-t px-3"
+          style={{ height: BUTTON_ROW }}
+        >
+          {buttons}
+        </div>
+      ) : null}
     </SelectionContext.Provider>
   );
 }

@@ -8,7 +8,7 @@ import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { formatDuration } from "@/lib/format";
 import { EyeIcon, RefreshIcon, XCircleIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
-import { runEnded } from "@/lib/run-status";
+import { runEnded, shownStatus } from "@/lib/run-status";
 import { triggerLabel } from "@/lib/status";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
 
@@ -55,7 +55,7 @@ export const createRunColumns = (
     accessorKey: "status",
     size: 120,
     header: "Status",
-    cell: ({ row }) => <StatusBadge status={row.original.status} />,
+    cell: ({ row }) => <StatusBadge status={shownStatus(row.original)} />,
   },
   {
     id: "duration",
@@ -74,7 +74,7 @@ export const createRunColumns = (
   },
   {
     accessorKey: "triggered_by",
-    size: 110,
+    size: 150,
     header: "Trigger",
     cell: ({ row }) => (
       <Badge variant="outline">{triggerLabel(row.original.triggered_by)}</Badge>

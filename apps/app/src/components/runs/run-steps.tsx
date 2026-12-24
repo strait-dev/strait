@@ -82,7 +82,7 @@ const ROW_GRID =
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_4.5rem]";
 
 type RunStepsProps = {
-  run: Pick<Run, "status" | "started_at" | "finished_at">;
+  run: Pick<Run, "status" | "started_at" | "finished_at" | "retrying_since">;
   nodes: GraphNode[];
   selectedId?: string;
   onSelect: (id: string) => void;
@@ -99,7 +99,13 @@ export function RunSteps({
   hasMore = false,
 }: RunStepsProps) {
   const now = useNow(!runEnded(run.status) && nodes.some(isOpen));
-  const { rows, totalMs } = stepTimeline(nodes, run, now);
+  // A job that waits for its next attempt has no start for it. The wait began with the first failure.
+  const timed = nodes.map((node) =>
+    node.status === "retrying" && !node.started_at
+      ? { ...node, started_at: run.retrying_since }
+      : node
+  );
+  const { rows, totalMs } = stepTimeline(timed, run, now);
   const list = useRef<HTMLOListElement>(null);
 
   // Shows the selected row inside the list, without moving the page.
@@ -113,7 +119,7 @@ export function RunSteps({
     if (!(box && row)) {
       return;
     }
-    const top = row.offsetTop - box.offsetTop;
+    const top = row.offsetTop;
     if (top < box.scrollTop) {
       box.scrollTop = top;
     } else if (top + row.offsetHeight > box.scrollTop + box.clientHeight) {

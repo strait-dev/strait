@@ -226,7 +226,7 @@ function CreateWebhookPage() {
       >
         <Card>
           <CardHeader>
-            <CardTitle>Endpoint</CardTitle>
+            <CardTitle level={2}>Endpoint</CardTitle>
             <CardDescription>
               The address that receives the events.
             </CardDescription>
@@ -249,7 +249,7 @@ function CreateWebhookPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Event types</CardTitle>
+            <CardTitle level={2}>Event types</CardTitle>
             <CardDescription>
               Strait calls the address for each of these.
             </CardDescription>
@@ -298,7 +298,7 @@ function CreateWebhookPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Runs</CardTitle>
+            <CardTitle level={2}>Runs</CardTitle>
             <CardDescription>
               Choose which runs the run events are about. The other events do
               not look at this.

@@ -435,7 +435,7 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <CardTitle>Team members</CardTitle>
+              <CardTitle level={2}>Team members</CardTitle>
               <CardDescription>
                 Manage who has access to your organization, and their role.
               </CardDescription>
@@ -479,7 +479,7 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
       {isAdmin && (
         <Card>
           <CardHeader>
-            <CardTitle>Pending invitations</CardTitle>
+            <CardTitle level={2}>Pending invitations</CardTitle>
             <CardDescription>Sent, and not accepted yet.</CardDescription>
           </CardHeader>
           <CardContent>

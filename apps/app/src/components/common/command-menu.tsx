@@ -18,17 +18,23 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTheme } from "next-themes";
 import { type ReactNode, useState } from "react";
+import { TARGET_PAGES } from "@/components/runs/run-target";
 import { projectsQueryOptions } from "@/hooks/api/use-projects";
+import { useTargets } from "@/hooks/api/use-targets";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import {
   ArrowUpRightIcon,
+  BriefcaseIcon,
   type DashboardIcon,
   LayersIcon,
   MoonIcon,
+  PipelineIcon,
   PlayActionIcon,
   SunIcon,
+  WorkflowIcon,
 } from "@/lib/icons";
 import { DOCS_URL } from "@/lib/project-links";
+import { RUN_KINDS } from "@/lib/status";
 import type { AuthUser } from "@/routes/__root";
 import { useSwitchProject } from "../project/use-switch-project";
 import { buildSidebarCommandGroups, commandValue } from "./sidebar-commands";
@@ -38,6 +44,17 @@ type Props = {
   open: boolean;
   user: AuthUser;
 };
+
+const KIND_HEADINGS = {
+  job: "Jobs",
+  pipeline: "Pipelines",
+  workflow: "Workflows",
+} as const;
+const KIND_ICONS = {
+  job: BriefcaseIcon,
+  pipeline: PipelineIcon,
+  workflow: WorkflowIcon,
+} as const;
 
 const RUN_ID = /^run_[0-9a-z]{26}$/;
 
@@ -54,7 +71,8 @@ export function CommandMenu({ onOpenChange, open, user }: Props) {
         <DialogHeader className="sr-only">
           <DialogTitle>Command palette</DialogTitle>
           <DialogDescription>
-            Go to a page, open a run by its id, or switch project.
+            Go to a page, a job, a pipeline or a workflow, open a run by its id,
+            or switch project.
           </DialogDescription>
         </DialogHeader>
         <Commands onDone={() => onOpenChange(false)} user={user} />
@@ -78,6 +96,7 @@ function Commands({ onDone, user }: { onDone: () => void; user: AuthUser }) {
   );
   const otherProjects =
     projects?.filter(({ id }) => id !== user.activeProjectId) ?? [];
+  const targets = useTargets(RUN_KINDS);
   const runId = query.trim().toLowerCase();
   const nextTheme = resolvedTheme === "dark" ? "light" : "dark";
 
@@ -91,12 +110,12 @@ function Commands({ onDone, user }: { onDone: () => void; user: AuthUser }) {
       <CommandInput
         aria-label="Command search"
         onValueChange={setQuery}
-        placeholder="Go to a page, or paste a run id"
+        placeholder="Go to a page, a job, a pipeline or a workflow"
         value={query}
       />
       <CommandList className="max-h-[min(26rem,55dvh)]">
         <CommandEmpty>
-          No command matches. Try the name of a page, or a whole run id.
+          Nothing matches. Try the name of a page or a job, or a whole run id.
         </CommandEmpty>
         {RUN_ID.test(runId) ? (
           <CommandGroup heading="Run">
@@ -127,6 +146,25 @@ function Commands({ onDone, user }: { onDone: () => void; user: AuthUser }) {
             ))}
           </CommandGroup>
         ))}
+        {/* Many names would bury the pages, so they come once a person types. */}
+        {query.trim().length > 1
+          ? RUN_KINDS.filter((kind) => targets[kind].length > 0).map((kind) => (
+              <CommandGroup heading={KIND_HEADINGS[kind]} key={kind}>
+                {targets[kind].map(({ id, name }) => (
+                  <Row
+                    icon={KIND_ICONS[kind]}
+                    key={id}
+                    onSelect={run(() =>
+                      navigate({ params: { id }, to: TARGET_PAGES[kind] })
+                    )}
+                    value={`${name} ${id}`}
+                  >
+                    {name}
+                  </Row>
+                ))}
+              </CommandGroup>
+            ))
+          : null}
         {otherProjects.length > 0 ? (
           <CommandGroup heading="Switch project">
             {otherProjects.map((project) => (

@@ -160,7 +160,7 @@ function WorkerDetailPage() {
       <div className="space-y-6">
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle>Connection</CardTitle>
+            <CardTitle level={2}>Connection</CardTitle>
           </CardHeader>
           <CardContent>
             <DescriptionList orientation="horizontal" size="sm">

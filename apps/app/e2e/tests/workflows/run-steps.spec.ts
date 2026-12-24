@@ -25,5 +25,12 @@ test("a workflow run shows its steps in the order they ran, and the saved result
 
   await steps.getByRole("button", { name: CHARGE }).click();
   await expect(selected.getByText("Saved result")).toBeVisible();
+
+  // With a mouse, because the graph library turns the pointer off for a node that it does not let a person move.
+  const inGraph = page
+    .getByRole("region", { name: "Graph of the run" })
+    .getByRole("button", { name: RESERVE });
+  await inGraph.click();
+  await expect(inGraph).toHaveAttribute("aria-pressed", "true");
   await expect(selected.getByText("ch_1")).toBeVisible();
 });

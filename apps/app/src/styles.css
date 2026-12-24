@@ -18,6 +18,8 @@
   --success: oklch(53% 0.15 148);
   --success-accent: oklch(45% 0.13 148);
   --warning: oklch(84% 0.17 92);
+  /* The yellow of a badge is too light for a thin line or an icon on white. */
+  --status-waiting: oklch(62% 0.13 80);
   --warning-accent: oklch(45% 0.1 80);
   /* Pinker than the brand, so an error never reads as the brand. */
   --destructive: oklch(55% 0.22 20);
@@ -39,6 +41,7 @@
   --success: oklch(76% 0.19 150);
   --success-accent: oklch(82% 0.17 150);
   --warning: oklch(85% 0.16 92);
+  --status-waiting: var(--warning);
   --warning-accent: oklch(87% 0.14 92);
   --destructive: oklch(66% 0.21 12);
   --destructive-accent: oklch(78% 0.14 12);

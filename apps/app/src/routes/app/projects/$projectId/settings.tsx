@@ -105,7 +105,7 @@ function GeneralSettings({
   return (
     <Card className="max-w-3xl">
       <CardHeader>
-        <CardTitle>General</CardTitle>
+        <CardTitle level={2}>General</CardTitle>
         <CardDescription>
           {canRename || !isReady
             ? "The name is shown to everyone in the project."

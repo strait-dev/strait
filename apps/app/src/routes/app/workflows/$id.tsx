@@ -190,7 +190,7 @@ function WorkflowDetailPage() {
         <div className="flex flex-col gap-6">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-1">
-              <CardTitle>Latest runs</CardTitle>
+              <CardTitle level={2}>Latest runs</CardTitle>
               <Button
                 render={
                   <Link
@@ -221,7 +221,7 @@ function WorkflowDetailPage() {
         </div>
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle>Configuration</CardTitle>
+            <CardTitle level={2}>Configuration</CardTitle>
           </CardHeader>
           <CardContent>
             <DescriptionList orientation="horizontal" size="sm">
@@ -281,7 +281,7 @@ function WorkflowVersions({ id, current }: { id: string; current?: string }) {
   return (
     <Card>
       <CardHeader className="pb-3">
-        <CardTitle>Code versions</CardTitle>
+        <CardTitle level={2}>Code versions</CardTitle>
       </CardHeader>
       <CardContent>
         {isError ? (

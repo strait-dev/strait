@@ -68,7 +68,7 @@ export function ProjectLimits() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Limits</CardTitle>
+        <CardTitle level={2}>Limits</CardTitle>
         <CardDescription>
           Whoever runs this Strait sets the limits. At a limit, new work is
           refused until the period ends.

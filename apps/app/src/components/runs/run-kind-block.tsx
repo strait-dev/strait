@@ -113,7 +113,7 @@ export function RunDetails({ run }: { run: Run }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Details</CardTitle>
+        <CardTitle level={2}>Details</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
         <DescriptionList orientation="horizontal" size="sm">

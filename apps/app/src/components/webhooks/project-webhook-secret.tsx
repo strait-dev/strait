@@ -95,7 +95,7 @@ export function ProjectWebhookSecret({ canRotate }: { canRotate: boolean }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Webhook secret of the project</CardTitle>
+        <CardTitle level={2}>Webhook secret of the project</CardTitle>
         <CardDescription>
           Signs the webhooks of your jobs and of runs that wait for an event. A
           subscription has a secret of its own.

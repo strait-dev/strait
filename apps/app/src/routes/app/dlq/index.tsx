@@ -31,6 +31,12 @@ import { PageHeading } from "@/components/common/page-heading";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
+import { useRunTargetNames } from "@/components/dashboard/use-run-target-names";
+import {
+  withPhoneRun,
+  withTargetNames,
+} from "@/components/run-history/columns";
+import { TargetNames } from "@/components/run-history/target-names";
 import { createDlqColumns } from "@/components/tables/dlq-columns";
 import {
   getResourceTableInitialState,
@@ -50,6 +56,7 @@ import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
+import { useIsPhone } from "@/hooks/use-is-phone";
 import { capitalize } from "@/lib/format";
 import { AlertIcon, RefreshIcon, TrashIcon } from "@/lib/icons";
 import {
@@ -125,6 +132,8 @@ function DlqPage() {
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
   const actionPermissions = dlqResourcePermissions(permissions);
 
+  const isPhone = useIsPhone();
+  const nameOf = useRunTargetNames();
   const typed = data as PaginatedResponse<RunSummary> | undefined;
   const apiData = hasProject ? (typed?.data ?? EMPTY_ARRAY) : EMPTY_ARRAY;
   const selectedErrorTypes = search.errorType ?? EMPTY_ARRAY;
@@ -138,6 +147,7 @@ function DlqPage() {
           run.id,
           run.kind,
           run.target.id,
+          nameOf(run.target),
           run.error,
           run.failure_reason,
           run.status,
@@ -160,9 +170,8 @@ function DlqPage() {
   })();
   const tableData = useHydratedTableData(filteredData);
 
-  const table = useAppReactTable({
-    data: tableData.data,
-    columns: createDlqColumns({
+  const columns = withTargetNames(
+    createDlqColumns({
       onView: (run) => {
         setSelectedRun(run);
         setSheetOpen(true);
@@ -173,7 +182,11 @@ function DlqPage() {
         ? (run) => setPurgeTarget([run.id])
         : undefined,
       disabled: !tableData.isHydrated,
-    }),
+    })
+  );
+  const table = useAppReactTable({
+    data: tableData.data,
+    columns: isPhone ? withPhoneRun(columns) : columns,
     manualPagination: true,
     enableRowSelection: true,
     initialState: getResourceTableInitialState(),
@@ -332,7 +345,7 @@ function DlqPage() {
       </div>
 
       <section aria-label="Dead letters">
-        <div>
+        <TargetNames kinds={[...new Set(apiData.map(({ kind }) => kind))]}>
           <DataGrid
             emptyMessage={emptyState}
             loading={tableData.isLoading}
@@ -367,7 +380,7 @@ function DlqPage() {
               table={table}
             />
           </DataGrid>
-        </div>
+        </TargetNames>
       </section>
 
       <AlertDialog

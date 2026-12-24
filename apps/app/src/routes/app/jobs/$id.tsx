@@ -346,7 +346,7 @@ function JobDetailPage() {
             <div className="flex flex-col gap-6">
               <Card>
                 <CardHeader className="pb-1">
-                  <CardTitle>Latest runs</CardTitle>
+                  <CardTitle level={2}>Latest runs</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <RunRows runs={jobRuns} />
@@ -362,7 +362,7 @@ function JobDetailPage() {
 
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle>Configuration</CardTitle>
+                <CardTitle level={2}>Configuration</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
                 <ConfigRow

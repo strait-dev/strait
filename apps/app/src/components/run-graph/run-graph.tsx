@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  BUTTON_ROW,
   type Direction,
   fitZoom,
   layoutGraph,
@@ -104,7 +105,6 @@ export function RunGraphView({
     [model, direction, compact]
   );
   const { least, most } = HEIGHTS[compact ? "compact" : "full"];
-  // The room for the buttons below the steps is part of the graph on a phone, where they would cover a step.
   const zoom = Math.max(
     fitZoom(layout, { width: width || layout.width, height: 10_000 }),
     0.8
@@ -119,7 +119,9 @@ export function RunGraphView({
       aria-label={label}
       className={cn("w-full overflow-hidden", className)}
       ref={element}
-      style={{ height }}
+      style={{
+        height: height + (direction === "down" && !compact ? BUTTON_ROW : 0),
+      }}
     >
       {width > 0 && !isLoading ? (
         <Suspense fallback={placeholder}>

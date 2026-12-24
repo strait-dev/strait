@@ -161,7 +161,7 @@ const OrganizationInfo = ({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Organization details</CardTitle>
+        <CardTitle level={2}>Organization details</CardTitle>
         <CardDescription>
           Update your organization's name and public information.
         </CardDescription>

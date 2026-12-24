@@ -243,7 +243,7 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Delete organization</CardTitle>
+        <CardTitle level={2}>Delete organization</CardTitle>
         <CardDescription>
           Deletes its projects, its runs and its keys, for everyone in it.
         </CardDescription>

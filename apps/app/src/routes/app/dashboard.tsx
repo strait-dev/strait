@@ -3,6 +3,7 @@ import ErrorComponent from "@/components/common/error-component";
 import DashboardContent from "@/components/dashboard/dashboard-content";
 import { latestFailuresQueryOptions } from "@/components/dashboard/failing-now-card";
 import { recentRunsQueryOptions } from "@/components/dashboard/recent-runs-table";
+import { waitingRunsQueryOptions } from "@/components/dashboard/right-now-card";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import {
   failingJobsQueryOptions,
@@ -36,6 +37,7 @@ export const Route = createFileRoute("/app/dashboard")({
     ]);
     const lists = Promise.allSettled([
       queryClient.ensureQueryData(statsQueryOptions()),
+      queryClient.ensureQueryData(waitingRunsQueryOptions()),
       queryClient.ensureQueryData(recentRunsQueryOptions()),
       queryClient.ensureQueryData(latestFailuresQueryOptions()),
       // The names of what ran, which would otherwise show as ids first.

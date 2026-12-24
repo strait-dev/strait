@@ -70,7 +70,7 @@ test.describe("Runs List", () => {
     page,
   }) => {
     const search = page.getByLabel("Search");
-    await expect(search).toHaveAttribute("placeholder", "Search runs");
+    await expect(search).toHaveAttribute("placeholder", "Search this page");
 
     await fillUntil(search, completedRunId, async () => {
       await expect(runRow(page, failedRunId)).toHaveCount(0, { timeout: 2000 });

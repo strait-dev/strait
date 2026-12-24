@@ -84,7 +84,7 @@ const AppSidebar = ({ session }: Props) => {
             {groups.map(({ label, items }) => (
               <SidebarGroup className="py-1" key={label ?? "main"}>
                 {label ? (
-                  <SidebarGroupLabel className="h-7 text-muted-foreground/80">
+                  <SidebarGroupLabel className="h-7 text-muted-foreground">
                     {label}
                   </SidebarGroupLabel>
                 ) : null}

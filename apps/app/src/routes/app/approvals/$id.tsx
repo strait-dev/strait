@@ -229,7 +229,7 @@ function WaitingApproval({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>This waits for you</CardTitle>
+        <CardTitle level={2}>This waits for you</CardTitle>
       </CardHeader>
       <CardContent>
         <DecideForm
@@ -262,7 +262,7 @@ function ApprovalDetails({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Details</CardTitle>
+        <CardTitle level={2}>Details</CardTitle>
       </CardHeader>
       <CardContent className="break-words">
         <DescriptionList orientation="horizontal" size="sm">

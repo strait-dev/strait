@@ -73,7 +73,7 @@ const PasskeyManagement = () => {
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <CardTitle>Passkeys</CardTitle>
+            <CardTitle level={2}>Passkeys</CardTitle>
             <CardDescription>
               Sign in with your fingerprint, your face or a security key.
             </CardDescription>

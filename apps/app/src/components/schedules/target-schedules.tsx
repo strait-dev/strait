@@ -52,7 +52,7 @@ export function TargetSchedules({
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between pb-3">
-        <CardTitle>{title}</CardTitle>
+        <CardTitle level={2}>{title}</CardTitle>
         {canCreate ? (
           <Button
             render={

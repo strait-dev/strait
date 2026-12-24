@@ -278,7 +278,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <CardTitle>API keys</CardTitle>
+              <CardTitle level={2}>API keys</CardTitle>
               <CardDescription>
                 Manage API keys. Your code and the CLI use one to call Strait.
               </CardDescription>

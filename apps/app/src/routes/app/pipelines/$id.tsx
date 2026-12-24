@@ -312,7 +312,7 @@ function PipelineDetailPage() {
           </section>
           <Card>
             <CardHeader className="pb-1">
-              <CardTitle>Latest runs</CardTitle>
+              <CardTitle level={2}>Latest runs</CardTitle>
             </CardHeader>
             <CardContent>
               <RunRows runs={runs} />
@@ -352,7 +352,7 @@ function PipelineDetailPage() {
           {/* Configuration */}
           <Card>
             <CardHeader>
-              <CardTitle>Configuration</CardTitle>
+              <CardTitle level={2}>Configuration</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5">
               <ConfigRow

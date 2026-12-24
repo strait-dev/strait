@@ -47,7 +47,7 @@ const AnomalyAlertsTab = () => {
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Anomaly alerts</CardTitle>
+          <CardTitle level={2}>Anomaly alerts</CardTitle>
         </CardHeader>
         <CardContent>
           {!alerts || alerts.length === 0 ? (
@@ -112,7 +112,7 @@ const ThresholdConfigCard = ({
 }) => (
   <Card>
     <CardHeader>
-      <CardTitle>Anomaly detection thresholds</CardTitle>
+      <CardTitle level={2}>Anomaly detection thresholds</CardTitle>
     </CardHeader>
     <CardContent>
       <p className="mb-4 text-muted-foreground text-sm">

@@ -308,6 +308,9 @@ export function routePath(
 
 export type View = { x: number; y: number; zoom: number };
 
+/** The height of the buttons under a graph that goes down the page. */
+export const BUTTON_ROW = 44;
+
 /** The space around the graph. */
 export const PADDING = 24;
 /** Below this zoom a name is too small to read, so a larger graph opens on its focus instead. */

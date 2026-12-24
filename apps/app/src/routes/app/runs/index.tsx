@@ -16,7 +16,7 @@ import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
@@ -26,16 +26,20 @@ import { PageHeading } from "@/components/common/page-heading";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
+import { useRunTargetNames } from "@/components/dashboard/use-run-target-names";
 import {
   withDurationBars,
+  withPhoneRun,
   withTargetNames,
 } from "@/components/run-history/columns";
+import { statusText } from "@/components/run-history/history";
 import { DurationScale } from "@/components/run-history/run-duration";
 import { TargetNames } from "@/components/run-history/target-names";
 import {
   useRowHighlights,
   useSteadyRows,
 } from "@/components/run-history/use-live-rows";
+import { CancelRunsDialog } from "@/components/runs/cancel-runs-dialog";
 import {
   getResourceTableInitialState,
   RESOURCE_TABLE_CLASS_NAMES,
@@ -49,15 +53,12 @@ import type {
   RunStatus,
   RunSummary,
 } from "@/hooks/api/types";
-import {
-  runsQueryOptions,
-  useCancelRun,
-  useReplayRun,
-} from "@/hooks/api/use-runs";
+import { runsQueryOptions, useReplayRun } from "@/hooks/api/use-runs";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
+import { useIsPhone } from "@/hooks/use-is-phone";
 import { ActivityIcon, EyeIcon, RefreshIcon, XCircleIcon } from "@/lib/icons";
 import { withPublicTarget } from "@/lib/public-id";
 import { canReplayRun } from "@/lib/resource-permissions";
@@ -131,9 +132,12 @@ function getRunSummary(runs: RunSummary[]) {
 /** What the runs on the page say together. */
 function RunsSummary({
   onShowNew,
+  isFiltered,
   runs,
   waiting,
 }: {
+  /** A list of failed runs alone has no success rate. */
+  isFiltered: boolean;
   onShowNew: () => void;
   runs: RunSummary[];
   /** How many new runs wait for the mouse to leave the table. */
@@ -146,12 +150,12 @@ function RunsSummary({
   const counts = [
     { label: "succeeded", status: "completed", value: summary.succeeded },
     { label: "failed", status: "failed", value: summary.failed },
-    { label: "not ended", status: "running", value: summary.active },
+    { label: "not ended", status: "queued", value: summary.active },
   ] as const;
   return (
     <div className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 pb-3 text-sm">
       <span className="text-muted-foreground">
-        {runs.length === 1 ? "1 run" : `${runs.length} runs`}
+        {runs.length === 1 ? "1 run" : `${runs.length} runs`} on this page
       </span>
       {counts.map(({ label, status, value }) => (
         <span className="flex items-center gap-1.5" key={status}>
@@ -165,7 +169,7 @@ function RunsSummary({
           {waiting === 1 ? "Show 1 new run" : `Show ${waiting} new runs`}
         </Button>
       ) : null}
-      {summary.successRate === null ? null : (
+      {summary.successRate === null || isFiltered ? null : (
         <span className="ml-auto text-muted-foreground">
           <span className="font-medium text-foreground tabular-nums">
             {summary.successRate}%
@@ -213,19 +217,28 @@ function RunsPage() {
   const [selectedRun, setSelectedRun] = useState<RunSummary | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const replayRun = useReplayRun();
-  const cancelRun = useCancelRun();
+  const [cancelIds, setCancelIds] = useState<string[]>([]);
+  const isPhone = useIsPhone();
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
 
   const [rowSelection, setRowSelection] = useState<Record<string, true>>({});
   const selectedStatuses = search.status ?? EMPTY_ARRAY;
 
+  const nameOf = useRunTargetNames();
   const typed = data as PaginatedResponse<RunSummary> | undefined;
   const filteredData = (() => {
     let runs = hasProject ? (typed?.data ?? []) : [];
     const query = search.query?.trim().toLowerCase();
     if (query) {
       runs = runs.filter((run) =>
-        [run.id, run.target.id, run.status, run.error, run.triggered_by]
+        [
+          run.id,
+          run.target.id,
+          nameOf(run.target),
+          run.status,
+          run.error,
+          run.triggered_by,
+        ]
           .filter(Boolean)
           .some((value) => value?.toLowerCase().includes(query))
       );
@@ -247,9 +260,10 @@ function RunsPage() {
     scope
   );
 
-  const table = useAppReactTable({
-    data: tableData.data,
-    columns: withTargetNames(
+  const { mutate: replay } = replayRun;
+  // Kept while the page draws again: new columns would replace each cell, also the one that is being clicked.
+  const columns = useMemo(() => {
+    const all = withTargetNames(
       withDurationBars(
         createRunColumns({
           onView: (run) => {
@@ -257,26 +271,24 @@ function RunsPage() {
             setSheetOpen(true);
           },
           canReplay: (run) => canReplayRun(permissions, run),
-          onReplay: (run) => replayRun.mutate({ run_id: run.id }),
+          onReplay: (run) => replay({ run_id: run.id }),
           onCancel: permissions.canWriteRuns
-            ? (run) => cancelRun.mutate({ run_id: run.id })
+            ? (run) => setCancelIds([run.id])
             : undefined,
         })
       )
-    ),
+    );
+    return isPhone ? withPhoneRun(all) : all;
+  }, [isPhone, permissions, replay]);
+
+  const table = useAppReactTable({
+    data: tableData.data,
+    columns,
     manualPagination: true,
     enableRowSelection: true,
     initialState: getResourceTableInitialState(),
     onRowSelectionChange: setRowSelection,
-    state: { globalFilter: search.query ?? "", rowSelection },
-    onGlobalFilterChange: (query) =>
-      navigate({
-        search: (prev) => ({
-          ...prev,
-          query: query || undefined,
-          cursor: undefined,
-        }),
-      }),
+    state: { rowSelection },
     getRowId: (row) => row.id,
   });
 
@@ -338,6 +350,7 @@ function RunsPage() {
         title="Runs"
       />
       <RunsSummary
+        isFiltered={selectedStatuses.length > 0}
         onShowNew={steady.release}
         runs={filteredData}
         waiting={steady.waiting}
@@ -350,14 +363,14 @@ function RunsPage() {
               search: (prev) => ({ ...prev, query, cursor: undefined }),
             })
           }
-          placeholder="Search runs"
+          placeholder="Search this page"
           query={search.query}
         />
 
         <FacetedStatusFilter
           onChange={handleStatusFiltersChange}
           options={RUN_STATUS_OPTIONS.map((status) => ({
-            label: status,
+            label: statusText(status),
             value: status,
           }))}
           values={selectedStatuses}
@@ -474,11 +487,8 @@ function RunsPage() {
                         {
                           label: "Cancel",
                           icon: XCircleIcon,
-                          onClick: () => {
-                            for (const run of cancelable) {
-                              cancelRun.mutate({ run_id: run.id });
-                            }
-                          },
+                          onClick: () =>
+                            setCancelIds(cancelable.map(({ id }) => id)),
                           variant: "destructive" as const,
                         },
                       ]
@@ -489,6 +499,8 @@ function RunsPage() {
           </section>
         </DurationScale>
       </TargetNames>
+
+      <CancelRunsDialog ids={cancelIds} onClose={() => setCancelIds([])} />
 
       <RunDetailSheet
         onOpenChange={setSheetOpen}

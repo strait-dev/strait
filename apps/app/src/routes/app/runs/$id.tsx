@@ -58,7 +58,7 @@ import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { idParams } from "@/lib/public-id";
 import { canReplayRun } from "@/lib/resource-permissions";
 import { shortRunId } from "@/lib/run-id";
-import { runEnded } from "@/lib/run-status";
+import { runEnded, shownStatus } from "@/lib/run-status";
 import { seo } from "@/lib/seo";
 import { RUN_KIND_LABELS, triggerLabel } from "@/lib/status";
 import type { AppRouteContext } from "@/routes/app/layout";
@@ -209,7 +209,7 @@ function RunDetailPage() {
             )}
           </>
         }
-        badge={<StatusBadge showDot status={run.status} />}
+        badge={<StatusBadge showDot status={shownStatus(run)} />}
         description={
           <>
             <Link

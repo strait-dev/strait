@@ -86,7 +86,7 @@ const PersonalInfo = ({ user }: Props) => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Profile</CardTitle>
+        <CardTitle level={2}>Profile</CardTitle>
         <CardDescription>
           Your name and the email you sign in with.
         </CardDescription>

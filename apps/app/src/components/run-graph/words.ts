@@ -25,6 +25,7 @@ const KINDS: Record<string, { label: string; icon: Icon }> = {
   queue: { label: "Queue", icon: LayersIcon },
   earlier_tries: { label: "Earlier attempts", icon: RefreshIcon },
   attempt: { label: "Attempt", icon: PlayActionIcon },
+  fold: { label: "Finished steps", icon: LayersIcon },
   result: { label: "Result", icon: ResultIcon },
   between_steps: { label: "Workflow code", icon: PlayActionIcon },
   job: { label: "Job", icon: BriefcaseIcon },

@@ -39,7 +39,7 @@ export default function FailingNowCard() {
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle>What is failing</CardTitle>
+        <CardTitle level={2}>What is failing</CardTitle>
         {latest?.data.length ? (
           <CardAction>
             <Link

@@ -327,7 +327,7 @@ function WebhookDetailPage() {
           <div className="grid gap-4 md:grid-cols-2">
             <Card>
               <CardHeader>
-                <CardTitle>Configuration</CardTitle>
+                <CardTitle level={2}>Configuration</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
                 <ConfigRow
@@ -349,7 +349,7 @@ function WebhookDetailPage() {
 
             <Card>
               <CardHeader>
-                <CardTitle>Subscribed events</CardTitle>
+                <CardTitle level={2}>Subscribed events</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="flex flex-wrap gap-1.5">

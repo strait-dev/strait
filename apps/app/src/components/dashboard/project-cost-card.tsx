@@ -28,7 +28,7 @@ const ProjectCostCard = ({ activeProjectId }: { activeProjectId: string }) => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Cost this month</CardTitle>
+        <CardTitle level={2}>Cost this month</CardTitle>
         <CardAction>
           <Link
             className="rounded-sm text-muted-foreground text-sm hover:text-foreground hover:underline"

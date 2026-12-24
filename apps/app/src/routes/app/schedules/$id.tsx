@@ -201,7 +201,7 @@ function ScheduleDetailPage() {
         <div className="grid items-start gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader>
-              <CardTitle>Configuration</CardTitle>
+              <CardTitle level={2}>Configuration</CardTitle>
             </CardHeader>
             <CardContent>
               <DescriptionList orientation="horizontal" size="sm">

@@ -31,7 +31,14 @@ export function DurationScale({
 const LEAST_PART = 0.02;
 
 /** How long a run took, as a number and as a bar. It ticks while the run runs. */
-export function RunDuration({ run }: { run: HistoryRun }) {
+export function RunDuration({
+  bar = true,
+  run,
+}: {
+  /** Off in a table that has no room to compare the rows. */
+  bar?: boolean;
+  run: HistoryRun;
+}) {
   const scale = use(ScaleContext);
   const ticking = isTicking(run);
   const millis = runMillis(run, useNow(ticking));
@@ -41,6 +48,10 @@ export function RunDuration({ run }: { run: HistoryRun }) {
         -
       </span>
     );
+  }
+  const text = ticking ? formatElapsed(millis) : formatMillis(millis);
+  if (!bar) {
+    return <span className="tabular-nums">{text}</span>;
   }
   const part = scale > 0 ? millis / scale : 1;
   const isOver = part > 1;
@@ -68,9 +79,7 @@ export function RunDuration({ run }: { run: HistoryRun }) {
           />
         ) : null}
       </span>
-      <span className="min-w-12">
-        {ticking ? formatElapsed(millis) : formatMillis(millis)}
-      </span>
+      <span className="min-w-12">{text}</span>
     </span>
   );
 }

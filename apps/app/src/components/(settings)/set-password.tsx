@@ -79,7 +79,7 @@ const SetPassword = ({ email }: Props) => {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Set a password</CardTitle>
+          <CardTitle level={2}>Set a password</CardTitle>
           <CardDescription>
             We sent a password setup link to <strong>{email}</strong>. Check
             your email to set your password.
@@ -104,7 +104,7 @@ const SetPassword = ({ email }: Props) => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Set a password</CardTitle>
+        <CardTitle level={2}>Set a password</CardTitle>
         <CardDescription>
           Your account was created with a social provider. Add a password so you
           can also sign in with email and password.

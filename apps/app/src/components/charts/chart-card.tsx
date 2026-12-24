@@ -38,7 +38,7 @@ export function ChartCard<Data>({
   return (
     <Card className={cn("min-w-0", className)}>
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
+        <CardTitle level={2}>{title}</CardTitle>
         {description ? <CardDescription>{description}</CardDescription> : null}
         {action ? <CardAction>{action}</CardAction> : null}
       </CardHeader>

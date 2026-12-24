@@ -24,7 +24,7 @@ export const TONE_COLORS = {
   success: "var(--success)",
   failure: "var(--destructive)",
   active: "var(--brand)",
-  waiting: "var(--warning)",
+  waiting: "var(--status-waiting)",
   idle: "var(--chart-neutral)",
   stopped: "var(--muted-foreground)",
 } as const satisfies Record<Tone, string>;
