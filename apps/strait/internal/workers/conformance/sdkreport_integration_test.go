@@ -92,7 +92,14 @@ func (r *report) write(t *testing.T) {
 			commit = "unknown"
 		}
 	}
-	data, err := json.MarshalIndent(r.result(commit), "", "  ")
+	result := r.result(commit)
+	if t.Failed() {
+		// A failure between two cases, such as a register that is refused, ends the run before the cases after it, and
+		// no case holds it. Such a result must not let a release pass.
+		result.Passed = false
+		result.Protocols = map[string][]string{protocol.ProtocolWorker: {}, protocol.ProtocolWorkflow: {}}
+	}
+	data, err := json.MarshalIndent(result, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(*sdkResult, append(data, '\n'), 0o644)) // #nosec G306 -- a result to commit, readable by everyone
 	t.Logf("wrote %s", *sdkResult)
