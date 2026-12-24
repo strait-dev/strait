@@ -24,6 +24,7 @@ type SaveStore interface {
 	SaveWorkflowStepsTakingValues(ctx context.Context, save store.WorkflowSave) (store.WorkflowSaveAnswer, error)
 	ReadResolvedWorkflowSteps(ctx context.Context, scope store.ProjectScope, runID string, seen, maxBytes int) ([]store.JournalRow, bool, error)
 	GetWorkflowRetryPolicy(ctx context.Context, runID string) (json.RawMessage, error)
+	ReadWorkflowRunTimeLeft(ctx context.Context, scope store.TenantScope, runID string) (time.Duration, bool, error)
 	ReadWorkflowJournal(ctx context.Context, scope store.ProjectScope, runID string, after uuid.UUID, maxBytes int) (store.JournalPage, error)
 }
 
@@ -340,7 +341,7 @@ func (s *Saver) stepRow(ctx context.Context, caller Caller, step *StepWrite) (st
 			return store.WorkflowStepWrite{}, fmt.Errorf("encode step error: %w", err)
 		}
 		row.Error = encoded
-		if err := s.decideTry(ctx, caller.RunID, step, &row); err != nil {
+		if err := s.decideTry(ctx, caller, step, &row); err != nil {
 			return store.WorkflowStepWrite{}, err
 		}
 	}
@@ -364,16 +365,17 @@ func namesValues(save store.WorkflowSave) bool {
 	return slices.ContainsFunc(save.Steps, func(step store.WorkflowStepWrite) bool { return step.ResultRef != nil })
 }
 
-// decideTry makes a failed try of a run step running when its retry policy gives it another try (WFL-014). The
-// policy is the step's own, or the workflow's, and the delay is computed from it as data (WFL-235).
-func (s *Saver) decideTry(ctx context.Context, runID string, step *StepWrite, row *store.WorkflowStepWrite) error {
-	if step.Type != string(domain.StepTypeRun) || (step.Error.Retry != nil && !*step.Error.Retry) || neverRetried(step.Error.Type) {
+// decideTry makes a failed try of a run step or of a cleanup running when its retry policy gives it another try
+// (WFL-014, WFL-149). The policy is the step's own, or the workflow's, and the delay is computed from it as data
+// (WFL-235).
+func (s *Saver) decideTry(ctx context.Context, caller Caller, step *StepWrite, row *store.WorkflowStepWrite) error {
+	if !mayTryAgain(step) {
 		return nil
 	}
 	raw := step.Retry
 	if raw == nil {
 		var err error
-		if raw, err = s.workflowPolicy(ctx, runID); err != nil {
+		if raw, err = s.workflowPolicy(ctx, caller.RunID); err != nil {
 			return err
 		}
 	}
@@ -383,10 +385,40 @@ func (s *Saver) decideTry(ctx context.Context, runID string, step *StepWrite, ro
 		return nil //nolint:nilerr // The failed try is saved as failed.
 	}
 	decision := policy.Next(s.now(), row.Attempt, time.Duration(step.Error.RetryAfterMs)*time.Millisecond, s.random())
-	if decision.Retry() {
-		row.State, row.NextTry = StepRunning, decision.Wait
+	if !decision.Retry() {
+		return nil
 	}
+	if step.Type == string(domain.StepTypeCleanup) {
+		// The cleanups go one after another, so a wait past the timeout of the cleanup run would end it before the
+		// ones that remain had their turn (specs/workflowcleanup, EachHasItsTurn).
+		inTime, err := s.startsInTime(ctx, caller, decision.Wait)
+		if err != nil || !inTime {
+			return err
+		}
+	}
+	row.State, row.NextTry = StepRunning, decision.Wait
 	return nil
+}
+
+// startsInTime reports whether a try that waits for wait starts before the run of the caller times out.
+func (s *Saver) startsInTime(ctx context.Context, caller Caller, wait time.Duration) (bool, error) {
+	scope, err := store.NewProjectScope(caller.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	left, limited, err := s.db.ReadWorkflowRunTimeLeft(ctx, scope, caller.RunID)
+	if err != nil {
+		return false, err
+	}
+	return !limited || wait < left, nil
+}
+
+// mayTryAgain reports whether a failed step is of a type that has tries, with an error that allows another.
+func mayTryAgain(step *StepWrite) bool {
+	if step.Type != string(domain.StepTypeRun) && step.Type != string(domain.StepTypeCleanup) {
+		return false
+	}
+	return (step.Error.Retry == nil || *step.Error.Retry) && !neverRetried(step.Error.Type)
 }
 
 // neverRetried reports the error types of Strait that another try cannot help.

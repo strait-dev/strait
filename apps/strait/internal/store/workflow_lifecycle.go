@@ -467,3 +467,33 @@ func (q *Queries) IsWorkflowCleanupRun(ctx context.Context, scope TenantScope, r
 	}
 	return cleanup, nil
 }
+
+// workflowTimeLeftSQL reads how long a workflow run of the project may still take, in microseconds by the clock of
+// the database, which the deadline was written with. It is null for a run with no deadline.
+const workflowTimeLeftSQL = `
+SELECT (extract(epoch FROM deadline_at - clock_timestamp()) * 1000000)::bigint FROM runs
+WHERE id = $1::uuid AND project_id = $2::uuid AND kind = 'workflow'`
+
+// ReadWorkflowRunTimeLeft returns how long a workflow run of the scope may still take before it times out, negative past
+// its deadline, and false for a run with no deadline. A run outside the scope, or of another kind, is ErrRunNotFound.
+func (q *Queries) ReadWorkflowRunTimeLeft(ctx context.Context, scope TenantScope, runID string) (time.Duration, bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReadWorkflowRunTimeLeft")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return 0, false, fmt.Errorf("read the time left of a run: %w", err)
+	}
+	var left *int64
+	err = q.db.QueryRow(ctx, workflowTimeLeftSQL, runID, projectID).Scan(&left)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, ErrRunNotFound
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("read the time left of a run: %w", err)
+	}
+	if left == nil {
+		return 0, false, nil
+	}
+	return time.Duration(*left) * time.Microsecond, true, nil
+}

@@ -137,6 +137,10 @@ func (f *fuzzSaveStore) GetWorkflowRetryPolicy(context.Context, string) (json.Ra
 	return f.policy, nil
 }
 
+func (f *fuzzSaveStore) ReadWorkflowRunTimeLeft(context.Context, store.TenantScope, string) (time.Duration, bool, error) {
+	return 0, false, nil
+}
+
 func (f *fuzzSaveStore) ReadResolvedWorkflowSteps(context.Context, store.ProjectScope, string, int, int) ([]store.JournalRow, bool, error) {
 	return nil, false, nil
 }
