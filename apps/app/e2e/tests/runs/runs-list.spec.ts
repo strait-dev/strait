@@ -98,6 +98,21 @@ test.describe("Runs List", () => {
     await expect(runRow(page, failedRunId)).toHaveCount(0);
   });
 
+  test("the status menu stays open for a second status", async ({ page }) => {
+    await clickUntilVisible(
+      page.getByRole("button", { name: "Filter" }),
+      page.getByRole("option", { name: "Status" })
+    );
+    await page.getByRole("option", { name: "Status" }).click();
+    await page.getByRole("option", { name: "completed", exact: true }).click();
+    await expect(runRow(page, failedRunId)).toHaveCount(0);
+
+    await page.getByRole("option", { name: "failed", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(runRow(page, completedRunId)).toBeVisible();
+    await expect(runRow(page, failedRunId)).toBeVisible();
+  });
+
   test("the kind filter keeps only the runs of that kind", async ({ page }) => {
     await page.getByRole("combobox", { name: "Kind" }).selectOption("pipeline");
 

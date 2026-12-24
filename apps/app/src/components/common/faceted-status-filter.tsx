@@ -1,4 +1,5 @@
 import { type Filter, Filters } from "@setluca/ui/components/filters";
+import { useState } from "react";
 
 type FacetedStatusFilterOption = {
   label: string;
@@ -13,8 +14,12 @@ type FacetedStatusFilterProps = {
   values: string[];
 };
 
-const FILTER_ID = "status-filter";
-
+/**
+ * Filters a list by one field with several values. The open menu finds the
+ * filter that it edits by its id, so the id of the last pick is kept: with
+ * another id the menu forgets its ticks. A pick from a menu that was opened
+ * again arrives as a second filter, and joins the values of the first.
+ */
 export function FacetedStatusFilter({
   field = "status",
   label = "Status",
@@ -22,12 +27,13 @@ export function FacetedStatusFilter({
   options,
   values,
 }: FacetedStatusFilterProps) {
+  const [filterId, setFilterId] = useState(field);
   const filters: Filter[] =
     values.length > 0
       ? [
           {
             field,
-            id: `${field}-${FILTER_ID}`,
+            id: filterId,
             operator: "is_any_of",
             values,
           },
@@ -36,7 +42,6 @@ export function FacetedStatusFilter({
 
   return (
     <Filters
-      allowMultiple={false}
       fields={[
         {
           key: field,
@@ -48,10 +53,9 @@ export function FacetedStatusFilter({
       filters={filters}
       i18n={{ addFilter: "Filter" }}
       onChange={(nextFilters) => {
-        const statusFilter = nextFilters.find(
-          (filter) => filter.field === field
-        );
-        onChange(statusFilter?.values ?? []);
+        const picked = nextFilters.filter((filter) => filter.field === field);
+        setFilterId(picked.at(-1)?.id ?? field);
+        onChange([...new Set(picked.flatMap((filter) => filter.values))]);
       }}
     />
   );
