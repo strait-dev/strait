@@ -54,6 +54,9 @@ export const getRouter = () => {
       session: null,
     },
     scrollRestoration: true,
+    // A link that is pointed at loads its page. The data goes through React Query, which decides how fresh it is.
+    defaultPreload: "intent",
+    defaultPreloadStaleTime: 0,
     defaultStructuralSharing: true,
     defaultNotFoundComponent: NotFound,
     defaultErrorComponent: ({ error }) => <ErrorComponent error={error} />,
