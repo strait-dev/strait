@@ -1,0 +1,22 @@
+---
+title: "strait.test_invalid_tool"
+description: "testTool got a tool that no worker takes."
+---
+
+**Raised as:** A `TestEngineError` of `@strait/ts/testing`. It is thrown in your test and never by a real run.
+
+## What it means
+
+`testTool` checks a tool as a worker does when it starts. This one would stop the worker, so the test stops too.
+
+## When it happens
+
+- The name is not 1 to 64 letters, digits, underscores or hyphens.
+- The input schema does not describe an object, or its library gives no JSON Schema of it.
+- The `timeout` is out of range, or the description or the schema is too large.
+- A name in `hiddenFields` is not a field of the input.
+
+## What to do
+
+- Read the message: it says what is wrong with the tool.
+- Make the tool with `defineTool` of `@strait/ts`.
