@@ -33,7 +33,7 @@ export type AppCellContext<TData extends RowData> = CellContext<
   unknown
 >;
 
-const PHONE_NAME_WIDTH = 180;
+const PHONE_NAME_WIDTH = 156;
 
 /** Leaves room on a phone for the column after the name, which is the status in most lists. */
 const narrowName = <TData extends RowData>(
