@@ -88,7 +88,7 @@ describe("apiRequest path validation", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("sends the query without what is empty, and a list as one value", async () => {
+  it("sends the query without what is empty, and a list as its name once for each value", async () => {
     const fetchSpy = vi.fn().mockResolvedValue(Response.json({}));
     vi.stubGlobal("fetch", fetchSpy);
 
@@ -102,7 +102,7 @@ describe("apiRequest path validation", () => {
     });
 
     expect(fetchSpy.mock.calls[0]?.[0]).toBe(
-      "http://localhost:8080/v2/runs?limit=20&statuses=failed%2Ctimed_out"
+      "http://localhost:8080/v2/runs?limit=20&statuses=failed&statuses=timed_out"
     );
   });
 

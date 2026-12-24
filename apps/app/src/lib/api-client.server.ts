@@ -148,10 +148,12 @@ function buildUrl(path: string, query?: Record<string, unknown>): URL {
     throw new Error("API path was normalized unexpectedly");
   }
   for (const [key, value] of Object.entries(query ?? {})) {
-    // The API reads a list as one value with commas.
-    const text = Array.isArray(value) ? value.join(",") : String(value ?? "");
-    if (text !== "") {
-      url.searchParams.set(key, text);
+    // The API reads a list as its name once for each value.
+    for (const item of Array.isArray(value) ? value : [value]) {
+      const text = String(item ?? "");
+      if (text !== "") {
+        url.searchParams.append(key, text);
+      }
     }
   }
   return url;
