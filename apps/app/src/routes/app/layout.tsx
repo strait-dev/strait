@@ -17,10 +17,12 @@ import FeedbackDialog from "@/components/help/feedback-dialog";
 import SupportDialog from "@/components/help/support-dialog";
 import { usePostHog } from "@/components/providers/posthog-provider";
 import { projectsQueryOptions } from "@/hooks/api/use-projects";
+import { membersQueryOptions } from "@/hooks/auth/use-member";
 import {
   organizationQueryOptions,
   organizationsQueryOptions,
 } from "@/hooks/auth/use-organization";
+import { projectPermissionsQueryOptions } from "@/hooks/auth/use-project-permissions";
 import { startLiveUpdates } from "@/lib/live-updates";
 import { setSentryUser } from "@/lib/sentry";
 import { consumeUtmParams, utmToSetOnce } from "@/lib/utm";
@@ -64,6 +66,23 @@ export const Route = createFileRoute("/app")({
 
     let hasOrganization = !!defaultOrgId;
 
+    // The shell of every page asks for these two. A page opens without them, so
+    // a failure is not tried again here: the browser does that.
+    const forShell = Promise.all([
+      defaultOrgId
+        ? context.queryClient.prefetchQuery({
+            ...membersQueryOptions({ organizationId: defaultOrgId }),
+            retry: false,
+          })
+        : undefined,
+      activeProjectId
+        ? context.queryClient.prefetchQuery({
+            ...projectPermissionsQueryOptions(activeProjectId),
+            retry: false,
+          })
+        : undefined,
+    ]);
+
     const results = await Promise.allSettled([
       context.queryClient.ensureQueryData(organizationsQueryOptions()),
       defaultOrgId
@@ -76,6 +95,7 @@ export const Route = createFileRoute("/app")({
             projectsQueryOptions(defaultOrgId)
           )
         : Promise.resolve(),
+      forShell,
     ]);
 
     // If the org query failed, mark organization as unavailable
