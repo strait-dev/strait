@@ -130,6 +130,10 @@ func describeNullsOf(body reflect.Type, schema *huma.Schema) {
 			schema.Properties[name] = &huma.Schema{AnyOf: []*huma.Schema{property, {Type: jsonNull}}}
 			continue
 		}
+		if property.Type == "" {
+			// A field of any JSON takes null already. Marked nullable, it would name a type without a name.
+			continue
+		}
 		property.Nullable = true
 	}
 }

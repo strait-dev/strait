@@ -4725,7 +4725,7 @@ export type paths = {
         put?: never;
         /**
          * Continue execution
-         * @description Signals that the run should continue with a new execution step. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.
+         * @description Starts the next run of a chain. The calling run does not end: it goes on until its code returns. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.
          *
          *     Permission: none. The token of the run is enough.
          */
@@ -12526,7 +12526,7 @@ export type components = {
             description?: string | null;
             enabled?: boolean;
             name?: string;
-            schema?: Record<string, never> | null;
+            schema?: unknown;
             signature_algorithm?: string | null;
             signature_header?: string | null;
             signature_secret?: string | null;
@@ -12540,7 +12540,7 @@ export type components = {
             readonly $schema?: string;
             enabled?: boolean;
             /** @description Replaces the filter. Null removes it, and then every event of the source starts the target. */
-            filter?: Record<string, never> | null;
+            filter?: unknown;
             target?: components["schemas"]["Target"];
         };
         UpdateJobGroupRequest: {
@@ -12594,7 +12594,7 @@ export type components = {
             /** Format: int64 */
             max_concurrency_per_key?: number | null;
             name?: string;
-            payload_schema?: Record<string, never> | null;
+            payload_schema?: unknown;
             /**
              * Format: int64
              * @description Consecutive identical errors before a run goes to the dead letters. null or 0 turns this off.
@@ -12605,7 +12605,7 @@ export type components = {
             rate_limit_max?: number | null;
             /** Format: int64 */
             rate_limit_window_secs?: number | null;
-            result_schema?: Record<string, never> | null;
+            result_schema?: unknown;
             retry_delays_secs?: number[] | null;
             retry_policy?: components["schemas"]["RetryPolicy"] | null;
             /** Format: int64 */
@@ -12830,7 +12830,7 @@ export type components = {
             /** @enum {string} */
             overlap_policy?: "allow" | "skip" | "cancel_running";
             /** @description Replaces the payload. Null removes it. */
-            payload?: Record<string, never> | null;
+            payload?: unknown;
             /** @description Empty or null follows the time zone of the project. */
             timezone?: string | null;
         };
@@ -30434,6 +30434,7 @@ export interface operations {
                 /** @description Lists only the runs that no other run started. */
                 top_level?: boolean;
                 status?: string;
+                /** @description Lists the runs in any of these states, with commas between them, such as failed,timed_out. */
                 statuses?: string[] | null;
                 tag_key?: string;
                 tag_value?: string;

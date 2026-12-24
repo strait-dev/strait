@@ -76,7 +76,7 @@ type ListRunsInput struct {
 	ScheduleID      string   `query:"schedule_id" doc:"Lists only the runs that this schedule started."`
 	TopLevel        bool     `query:"top_level" doc:"Lists only the runs that no other run started."`
 	Status          string   `query:"status"`
-	Statuses        []string `query:"statuses"`
+	Statuses        []string `query:"statuses" doc:"Lists the runs in any of these states, with commas between them, such as failed,timed_out."`
 	TagKey          string   `query:"tag_key"`
 	TagValue        string   `query:"tag_value"`
 	MetadataKey     string   `query:"metadata_key"`

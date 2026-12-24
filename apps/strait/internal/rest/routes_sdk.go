@@ -152,7 +152,7 @@ func (s *Server) registerSDK(t *Table) {
 	Add(t, Op[SDKContinueInput, SDKContinueOutput]{
 		ID: "sdk-continue", Method: http.MethodPost, Path: "/v2/sdk/runs/{run_id}/continue",
 		Summary: "Continue execution", Tag: tagSDK,
-		Description: "Signals that the run should continue with a new execution step. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.",
+		Description: "Starts the next run of a chain. The calling run does not end: it goes on until its code returns. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.",
 		Plane:       PlaneRun, Permission: runTokenIsEnough,
 		Status: http.StatusCreated,
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeNotFound, CodeConflict, CodeRateLimited, CodeInternalError},
