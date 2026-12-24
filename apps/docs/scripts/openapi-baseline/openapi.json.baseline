@@ -13286,6 +13286,9 @@
      "cron": {
       "type": "string"
      },
+     "declared_in_code": {
+      "type": "boolean"
+     },
      "environment_id": {
       "type": "string"
      },
@@ -13363,6 +13366,7 @@
      "project_id",
      "target",
      "name",
+     "declared_in_code",
      "cron",
      "timezone",
      "overlap_policy",

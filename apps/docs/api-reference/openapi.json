@@ -3660,7 +3660,7 @@
             "type": "string"
           },
           "name": {
-            "description": "Unique among the schedules of the target.",
+            "description": "Unique among the schedules of the target. The start code: is for the schedules that your code declares: a sync deletes one that the code does not have.",
             "maxLength": 255,
             "type": "string"
           },
@@ -14685,6 +14685,10 @@
           "cron": {
             "type": "string"
           },
+          "declared_in_code": {
+            "description": "True for a schedule that your code declares: its name starts with code:. A deploy that registers the code sets its cron, time zone, overlap policy and payload again. It leaves a pause as it is.",
+            "type": "boolean"
+          },
           "environment_id": {
             "description": "The environment of the target. Absent for a target of the whole project.",
             "type": "string"
@@ -14774,6 +14778,7 @@
           "project_id",
           "target",
           "name",
+          "declared_in_code",
           "cron",
           "timezone",
           "overlap_policy",
@@ -47649,7 +47654,7 @@
         }
       },
       "patch": {
-        "description": "Changes the fields that are sent. The target stays: make another schedule for another target. A new expression or time zone counts from now. It also needs the permission to trigger the target.\n\nPermission: `schedules:write`.",
+        "description": "Changes the fields that are sent. The target stays: make another schedule for another target. A new expression or time zone counts from now. A schedule that your code declares takes the values of the code again at the next deploy. It also needs the permission to trigger the target.\n\nPermission: `schedules:write`.",
         "operationId": "update-schedule",
         "parameters": [
           {

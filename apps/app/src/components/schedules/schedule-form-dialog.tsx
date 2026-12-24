@@ -20,6 +20,10 @@ import {
   type TargetChoice,
   TargetFields,
 } from "@/components/common/target-fields";
+import {
+  CODE_SCHEDULE_PREFIX,
+  CodeScheduleNotice,
+} from "@/components/schedules/code-schedule";
 import type { RunKind, Schedule } from "@/hooks/api/types";
 import {
   type ChangeScheduleInput,
@@ -143,6 +147,15 @@ export function ScheduleFormDialog({
       setError("Choose what the schedule starts.");
       return;
     }
+    const takesCodeName =
+      fields.name.startsWith(CODE_SCHEDULE_PREFIX) &&
+      fields.name !== schedule?.name;
+    if (takesCodeName) {
+      setError(
+        `Choose a name that does not start with "${CODE_SCHEDULE_PREFIX}". Such names are for the schedules of your code.`
+      );
+      return;
+    }
     setError(null);
     const answered = {
       onSuccess: onClose,
@@ -187,6 +200,9 @@ export function ScheduleFormDialog({
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4 sm:grid-cols-2">
+            {schedule?.declared_in_code ? (
+              <CodeScheduleNotice className="sm:col-span-2" />
+            ) : null}
             <Field className="sm:col-span-2">
               <FieldLabel htmlFor="schedule-name">Name</FieldLabel>
               <Input
@@ -194,6 +210,7 @@ export function ScheduleFormDialog({
                 id="schedule-name"
                 onChange={(event) => update({ name: event.target.value })}
                 placeholder="Every morning"
+                readOnly={schedule?.declared_in_code}
                 value={form.name}
               />
             </Field>

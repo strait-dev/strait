@@ -22,6 +22,10 @@ import ErrorComponent from "@/components/common/error-component";
 import { PageHeading } from "@/components/common/page-heading";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import { RunLink, RunTargetLink } from "@/components/runs/run-target";
+import {
+  CodeScheduleBadge,
+  deleteScheduleText,
+} from "@/components/schedules/code-schedule";
 import { PauseScheduleDialog } from "@/components/schedules/pause-schedule-dialog";
 import {
   OVERLAP_LABELS,
@@ -156,7 +160,12 @@ function ScheduleDetailPage() {
             ) : null}
           </>
         }
-        badge={<ScheduleStatus schedule={schedule} />}
+        badge={
+          <>
+            <ScheduleStatus schedule={schedule} />
+            <CodeScheduleBadge schedule={schedule} />
+          </>
+        }
         description={
           schedule.paused_at && schedule.pause_reason
             ? `Paused: ${schedule.pause_reason}`
@@ -246,7 +255,7 @@ function ScheduleDetailPage() {
         <PauseScheduleDialog onClose={close} schedule={schedule} />
       ) : null}
       <ConfirmDelete
-        description="It starts no more runs. Runs that it started stay, with its name."
+        description={deleteScheduleText(schedule)}
         onClose={close}
         onConfirm={() =>
           deleteSchedule.mutate(

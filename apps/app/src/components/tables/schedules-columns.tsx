@@ -1,6 +1,7 @@
 import { Badge } from "@setluca/ui/components/badge";
 import { Link } from "@tanstack/react-router";
 import { RunTargetLink } from "@/components/runs/run-target";
+import { CodeScheduleBadge } from "@/components/schedules/code-schedule";
 import {
   LastRefusal,
   NextFire,
@@ -40,13 +41,16 @@ export const createScheduleColumns = ({
     size: 200,
     header: "Name",
     cell: ({ row }) => (
-      <Link
-        className="hover:underline"
-        params={{ id: row.original.id }}
-        to="/app/schedules/$id"
-      >
-        {row.original.name}
-      </Link>
+      <span className="flex flex-wrap items-center gap-2">
+        <Link
+          className="hover:underline"
+          params={{ id: row.original.id }}
+          to="/app/schedules/$id"
+        >
+          {row.original.name}
+        </Link>
+        <CodeScheduleBadge schedule={row.original} />
+      </span>
     ),
   },
   {

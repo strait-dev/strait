@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Schedule } from "@/hooks/api/types";
+import { CodeScheduleBadge, deleteScheduleText } from "../code-schedule";
 import { PauseScheduleDialog } from "../pause-schedule-dialog";
 import {
   ScheduleFormDialog,
@@ -8,6 +9,9 @@ import {
   scheduleFields,
 } from "../schedule-form-dialog";
 import { LastRefusal, ScheduleStatus } from "../schedule-status";
+
+const CODE_NAME_REFUSED = /does not start with "code:"/;
+const DEPLOY_NOTICE = /The next deploy sets its time, time zone, overlap rule/;
 
 const calls = vi.hoisted(() => ({
   create: vi.fn(),
@@ -32,6 +36,7 @@ const schedule = (over: Partial<Schedule> = {}): Schedule => ({
   project_id: "p1",
   target: { kind: "job", id: "j1" },
   name: "Nightly",
+  declared_in_code: false,
   cron: "0 3 * * *",
   timezone: "",
   overlap_policy: "allow",
@@ -157,6 +162,66 @@ describe("pausing a schedule", () => {
       id: "s1",
       reason: "Moving hosts",
     });
+  });
+});
+
+describe("a schedule that the code declares", () => {
+  const ofCode = schedule({ name: "code:nightly", declared_in_code: true });
+
+  it("is marked, and says that a deploy creates it again", () => {
+    render(<CodeScheduleBadge schedule={ofCode} />);
+    expect(screen.getByText("From your code")).toBeTruthy();
+    expect(deleteScheduleText(ofCode)).toContain("creates it again");
+    expect(deleteScheduleText(schedule())).not.toContain("deploy");
+  });
+
+  it("can be edited, with a warning and without another name", () => {
+    render(
+      <ScheduleFormDialog kinds={["job"]} onClose={vi.fn()} schedule={ofCode} />
+    );
+    expect(screen.getByText(DEPLOY_NOTICE)).toBeTruthy();
+    expect(screen.getByLabelText("Name").hasAttribute("readonly")).toBe(true);
+    fireEvent.change(screen.getByLabelText("Cron"), {
+      target: { value: "0 4 * * *" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+    expect(calls.change.mock.calls[0]?.[0]).toEqual({
+      id: "s1",
+      change: { cron: "0 4 * * *" },
+    });
+  });
+
+  it("can be paused, with the same warning", () => {
+    render(<PauseScheduleDialog onClose={vi.fn()} schedule={ofCode} />);
+    expect(screen.getByText(DEPLOY_NOTICE)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Pause schedule" }));
+    expect(calls.pause).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a new schedule", undefined],
+    ["a schedule of a person", schedule()],
+  ])("keeps its kind of name from %s", (_, changed) => {
+    render(
+      <ScheduleFormDialog
+        kinds={["job"]}
+        onClose={vi.fn()}
+        schedule={changed}
+        target={{ kind: "job", id: "j1" }}
+      />
+    );
+    expect(screen.queryByText(DEPLOY_NOTICE)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "code:mine" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: changed ? "Save schedule" : "Create schedule",
+      })
+    );
+    expect(screen.getByText(CODE_NAME_REFUSED)).toBeTruthy();
+    expect(calls.create).not.toHaveBeenCalled();
+    expect(calls.change).not.toHaveBeenCalled();
   });
 });
 
