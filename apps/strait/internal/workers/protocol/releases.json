@@ -1,6 +1,7 @@
 {
   "protocol": ["1.0"],
   "sdks": [
+    { "sdk": "@strait/ts", "version": "0.8.0", "protocol": "1.0" },
     { "sdk": "@strait/ts", "version": "0.7.2", "protocol": "1.0" },
     { "sdk": "@strait/ts", "version": "0.7.1", "protocol": "1.0" },
     { "sdk": "@strait/ts", "version": "0.7.0", "protocol": "1.0" }
