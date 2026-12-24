@@ -25,6 +25,26 @@ function maybeResolveSentryRelease(env: NodeJS.ProcessEnv): string | undefined {
   }
 }
 
+/** Packages of every page that import nothing of the app. They change less often, so a browser keeps them for longer. */
+const FRAMEWORK =
+  /\/node_modules\/(react|react-dom|scheduler|use-sync-external-store|seroval|seroval-plugins|zod|sonner|cn|@tanstack\/(history|router-core|react-router|query-core|react-query|store|react-store))\//;
+
+/** What the sign-in pages share with the dashboard, mostly the controls of a form. */
+const SIGN_IN_SHARED =
+  /\/node_modules\/(@tanstack\/react-form\/|@setluca\/ui\/dist\/components\/(field|input|label|separator)\.js)|\/src\/(components\/common\/brand-logo|lib\/(form-errors|utm))\.tsx?/;
+
+/** The sidebar and the header, which are the lazy half of the layout of `/app`. */
+const SHELL = /\/src\/routes\/app\/layout\.tsx\?tsr-split=component/;
+
+/**
+ * Sentry traces the middlewares of the server functions. In the browser its
+ * wrapper does nothing, but it would bring the whole SDK into every page.
+ */
+const traceMiddlewareOnServerOnly = (plugin: Plugin): Plugin =>
+  plugin.name === "sentry-tanstack-middleware-auto-instrument"
+    ? { ...plugin, applyToEnvironment: ({ name }) => name !== "client" }
+    : plugin;
+
 /**
  * Vite plugin that serves OAuth well-known metadata by calling the Better Auth API
  * programmatically. TanStack Start's file router ignores dot-prefixed
@@ -182,7 +202,7 @@ export default defineConfig(({ command }) => {
               },
             }
           : {}),
-      }),
+      }).map(traceMiddlewareOnServerOnly),
       ...(enableNgrok ? [ngrok()] : []),
     ],
     optimizeDeps: {
@@ -212,6 +232,27 @@ export default defineConfig(({ command }) => {
           "drizzle-orm/pglite",
           "drizzle-orm/pglite/migrator",
         ],
+      },
+    },
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            output: {
+              // Without these groups each page starts with more than a hundred
+              // small files. Each group takes what its modules import as well,
+              // so the two files never import each other in a circle.
+              codeSplitting: {
+                groups: [
+                  { name: "framework", test: FRAMEWORK, priority: 4 },
+                  { name: "start", test: "/src/router.tsx", priority: 3 },
+                  { name: "forms", test: SIGN_IN_SHARED, priority: 2 },
+                  { name: "shell", test: SHELL, priority: 1 },
+                ],
+              },
+            },
+          },
+        },
       },
     },
     server: {

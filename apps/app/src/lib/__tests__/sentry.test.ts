@@ -9,6 +9,13 @@ const startBrowserSentry = vi.fn(() => ({
 }));
 vi.mock("@/lib/sentry-browser", () => ({ startBrowserSentry }));
 
+// Without the compiler the function runs its server half everywhere.
+vi.mock("@tanstack/react-start", () => ({
+  createIsomorphicFn: () => ({
+    server: () => ({ client: <T>(run: T) => run }),
+  }),
+}));
+
 const router = { isServer: false } as unknown as AnyRouter;
 const person = { user: { id: "u1", defaultOrganizationId: "o1" } };
 type SentryUser = Parameters<typeof import("@/lib/sentry").setSentryUser>[0];
@@ -29,7 +36,6 @@ describe("Sentry in the browser", () => {
     idle = [];
     startBrowserSentry.mockClear();
     vi.resetModules();
-    vi.stubEnv("SSR", false);
     vi.stubEnv("DEV", false);
     vi.stubEnv("VITE_SENTRY_DSN", "https://key@sentry.test/1");
     vi.stubGlobal("requestIdleCallback", (run: () => void) => idle.push(run));

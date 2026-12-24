@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/tanstackstart-react";
 import type { AnyRouter } from "@tanstack/react-router";
+import { createIsomorphicFn } from "@tanstack/react-start";
 import type { AuthUser } from "@/routes/__root";
 
 const ANDROID_WEBOS_IPHONE_IPAD_IPOD_BLACKBERRY_IEMOBILE_OPERA_MINI_REGEX =
@@ -16,8 +17,13 @@ type SentryCalls = Pick<
 const MAX_WAITING = 50;
 const waiting: ((sdk: SentryCalls) => void)[] = [];
 
-// The branch for the browser names no SDK, so the pages do not carry it.
-let sdk: SentryCalls | undefined = import.meta.env.SSR ? Sentry : undefined;
+// The compiler of TanStack Start takes the import of the SDK out of the browser
+// with the server half, so that no page carries it.
+const sdkOfServer = createIsomorphicFn()
+  .server((): SentryCalls | undefined => Sentry)
+  .client((): SentryCalls | undefined => undefined);
+
+let sdk = sdkOfServer();
 let startSdk: (() => void) | undefined;
 
 function tellSentry(call: (sdk: SentryCalls) => void): void {
