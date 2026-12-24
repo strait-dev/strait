@@ -95,6 +95,9 @@ export default defineConfig(({ command }) => {
             import.meta.url
           )
         ),
+        shiki: fileURLToPath(
+          new URL("./src/lib/no-highlighter.ts", import.meta.url)
+        ),
         "react-is": fileURLToPath(
           new URL("./src/lib/react-is.ts", import.meta.url)
         ),
