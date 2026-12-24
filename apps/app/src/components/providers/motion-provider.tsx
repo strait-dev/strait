@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { SPRING } from "@/lib/motion";
 
 // Loaded after the page is in the browser, so motion never delays the first paint.
-const loadFeatures = () => import("motion/react").then(({ domMax }) => domMax);
+const loadFeatures = () =>
+  import("@/lib/motion-features").then(({ domMax }) => domMax);
 
 /**
  * Lets the app use the `m` components of `motion/react-m`. A person who asks for reduced motion gets no movement:
