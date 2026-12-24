@@ -32,25 +32,44 @@ const SENSITIVE_HEADERS = new Set([
 const TOKEN_QUERY_RE =
   /(^|[?&])((?:access_token|auth_token|code|id_token|invitation|invitation_id|refresh_token|state|token)=)[^&#\s]+/gi;
 
-const SENSITIVE_PATH_PATTERNS: [RegExp, string][] = [
-  [/^\/invitation\/[^/]+/, "/invitation/[Filtered]"],
-  [/^\/reset-password\/[^/]+/, "/reset-password/[Filtered]"],
-  [/^\/verify-email\/[^/]+/, "/verify-email/[Filtered]"],
-];
+/** A name after one of these, except a route parameter such as `$id`. */
+const SENSITIVE_PATH_RE =
+  /(\/(?:invitation|reset-password|verify-email)\/)(?!\$)[^/?#\s]+/g;
+
+/** Hides the secrets in a URL. Returns whether it held one. */
+function redactUrl(url: URL): boolean {
+  let found = false;
+  for (const [key, entry] of Array.from(url.searchParams.entries())) {
+    if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) {
+      url.searchParams.set(key, FILTERED);
+      found = true;
+    } else if (entry.startsWith("/") && isSensitiveUrl(entry)) {
+      // The sign-in pages carry the page to open next in `redirect`.
+      url.searchParams.set(key, scrubSensitiveUrl(entry));
+      found = true;
+    }
+  }
+  const pathname = url.pathname.replace(SENSITIVE_PATH_RE, `$1${FILTERED}`);
+  if (pathname !== url.pathname) {
+    url.pathname = pathname;
+    found = true;
+  }
+  return found;
+}
+
+/** Whether the address of a page holds a secret, such as a reset token. */
+export function isSensitiveUrl(value: string): boolean {
+  try {
+    return redactUrl(new URL(value, "https://redacted.invalid"));
+  } catch {
+    return scrubSensitiveText(value) !== value;
+  }
+}
 
 export function scrubSensitiveUrl(value: string): string {
   try {
     const url = new URL(value, "https://redacted.invalid");
-    for (const key of Array.from(url.searchParams.keys())) {
-      if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) {
-        url.searchParams.set(key, FILTERED);
-      }
-    }
-    for (const [pattern, replacement] of SENSITIVE_PATH_PATTERNS) {
-      if (pattern.test(url.pathname)) {
-        url.pathname = replacement;
-      }
-    }
+    redactUrl(url);
     if (value.startsWith("http://") || value.startsWith("https://")) {
       return url.toString();
     }
@@ -61,7 +80,9 @@ export function scrubSensitiveUrl(value: string): string {
 }
 
 export function scrubSensitiveText(value: string): string {
-  return value.replace(TOKEN_QUERY_RE, `$1$2${FILTERED}`);
+  return value
+    .replace(TOKEN_QUERY_RE, `$1$2${FILTERED}`)
+    .replace(SENSITIVE_PATH_RE, `$1${FILTERED}`);
 }
 
 export function scrubSensitiveHeaders(headers: unknown): unknown {
@@ -71,7 +92,13 @@ export function scrubSensitiveHeaders(headers: unknown): unknown {
 
   const scrubbed: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(headers)) {
-    scrubbed[key] = SENSITIVE_HEADERS.has(key.toLowerCase()) ? FILTERED : value;
+    if (SENSITIVE_HEADERS.has(key.toLowerCase())) {
+      scrubbed[key] = FILTERED;
+    } else if (key.toLowerCase() === "referer" && typeof value === "string") {
+      scrubbed[key] = scrubSensitiveUrl(value);
+    } else {
+      scrubbed[key] = value;
+    }
   }
   return scrubbed;
 }
