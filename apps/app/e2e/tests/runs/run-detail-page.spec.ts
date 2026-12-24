@@ -33,7 +33,7 @@ test.describe("Run detail page", () => {
         waitUntil: "domcontentloaded",
       });
 
-      await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+      await expect(page.getByText(run.id, { exact: true })).toBeVisible();
       await expect(
         page.getByText(/queued|running|completed|failed|dead letter/i).first()
       ).toBeVisible();
@@ -70,9 +70,7 @@ test.describe("Run detail page", () => {
         waitUntil: "domcontentloaded",
       });
 
-      await expect(
-        page.getByRole("heading", { name: failedRunId })
-      ).toBeVisible();
+      await expect(page.getByText(failedRunId, { exact: true })).toBeVisible();
       await expect(page.getByText(/failed|dead letter/i).first()).toBeVisible();
       await expect(
         page.getByRole("region", { name: "What happened" })

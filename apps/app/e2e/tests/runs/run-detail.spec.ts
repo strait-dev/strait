@@ -30,7 +30,7 @@ test.describe("Runs list to detail navigation", () => {
     await runLink.click();
 
     await expect(page).toHaveURL(new RegExp(`/app/runs/${runId}`));
-    await expect(page.getByRole("heading", { name: runId })).toBeVisible();
+    await expect(page.getByText(runId, { exact: true })).toBeVisible();
     await expect(page.getByText(/completed|succeeded/i).first()).toBeVisible();
   });
 });

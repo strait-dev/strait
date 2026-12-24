@@ -47,7 +47,7 @@ test.describe("Job run edge cases", () => {
     }).toPass({ timeout: 90_000 });
 
     await page.goto(`/app/runs/${run.id}`, { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+    await expect(page.getByText(run.id, { exact: true })).toBeVisible();
     await expect(
       page
         .getByText(/queued|waiting|delayed|completed|succeeded|dead letter/i)
@@ -79,7 +79,7 @@ test.describe("Job run edge cases", () => {
     expect(["failed", "timed_out", "dead_letter"]).toContain(failed.status);
 
     await page.goto(`/app/runs/${run.id}`, { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+    await expect(page.getByText(run.id, { exact: true })).toBeVisible();
     await expect(
       page.getByText(/failed|timed out|dead letter/i).first()
     ).toBeVisible();

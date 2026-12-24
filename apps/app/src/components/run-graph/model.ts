@@ -6,6 +6,7 @@ import type {
   StepRunStatus,
 } from "@/hooks/api/types";
 import { runEnded, runFailed } from "@/lib/run-status";
+import { triggerLabel } from "@/lib/status";
 import { type OrderedItem, provenOrder } from "./order";
 
 /** What a node is, which gives it its icon and the words for its kind. */
@@ -137,7 +138,7 @@ const triggerNode = (run: RunSummary): GraphNode => ({
   id: TRIGGER_ID,
   kind: "trigger",
   label: "Triggered",
-  note: `By ${run.triggered_by}`,
+  note: triggerLabel(run.triggered_by),
   status: "completed",
   reached: true,
   ended: true,

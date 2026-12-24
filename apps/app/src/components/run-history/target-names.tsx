@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { createContext, type ReactNode, use } from "react";
-import { RunTargetLink } from "@/components/runs/run-target";
+import { RunTargetLink, TARGET_PAGES } from "@/components/runs/run-target";
 import type { RunKind, RunSummary } from "@/hooks/api/types";
 import { useTargets } from "@/hooks/api/use-targets";
 
@@ -23,16 +23,13 @@ export function TargetNames({ children, kinds }: TargetNamesProps) {
   return <NamesContext value={names}>{children}</NamesContext>;
 }
 
-const TARGET_PAGES = {
-  job: "/app/jobs/$id",
-  pipeline: "/app/pipelines/$id",
-  workflow: "/app/workflows/$id",
-} as const satisfies Record<RunKind, string>;
+/** The name of what ran, once it is known. */
+export const useTargetName = (id: string) => use(NamesContext).get(id);
 
 /** What ran, by its name. By the end of its id until the name is known. */
 export function NamedTargetLink({ run }: { run: Pick<RunSummary, "target"> }) {
   const { id, kind } = run.target;
-  const name = use(NamesContext).get(id);
+  const name = useTargetName(id);
   if (!name) {
     return <RunTargetLink run={run} />;
   }

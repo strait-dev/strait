@@ -4,12 +4,12 @@ import type { Run } from "@/hooks/api/types";
 import { capitalize, formatMillis } from "@/lib/format";
 import {
   BriefcaseIcon,
-  CheckIcon,
   ClockIcon,
   LayersIcon,
   PipelineIcon,
   PlayActionIcon,
   RefreshIcon,
+  ResultIcon,
   TagIcon,
   UserIcon,
   ZapIcon,
@@ -25,7 +25,7 @@ const KINDS: Record<string, { label: string; icon: Icon }> = {
   queue: { label: "Queue", icon: LayersIcon },
   earlier_tries: { label: "Earlier attempts", icon: RefreshIcon },
   attempt: { label: "Attempt", icon: PlayActionIcon },
-  result: { label: "Result", icon: CheckIcon },
+  result: { label: "Result", icon: ResultIcon },
   between_steps: { label: "Workflow code", icon: PlayActionIcon },
   job: { label: "Job", icon: BriefcaseIcon },
   approval: { label: "Approval", icon: UserIcon },

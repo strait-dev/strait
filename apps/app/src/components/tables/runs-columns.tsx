@@ -9,6 +9,7 @@ import { formatDuration } from "@/lib/format";
 import { EyeIcon, RefreshIcon, XCircleIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
 import { runEnded } from "@/lib/run-status";
+import { triggerLabel } from "@/lib/status";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
 
 type RunColumnActions = {
@@ -76,9 +77,7 @@ export const createRunColumns = (
     size: 110,
     header: "Trigger",
     cell: ({ row }) => (
-      <Badge className="capitalize" variant="outline">
-        {row.original.triggered_by}
-      </Badge>
+      <Badge variant="outline">{triggerLabel(row.original.triggered_by)}</Badge>
     ),
   },
   {

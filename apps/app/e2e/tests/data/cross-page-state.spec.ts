@@ -49,8 +49,8 @@ test.describe("Cross-page backend state", () => {
     await gotoAndExpect(
       page,
       `/app/runs/${runId}`,
-      page.getByRole("heading", { name: runId })
+      page.getByText(runId, { exact: true })
     );
-    await expect(page.getByRole("heading", { name: runId })).toBeVisible();
+    await expect(page.getByText(runId, { exact: true })).toBeVisible();
   });
 });

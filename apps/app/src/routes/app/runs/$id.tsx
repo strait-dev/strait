@@ -20,7 +20,7 @@ import {
   ToggleGroupItem,
 } from "@setluca/ui/components/toggle-group";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
@@ -28,9 +28,13 @@ import ErrorComponent from "@/components/common/error-component";
 import { PageHeading } from "@/components/common/page-heading";
 import { RunValue } from "@/components/dashboard/run-value";
 import { RunStory } from "@/components/run-graph/run-story";
+import {
+  TargetNames,
+  useTargetName,
+} from "@/components/run-history/target-names";
 import { ReplayRun } from "@/components/runs/replay-run";
 import { RunDetails } from "@/components/runs/run-kind-block";
-import { RunTargetLink } from "@/components/runs/run-target";
+import { TARGET_PAGES } from "@/components/runs/run-target";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type {
   PaginatedResponse,
@@ -45,6 +49,7 @@ import {
   runStepsQueryOptions,
   useCancelRun,
 } from "@/hooks/api/use-runs";
+import { prefetchTargets } from "@/hooks/api/use-targets";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { capitalize } from "@/lib/format";
@@ -52,9 +57,10 @@ import { XCircleIcon } from "@/lib/icons";
 import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { idParams } from "@/lib/public-id";
 import { canReplayRun } from "@/lib/resource-permissions";
+import { shortRunId } from "@/lib/run-id";
 import { runEnded } from "@/lib/run-status";
 import { seo } from "@/lib/seo";
-import { RUN_KIND_LABELS } from "@/lib/status";
+import { RUN_KIND_LABELS, triggerLabel } from "@/lib/status";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/runs/$id")({
@@ -72,6 +78,7 @@ export const Route = createFileRoute("/app/runs/$id")({
       async () => {
         const { kind } = (await loadRun()) as Run;
         await Promise.all([
+          prefetchTargets(queryClient, kind),
           kind !== "job" &&
             queryClient.prefetchQuery(runStepsQueryOptions(params.id)),
           kind === "pipeline" &&
@@ -205,17 +212,24 @@ function RunDetailPage() {
         badge={<StatusBadge showDot status={run.status} />}
         description={
           <>
-            {RUN_KIND_LABELS[run.kind]}: <RunTargetLink full run={run} />
-            {run.target.version ? (
-              <>
-                <span className="mx-2">·</span>v{run.target.version}
-              </>
-            ) : null}
+            <Link
+              className="underline underline-offset-4 hover:text-foreground"
+              params={{ id: run.target.id }}
+              to={TARGET_PAGES[run.target.kind]}
+            >
+              {RUN_KIND_LABELS[run.kind]}
+            </Link>
             <span className="mx-2">·</span>
-            triggered by {run.triggered_by}
+            <span className="break-all font-mono text-xs">{run.id}</span>
+            <span className="mx-2">·</span>
+            Started by: {triggerLabel(run.triggered_by)}
           </>
         }
-        title={<span className="break-all font-mono text-h4">{run.id}</span>}
+        title={
+          <TargetNames kinds={[run.target.kind]}>
+            <RunTitle run={run} />
+          </TargetNames>
+        }
       />
 
       {/* Another run starts with nothing selected. */}
@@ -288,6 +302,14 @@ function RunDetailPage() {
 
       <RunDetails run={run} />
     </Shell>
+  );
+}
+
+/** The name of what ran, and the kind of it until the name is known. */
+function RunTitle({ run }: { run: Run }) {
+  return (
+    useTargetName(run.target.id) ??
+    `${RUN_KIND_LABELS[run.kind]} run ${shortRunId(run.id)}`
   );
 }
 

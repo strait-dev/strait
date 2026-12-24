@@ -114,8 +114,6 @@ test.describe("Jobs and runs lifecycle", () => {
     await page.goto(`/app/runs/${failedRunId}`, {
       waitUntil: "domcontentloaded",
     });
-    await expect(
-      page.getByRole("heading", { name: failedRunId })
-    ).toBeVisible();
+    await expect(page.getByText(failedRunId, { exact: true })).toBeVisible();
   });
 });

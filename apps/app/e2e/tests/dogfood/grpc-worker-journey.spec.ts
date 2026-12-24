@@ -50,7 +50,7 @@ test.describe("Dogfood gRPC worker journey", () => {
       await api.waitForRunStatus(runId, ["completed"], 60_000);
 
       await page.goto(`/app/runs/${runId}`, { waitUntil: "domcontentloaded" });
-      await expect(page.getByRole("heading", { name: runId })).toBeVisible();
+      await expect(page.getByText(runId, { exact: true })).toBeVisible();
       await expect(page.getByText("completed").first()).toBeVisible();
     } finally {
       stopWorker(worker);

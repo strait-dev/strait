@@ -55,7 +55,7 @@ import {
 } from "@/lib/icons";
 import { canReplayRun } from "@/lib/resource-permissions";
 import { runEnded } from "@/lib/run-status";
-import { RUN_KIND_LABELS } from "@/lib/status";
+import { RUN_KIND_LABELS, triggerLabel } from "@/lib/status";
 
 type RunDetailSheetProps = {
   run: RunSummary | null;
@@ -135,9 +135,9 @@ const RunDetailSheet = ({
                   </DescriptionDetails>
                 </>
               )}
-              <DescriptionTerm>Triggered by</DescriptionTerm>
-              <DescriptionDetails className="tabular-nums">
-                {run.triggered_by}
+              <DescriptionTerm>Started by</DescriptionTerm>
+              <DescriptionDetails>
+                {triggerLabel(run.triggered_by)}
               </DescriptionDetails>
               <DescriptionTerm icon={ClockIcon}>Duration</DescriptionTerm>
               <DescriptionDetails className="tabular-nums">

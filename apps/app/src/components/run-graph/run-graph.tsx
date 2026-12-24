@@ -21,7 +21,7 @@ import { type GraphModel, type GraphNode, hasFailed, isOpen } from "./model";
 const GraphCanvas = lazy(() => import("./graph-canvas"));
 
 const STEP: Size = { width: 184, height: 56 };
-/** Two of these fit next to each other in the side sheet. */
+/** Two of these fit next to each other in the side sheet and on a phone. */
 const COMPACT_STEP_WIDTH = 164;
 const END: Size = { width: 128, height: 56 };
 const ERROR_HEIGHT = 36;
@@ -93,7 +93,10 @@ export function RunGraphView({
       layoutGraph(
         model.nodes.map((node) => ({
           id: node.id,
-          ...sizeOf(node, compact ? COMPACT_STEP_WIDTH : STEP.width),
+          ...sizeOf(
+            node,
+            compact || direction === "down" ? COMPACT_STEP_WIDTH : STEP.width
+          ),
         })),
         model.edges,
         direction

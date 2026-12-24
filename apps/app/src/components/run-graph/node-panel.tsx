@@ -12,7 +12,7 @@ import { RunValue } from "@/components/dashboard/run-value";
 import { RunLink } from "@/components/runs/run-target";
 import type { ExecutionTrace, Run } from "@/hooks/api/types";
 import { formatBytes, formatMillis } from "@/lib/format";
-import { FAILURE_REASON_LABELS } from "@/lib/status";
+import { FAILURE_REASON_LABELS, triggerLabel } from "@/lib/status";
 import { Took } from "./elapsed";
 import { type GraphModel, type GraphNode, isOpen } from "./model";
 import { StatusGlyph } from "./status-glyph";
@@ -33,12 +33,12 @@ const DISPATCH_MODES = { http: "HTTP call", worker: "Worker" } as const;
 
 function triggerFacts(run: Run): Fact[] {
   return [
-    ["By", run.triggered_by],
+    ["Started by", triggerLabel(run.triggered_by)],
     [
       "Schedule",
       run.schedule_id ? run.schedule_name || run.schedule_id : undefined,
     ],
-    ["Started by run", runLink(run.parent_run_id)],
+    ["Parent run", runLink(run.parent_run_id)],
     ["Replay of", runLink(run.replay_of_run_id)],
     ["Created", time(run.created_at)],
     ["Scheduled for", time(run.scheduled_at)],

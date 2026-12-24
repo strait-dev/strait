@@ -21,6 +21,10 @@ import {
 } from "@setluca/ui/components/table";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode } from "react";
+import {
+  NamedTargetLink,
+  TargetNames,
+} from "@/components/run-history/target-names";
 import { RunLink, RunTargetLink } from "@/components/runs/run-target";
 import type { PaginatedResponse, Run, RunSummary } from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
@@ -99,6 +103,7 @@ const FACTS = {
 /** What a run is and how it was set up. Its story is told by the graph, the selected step and the timeline. */
 export function RunDetails({ run }: { run: Run }) {
   const facts = [
+    { label: "Version", value: run.target.version || undefined },
     ...FACTS[run.kind](run),
     ...Object.entries(run.labels ?? {}).map(([label, value]) => ({
       label,
@@ -142,35 +147,38 @@ function ChildRuns({ runId }: { runId: string }) {
   if (!data?.data.length) {
     return null;
   }
+  const kinds = [...new Set(data.data.map(({ kind }) => kind))];
   return (
     <section aria-label="Runs it started" className="flex flex-col gap-2">
       <h2 className="text-section-title">Runs it started</h2>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Run ID</TableHead>
-            <TableHead>Kind</TableHead>
-            <TableHead>Target</TableHead>
-            <TableHead>Status</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {data.data.map((child) => (
-            <TableRow key={child.id}>
-              <TableCell className="font-mono text-sm">
-                <RunLink id={child.id} />
-              </TableCell>
-              <TableCell>{RUN_KIND_LABELS[child.kind]}</TableCell>
-              <TableCell>
-                <RunTargetLink run={child} />
-              </TableCell>
-              <TableCell>
-                <StatusBadge status={child.status} />
-              </TableCell>
+      <TargetNames kinds={kinds}>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Run ID</TableHead>
+              <TableHead>Kind</TableHead>
+              <TableHead>Target</TableHead>
+              <TableHead>Status</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {data.data.map((child) => (
+              <TableRow key={child.id}>
+                <TableCell className="font-mono text-sm">
+                  <RunLink id={child.id} />
+                </TableCell>
+                <TableCell>{RUN_KIND_LABELS[child.kind]}</TableCell>
+                <TableCell>
+                  <NamedTargetLink run={child} />
+                </TableCell>
+                <TableCell>
+                  <StatusBadge status={child.status} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TargetNames>
       {data.has_more ? (
         <p className="text-muted-foreground text-sm">
           Only the newest {CHILD_RUNS_LIMIT} are shown.

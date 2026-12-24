@@ -83,6 +83,7 @@ import { idParams } from "@/lib/public-id";
 import { scheduleResourcePermissions } from "@/lib/resource-permissions";
 import { shortRunId } from "@/lib/run-id";
 import { seo } from "@/lib/seo";
+import { triggerLabel } from "@/lib/status";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 /** The graph library is large, and the health above it does not wait for it. */
@@ -148,9 +149,7 @@ const pipelineRunColumns: AppColumnDef<RunSummary>[] = [
     accessorKey: "triggered_by",
     header: "Trigger",
     cell: ({ row }) => (
-      <Badge className="capitalize" variant="outline">
-        {row.original.triggered_by}
-      </Badge>
+      <Badge variant="outline">{triggerLabel(row.original.triggered_by)}</Badge>
     ),
   },
   {

@@ -5,17 +5,7 @@ import { RankedList } from "@/components/charts/ranked-list";
 import { runsByTriggerQueryOptions } from "@/hooks/api/use-analytics";
 import type { Period } from "@/lib/charts";
 import { formatRate } from "@/lib/charts";
-
-const TRIGGER_LABELS = new Map([
-  ["manual", "API or dashboard"],
-  ["cron", "Schedule"],
-  ["event", "Event"],
-  ["spawn", "Another run"],
-  ["pipeline", "Pipeline"],
-  ["retry", "Retry"],
-  ["debounce", "Debounce"],
-  ["replay", "Replay"],
-]);
+import { triggerLabel } from "@/lib/status";
 
 /** What starts the runs. */
 export function TriggersCard({ period }: { period: Period }) {
@@ -34,9 +24,7 @@ export function TriggersCard({ period }: { period: Period }) {
             label="Runs by trigger"
             rows={rows.map((row) => ({
               key: row.trigger_type,
-              label:
-                TRIGGER_LABELS.get(row.trigger_type) ??
-                (row.trigger_type || "Not known"),
+              label: triggerLabel(row.trigger_type),
               note: formatRate((row.total / total) * 100),
               share: row.total / total,
               value: row.total.toLocaleString(),

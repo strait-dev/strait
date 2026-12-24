@@ -39,7 +39,7 @@ test.describe("Dogfood HTTP job journey", () => {
 
       await page.goto(`/app/runs/${runId}`, { waitUntil: "domcontentloaded" });
       await expect(page).toHaveURL(new RegExp(`/app/runs/${runId}`));
-      await expect(page.getByRole("heading", { name: runId })).toBeVisible();
+      await expect(page.getByText(runId, { exact: true })).toBeVisible();
       await expect(page.getByText("completed").first()).toBeVisible();
     } finally {
       await data.cleanup.run();
