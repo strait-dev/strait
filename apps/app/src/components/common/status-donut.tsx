@@ -1,21 +1,15 @@
 import type { ChartConfig } from "@setluca/ui/components/chart";
 import { DonutChart } from "@setluca/ui/components/charts";
+import { statusColor } from "@/lib/status-color";
 
 const CHART_CONFIG = {
-  Completed: { label: "Completed", color: "chart-positive" },
-  Failed: { label: "Failed", color: "chart-negative" },
-  "Timed out": { label: "Timed out", color: "chart-caution" },
-  Canceled: { label: "Canceled", color: "chart-neutral" },
+  Completed: { label: "Completed", color: statusColor("completed") },
+  Failed: { label: "Failed", color: statusColor("failed") },
+  "Timed out": { label: "Timed out", color: statusColor("timed_out") },
+  Canceled: { label: "Canceled", color: statusColor("canceled") },
 } satisfies ChartConfig;
 
 type Status = keyof typeof CHART_CONFIG;
-
-const DOT_CLASS_NAMES: Record<Status, string> = {
-  Completed: "bg-chart-positive",
-  Failed: "bg-chart-negative",
-  "Timed out": "bg-chart-caution",
-  Canceled: "bg-chart-neutral",
-};
 
 /** How many runs ended in each status, as a ring and as a list that names every color of it. */
 export function StatusDonut({
@@ -43,7 +37,8 @@ export function StatusDonut({
           <li className="flex items-center gap-2 py-2" key={name}>
             <span
               aria-hidden="true"
-              className={`size-2 shrink-0 rounded-full ${DOT_CLASS_NAMES[name]}`}
+              className="size-2 shrink-0 rounded-full"
+              style={{ background: CHART_CONFIG[name].color }}
             />
             <span className="min-w-0 flex-1">{name}</span>
             <span className="tabular-nums">{value.toLocaleString()}</span>

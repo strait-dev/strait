@@ -1,15 +1,10 @@
-import { Button } from "@setluca/ui/components/button";
 import {
   Card,
+  CardAction,
   CardContent,
   CardHeader,
   CardTitle,
 } from "@setluca/ui/components/card";
-import {
-  DescriptionDetails,
-  DescriptionList,
-  DescriptionTerm,
-} from "@setluca/ui/components/description-list";
 import { Progress } from "@setluca/ui/components/progress";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -27,42 +22,38 @@ const ProjectCostCard = ({ activeProjectId }: { activeProjectId: string }) => {
     return null;
   }
 
-  const budgetMicro = budget?.limit_microusd;
-  const hasBudget = budgetMicro !== undefined && budgetMicro > 0;
-  const budgetPct = Math.min(budget?.percent_used ?? 0, 100);
+  const limit = budget?.limit_microusd ?? 0;
+  const used = budget?.percent_used ?? 0;
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between pb-2">
-        <CardTitle>This project's cost</CardTitle>
-        <Button render={<Link to="/app/usage" />} variant="link">
-          View usage
-        </Button>
+      <CardHeader>
+        <CardTitle>Cost this month</CardTitle>
+        <CardAction>
+          <Link
+            className="rounded-sm text-muted-foreground text-sm hover:text-foreground hover:underline"
+            to="/app/usage"
+          >
+            View usage
+          </Link>
+        </CardAction>
       </CardHeader>
-      <CardContent>
-        <DescriptionList divided orientation="horizontal" size="sm">
-          <DescriptionTerm>Run spend</DescriptionTerm>
-          <DescriptionDetails className="text-right tabular-nums">
-            {formatMicroUsd(project.spend_microusd)}
-          </DescriptionDetails>
-          <DescriptionTerm>Total</DescriptionTerm>
-          <DescriptionDetails className="text-right tabular-nums">
-            {formatMicroUsd(project.total_microusd)}
-          </DescriptionDetails>
-        </DescriptionList>
-        {hasBudget && (
-          <div className="mt-3">
-            <div className="mb-1 flex items-center justify-between">
-              <p className="text-muted-foreground text-xs">
-                Budget: {formatMicroUsd(budgetMicro ?? 0)}
-              </p>
-              <p className="text-muted-foreground text-xs tabular-nums">
-                {budgetPct.toFixed(0)}%
-              </p>
-            </div>
-            <Progress className="h-1.5" value={budgetPct} />
+      <CardContent className="grid gap-3">
+        <p className="font-medium text-2xl">
+          {formatMicroUsd(project.total_microusd)}
+        </p>
+        {limit > 0 ? (
+          <div className="grid gap-1.5">
+            <Progress
+              aria-label="Budget used"
+              className="h-1"
+              value={Math.min(used, 100)}
+            />
+            <p className="text-muted-foreground text-xs tabular-nums">
+              {used.toFixed(0)}% of the {formatMicroUsd(limit)} budget
+            </p>
           </div>
-        )}
+        ) : null}
       </CardContent>
     </Card>
   );

@@ -51,8 +51,10 @@ test.describe("Dashboard metrics and activity", () => {
 
     await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
 
-    await expect(page.getByText("Total runs (24h)")).toBeVisible();
-    await expect(page.getByText("Success rate")).toBeVisible();
+    await expect(
+      page.getByText("Finished runs", { exact: true })
+    ).toBeVisible();
+    await expect(page.getByText("Success rate", { exact: true })).toBeVisible();
     await expect(page.getByText("Failed runs", { exact: true })).toBeVisible();
     await expect(page.getByText("Queued", { exact: true })).toBeVisible();
     await expect(page.getByText("Recent runs", { exact: true })).toBeVisible();
