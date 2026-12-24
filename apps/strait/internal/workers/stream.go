@@ -414,6 +414,13 @@ func (s *workerService) handleStreamMessage(
 		})
 		return true
 	}
+	if credits := msg.GetCredits(); credits != nil {
+		// Named by its registration too: a late message must not change the slots of a newer stream.
+		if s.registry.setCredits(worker, credits.GetTotal()) {
+			slog.Debug("grpc worker credits changed", fieldWorkerID, workerID, fieldProjectID, projectID, "total", credits.GetTotal())
+		}
+		return true
+	}
 	err := s.handleWorkerMessageRecovered(ctx, workerID, projectID, msg)
 	if err == nil {
 		return true

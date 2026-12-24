@@ -23,6 +23,8 @@ type WorkerLiveness struct {
 	LeaseLeft time.Duration
 	// Seen also refreshes last_seen_at.
 	Seen bool
+	// SlotsTotal is how many calls the worker holds at once, as it said last.
+	SlotsTotal int
 	// SlotsCarried is what domain.Worker says.
 	SlotsCarried int
 	// APIKeyID is the API key that owns the stream, filled on a row from before it was stored.
@@ -38,14 +40,15 @@ type WorkerLiveness struct {
 const flushWorkerLivenessSQL = `
 		WITH live AS MATERIALIZED (
 			SELECT u.*, string_to_array(NULLIF(u.registrations, ''), ',')::uuid[] AS names
-			FROM unnest($1::text[], $2::uuid[], $3::text[], $4::bigint[], $5::boolean[], $7::int[], $8::text[], $9::text[])
-				AS u(id, project_id, status, lease_left_ms, seen, slots_carried, registrations, api_key_id)
+			FROM unnest($1::text[], $2::uuid[], $3::text[], $4::bigint[], $5::boolean[], $7::int[], $8::text[], $9::text[], $10::int[])
+				AS u(id, project_id, status, lease_left_ms, seen, slots_carried, registrations, api_key_id, slots_total)
 		),
 		written AS (
 			UPDATE workers w SET
 				stream_lease_expires_at = GREATEST(w.stream_lease_expires_at, now() + u.lease_left_ms * interval '1 millisecond'),
 				last_seen_at = CASE WHEN u.seen THEN now() ELSE w.last_seen_at END,
 				status = u.status,
+				slots_total = u.slots_total,
 				slots_carried = u.slots_carried,
 				registration_id = COALESCE(u.names[1], w.registration_id),
 				api_key_id = COALESCE(w.api_key_id, NULLIF(u.api_key_id, '')::uuid)
@@ -86,17 +89,19 @@ func (q *Queries) FlushWorkerLiveness(ctx context.Context, gatewayID string, wor
 	projectIDs := make([]string, len(workers))
 	statuses := make([]string, len(workers))
 	leases := make([]int64, len(workers))
-	seen, carried := make([]bool, len(workers)), make([]int, len(workers))
+	seen := make([]bool, len(workers))
+	carried, totals := make([]int, len(workers)), make([]int, len(workers))
 	registrations, apiKeyIDs := make([]string, len(workers)), make([]string, len(workers))
 	for i := range workers {
 		w := &workers[i]
 		ids[i], projectIDs[i], statuses[i] = w.WorkerID, w.ProjectID, w.Status
 		leases[i], seen[i], carried[i] = w.LeaseLeft.Milliseconds(), w.Seen, w.SlotsCarried
+		totals[i] = w.SlotsTotal
 		registrations[i] = strings.Join(w.Registrations, ",")
 		apiKeyIDs[i] = w.APIKeyID
 	}
 
-	rows, err := q.db.Query(ctx, flushWorkerLivenessSQL, ids, projectIDs, statuses, leases, seen, gatewayID, carried, registrations, apiKeyIDs)
+	rows, err := q.db.Query(ctx, flushWorkerLivenessSQL, ids, projectIDs, statuses, leases, seen, gatewayID, carried, registrations, apiKeyIDs, totals)
 	if err != nil {
 		return nil, nil, fmt.Errorf("flush worker liveness: %w", err)
 	}

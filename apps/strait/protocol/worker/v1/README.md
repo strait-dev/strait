@@ -33,7 +33,7 @@ in its details, unless the server itself is broken.
 | `task_result` | close | handle | handle |
 | `log_line` | close | handle | handle |
 | `ack` | close | handle | handle |
-| `credits` | close | ignore | ignore |
+| `credits` | close | handle | handle |
 | `token_refresh` | close | handle | handle |
 | `drain` | close | handle | handle |
 | `tool_catalog` | close | ignore | ignore |

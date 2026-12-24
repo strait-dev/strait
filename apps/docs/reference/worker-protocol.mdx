@@ -46,6 +46,7 @@ Whole streams, message by message, are in [`protocol/worker/v1/examples`](https:
 `queues` names the queues a worker serves, and `job_slugs` the jobs it runs. Strait sends a worker only runs of those jobs.
 
 - An empty `job_slugs` takes every job of the worker's queues.
+- `no_jobs` says that the worker runs no job, such as one that serves only workflows or tools. It gets workflow calls and no job. A registration with both `no_jobs` and `job_slugs` is refused. An older server ignores the field and may send the worker any job of its queues.
 - A run of a job that no connected worker lists stays `queued` until a worker that takes it connects. Nothing fails, so check the lists when a run does not start.
 - List every job the process has a handler for, 256 at most. When you add a job, deploy the workers that list it before you trigger it.
 
@@ -86,12 +87,12 @@ A server that is older than this message sends no new call either, but it does n
 | Message | Meaning |
 |---|---|
 | `registration` | Who the worker is, the [queues and jobs](#queues-and-jobs) it serves, how many calls it can hold, and the calls it still has from an earlier stream. |
-| `heartbeat` | The worker is alive. A stream that stays silent is closed. |
+| `heartbeat` | The worker is alive, and `slots_available` calls fit in it. A stream that stays silent is closed. See [Free Slots](#free-slots). |
 | `task_result` | The outcome of one call. |
 | `step_save` | Steps that a call of a [code-first workflow](/guides/private-workers) saves. |
 | `log_line` | One log line of a running call. |
 | `ack` | The worker received an assignment. |
-| `credits` | How many calls the worker can hold at once, as a total. `0` pauses the worker. |
+| `credits` | How many calls the worker can hold at once, as a total. `0` pauses the worker. See [Credits](#credits). |
 | `token_refresh` | Asks for a new connection token. |
 | `drain` | The worker is shutting down and wants no new calls. |
 | `tool_catalog` | Every typed tool the worker serves. A later catalog replaces it. |
@@ -109,6 +110,24 @@ A server that is older than this message sends no new call either, but it does n
 | `drain` | This server is shutting down. Finish the running calls, then connect again. |
 | `drain_confirmed` | The answer to the worker's `drain`. No assignment follows on this stream. |
 | `error` | Something was refused and the stream stays open. |
+
+## Free Slots
+
+Strait counts the slots of a worker from the calls it sent and the answers it got. A call that is canceled or runs out of time gives its slot back at once, although its code may still run in the worker.
+
+Count such a call as taken in the `slots_available` of each heartbeat, until its code has stopped. Strait then sends that many calls less, and other workers get them. Send a heartbeat as soon as the number changes, so that no call goes to a worker without room. In a heartbeat with `sent_at`, a `slots_available` of `0`, or none, means that the worker is full. A number above what Strait counts changes nothing.
+
+## Credits
+
+`slots_total` of the registration says how many calls the worker holds at once. Send `credits` to change it while the stream is open, without a new registration.
+
+- `total` counts the calls that already run. It is a total and not an addition, so sending it twice changes nothing.
+- A `total` below the number of running calls stops none of them. The worker gets the next call once fewer than `total` run.
+- `0` pauses the worker. Its calls go on, and it gets no new one until it sends a higher total.
+- A new stream starts from the `slots_total` of its registration. Register with the new total, or send `credits` again after `connected`.
+- A `total` below `0` or over the [limit](#limits) is answered with an `error`, and the last good total stays.
+
+A call that Strait sent just before it read `credits` can still arrive. Run it as usual.
 
 ## Reconnecting with Calls
 
@@ -129,11 +148,11 @@ A call is still open when the server did not see the old stream end, such as aft
 
 Version 1.0 defines these messages and fields, but this server does not act on them yet:
 
-- It accepts and ignores `credits` and `tool_catalog`. They never close a stream.
+- It accepts and ignores `tool_catalog`, which never closes a stream.
 - It does not set `run_kind` or `saved_results` in an assignment.
-- It does not apply the limits for saved results, credits and tools below.
+- It does not apply the limits for saved results and tools below.
 
-A worker sends these two messages, `drain` and `token_refresh` only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
+A worker sends `credits`, `tool_catalog`, `drain` and `token_refresh` only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
 
 `drain_confirmed` joined version 1.0 later. A worker that does not know it ignores it, and a worker that waits for it needs a time limit, as in [Shutting Down](#shutting-down).
 

@@ -69,7 +69,7 @@ func (a schedulesAPI) register(t *Table) {
 	Add(t, Op[updateScheduleInput, scheduleOutput]{
 		ID: "update-schedule", Method: http.MethodPatch, Path: pathSchedule,
 		Summary: "Change a schedule", Tag: tagSchedules,
-		Description: "Changes the fields that are sent. The target stays: make another schedule for another target. A new expression or time zone counts from now. It also needs the permission to trigger the target.",
+		Description: "Changes the fields that are sent. The target stays: make another schedule for another target. A new expression or time zone counts from now. A schedule that your code declares takes the values of the code again at the next deploy. It also needs the permission to trigger the target.",
 		Plane:       PlaneCustomer, NeedsProject: true, Permission: Needs(domain.PermissionSchedulesWrite),
 		Status: http.StatusOK,
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeConflict, CodePayloadTooLarge, CodeValidationFailed, CodeRateLimited, CodeInternalError},
@@ -114,6 +114,7 @@ type ScheduleResponse struct {
 	EnvironmentID string                   `json:"environment_id,omitempty" doc:"The environment of the target. Absent for a target of the whole project."`
 	Target        Target                   `json:"target"`
 	Name          string                   `json:"name" doc:"Unique among the schedules of the target."`
+	InCode        bool                     `json:"declared_in_code" doc:"True for a schedule that your code declares: its name starts with code:. A deploy that registers the code sets its cron, time zone, overlap policy and payload again. It leaves a pause as it is."`
 	Cron          string                   `json:"cron"`
 	Timezone      string                   `json:"timezone" doc:"Empty follows the time zone of the project."`
 	OverlapPolicy domain.CronOverlapPolicy `json:"overlap_policy" enum:"allow,skip,cancel_running" doc:"What a time does while a run of the one before goes on."`
@@ -149,7 +150,7 @@ type listSchedulesOutput struct{ Body Page[*ScheduleResponse] }
 // CreateScheduleRequest is the body of a new schedule.
 type CreateScheduleRequest struct {
 	Target        Target                   `json:"target"`
-	Name          string                   `json:"name" validate:"required" maxLength:"255" doc:"Unique among the schedules of the target."`
+	Name          string                   `json:"name" validate:"required" maxLength:"255" doc:"Unique among the schedules of the target. The start code: is for the schedules that your code declares: a sync deletes one that the code does not have."`
 	Cron          string                   `json:"cron" validate:"required" doc:"Five fields, or a word such as @hourly."`
 	Timezone      string                   `json:"timezone,omitempty" doc:"An IANA name. Empty follows the time zone of the project."`
 	OverlapPolicy domain.CronOverlapPolicy `json:"overlap_policy,omitempty" enum:"allow,skip,cancel_running" doc:"allow when it is left out."`
@@ -186,7 +187,7 @@ func scheduleResponse(s *domain.Schedule) *ScheduleResponse {
 	return &ScheduleResponse{
 		ID: s.ID, ProjectID: s.ProjectID,
 		EnvironmentID: s.EnvironmentID, Target: targetOf(string(s.TargetKind), s.TargetID),
-		Name: s.Name, Cron: s.Cron, Timezone: s.Timezone, OverlapPolicy: s.OverlapPolicy, Payload: s.Payload,
+		Name: s.Name, InCode: s.DeclaredInCode(), Cron: s.Cron, Timezone: s.Timezone, OverlapPolicy: s.OverlapPolicy, Payload: s.Payload,
 		PausedAt: s.PausedAt, PauseReason: s.PauseReason, CreatedBy: s.CreatedBy, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 		NextFireAt: s.NextFireAt, LastFiredAt: s.LastFiredAt, LastRunID: textOrNil(s.LastRunID),
 		LastRefusedAt: s.LastRefusedAt, LastRefusedReason: s.LastRefusedReason,

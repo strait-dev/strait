@@ -184,7 +184,8 @@ func setParamField(fv reflect.Value, val string) error {
 }
 
 // setQueryField sets a field from one query parameter. A []string field takes
-// every value, also under the name with brackets (statuses[]=a&statuses[]=b).
+// every value: a list with commas, as the document says (statuses=a,b), the name repeated (statuses=a&statuses=b), and
+// the name with brackets (statuses[]=a&statuses[]=b).
 func setQueryField(fv reflect.Value, query url.Values, tag string, strictIDs bool) error {
 	if fv.Kind() == reflect.Slice && fv.Type().Elem().Kind() == reflect.String {
 		vals := query[tag]
@@ -192,7 +193,7 @@ func setQueryField(fv reflect.Value, query url.Values, tag string, strictIDs boo
 			vals = query[tag+"[]"]
 		}
 		if len(vals) > 0 {
-			fv.Set(reflect.ValueOf(vals))
+			fv.Set(reflect.ValueOf(strings.Split(strings.Join(vals, ","), ",")))
 		}
 		return nil
 	}

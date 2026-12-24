@@ -101,14 +101,15 @@ An `all` process is an engine for the workers of every `gateway`, and hands its 
 memory. It writes no `gateway_id`, so no other process sends to its workers: several `all` processes behind one
 load balancer each run the jobs of the workers connected to them.
 
-**Columns of `workers`.** The registration writes `queues`, `job_slugs` (empty: every job) and
-`slots_total`. `slots_carried` is how many slots calls of earlier streams hold; the registration and the
-liveness flush write it, and engines offer no call for these slots. `gateway_id` is the gateway that
-delivers for the worker, null when none does. A gateway writes it when it registers a worker, and clears it
-on a disconnect only while it still holds its own name. `registration_id` names the stream that wrote the row, in every
-process that holds streams, and is null once that stream has ended. `api_key_id` names the API key that owns the
-live stream: a registration under the same worker id with a different key is refused while the row is live or
-holds an open task, and the liveness flush fills the identity of a row written before the column existed.
+**Columns of `workers`.** The registration writes `queues`, `job_slugs` (empty: every job, one empty slug
+alone: none) and `slots_total`, which the liveness flush writes again when `credits` change it.
+`slots_carried` is how many slots calls of earlier streams hold; the registration and the liveness flush write
+it, and engines offer no call for these slots. `gateway_id` is the gateway that delivers for the worker, null
+when none does. A gateway writes it when it registers a worker, and clears it on a disconnect only while it
+still holds its own name. `registration_id` names the stream that wrote the row, in every process that holds
+streams, and is null once that stream has ended. `api_key_id` names the API key that owns the live stream: a
+registration under the same worker id with a different key is refused while the row is live or holds an open
+task, and the liveness flush fills the identity of a row written before the column existed.
 
 The liveness flush writes the rows of all workers of the process, of every project, in one statement. The names
 a worker registers with are checked for control characters first (`validateRegisteredText`), its host name and
@@ -196,6 +197,14 @@ The slots a worker says are taken when it connects, without those of tasks it re
 answers to calls the gateway does not know. They are in `slots_carried` until then. A reported task that is
 still open counts as an open task instead: the take-over of the tasks takes it out of `slots_carried` in the
 same statement, so an engine never counts it twice.
+
+A call that was canceled or ran out of time gives its slot back at once, but its code may go on in the worker. The
+free slots of a heartbeat say so. What the worker has taken beyond the calls the gateway knows is `held`
+(`heartbeatSlots`): these slots get no call, and `slots_carried` in the row includes them for the engines. A
+heartbeat only takes slots away, and a later one gives them back. A 0 counts from a
+worker that sends `sent_at`, as protocol 1.0 has it, or that named a free slot before. From another one it may be a field
+that is not set, and holds nothing. Between the cancel and the next heartbeat a call can still go to
+a worker whose slot is held.
 
 ### Two streams of one worker
 
@@ -334,6 +343,11 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 - The registry is process memory. An `all` process hands its own workers a task in memory and writes its
   row claimed already: reading the row back would cost two statements for each run and tell it nothing.
 - A gateway trusts nothing from before its start: its id is new, so no row names it until a worker connects.
+- `credits` change the total of a stream (`setCredits`) and leave the slots of its calls taken, so the free slots are
+  below zero while a worker runs more calls than it now asks for. An engine in another process may offer a call until the
+  next liveness flush. The gateway declines it, which costs no attempt.
+- A worker that registers with `no_jobs` is kept as one that lists a single empty slug (`noJob`), which no job has, so an
+  engine of an earlier release sends it no job either.
 - A worker that lists `job_slugs` gets only runs of those jobs. A run whose job no connected worker of the
   queue runs waits two seconds out of the queue, and spends no attempt.
 - A task row never holds a signing secret or a run token. `call` says whether the job signs its calls, and
@@ -384,7 +398,7 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   its output (`taskAnswer.declare`). Only the server gives that status: a worker that sends it has failed. An error that
   cannot be read is dropped and the failure reason decides.
 - An assignment carries the deadline of its call and the trace context of its run. No other run metadata is sent.
-- Each message a worker sends has a span (`workerMessageSpans`) except heartbeats and log lines, which come too
+- Each message a worker sends has a span (`workerMessageSpans`) except heartbeats, credits and log lines, which come too
   often. A message about a run is in the trace of the assignment, which the gateway keeps in memory while the run is
   on the stream; a run that another gateway sent gets a trace of its own. The connect span ends when the
   worker is registered, not when its stream ends.
@@ -445,8 +459,8 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   room is answered `rate_limited` with `retry_after_ms` and nothing is written. A `TaskResult` waits for the
   saves of its run that are being written, for at most 10 seconds. A reply that does not fit the send queue
   is dropped: the worker sends the save again and gets the saved rows.
-- `credits` and `tool_catalog` are part of the protocol, but nothing handles them yet: a registered
-  worker may send them, and they are ignored and counted against one of the stream's message rates. A
+- `tool_catalog` is part of the protocol, but nothing handles it yet: a registered worker may send it, and it is
+  ignored and counted against one of the stream's message rates. A
   message this build does not know is refused, and a stream that keeps sending one closes.
 - `sent_at` and `logged_at` win over the older number fields of a heartbeat and a log line.
 

@@ -42,6 +42,9 @@ whose job schedules it found, and only then locks the rows, with the check that 
 
 ## Left out
 
+A sync of an endpoint (`internal/rest/endpoint_sync_schedules.go`), which edits the schedules of several targets in one
+transaction, the stored ones by id and then the new ones: it may lock a target while it holds a schedule of another
+one, and no transaction above waits for a target while it holds a schedule.
 Several projects in one batch ([cron-shards](../cron-shards/README.md)); rows of one table, which every writer locks by
 id; the config lock of a project, which an edit takes shared before all of these and no fire takes; the rows of `runs`
 ([lockorder](../lockorder/README.md)), which come after.

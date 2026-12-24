@@ -1,0 +1,20 @@
+---
+title: "strait.test_missing_package"
+description: "testWorker or testTool needs a package that is not installed."
+---
+
+**Raised as:** A `TestEngineError` of `@strait/ts/testing`. It is thrown in your test and never by a real run.
+
+## What it means
+
+`testWorker` and `testTool` run the real worker code, which uses three packages that `@strait/ts` does not install for you. `testJob` and `testWorkflow` do not need them.
+
+## When it happens
+
+- The project uses only `serve()`, and a test uses `testWorker` or `testTool`.
+- The packages are installed in another package of a monorepo.
+
+## What to do
+
+- Install them where the test runs: `npm install --save-dev @bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node`. Leave out `--save-dev` when the project runs a worker.
+- For a job alone, use `testJob`.

@@ -38,9 +38,13 @@ const (
 // those takes the job. Asking again at once would get the same answer.
 var ErrNoWorkerForJob = fmt.Errorf("none of them takes the job: %w", ErrNoWorkerForQueue)
 
+// noJob stands alone in the jobs of a worker that runs none, here and in the row of the worker. No job has an empty
+// slug and a registration may not name one, so nothing matches it, also in an engine of an earlier release.
+const noJob = ""
+
 // runsJob reports whether a worker that named jobs takes the job. One that named none takes all.
 func runsJob(jobs []string, slug string) bool {
-	return len(jobs) == 0 || slices.Contains(jobs, slug)
+	return len(jobs) == 0 || (slug != noJob && slices.Contains(jobs, slug))
 }
 
 // Route is what a worker must serve to take a call: the job, or the workflow in a code version.

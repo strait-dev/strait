@@ -203,6 +203,61 @@ func (r *ConnectionRegistry) creditLocked(w *ConnectedWorker) {
 	}
 }
 
+// setCredits makes total the number of calls the worker of the stream holds at once, those it runs included. The
+// slots its calls hold stay taken, so a worker that asks for fewer than it runs gets a call only once enough of
+// them have ended, and one that asks for none is paused. It reports false when nothing changed: the total is the
+// same, or the worker has a newer stream.
+func (r *ConnectionRegistry) setCredits(w *ConnectedWorker, total int32) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if w == nil || r.byToken[w.regToken] != w || w.SlotsTotal == total {
+		return false
+	}
+	r.changeLocked(w, func() {
+		w.SlotsAvailable += total - w.SlotsTotal
+		w.SlotsTotal = total
+	})
+	return true
+}
+
+// heartbeatSlots takes the free slots a heartbeat names. The messages of a worker come in order, so a call it
+// answered before the heartbeat is over here too, and what the worker has taken beyond the calls known here is
+// code that went on after its call was over. A call that is still on its way to the worker, or a cancel, makes the
+// count wrong until the next heartbeat at most. counts says that a 0 of this worker is a number, and not a field
+// it does not set.
+func (r *ConnectionRegistry) heartbeatSlots(projectID, workerID string, free int32, counts bool) {
+	counts = counts || free > 0
+	key := workerRegistryKey(projectID, workerID)
+	r.mu.RLock()
+	w, ok := r.workers[key]
+	same := !ok || ((w.countsSlots || !counts) && w.held == w.heldAt(free))
+	r.mu.RUnlock()
+	if same {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if w, ok = r.workers[key]; !ok {
+		return
+	}
+	w.countsSlots = w.countsSlots || counts
+	if held := w.heldAt(free); held != w.held {
+		r.changeLocked(w, func() { w.held = held })
+	}
+}
+
+// heldAt is the held slots of a worker that says free of its slots are free. Caller holds the registry's lock.
+func (w *ConnectedWorker) heldAt(free int32) int32 {
+	if free <= 0 && !w.countsSlots {
+		return 0
+	}
+	return max(w.SlotsAvailable-max(free, 0), 0)
+}
+
+// slotsCarried is how many slots the row of the worker says are taken by no open task, so that engines in other
+// processes offer no call for them.
+func (w *ConnectedWorker) slotsCarried() int32 { return min(w.carried+w.held, w.SlotsTotal) }
+
 // endingLocked reports whether the stream has been told to close. Its cleanup may still be waiting
 // for a result to be stored. Caller holds r.mu.
 func (w *ConnectedWorker) endingLocked() bool {

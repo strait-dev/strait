@@ -45,6 +45,15 @@ It is a call like the others, with no run behind it:
   `workflows` has the shape of the workflows of `register-request.json`, and may add `result_schema`. Each job is
   `{"slug","input_schema","result_schema"}`, a schema it does not have being `null`. `url` is the address of this one
   build when its host gives one (the per-build URL), else `null`.
+- A job may add the settings its code sets, each there only when it is set: `max_attempts`, `retry_policy`,
+  `timeout_secs`, `run_timeout_secs`, `run_ttl_secs`, `queue_name`, `max_concurrency`, `max_concurrency_per_key`,
+  `rate_limit_max`, `rate_limit_window_secs`, `debounce_window_secs`, `batch_window_secs` and `batch_max_size`, as
+  `POST /v2/jobs` names them. The sync sets those and leaves the others alone. The fields of `retry_policy` are laid
+  over the stored policy one by one.
+- A job and a workflow may add `schedules`: at most 100 of `{"name","cron","timezone","overlap_policy","payload"}`.
+  `name` starts with `code:`, and all but `name` and `cron` may be left out. The sync brings the schedules of each job
+  and workflow of the answer whose name starts with `code:` in step with this list: a field left out has its default,
+  and a schedule that is not listed is deleted.
 - The answer is not signed. Strait reads at most 8 MiB of it, waits at most 15 seconds, and holds it to the limits of a
   registration. A `401` or `403` answer means the endpoint refused Strait's signature, usually a wrong secret.
 

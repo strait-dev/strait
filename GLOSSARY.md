@@ -80,6 +80,7 @@ _In code today_: `Job.EndpointURL`, dispatch mode `http`.
 A repeating time rule that starts runs, such as every weekday at 9.
 _Avoid_: Cron (in product text), timer
 A job, pipeline or workflow can have several, each with a name, a payload and a pause of its own.
+The customer's code can declare one: its name starts with `code:`, and each deploy sets it to what the code says.
 _In code today_: `domain.Schedule`, table `schedules`, fired by the schedule leader
 (`internal/scheduler/cron_leader.go`). The `cron` fields on a job or pipeline keep one default schedule with
 the id of their target.
@@ -183,7 +184,8 @@ _In code today_: `workflow_versions.code_version`, registered by `workflows.Serv
 **Sync**:
 Telling Strait which code is live at an endpoint after the customer's host deployed it: Strait makes a describe call
 to the endpoint and registers what it answers with, its code version, workflows and jobs, all or none. A sync makes
-that code version current, so a sync of an older build rolls back; it removes nothing.
+that code version current, so a sync of an older build rolls back. It applies the job settings and the schedules of the
+code, and removes nothing but a schedule that left the code.
 _Avoid_: Deploy, push, publish
 _In code today_: `POST /v2/endpoints/sync`, the CLI's `strait sync`, `rest.endpointSyncAPI`.
 "Deployment" names only the `/v2/deployments` routes, which stay until a decision before launch; a sync does not use
@@ -309,6 +311,10 @@ The time a run must be over, retries and waits included. A spawned child never h
 its parent.
 _Avoid_: Run timeout (the setting it is computed from), start deadline (when a run must have started)
 _In code today_: `runs.deadline_at`.
+
+**Attempt deadline**:
+The time one attempt of a job must have ended. The next attempt has a new one.
+_Avoid_: Run deadline (that is for the whole run)
 
 **Run kind**:
 What a run executes: job, workflow, pipeline, agent, or external (an agent that runs outside

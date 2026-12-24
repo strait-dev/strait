@@ -1,0 +1,20 @@
+---
+title: "strait.test_invalid_payload"
+description: "sendEvent got a payload that the schema of the event refuses."
+---
+
+**Raised as:** A `TestEngineError` of `@strait/ts/testing`. It is thrown in your test and never by a real run.
+
+## What it means
+
+The test sent an event of `defineEvent`, and its payload does not fit the schema. `strait.sendEvent` checks the same schema, so your program could not send this event.
+
+## When it happens
+
+- A field is missing or has the wrong type.
+- The schema of the event changed, and the test still sends the old payload.
+
+## What to do
+
+- Send a payload that fits. The message says which field is wrong.
+- To test how a workflow handles a bad payload from another program, send it by its key without a schema: `run.sendEvent({ event: "order.o_1.paid" }, payload)`.

@@ -141,6 +141,9 @@ Canceling a run takes effect at once, and a cancel can [say why](/api-reference/
 A running run starts further runs through the SDK: `spawn` creates a child run, and `continue`
 creates the next run of a chain.
 
+`continue` does not end the run that calls it. That run goes on until its code returns, so return right
+after the call when the next run takes over the work. One run can also `continue` into several runs.
+
 - A run that belongs to an [environment](/concepts/environments#runs-and-their-run-tokens) starts runs
   only of jobs in that environment. Any other job in the project answers `404`.
 - `spawn` with `await_completion` moves the calling run to `waiting`. It is queued again when the

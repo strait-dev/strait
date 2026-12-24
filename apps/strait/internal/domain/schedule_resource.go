@@ -39,6 +39,10 @@ const (
 	MaxSchedulePauseReasonLength = 1000
 )
 
+// CodeSchedulePrefix starts the name of a schedule that the customer's code declares. The code owns it whole: a sync or
+// a registration of the code sets its fields again, and deletes it once the code has it no more.
+const CodeSchedulePrefix = "code:"
+
 // Reasons a schedule shows for a time it decided without a run, beside those of a trigger.rejected event.
 const (
 	ScheduleRefusedJobDisabled      = "job_disabled"
@@ -95,6 +99,10 @@ type Schedule struct {
 // IsDefault reports whether this is the schedule that follows the cron on its job or pipeline. It has the id of its
 // target.
 func (s *Schedule) IsDefault() bool { return s.ID != "" && s.ID == s.TargetID }
+
+// DeclaredInCode reports whether the customer's code declares this schedule. Only the name says it, so it also holds for
+// one that a person gave such a name: the next sync treats that one as the code's too.
+func (s *Schedule) DeclaredInCode() bool { return strings.HasPrefix(s.Name, CodeSchedulePrefix) }
 
 // ScheduleChange is what an update of a schedule sets. A nil field stays as it is.
 type ScheduleChange struct {

@@ -45,6 +45,16 @@ A job, a pipeline or a workflow has at most 100 schedules.
 
 To create, change or resume a schedule, a key or a person needs `schedules:write` and the `trigger` permission of the target, such as `jobs:trigger`. Without the second one, a schedule would be a way around it. To list and read schedules, `schedules:read` is enough. `schedules:write` alone can pause and delete one.
 
+### Schedules of Your Code
+
+With the TypeScript SDK you can declare a schedule beside its job or workflow. `register` and [`strait sync`](/guides/sync-endpoint#settings-and-schedules-of-your-code) keep it in step with the code: they create it, change it and delete it. Its name in Strait starts with `code:`, so do not give a schedule you make yourself such a name. The dashboard refuses such a name.
+
+The API answers `declared_in_code: true` for such a schedule, and the dashboard shows it as made by your code. You can still change or pause it there:
+
+- A change lasts until the next deploy. The deploy sets the time, the time zone, the overlap policy and the payload of your code again.
+- A pause stays, also after a deploy, until you resume the schedule.
+- If you delete it but your code still has it, the next deploy creates it again.
+
 ## Manage Schedules
 
 | Operation | Method and path |
@@ -67,6 +77,7 @@ An answer also says what the schedule did and what it does next:
 
 | Field | Meaning |
 | :--- | :--- |
+| `declared_in_code` | `true` for a [schedule of your code](#schedules-of-your-code). |
 | `next_fire_at` | When it fires next. It is `null` for a paused schedule. |
 | `last_fired_at`, `last_run_id` | The last scheduled time that started a run, and that run. |
 | `last_refused_at`, `last_refused_reason` | The last scheduled time that started no run, and why. |

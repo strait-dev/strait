@@ -1453,7 +1453,7 @@ export type paths = {
         put?: never;
         /**
          * Sync an endpoint
-         * @description Makes the signed describe call to the address where serve() answers and registers what it answers with: its code version, its per-build URL, its workflows and its jobs, all or none. The code version becomes current, also a known one, so a sync of an older build rolls back; running runs keep their version. The same code version with the same definitions changes nothing. Workflows the endpoint no longer has are listed in missing_workflows and stay. A new endpoint needs signing_secret, and setting it needs secrets:write, as does moving a workflow or a job with secrets to another address. Errors: 404 environment_not_found, 422 ssrf_blocked, signing_secret_required or describe_invalid, 502 endpoint_unreachable or describe_signature_invalid.
+         * @description Makes the signed describe call to the address where serve() answers and registers what it answers with: its code version, its per-build URL, its workflows and its jobs, all or none. The code version becomes current, also a known one, so a sync of an older build rolls back; running runs keep their version. The same code version with the same definitions changes nothing. A setting of a job that the code sets is applied, and one it does not set stays. The schedules the code declares, whose names start with code:, are created, updated or deleted to match it, which needs schedules:write and the permission to trigger each job or workflow whose schedules change. Workflows the endpoint no longer has are listed in missing_workflows and stay. A new endpoint needs signing_secret, and setting it needs secrets:write, as does moving a workflow or a job with secrets to another address. Errors: 404 environment_not_found, 422 ssrf_blocked, signing_secret_required or describe_invalid, 502 endpoint_unreachable or describe_signature_invalid.
          *
          *     Permission: `deployments:write`.
          */
@@ -4597,7 +4597,7 @@ export type paths = {
         head?: never;
         /**
          * Change a schedule
-         * @description Changes the fields that are sent. The target stays: make another schedule for another target. A new expression or time zone counts from now. It also needs the permission to trigger the target.
+         * @description Changes the fields that are sent. The target stays: make another schedule for another target. A new expression or time zone counts from now. A schedule that your code declares takes the values of the code again at the next deploy. It also needs the permission to trigger the target.
          *
          *     Permission: `schedules:write`.
          */
@@ -4725,7 +4725,7 @@ export type paths = {
         put?: never;
         /**
          * Continue execution
-         * @description Signals that the run should continue with a new execution step. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.
+         * @description Starts the next run of a chain. The calling run does not end: it goes on until its code returns. The new run passes the same limits as a trigger, a disabled or paused job refuses it, and it counts toward max_child_runs and max_lineage_depth of the project settings.
          *
          *     Permission: none. The token of the run is enough.
          */
@@ -7588,7 +7588,7 @@ export type components = {
             readonly $schema?: string;
             /** @description Five fields, or a word such as @hourly. */
             cron: string;
-            /** @description Unique among the schedules of the target. */
+            /** @description Unique among the schedules of the target. The start code: is for the schedules that your code declares: a sync deletes one that the code does not have. */
             name: string;
             /**
              * @description allow when it is left out.
@@ -11704,6 +11704,8 @@ export type components = {
             created_at: string;
             created_by?: string;
             cron: string;
+            /** @description True for a schedule that your code declares: its name starts with code:. A deploy that registers the code sets its cron, time zone, overlap policy and payload again. It leaves a pause as it is. */
+            declared_in_code: boolean;
             /** @description The environment of the target. Absent for a target of the whole project. */
             environment_id?: string;
             id: string;
@@ -12086,6 +12088,8 @@ export type components = {
             missing_workflows: string[] | null;
             /** @description The address of this one build, which the code version and the jobs are registered at. Absent when the host of the endpoint gives none. */
             per_build_url?: string;
+            /** @description One entry for each schedule the code declares for its jobs and workflows, and one for each that left the code. */
+            schedules: components["schemas"]["SyncedSchedule"][] | null;
             /**
              * @description created when a code version is new for the environment, updated when the sync changed something else, unchanged when it changed nothing.
              * @enum {string}
@@ -12097,12 +12101,28 @@ export type components = {
             workflows: components["schemas"]["SyncedItem"][] | null;
         };
         SyncedItem: {
+            /** @description The fields of an updated job that changed. */
+            changed_fields?: string[] | null;
             slug: string;
             /**
-             * @description created: a new code version or job. updated: a known code version made current again or moved, or a job whose address, schemas or secret changed. unchanged: nothing.
+             * @description created: a new code version or job. updated: a known code version made current again or moved, or a job whose address, schemas, settings or secret changed. unchanged: nothing.
              * @enum {string}
              */
             status: "created" | "updated" | "unchanged";
+        };
+        SyncedSchedule: {
+            /** @description The fields of an updated schedule that changed. */
+            changed_fields?: string[] | null;
+            /** @description The name of the schedule in Strait. It starts with code:. */
+            name: string;
+            /**
+             * @description deleted: the code has the schedule no more.
+             * @enum {string}
+             */
+            status: "created" | "updated" | "unchanged" | "deleted";
+            /** @enum {string} */
+            target_kind: "job" | "workflow";
+            target_slug: string;
         };
         TagCost: {
             /** Format: int64 */
@@ -12506,7 +12526,7 @@ export type components = {
             description?: string | null;
             enabled?: boolean;
             name?: string;
-            schema?: Record<string, never> | null;
+            schema?: unknown;
             signature_algorithm?: string | null;
             signature_header?: string | null;
             signature_secret?: string | null;
@@ -12520,7 +12540,7 @@ export type components = {
             readonly $schema?: string;
             enabled?: boolean;
             /** @description Replaces the filter. Null removes it, and then every event of the source starts the target. */
-            filter?: Record<string, never> | null;
+            filter?: unknown;
             target?: components["schemas"]["Target"];
         };
         UpdateJobGroupRequest: {
@@ -12574,7 +12594,7 @@ export type components = {
             /** Format: int64 */
             max_concurrency_per_key?: number | null;
             name?: string;
-            payload_schema?: Record<string, never> | null;
+            payload_schema?: unknown;
             /**
              * Format: int64
              * @description Consecutive identical errors before a run goes to the dead letters. null or 0 turns this off.
@@ -12585,7 +12605,7 @@ export type components = {
             rate_limit_max?: number | null;
             /** Format: int64 */
             rate_limit_window_secs?: number | null;
-            result_schema?: Record<string, never> | null;
+            result_schema?: unknown;
             retry_delays_secs?: number[] | null;
             retry_policy?: components["schemas"]["RetryPolicy"] | null;
             /** Format: int64 */
@@ -12810,7 +12830,7 @@ export type components = {
             /** @enum {string} */
             overlap_policy?: "allow" | "skip" | "cancel_running";
             /** @description Replaces the payload. Null removes it. */
-            payload?: Record<string, never> | null;
+            payload?: unknown;
             /** @description Empty or null follows the time zone of the project. */
             timezone?: string | null;
         };
@@ -30414,6 +30434,7 @@ export interface operations {
                 /** @description Lists only the runs that no other run started. */
                 top_level?: boolean;
                 status?: string;
+                /** @description Lists the runs in any of these states, with commas between them, such as failed,timed_out. */
                 statuses?: string[] | null;
                 tag_key?: string;
                 tag_value?: string;

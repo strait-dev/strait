@@ -61,6 +61,11 @@ nobody will end.
 - Two slots with calls that stop slowly were checked once by hand for three calls and one reconnect
   (4,973,950 states) and for two calls and two reconnects (7,580,751 states).
 - The worker counts right and names every call it still has, as in workerslots.
+- The slots that a heartbeat says are held (`heartbeatSlots`) are not in the model. They are kept beside the counts
+  and only take away from what a worker is offered, so promises 1 to 3 do not depend on them. `slots_carried` in
+  the row includes them, and promise 4 needs a heartbeat of the worker after its code has stopped.
+- The total is fixed. What `credits` do to the counts of a stream is in workerslots. An engine that reads the old total
+  in the row offers a call that the gateway declines.
 - A gateway that dies, a lease that ends and a lost notification are in gatewayroute. A drain is in
   [gatewaydrain](../gatewaydrain/README.md).
 - Between a flush and a take-over that cross, the row may say for one flush interval that a call takes two

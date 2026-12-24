@@ -62,7 +62,7 @@ message WorkerRegistration {
   string name = 2;
   repeated string queues = 3;
   // The jobs the worker runs, at most 256. It gets runs of no other job, and a run of a job that no
-  // worker lists stays queued. None means every job of its queues.
+  // worker lists stays queued. None means every job of its queues, unless no_jobs is set.
   repeated string job_slugs = 4;
   string sdk_version = 5;
   string sdk_language = 6;
@@ -78,6 +78,9 @@ message WorkerRegistration {
   repeated WorkflowDefinition workflows = 13;
   // The name the customer gives this build of the code. Required with workflows.
   string code_version = 14;
+  // The worker runs no job, such as one that serves only workflows or tools. Not together with job_slugs. A
+  // gateway that is older ignores it and may send the worker any job of its queues.
+  bool no_jobs = 15;
 }
 
 // Connected is the gateway's answer to a registration it accepted.
@@ -111,7 +114,8 @@ message TokenRefresh {
 
 // Credits is how many calls the worker can hold at once, running ones included. It is the total, not
 // an addition, so a message that is lost or sent twice does not move the count. Zero pauses the
-// worker. Until the first one, the total is the registration's slots_total.
+// worker. Calls that run go on when the total falls below them. Until the first one on a stream, the total
+// is the registration's slots_total.
 message Credits {
   int32 total = 1;
 }

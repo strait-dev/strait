@@ -30,8 +30,9 @@ Registration and trigger:
   id through `Config.DescribeClient` (default: the guarded client of `internal/dispatch`, with
   `Config.AllowPrivateEndpoints`), waits at most `DescribeTimeout` and reads at most `MaxDescribeAnswerBytes`. It
   returns the checked `Description`, or `CodeEndpointUnreachable` or `CodeDescribeSignatureInvalid` (502), or
-  `CodeDescribeInvalid` (422) for an answer of another protocol, a bad code version, or more workflows or jobs than a
-  registration takes. The answer is not signed: the caller trusts it as it trusts the address. A `RegisterReply`
+  `CodeDescribeInvalid` (422) for an answer of another protocol, a bad code version, more workflows or jobs than a
+  registration takes, or a schedule that is not valid or lacks the mark `domain.CodeSchedulePrefix`. The settings of a
+  job (`JobSettings`) are only read: the caller checks them as the job routes do. The answer is not signed: the caller trusts it as it trusts the address. A `RegisterReply`
   entry reports `Changed` when a known code version was made current again or moved, which a sync calls updated.
 - `Get(ctx, scope, workflowID, slug)` returns one workflow with its settings and current version, by id or slug as
   a trigger names it, or `CodeNotFound`. It carries no secret.

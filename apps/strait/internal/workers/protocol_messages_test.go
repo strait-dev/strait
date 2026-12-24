@@ -90,7 +90,7 @@ func TestProtocolMessages(t *testing.T) {
 			workerMessageTaskResult:   protocol.ActionHandle,
 			workerMessageLogLine:      protocol.ActionHandle,
 			workerMessageAck:          protocol.ActionHandle,
-			workerMessageCredits:      protocol.ActionIgnore,
+			workerMessageCredits:      protocol.ActionHandle,
 			workerMessageTokenRefresh: protocol.ActionHandle,
 			workerMessageDrain:        protocol.ActionHandle,
 			workerMessageToolCatalog:  protocol.ActionIgnore,

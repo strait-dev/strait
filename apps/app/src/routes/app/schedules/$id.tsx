@@ -27,6 +27,10 @@ import { DurationScale } from "@/components/run-history/run-duration";
 import { RunHealth } from "@/components/run-history/run-health";
 import { TargetNames } from "@/components/run-history/target-names";
 import { RunTargetLink } from "@/components/runs/run-target";
+import {
+  CodeScheduleBadge,
+  deleteScheduleText,
+} from "@/components/schedules/code-schedule";
 import { NextRun } from "@/components/schedules/next-runs";
 import { PauseScheduleDialog } from "@/components/schedules/pause-schedule-dialog";
 import {
@@ -177,7 +181,12 @@ function ScheduleDetailPage() {
             ) : null}
           </>
         }
-        badge={<ScheduleStatus schedule={schedule} />}
+        badge={
+          <>
+            <ScheduleStatus schedule={schedule} />
+            <CodeScheduleBadge schedule={schedule} />
+          </>
+        }
         description={
           schedule.paused_at && schedule.pause_reason
             ? `Paused: ${schedule.pause_reason}`
@@ -268,7 +277,7 @@ function ScheduleDetailPage() {
         <PauseScheduleDialog onClose={close} schedule={schedule} />
       ) : null}
       <ConfirmDelete
-        description="It starts no more runs. Runs that it started stay, with its name."
+        description={deleteScheduleText(schedule)}
         onClose={close}
         onConfirm={() =>
           deleteSchedule.mutate(

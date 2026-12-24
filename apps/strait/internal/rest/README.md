@@ -263,9 +263,12 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   reads name the project themselves, and its audit entry commits on its own after the call.
 - The sync of an endpoint (`POST /v2/endpoints/sync`, `endpointSyncAPI` in `endpoint_sync.go`) also skips the request
   transaction (`bypassRLSTxBuffer`): it makes the describe call first, then opens a transaction of the project of its
-  own (`inSyncTx`, begun as the middleware begins one) for the registration, the jobs and the endpoint row, so a
+  own (`inSyncTx`, begun as the middleware begins one) for the registration, the jobs, the schedules and the endpoint row, so a
   refusal at the last job rolls the workflows back. Its jobs go through `prepareJob`, `insertJob` and `editJob`, the
-  checks and the admission of the job routes. A refusal names its field in `APIError.Field`.
+  checks and the admission of the job routes. A refusal names its field in `APIError.Field`. The code owns the
+  schedules whose names start with `domain.CodeSchedulePrefix` (`endpoint_sync_schedules.go`). They are written last, the
+  stored ones in the order of their ids, and only then their Record entries, so a sync takes its locks in the order of
+  `specs/schedule-locks`.
 - Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
   RBAC, or the SSRF guards of `httputil` for job endpoints.
 - A job's secrets go only where a caller with `secrets:write` sent them. Every route that can change where

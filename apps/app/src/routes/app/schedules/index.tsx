@@ -21,6 +21,7 @@ import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import { withHistory, withTargetNames } from "@/components/run-history/columns";
 import { RunHistoryProvider } from "@/components/run-history/list-history";
 import { TargetNames } from "@/components/run-history/target-names";
+import { deleteScheduleText } from "@/components/schedules/code-schedule";
 import { NextRuns } from "@/components/schedules/next-runs";
 import { PauseScheduleDialog } from "@/components/schedules/pause-schedule-dialog";
 import { ScheduleFormDialog } from "@/components/schedules/schedule-form-dialog";
@@ -306,7 +307,9 @@ function SchedulesPage() {
         <PauseScheduleDialog onClose={close} schedule={dialog.schedule} />
       ) : null}
       <ConfirmDelete
-        description="It starts no more runs. Runs that it started stay, with its name."
+        description={deleteScheduleText(
+          dialog?.name === "delete" ? dialog.schedule : undefined
+        )}
         onClose={close}
         onConfirm={() => {
           if (dialog?.name === "delete") {

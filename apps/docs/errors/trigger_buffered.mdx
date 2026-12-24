@@ -17,4 +17,5 @@ The job has a debounce window or a batch, and it holds the trigger. Strait accep
 ## What to do
 
 - Do not trigger again: the trigger is not lost, and a second one may start a second run.
-- Pass `debounceKey` or `batchKey`. The result then has `started`, and there is a run only when it is `true`.
+- Write the setting in the definition too, as `debounce` or `batch` of `defineJob`. The types of the trigger then say that there may be no run yet.
+- Or pass `debounceKey` or `batchKey`. The result then has `started`, and there is a run only when it is `true`.

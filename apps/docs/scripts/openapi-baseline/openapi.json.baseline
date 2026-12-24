@@ -13286,6 +13286,9 @@
      "cron": {
       "type": "string"
      },
+     "declared_in_code": {
+      "type": "boolean"
+     },
      "environment_id": {
       "type": "string"
      },
@@ -13363,6 +13366,7 @@
      "project_id",
      "target",
      "name",
+     "declared_in_code",
      "cron",
      "timezone",
      "overlap_policy",
@@ -14166,6 +14170,15 @@
      "per_build_url": {
       "type": "string"
      },
+     "schedules": {
+      "items": {
+       "$ref": "#/components/schemas/SyncedSchedule"
+      },
+      "type": [
+       "array",
+       "null"
+      ]
+     },
      "status": {
       "enum": [
        "created",
@@ -14193,6 +14206,7 @@
      "status",
      "workflows",
      "jobs",
+     "schedules",
      "missing_workflows"
     ],
     "type": "object"
@@ -14200,6 +14214,15 @@
    "SyncedItem": {
     "additionalProperties": false,
     "properties": {
+     "changed_fields": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "array",
+       "null"
+      ]
+     },
      "slug": {
       "type": "string"
      },
@@ -14214,6 +14237,49 @@
     },
     "required": [
      "slug",
+     "status"
+    ],
+    "type": "object"
+   },
+   "SyncedSchedule": {
+    "additionalProperties": false,
+    "properties": {
+     "changed_fields": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "array",
+       "null"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "created",
+       "updated",
+       "unchanged",
+       "deleted"
+      ],
+      "type": "string"
+     },
+     "target_kind": {
+      "enum": [
+       "job",
+       "workflow"
+      ],
+      "type": "string"
+     },
+     "target_slug": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "target_kind",
+     "target_slug",
      "status"
     ],
     "type": "object"
@@ -15197,12 +15263,7 @@
      "name": {
       "type": "string"
      },
-     "schema": {
-      "type": [
-       "",
-       "null"
-      ]
-     },
+     "schema": {},
      "signature_algorithm": {
       "type": [
        "string",
@@ -15235,12 +15296,7 @@
      "enabled": {
       "type": "boolean"
      },
-     "filter": {
-      "type": [
-       "",
-       "null"
-      ]
-     },
+     "filter": {},
      "target": {
       "$ref": "#/components/schemas/Target"
      }
@@ -15381,12 +15437,7 @@
      "name": {
       "type": "string"
      },
-     "payload_schema": {
-      "type": [
-       "",
-       "null"
-      ]
-     },
+     "payload_schema": {},
      "poison_pill_threshold": {
       "format": "int64",
       "type": [
@@ -15414,12 +15465,7 @@
        "null"
       ]
      },
-     "result_schema": {
-      "type": [
-       "",
-       "null"
-      ]
-     },
+     "result_schema": {},
      "retry_delays_secs": {
       "items": {
        "format": "int64",
@@ -15977,12 +16023,7 @@
       ],
       "type": "string"
      },
-     "payload": {
-      "type": [
-       "",
-       "null"
-      ]
-     },
+     "payload": {},
      "timezone": {
       "type": [
        "string",

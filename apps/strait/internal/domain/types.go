@@ -1871,7 +1871,8 @@ type Worker struct {
 	// worker that last connected before versions were stored.
 	ProtocolVersion string `json:"protocol_version"`
 	// Queues, JobSlugs and SlotsTotal are what the worker said when it connected, for an
-	// engine in another process. No JobSlugs means every job.
+	// engine in another process. Its credits change SlotsTotal later. No JobSlugs means every job, and
+	// one empty slug alone means none.
 	Queues     []string `json:"-"`
 	JobSlugs   []string `json:"-"`
 	SlotsTotal int      `json:"-"`

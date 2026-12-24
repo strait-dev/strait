@@ -141,8 +141,8 @@ func TestWorkerLiveness(t *testing.T) {
 		calls := st.calls()
 		require.Len(t, calls, 1)
 		assert.Equal(t, []store.WorkerLiveness{
-			{WorkerID: "a", ProjectID: "project-1", Status: "active", LeaseLeft: lease - time.Second, APIKeyID: "key-1"},
-			{WorkerID: "b", ProjectID: "project-1", Status: "active", LeaseLeft: lease - 500*time.Millisecond, APIKeyID: "key-1"},
+			{WorkerID: "a", ProjectID: "project-1", Status: "active", LeaseLeft: lease - time.Second, SlotsTotal: 4, APIKeyID: "key-1"},
+			{WorkerID: "b", ProjectID: "project-1", Status: "active", LeaseLeft: lease - 500*time.Millisecond, SlotsTotal: 4, APIKeyID: "key-1"},
 		}, calls[0])
 	})
 
