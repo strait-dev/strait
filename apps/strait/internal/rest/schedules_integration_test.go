@@ -324,3 +324,20 @@ func TestBUN035_AScheduleTakesOnlyATimeZoneThatLoads(t *testing.T) {
 	}
 	assert.Equal(t, 1, a.count(t, `SELECT count(*) FROM schedules WHERE project_id = $1 AND timezone IS NULL`, a.project))
 }
+
+func TestSDK162_AScheduleOfTheCodeSaysSo(t *testing.T) {
+	a := newAreaRoutes(t)
+	job := publicTarget("job", a.job.ID)
+	made := a.schedule(t, scheduleBody(domain.RunKindJob, job.ID, domain.CodeSchedulePrefix+"nightly"))
+	assert.True(t, made.InCode)
+	assert.False(t, a.schedule(t, scheduleBody(domain.RunKindJob, job.ID, "my code: nightly")).InCode)
+
+	// A person may still change and pause it.
+	path := "/v2/schedules/" + made.ID
+	changed := answered[ScheduleResponse](t, a.internal(http.MethodPatch, path, a.project, `{"cron":"0 4 * * *"}`), http.StatusOK)
+	assert.Equal(t, "0 4 * * *", changed.Cron)
+	assert.True(t, changed.InCode)
+	paused := answered[ScheduleResponse](t, a.internal(http.MethodPost, path+"/pause", a.project, `{}`), http.StatusOK)
+	assert.NotNil(t, paused.PausedAt)
+	assert.True(t, paused.InCode)
+}

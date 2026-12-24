@@ -18,6 +18,7 @@ import { PageHeading } from "@/components/common/page-heading";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
+import { deleteScheduleText } from "@/components/schedules/code-schedule";
 import { PauseScheduleDialog } from "@/components/schedules/pause-schedule-dialog";
 import { ScheduleFormDialog } from "@/components/schedules/schedule-form-dialog";
 import { createScheduleColumns } from "@/components/tables/schedules-columns";
@@ -289,7 +290,9 @@ function SchedulesPage() {
         <PauseScheduleDialog onClose={close} schedule={dialog.schedule} />
       ) : null}
       <ConfirmDelete
-        description="It starts no more runs. Runs that it started stay, with its name."
+        description={deleteScheduleText(
+          dialog?.name === "delete" ? dialog.schedule : undefined
+        )}
         onClose={close}
         onConfirm={() => {
           if (dialog?.name === "delete") {

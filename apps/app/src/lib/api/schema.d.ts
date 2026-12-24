@@ -4597,7 +4597,7 @@ export type paths = {
         head?: never;
         /**
          * Change a schedule
-         * @description Changes the fields that are sent. The target stays: make another schedule for another target. A new expression or time zone counts from now. It also needs the permission to trigger the target.
+         * @description Changes the fields that are sent. The target stays: make another schedule for another target. A new expression or time zone counts from now. A schedule that your code declares takes the values of the code again at the next deploy. It also needs the permission to trigger the target.
          *
          *     Permission: `schedules:write`.
          */
@@ -7588,7 +7588,7 @@ export type components = {
             readonly $schema?: string;
             /** @description Five fields, or a word such as @hourly. */
             cron: string;
-            /** @description Unique among the schedules of the target. */
+            /** @description Unique among the schedules of the target. The start code: is for the schedules that your code declares: a sync deletes one that the code does not have. */
             name: string;
             /**
              * @description allow when it is left out.
@@ -11704,6 +11704,8 @@ export type components = {
             created_at: string;
             created_by?: string;
             cron: string;
+            /** @description True for a schedule that your code declares: its name starts with code:. A deploy that registers the code sets its cron, time zone, overlap policy and payload again. It leaves a pause as it is. */
+            declared_in_code: boolean;
             /** @description The environment of the target. Absent for a target of the whole project. */
             environment_id?: string;
             id: string;

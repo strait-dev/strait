@@ -11,6 +11,7 @@ import {
 import { Field, FieldLabel } from "@setluca/ui/components/field";
 import { Textarea } from "@setluca/ui/components/textarea";
 import { useState } from "react";
+import { CodeScheduleNotice } from "@/components/schedules/code-schedule";
 import type { Schedule } from "@/hooks/api/types";
 import { usePauseSchedule } from "@/hooks/api/use-schedules";
 
@@ -52,6 +53,9 @@ export function PauseScheduleDialog({
               made up for.
             </DialogDescription>
           </DialogHeader>
+          {schedule.declared_in_code ? (
+            <CodeScheduleNotice className="mt-4" />
+          ) : null}
           <Field className="py-4">
             <FieldLabel htmlFor="pause-schedule-reason">
               Reason (optional)

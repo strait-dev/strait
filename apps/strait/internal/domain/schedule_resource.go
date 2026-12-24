@@ -100,6 +100,10 @@ type Schedule struct {
 // target.
 func (s *Schedule) IsDefault() bool { return s.ID != "" && s.ID == s.TargetID }
 
+// DeclaredInCode reports whether the customer's code declares this schedule. Only the name says it, so it also holds for
+// one that a person gave such a name: the next sync treats that one as the code's too.
+func (s *Schedule) DeclaredInCode() bool { return strings.HasPrefix(s.Name, CodeSchedulePrefix) }
+
 // ScheduleChange is what an update of a schedule sets. A nil field stays as it is.
 type ScheduleChange struct {
 	Name *string

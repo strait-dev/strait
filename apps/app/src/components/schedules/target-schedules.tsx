@@ -10,6 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import InlineError from "@/components/common/inline-error";
 import type { TargetChoice } from "@/components/common/target-fields";
+import { CodeScheduleBadge } from "@/components/schedules/code-schedule";
 import {
   NextFire,
   ScheduleStatus,
@@ -95,6 +96,7 @@ export function TargetSchedules({
                 {schedule.cron}
               </Badge>
               <ScheduleStatus schedule={schedule} />
+              <CodeScheduleBadge schedule={schedule} />
               <span className="ml-auto text-muted-foreground">
                 <NextFire schedule={schedule} />
               </span>
