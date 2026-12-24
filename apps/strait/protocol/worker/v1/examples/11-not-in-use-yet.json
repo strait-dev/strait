@@ -46,15 +46,6 @@
       "from": "worker",
       "note": "The server ignores it.",
       "message": {
-        "credits": {
-          "total": 8
-        }
-      }
-    },
-    {
-      "from": "worker",
-      "note": "The server ignores it.",
-      "message": {
         "tool_catalog": {
           "tools": [
             {

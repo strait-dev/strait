@@ -54,7 +54,9 @@ type streamLiveness struct {
 	// storedCarried is what the row says of the slots that no open task takes. Register sets it, because the
 	// registration writes the row.
 	storedCarried int32
-	renewedAt     time.Time
+	// storedTotal is the total of slots in the row, which credits change.
+	storedTotal int32
+	renewedAt   time.Time
 }
 
 // newStreamLiveness starts from what registration records itself: the worker
@@ -211,6 +213,7 @@ func (l *workerLiveness) writeRows(ctx context.Context, due []livenessWrite, now
 			Status:        d.worker.Status,
 			LeaseLeft:     l.lease - max(0, now.Sub(time.Unix(0, d.heartbeat))),
 			Seen:          d.seen,
+			SlotsTotal:    int(d.worker.SlotsTotal),
 			SlotsCarried:  int(d.worker.slotsCarried()),
 			APIKeyID:      d.worker.APIKeyID,
 			Registrations: names,
@@ -246,12 +249,17 @@ func (l *workerLiveness) dueRows(workers []ConnectedWorker, now time.Time) []liv
 		}
 		heartbeat := w.live.heartbeatAt.Load()
 		seen := now.Sub(w.live.storedSeenAt) >= l.seenEvery
-		if heartbeat == w.live.storedHeartbeat && !seen && w.Status == w.live.storedStatus && w.slotsCarried() == w.live.storedCarried {
+		if heartbeat == w.live.storedHeartbeat && !seen && w.Status == w.live.storedStatus && w.slotsStored() {
 			continue
 		}
 		due = append(due, livenessWrite{worker: *w, heartbeat: heartbeat, seen: seen})
 	}
 	return due
+}
+
+// slotsStored reports whether the row has the slots of the worker as they are.
+func (w *ConnectedWorker) slotsStored() bool {
+	return w.SlotsTotal == w.live.storedTotal && w.slotsCarried() == w.live.storedCarried
 }
 
 // closeMoved ends the streams of workers that have registered in another process since. A worker that
@@ -293,7 +301,7 @@ func (l *workerLiveness) markStored(ctx context.Context, due []livenessWrite, wr
 		}
 		d.worker.live.storedHeartbeat = d.heartbeat
 		d.worker.live.storedStatus = d.worker.Status
-		d.worker.live.storedCarried = d.worker.slotsCarried()
+		d.worker.live.storedCarried, d.worker.live.storedTotal = d.worker.slotsCarried(), d.worker.SlotsTotal
 		if d.seen {
 			d.worker.live.storedSeenAt = now
 		}

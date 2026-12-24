@@ -375,6 +375,14 @@ func (s *workerService) sendConnected(
 	}}})
 }
 
+// registeredJobs is the list of jobs a registration stands for.
+func registeredJobs(reg *workerv1.WorkerRegistration) []string {
+	if reg.GetNoJobs() {
+		return []string{noJob}
+	}
+	return reg.GetJobSlugs()
+}
+
 func newConnectedWorkerFromRegistration(
 	reg *workerv1.WorkerRegistration,
 	apiKey *domain.APIKey,
@@ -398,7 +406,7 @@ func newConnectedWorkerFromRegistration(
 		SDKLanguage:     reg.GetSdkLanguage(),
 		ProtocolVersion: reg.GetProtocolVersion(),
 		Queues:          reg.GetQueues(),
-		JobSlugs:        reg.GetJobSlugs(),
+		JobSlugs:        registeredJobs(reg),
 		SlotsTotal:      reg.GetSlotsTotal(),
 		SlotsAvailable:  reg.GetSlotsAvailable(),
 		Status:          wordActive,
@@ -557,6 +565,9 @@ func validateRegisteredQueues(reg *workerv1.WorkerRegistration) error {
 }
 
 func validateRegisteredJobSlugs(reg *workerv1.WorkerRegistration) error {
+	if reg.GetNoJobs() && len(reg.GetJobSlugs()) > 0 {
+		return refuseRegistration("no_jobs", "no_jobs must not be set together with job_slugs")
+	}
 	if len(reg.GetJobSlugs()) > maxJobSlugsPerWorker {
 		return refuseRegistration("job_slugs", "too many job_slugs: max %d", maxJobSlugsPerWorker)
 	}

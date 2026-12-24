@@ -1,0 +1,117 @@
+{
+  "title": "A worker that pauses, then asks for calls again",
+  "exchange": [
+    {
+      "from": "worker",
+      "message": {
+        "registration": {
+          "worker_id": "worker-1",
+          "name": "Receipts",
+          "queues": ["default"],
+          "job_slugs": ["send-receipt"],
+          "sdk_version": "2.0.0",
+          "sdk_language": "typescript",
+          "hostname": "ip-10-0-0-1",
+          "slots_total": 8,
+          "slots_available": 8,
+          "metadata": {
+            "region": "us-east-1"
+          },
+          "protocol_version": "1.0"
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "ack": {
+          "id": "worker-1"
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "connected": {
+          "protocol_version": "1.0",
+          "connection_token": {
+            "token": "example-connection-token",
+            "expires_at": "2026-12-19T12:05:00Z",
+            "refresh_after_ms": 200000
+          }
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "The worker gets no new call. A call that runs would go on.",
+      "message": {
+        "credits": {
+          "total": 0
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "The worker holds two calls at once from here on, and not the eight of its registration.",
+      "message": {
+        "credits": {
+          "total": 2
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "task_assignment": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "job_slug": "send-receipt",
+          "queue": "default",
+          "payload_json": {
+            "order_id": "ord_123"
+          },
+          "timeout_ms": 300000,
+          "run_token_jwt": "example-run-token",
+          "metadata": {
+            "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+          },
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "attempt": 1,
+          "idempotency_key": "example-idempotency-key",
+          "claim_generation": 3,
+          "deadline": "2026-12-19T12:05:00Z"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "message": {
+        "ack": {
+          "id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "message": {
+        "task_result": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "status": "success",
+          "output_json": {},
+          "duration_ms": 412,
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "attempt": 1,
+          "claim_generation": 3
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "The worker closes its side. Strait has stored every result once the stream ends with OK.",
+      "end": {
+        "status": "OK"
+      }
+    }
+  ]
+}

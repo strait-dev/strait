@@ -227,6 +227,8 @@ func validateWorkerMessage(msg *workerv1.WorkerMessage, now time.Time) error {
 		}
 	case *workerv1.WorkerMessage_TokenRefresh:
 		return validateTokenRefresh(p.TokenRefresh)
+	case *workerv1.WorkerMessage_Credits:
+		return validateCredits(p.Credits)
 	}
 	return nil
 }
@@ -248,6 +250,14 @@ func validateTaskResult(tr *workerv1.TaskResult) error {
 		return &malformedWorkerMessageError{field: "task_result.status", reason: "is not a supported status"}
 	}
 	return nil
+}
+
+func validateCredits(credits *workerv1.Credits) error {
+	err := protocol.CheckCredits(credits)
+	if broken, ok := errors.AsType[*protocol.FieldError](err); ok {
+		return &malformedWorkerMessageError{field: broken.Field, reason: broken.Reason}
+	}
+	return err
 }
 
 func validateHeartbeat(hb *workerv1.Heartbeat, now time.Time) error {

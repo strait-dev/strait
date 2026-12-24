@@ -18,8 +18,7 @@ import (
 // ticket that handles one moves it out of here and out of the ignore rule.
 func unhandledMessages() map[workerMessageKind]*workerv1.WorkerMessage {
 	return map[workerMessageKind]*workerv1.WorkerMessage{
-		// -1 would be refused by a gateway that reads it. Here it must not matter.
-		workerMessageCredits: {Payload: &workerv1.WorkerMessage_Credits{Credits: &workerv1.Credits{Total: -1}}},
+		// The name would be refused by a gateway that reads it. Here it must not matter.
 		workerMessageToolCatalog: {Payload: &workerv1.WorkerMessage_ToolCatalog{ToolCatalog: &workerv1.ToolCatalog{
 			Tools: []*workerv1.ToolDefinition{{Name: "not a name"}},
 		}}},
@@ -84,13 +83,15 @@ func TestProtocolV1(t *testing.T) {
 
 		clock := &fakeClock{now: time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)}
 		guard := newWorkerStreamGuardWithClock(nil, clock.Now)
-		for kind, msg := range unhandledMessages() {
+		messages := unhandledMessages()
+		messages[workerMessageRegistration] = registrationMessage("w1", "q")
+		for kind, msg := range messages {
 			tokens := guard.control.tokens
 			handle, err := guard.admit(t.Context(), "w1", msg)
 			require.NoError(t, err)
 			assert.False(t, handle)
-			if kind == workerMessageToolCatalog {
-				assert.InDelta(t, tokens, guard.control.tokens, 1e-9, "the message limit of the stream counts it instead")
+			if countsTowardMessageLimit(kind) {
+				assert.InDelta(t, tokens, guard.control.tokens, 1e-9, "the message limit of the stream counts %s instead", kind)
 				continue
 			}
 			assert.InDelta(t, tokens-1, guard.control.tokens, 1e-9, "%s takes a token", kind)
