@@ -1,0 +1,21 @@
+---
+title: "strait.workflow_not_registered"
+description: "A schedule needs a workflow that Strait does not know yet."
+---
+
+**Raised as:** A `StraitError` with this `code`. `register` rejects with it.
+
+## What it means
+
+`register` found a schedule on a workflow of a worker, and that worker never connected. A worker registers its own workflows when it connects, so Strait has nothing yet that the schedule could start. The jobs and the other schedules of the same call are saved.
+
+## When it happens
+
+- The first deploy of a workflow with a schedule on a worker, when `register` runs before the worker.
+- The worker connects to another project or environment than the API key of `register`.
+
+## What to do
+
+- Start the worker, wait until it is connected, and run `register` again. The second run changes only what is missing.
+- In a deploy, start the new workers first and run `register` after them.
+- Check that the worker and `register` use a key of the same environment.

@@ -1,0 +1,21 @@
+---
+title: "strait.test_invalid_error"
+description: "resolveInvoke got an error that the child does not declare, or data that does not fit it."
+---
+
+**Raised as:** A `TestEngineError` of `@strait/ts/testing`. It is thrown in your test and never by a real run.
+
+## What it means
+
+The test ended the child of a `step.invoke` with an error, and the definition of that child does not have this error in `errors`, or the schema of the error refuses its data. The parent of a real run would not get this error with its type.
+
+## When it happens
+
+- The job throws the error, but its class is not in the `errors` of `defineJob` or `defineWorkflow`.
+- The data of the error changed, and the test still gives the old data.
+
+## What to do
+
+- Add the class to the `errors` of the child.
+- Give data that fits the schema. The message names the field.
+- For a failure that the child does not declare, give only a message: `{ error: { message: "out of memory" } }`. The step then fails with `strait.child_failed`.

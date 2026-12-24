@@ -1,0 +1,21 @@
+---
+title: "strait.run_failed"
+description: "The run ended without an output, with an error that its definition does not declare."
+---
+
+**Raised as:** A `StraitError` with this `code`. `run.output()` rejects with it, and `run.result()` gives it as `error`.
+
+## What it means
+
+The run ended and has no output. It failed with an error that is not declared, or it timed out, expired, crashed or was canceled. The message has the status and the reason.
+
+## When it happens
+
+- The code of the job or the workflow threw an error that is not in `errors`.
+- The run was canceled, passed its time limit, or was not started before its `ttl`.
+
+## What to do
+
+- Read the run in the dashboard or with `client.runs.get`, and fix the cause.
+- Start it again with `run.replay()`.
+- To handle an error by its type, declare it with `defineError` and list it in `errors` of the definition.

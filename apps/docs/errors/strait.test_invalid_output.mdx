@@ -11,7 +11,7 @@ The test gave an output for the child of a `step.invoke`, and the output schema 
 
 ## When it happens
 
-- `resolveInvoke(step, output)` with a missing field or a value of the wrong type.
+- `resolveInvoke(step, child, { output })` with a missing field or a value of the wrong type.
 - The output schema of the child changed, and the test still gives the old output.
 - The test gives a decoded value, such as a `Date`, where a run of the child ends with JSON.
 
