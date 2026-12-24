@@ -1,3 +1,4 @@
+import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Alert,
   AlertDescription,
@@ -6,6 +7,7 @@ import {
 import { RelativeTime } from "@/components/common/relative-time";
 import type { Approval } from "@/hooks/api/types";
 import { type ApprovalNames, reasonLabel } from "@/lib/approvals";
+import { CheckCircleIcon, ClockIcon, XCircleIcon } from "@/lib/icons";
 
 type ApprovalOutcomeProps = {
   approval: Approval;
@@ -21,7 +23,14 @@ const ApprovalOutcome = ({ approval, names, userId }: ApprovalOutcomeProps) => {
     const verb = decision.verdict === "approve" ? "Approved" : "Rejected";
     const person = names.people.get(decision.actor_id) ?? decision.actor_id;
     return (
-      <Alert variant={decision.verdict === "approve" ? "default" : "warning"}>
+      <Alert>
+        <HugeiconsIcon
+          aria-hidden="true"
+          className={
+            decision.verdict === "approve" ? "text-success" : "text-destructive"
+          }
+          icon={decision.verdict === "approve" ? CheckCircleIcon : XCircleIcon}
+        />
         <AlertTitle className="break-words">
           {verb} by {decision.actor_id === userId ? "you" : person}
         </AlertTitle>
@@ -49,6 +58,7 @@ const ApprovalOutcome = ({ approval, names, userId }: ApprovalOutcomeProps) => {
   }
   return (
     <Alert variant="warning">
+      <HugeiconsIcon aria-hidden="true" icon={ClockIcon} />
       <AlertTitle>The time to answer has passed</AlertTitle>
       <AlertDescription>
         {approval.status === "approved"

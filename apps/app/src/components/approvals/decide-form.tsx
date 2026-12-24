@@ -12,10 +12,10 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@setluca/ui/components/native-select";
-import { RadioGroup, RadioGroupItem } from "@setluca/ui/components/radio-group";
+import { RadioCard, RadioGroup } from "@setluca/ui/components/radio-group";
 import { Spinner } from "@setluca/ui/components/spinner";
 import { Textarea } from "@setluca/ui/components/textarea";
-import { type FormEvent, useId, useState } from "react";
+import { useId, useState } from "react";
 import type { Approval, ApprovalAnswer } from "@/hooks/api/types";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { reasonLabel } from "@/lib/approvals";
@@ -49,8 +49,7 @@ const DecideForm = ({
 
   const reasons = verdict ? (approval.reason_codes[verdict] ?? []) : [];
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  const submit = () => {
     if (!verdict) {
       setMissing("verdict");
       return;
@@ -65,13 +64,23 @@ const DecideForm = ({
   };
 
   return (
-    <form className="flex flex-col gap-5" noValidate onSubmit={submit}>
+    <form
+      className="flex flex-col gap-5"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
       <FieldSet disabled={!isHydrated || isPending}>
-        <FieldLegend id={`${id}-verdict`}>Your answer</FieldLegend>
+        <FieldLegend id={`${id}-verdict`} variant="label">
+          Your answer
+        </FieldLegend>
         <RadioGroup
           aria-describedby={approval.can_approve ? undefined : `${id}-own`}
           aria-invalid={missing === "verdict"}
           aria-labelledby={`${id}-verdict`}
+          className="sm:grid-cols-2"
           disabled={!isHydrated || isPending}
           onValueChange={(value) => {
             setVerdict(value as Verdict);
@@ -81,22 +90,22 @@ const DecideForm = ({
           }}
           value={verdict ?? null}
         >
-          <Field data-disabled={!approval.can_approve} orientation="horizontal">
-            <RadioGroupItem
-              disabled={!approval.can_approve}
-              id={`${id}-approve`}
-              value="approve"
-            />
-            <FieldLabel htmlFor={`${id}-approve`}>Approve</FieldLabel>
-          </Field>
-          <Field data-disabled={!approval.can_reject} orientation="horizontal">
-            <RadioGroupItem
-              disabled={!approval.can_reject}
-              id={`${id}-reject`}
-              value="reject"
-            />
-            <FieldLabel htmlFor={`${id}-reject`}>Reject</FieldLabel>
-          </Field>
+          <RadioCard
+            className="has-data-checked:bg-muted/50"
+            description="Lets the run go on."
+            disabled={!approval.can_approve}
+            id={`${id}-approve`}
+            label="Approve"
+            value="approve"
+          />
+          <RadioCard
+            className="has-data-checked:bg-muted/50"
+            description="Tells the run not to do it."
+            disabled={!approval.can_reject}
+            id={`${id}-reject`}
+            label="Reject"
+            value="reject"
+          />
         </RadioGroup>
         {approval.can_approve ? null : (
           <FieldDescription id={`${id}-own`}>
@@ -148,11 +157,17 @@ const DecideForm = ({
           id={`${id}-note`}
           maxLength={2000}
           onChange={(event) => setNote(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
           rows={3}
           value={note}
         />
         <FieldDescription id={`${id}-note-help`}>
-          Everybody who can see this approval can read it.
+          Everybody who can see this approval can read the note.
         </FieldDescription>
       </Field>
 
@@ -166,7 +181,7 @@ const DecideForm = ({
         className="w-full sm:w-auto sm:self-start"
         disabled={!isHydrated || isPending}
         type="submit"
-        variant={verdict === "reject" ? "destructive" : "default"}
+        variant={verdict === "reject" ? "destructive" : "brand-solid"}
       >
         {isPending ? <Spinner aria-hidden="true" /> : null}
         {submitLabel(verdict, isPending)}

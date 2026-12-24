@@ -75,7 +75,7 @@ function ApprovalsPage() {
       />
       {hasProject ? (
         <>
-          <div className="flex items-center gap-2 pb-2.5">
+          <div className="flex items-center gap-2">
             <Label htmlFor="approvals-view">Show</Label>
             <NativeSelect
               disabled={!isHydrated}
@@ -130,7 +130,7 @@ function ApprovalResults({ view }: { view: ApprovalView }) {
     <section aria-label="Approvals" className="flex flex-col gap-4">
       {isError ? (
         <InlineError
-          message="The list could not be refreshed"
+          message="Unable to refresh the list. Try again."
           onRetry={() => refetch()}
         />
       ) : null}
