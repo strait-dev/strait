@@ -312,6 +312,10 @@ its parent.
 _Avoid_: Run timeout (the setting it is computed from), start deadline (when a run must have started)
 _In code today_: `runs.deadline_at`.
 
+**Attempt deadline**:
+The time one attempt of a job must have ended. The next attempt has a new one.
+_Avoid_: Run deadline (that is for the whole run)
+
 **Run kind**:
 What a run executes: job, workflow, pipeline, agent, or external (an agent that runs outside
 Strait).

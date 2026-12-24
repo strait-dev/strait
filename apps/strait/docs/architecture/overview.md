@@ -190,7 +190,7 @@ itself; check there first.
 
 Outside `internal/`: `cmd/strait/` (entrypoint, wiring, migration runner), `migrations/`
 (embedded SQL), `proto/` (the worker protocol, linted by buf), `protocol/` (the written worker and workflow
-protocols with their examples, and the shapes they share with REST), `cmd/protocompat` (the generated parts of its reference pages), `schemas/strait.json` (the
+protocols with their examples, the shapes they share with REST, and the words and names that every SDK shares), `cmd/protocompat` (the generated parts of its reference pages), `schemas/strait.json` (the
 SDK config schema served at `/schemas/v1/strait.json`), and `monitoring/` (Prometheus rules and
 Grafana dashboards).
 
