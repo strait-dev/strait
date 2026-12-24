@@ -39,6 +39,10 @@ const (
 	MaxSchedulePauseReasonLength = 1000
 )
 
+// CodeSchedulePrefix starts the name of a schedule that the customer's code declares. The code owns it whole: a sync or
+// a registration of the code sets its fields again, and deletes it once the code has it no more.
+const CodeSchedulePrefix = "code:"
+
 // Reasons a schedule shows for a time it decided without a run, beside those of a trigger.rejected event.
 const (
 	ScheduleRefusedJobDisabled      = "job_disabled"

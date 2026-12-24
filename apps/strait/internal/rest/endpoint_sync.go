@@ -7,13 +7,13 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/usage"
 	"strait/internal/workflows"
 )
 
@@ -33,6 +33,8 @@ const (
 	syncCreated   = "created"
 	syncUpdated   = "updated"
 	syncUnchanged = "unchanged"
+	// syncDeleted is only for a schedule.
+	syncDeleted = "deleted"
 )
 
 // EndpointSyncStore is what a sync reads and writes besides a registration and the jobs.
@@ -41,6 +43,7 @@ type EndpointSyncStore interface {
 	ReadWorkflowEndpointSecret(ctx context.Context, scope store.TenantScope, url string) (crypto.Secret, error)
 	KeepWorkflowEndpoint(ctx context.Context, scope store.TenantScope, url string, secret crypto.Secret, mayChangeTargets bool) (store.KeptEndpoint, error)
 	ListMissingWorkflows(ctx context.Context, scope store.TenantScope, present []string) ([]string, error)
+	ListCodeSchedules(ctx context.Context, scope store.TenantScope, targetIDs []string) ([]domain.Schedule, error)
 }
 
 var _ EndpointSyncStore = (*store.Queries)(nil)
@@ -60,18 +63,30 @@ type SyncEndpointInput struct {
 // SyncedItem is what a sync did with one workflow or job.
 type SyncedItem struct {
 	Slug   string `json:"slug"`
-	Status string `json:"status" enum:"created,updated,unchanged" doc:"created: a new code version or job. updated: a known code version made current again or moved, or a job whose address, schemas or secret changed. unchanged: nothing."`
+	Status string `json:"status" enum:"created,updated,unchanged" doc:"created: a new code version or job. updated: a known code version made current again or moved, or a job whose address, schemas, settings or secret changed. unchanged: nothing."`
+	// ChangedFields names the fields of a job, never their values: one of them is its secret.
+	ChangedFields []string `json:"changed_fields,omitempty" doc:"The fields of an updated job that changed."`
+}
+
+// SyncedSchedule is what a sync did with one schedule made by code.
+type SyncedSchedule struct {
+	Name          string   `json:"name" doc:"The name of the schedule in Strait. It starts with code:."`
+	TargetKind    string   `json:"target_kind" enum:"job,workflow"`
+	TargetSlug    string   `json:"target_slug"`
+	Status        string   `json:"status" enum:"created,updated,unchanged,deleted" doc:"deleted: the code has the schedule no more."`
+	ChangedFields []string `json:"changed_fields,omitempty" doc:"The fields of an updated schedule that changed."`
 }
 
 // SyncEndpointResponse is the answer of a sync.
 type SyncEndpointResponse struct {
-	CodeVersion      string       `json:"code_version" doc:"The code version the endpoint reported."`
-	URL              string       `json:"url" doc:"The address the sync called."`
-	PerBuildURL      string       `json:"per_build_url,omitempty" doc:"The address of this one build, which the code version and the jobs are registered at. Absent when the host of the endpoint gives none."`
-	Status           string       `json:"status" enum:"created,updated,unchanged" doc:"created when a code version is new for the environment, updated when the sync changed something else, unchanged when it changed nothing."`
-	Workflows        []SyncedItem `json:"workflows" doc:"One entry for each workflow the endpoint answered with."`
-	Jobs             []SyncedItem `json:"jobs" doc:"One entry for each job the endpoint answered with."`
-	MissingWorkflows []string     `json:"missing_workflows" doc:"The workflows of the environment the endpoint no longer answers with. They stay."`
+	CodeVersion      string           `json:"code_version" doc:"The code version the endpoint reported."`
+	URL              string           `json:"url" doc:"The address the sync called."`
+	PerBuildURL      string           `json:"per_build_url,omitempty" doc:"The address of this one build, which the code version and the jobs are registered at. Absent when the host of the endpoint gives none."`
+	Status           string           `json:"status" enum:"created,updated,unchanged" doc:"created when a code version is new for the environment, updated when the sync changed something else, unchanged when it changed nothing."`
+	Workflows        []SyncedItem     `json:"workflows" doc:"One entry for each workflow the endpoint answered with."`
+	Jobs             []SyncedItem     `json:"jobs" doc:"One entry for each job the endpoint answered with."`
+	Schedules        []SyncedSchedule `json:"schedules" doc:"One entry for each schedule the code declares for its jobs and workflows, and one for each that left the code."`
+	MissingWorkflows []string         `json:"missing_workflows" doc:"The workflows of the environment the endpoint no longer answers with. They stay."`
 }
 
 // SyncEndpointOutput is the answer of a sync.
@@ -86,7 +101,9 @@ func (a endpointSyncAPI) register(t *Table) {
 		Description: "Makes the signed describe call to the address where serve() answers and registers what it answers with: " +
 			"its code version, its per-build URL, its workflows and its jobs, all or none. The code version becomes current, " +
 			"also a known one, so a sync of an older build rolls back; running runs keep their version. The same code version " +
-			"with the same definitions changes nothing. Workflows the endpoint no longer has are listed in missing_workflows and stay. " +
+			"with the same definitions changes nothing. A setting of a job that the code sets is applied, and one it does not set " +
+			"stays. The schedules the code declares, whose names start with code:, are created, updated or deleted to match it, " +
+			"which needs schedules:write and the permission to trigger each job or workflow whose schedules change. Workflows the endpoint no longer has are listed in missing_workflows and stay. " +
 			"A new endpoint needs signing_secret, and setting it needs secrets:write, as does moving a workflow or a job with secrets " +
 			"to another address. Errors: 404 environment_not_found, 422 ssrf_blocked, signing_secret_required or describe_invalid, " +
 			"502 endpoint_unreachable or describe_signature_invalid.",
@@ -135,10 +152,8 @@ func (a endpointSyncAPI) handleSyncEndpoint(ctx context.Context, input *SyncEndp
 	if err != nil {
 		return nil, workflowAPIError(err)
 	}
-	for i, job := range desc.Jobs {
-		if err := checkJobSchemas(job.InputSchema, job.ResultSchema); err != nil {
-			return nil, syncRefusal(http.StatusUnprocessableEntity, workflows.CodeDescribeInvalid, "jobs["+strconv.Itoa(i)+"]", err.Error())
-		}
+	if err := checkDescribedJobs(desc.Jobs); err != nil {
+		return nil, err
 	}
 
 	var out *syncOutcome
@@ -210,31 +225,37 @@ type syncOutcome struct {
 	createdJobs   []*domain.Job
 	updatedJobs   []*domain.Job
 	jobUpdateKeys map[string][]string
+	// targets are the ids of the jobs and workflows of the description.
+	targets syncTargets
+}
+
+// newSyncOutcome is the outcome of a sync that has written nothing yet.
+func newSyncOutcome(address string, desc *workflows.Description) *syncOutcome {
+	return &syncOutcome{
+		response: &SyncEndpointResponse{
+			CodeVersion: desc.CodeVersion, URL: address, PerBuildURL: desc.PerBuildURL, Status: syncUnchanged,
+			Workflows: make([]SyncedItem, 0, len(desc.Workflows)), Jobs: make([]SyncedItem, 0, len(desc.Jobs)),
+			Schedules: make([]SyncedSchedule, 0, len(desc.Schedules)),
+		},
+		jobUpdateKeys: map[string][]string{}, targets: syncTargets{},
+	}
 }
 
 // writeSync registers the description, in the transaction of the sync.
 func (a endpointSyncAPI) writeSync(ctx context.Context, syncStore EndpointSyncStore, target *syncTarget, body *SyncEndpointRequest, desc *workflows.Description) (*syncOutcome, error) {
-	registered := cmp.Or(desc.PerBuildURL, body.URL)
-	secret := string(target.secret.Reveal())
-	out := &syncOutcome{
-		response: &SyncEndpointResponse{
-			CodeVersion: desc.CodeVersion, URL: body.URL, PerBuildURL: desc.PerBuildURL, Status: syncUnchanged,
-			Workflows: make([]SyncedItem, 0, len(desc.Workflows)), Jobs: make([]SyncedItem, 0, len(desc.Jobs)),
-		},
-		jobUpdateKeys: map[string][]string{},
+	if len(desc.Schedules) > 0 {
+		// The create of a schedule takes this lock before the row of its target. Below, the rows of the targets come first.
+		if err := a.s.lockCreate(ctx, target.projectID, usage.LimitCronSchedules); err != nil {
+			return nil, err
+		}
 	}
-	changed, err := a.registerSyncedWorkflows(ctx, target, desc, registered, secret, out.response)
+	out := newSyncOutcome(body.URL, desc)
+	changed, err := a.writeDescription(ctx, syncStore, target, body, desc, out)
 	if err != nil {
 		return nil, err
 	}
-	rotated, err := keepSyncedAddress(ctx, syncStore, target, body.URL, registered != body.URL || len(desc.Workflows) == 0)
-	if err != nil {
-		return nil, err
-	}
-	changed = changed || rotated
-	jobsChanged, err := a.syncJobs(ctx, target, body, registered, desc.Jobs, out)
-	if err != nil {
-		return nil, err
+	if changed && out.response.Status == syncUnchanged {
+		out.response.Status = syncUpdated
 	}
 	present := make([]string, len(desc.Workflows))
 	for i := range desc.Workflows {
@@ -243,10 +264,30 @@ func (a endpointSyncAPI) writeSync(ctx context.Context, syncStore EndpointSyncSt
 	if out.response.MissingWorkflows, err = syncStore.ListMissingWorkflows(ctx, target.scope, present); err != nil {
 		return nil, internalError("failed to list missing workflows", err)
 	}
-	if out.response.Status == syncUnchanged && (changed || jobsChanged) {
-		out.response.Status = syncUpdated
-	}
 	return out, nil
+}
+
+// writeDescription writes the workflows, the address, the jobs and the schedules, in the order of their locks, and
+// reports whether one of them changed.
+func (a endpointSyncAPI) writeDescription(ctx context.Context, syncStore EndpointSyncStore, target *syncTarget, body *SyncEndpointRequest, desc *workflows.Description, out *syncOutcome) (bool, error) {
+	registered := cmp.Or(desc.PerBuildURL, body.URL)
+	workflowsChanged, err := a.registerSyncedWorkflows(ctx, target, desc, registered, string(target.secret.Reveal()), out)
+	if err != nil {
+		return false, err
+	}
+	rotated, err := keepSyncedAddress(ctx, syncStore, target, body.URL, registered != body.URL || len(desc.Workflows) == 0)
+	if err != nil {
+		return false, err
+	}
+	jobsChanged, err := a.syncJobs(ctx, target, body, registered, desc.Jobs, out)
+	if err != nil {
+		return false, err
+	}
+	schedulesChanged, err := a.syncSchedules(ctx, syncStore, target, desc.Schedules, out)
+	if err != nil {
+		return false, err
+	}
+	return workflowsChanged || rotated || jobsChanged || schedulesChanged, nil
 }
 
 // keepSyncedAddress keeps an endpoint for the address the sync names when the registration did not, so the next sync
@@ -268,7 +309,7 @@ func keepSyncedAddress(ctx context.Context, syncStore EndpointSyncStore, target 
 
 // registerSyncedWorkflows registers the workflows of a description at registered, as current, and fills their entries
 // of the answer. changed reports a known code version made current again or moved.
-func (a endpointSyncAPI) registerSyncedWorkflows(ctx context.Context, target *syncTarget, desc *workflows.Description, registered, secret string, response *SyncEndpointResponse) (changed bool, err error) {
+func (a endpointSyncAPI) registerSyncedWorkflows(ctx context.Context, target *syncTarget, desc *workflows.Description, registered, secret string, out *syncOutcome) (changed bool, err error) {
 	if len(desc.Workflows) == 0 {
 		return false, nil
 	}
@@ -285,52 +326,57 @@ func (a endpointSyncAPI) registerSyncedWorkflows(ctx context.Context, target *sy
 		switch {
 		case w.Status == syncCreated:
 			status = syncCreated
-			response.Status = syncCreated
+			out.response.Status = syncCreated
 		case w.Changed:
 			status, changed = syncUpdated, true
 		}
-		response.Workflows = append(response.Workflows, SyncedItem{Slug: w.Slug, Status: status})
+		out.response.Workflows = append(out.response.Workflows, SyncedItem{Slug: w.Slug, Status: status})
+		out.targets.add(domain.ScheduleTargetWorkflow, w.Slug, w.WorkflowID)
 	}
 	return changed, nil
 }
 
 // syncJobs creates the jobs the endpoint describes that the environment does not have, and updates those whose
-// address, schemas or secret differ from the description, as the SDK's registration does. A job's own settings,
-// its name included, are the project's and are left alone.
+// address, schemas, settings or secret differ from the description, as the SDK's registration does. What the code
+// does not set, the name of the job included, is the project's and is left alone.
 func (a endpointSyncAPI) syncJobs(ctx context.Context, target *syncTarget, body *SyncEndpointRequest, registered string, jobs []workflows.DescribedJob, out *syncOutcome) (bool, error) {
 	changed := false
-	for _, described := range jobs {
-		status, err := a.syncJob(ctx, target, body, registered, described, out)
+	for i := range jobs {
+		item, err := a.syncJob(ctx, target, body, registered, &jobs[i], out)
 		if err != nil {
-			return false, err
+			return false, describedRefusal(describedJobField(i), err)
 		}
-		out.response.Jobs = append(out.response.Jobs, SyncedItem{Slug: described.Slug, Status: status})
-		changed = changed || status != syncUnchanged
+		out.response.Jobs = append(out.response.Jobs, item)
+		changed = changed || item.Status != syncUnchanged
 	}
 	return changed, nil
 }
 
 // syncJob brings one job in step with its description and returns what it did.
-func (a endpointSyncAPI) syncJob(ctx context.Context, target *syncTarget, body *SyncEndpointRequest, registered string, described workflows.DescribedJob, out *syncOutcome) (string, error) {
+func (a endpointSyncAPI) syncJob(ctx context.Context, target *syncTarget, body *SyncEndpointRequest, registered string, described *workflows.DescribedJob, out *syncOutcome) (SyncedItem, error) {
+	item := SyncedItem{Slug: described.Slug, Status: syncUnchanged}
 	endpointURL, err := jobEndpointURL(registered, described.Slug)
 	if err != nil {
-		return "", internalError("failed to build the job address", err)
+		return item, internalError("failed to build the job address", err)
 	}
 	existing, err := a.s.jobStore().GetJobBySlug(ctx, target.scope, described.Slug)
 	if errors.Is(err, store.ErrJobNotFound) {
 		job, err := a.createSyncedJob(ctx, target, body, endpointURL, described)
 		if err != nil {
-			return "", err
+			return item, err
 		}
 		out.createdJobs = append(out.createdJobs, job)
-		return syncCreated, nil
+		out.targets.add(domain.ScheduleTargetJob, job.Slug, job.ID)
+		item.Status = syncCreated
+		return item, nil
 	}
 	if err != nil {
-		return "", internalError("failed to get job", err)
+		return item, internalError("failed to get job", err)
 	}
+	out.targets.add(domain.ScheduleTargetJob, existing.Slug, existing.ID)
 	req, keys, err := a.syncedJobChanges(existing, body, endpointURL, described)
 	if err != nil || len(keys) == 0 {
-		return syncUnchanged, err
+		return item, err
 	}
 	job, err := editRow(ctx, a.s, store.EditedJob, existing.ID, func(ctx context.Context) (*domain.Job, string, error) {
 		job, err := a.s.ownedJob(ctx, existing.ID)
@@ -343,21 +389,26 @@ func (a endpointSyncAPI) syncJob(ctx context.Context, target *syncTarget, body *
 		return job, job.ProjectID, nil
 	})
 	if err != nil {
-		return "", err
+		return item, err
 	}
 	out.updatedJobs = append(out.updatedJobs, job)
 	out.jobUpdateKeys[job.ID] = keys
-	return syncUpdated, nil
+	item.Status, item.ChangedFields = syncUpdated, keys
+	return item, nil
 }
 
 // createSyncedJob creates the job of a description through the checks and the admission of POST /v2/jobs. Its name
 // is its slug, as the SDK names a job that names none.
-func (a endpointSyncAPI) createSyncedJob(ctx context.Context, target *syncTarget, body *SyncEndpointRequest, endpointURL string, described workflows.DescribedJob) (*domain.Job, error) {
-	job, err := a.s.prepareJob(ctx, CreateJobRequest{
+func (a endpointSyncAPI) createSyncedJob(ctx context.Context, target *syncTarget, body *SyncEndpointRequest, endpointURL string, described *workflows.DescribedJob) (*domain.Job, error) {
+	req := CreateJobRequest{
 		ProjectID: target.projectID, Name: described.Slug, Slug: described.Slug, EndpointURL: endpointURL,
 		PayloadSchema: described.InputSchema, ResultSchema: described.ResultSchema, EnvironmentID: target.environment.ID,
 		EndpointSigningSecret: body.SigningSecret,
-	})
+	}
+	if err := createWithSettings(&req, &described.Settings); err != nil {
+		return nil, err
+	}
+	job, err := a.s.prepareJob(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -369,22 +420,22 @@ func (a endpointSyncAPI) createSyncedJob(ctx context.Context, target *syncTarget
 
 // syncedJobChanges is the update that brings a job in step with its description, and the names of the fields it
 // changes. A schema the description does not have is left as the job has it.
-func (a endpointSyncAPI) syncedJobChanges(job *domain.Job, body *SyncEndpointRequest, endpointURL string, described workflows.DescribedJob) (UpdateJobRequest, []string, error) {
+func (a endpointSyncAPI) syncedJobChanges(job *domain.Job, body *SyncEndpointRequest, endpointURL string, described *workflows.DescribedJob) (UpdateJobRequest, []string, error) {
 	var req UpdateJobRequest
 	var keys []string
 	if job.EndpointURL != endpointURL {
 		req.EndpointURL = &endpointURL
-		keys = append(keys, "endpoint_url")
+		keys = append(keys, fieldEndpointURL)
 	}
 	if described.InputSchema != nil && !sameJSON(job.PayloadSchema, described.InputSchema) {
 		schema := described.InputSchema
 		req.PayloadSchema = &schema
-		keys = append(keys, "payload_schema")
+		keys = append(keys, fieldPayloadSchema)
 	}
 	if described.ResultSchema != nil && !sameJSON(job.ResultSchema, described.ResultSchema) {
 		schema := described.ResultSchema
 		req.ResultSchema = &schema
-		keys = append(keys, "result_schema")
+		keys = append(keys, fieldResultSchema)
 	}
 	if body.SigningSecret != "" {
 		same, err := a.sameEndpointSigningSecret(job.EndpointSigningSecret, body.SigningSecret)
@@ -394,10 +445,14 @@ func (a endpointSyncAPI) syncedJobChanges(job *domain.Job, body *SyncEndpointReq
 		if !same {
 			secret := body.SigningSecret
 			req.EndpointSigningSecret = &secret
-			keys = append(keys, "endpoint_signing_secret")
+			keys = append(keys, fieldEndpointSigningSecret)
 		}
 	}
-	return req, keys, nil
+	settings, err := changeSettings(&req, job, &described.Settings)
+	if err != nil {
+		return UpdateJobRequest{}, nil, err
+	}
+	return req, append(keys, settings...), nil
 }
 
 // sameEndpointSigningSecret reports whether the sealed secret of a job is secret.

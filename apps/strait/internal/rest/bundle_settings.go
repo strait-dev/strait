@@ -91,7 +91,7 @@ func clearJobSettings(job *domain.Job, spec *bundle.JobSpec, fields []string) []
 			job.FallbackEndpointURL = ""
 		case field == "retry_strategy" && spec.RetryStrategy == "":
 			job.RetryStrategy = ""
-		case field == "retry_policy" && spec.RetryPolicy == nil:
+		case field == fieldRetryPolicy && spec.RetryPolicy == nil:
 			job.RetryPolicy = nil
 		case field == "poison_pill_threshold" && spec.PoisonPillThreshold == nil:
 			job.PoisonPillThreshold = nil

@@ -14166,6 +14166,15 @@
      "per_build_url": {
       "type": "string"
      },
+     "schedules": {
+      "items": {
+       "$ref": "#/components/schemas/SyncedSchedule"
+      },
+      "type": [
+       "array",
+       "null"
+      ]
+     },
      "status": {
       "enum": [
        "created",
@@ -14193,6 +14202,7 @@
      "status",
      "workflows",
      "jobs",
+     "schedules",
      "missing_workflows"
     ],
     "type": "object"
@@ -14200,6 +14210,15 @@
    "SyncedItem": {
     "additionalProperties": false,
     "properties": {
+     "changed_fields": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "array",
+       "null"
+      ]
+     },
      "slug": {
       "type": "string"
      },
@@ -14214,6 +14233,49 @@
     },
     "required": [
      "slug",
+     "status"
+    ],
+    "type": "object"
+   },
+   "SyncedSchedule": {
+    "additionalProperties": false,
+    "properties": {
+     "changed_fields": {
+      "items": {
+       "type": "string"
+      },
+      "type": [
+       "array",
+       "null"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "status": {
+      "enum": [
+       "created",
+       "updated",
+       "unchanged",
+       "deleted"
+      ],
+      "type": "string"
+     },
+     "target_kind": {
+      "enum": [
+       "job",
+       "workflow"
+      ],
+      "type": "string"
+     },
+     "target_slug": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "target_kind",
+     "target_slug",
      "status"
     ],
     "type": "object"

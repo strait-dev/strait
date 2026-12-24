@@ -45,13 +45,45 @@ type DescribedWorkflow struct {
 	TimeoutMS         int64          `json:"timeout_ms,omitzero"`
 	RunTimeoutMS      int64          `json:"run_timeout_ms,omitzero"`
 	VersionGonePolicy string         `json:"version_gone_policy,omitempty"`
+
+	Schedules []DescribedSchedule `json:"schedules,omitempty"`
 }
 
 // DescribedJob is one job of a description. A schema it does not have is null.
 type DescribedJob struct {
+	DescribedJobSettings
+
 	Slug         string         `json:"slug"`
 	InputSchema  jsontext.Value `json:"input_schema"`
 	ResultSchema jsontext.Value `json:"result_schema"`
+
+	Schedules []DescribedSchedule `json:"schedules,omitempty"`
+}
+
+// DescribedJobSettings are the settings of a job, each there only when the code sets it.
+type DescribedJobSettings struct {
+	MaxAttempts          *int           `json:"max_attempts,omitzero"`
+	RetryPolicy          jsontext.Value `json:"retry_policy,omitzero"`
+	TimeoutSecs          *int           `json:"timeout_secs,omitzero"`
+	RunTimeoutSecs       *int           `json:"run_timeout_secs,omitzero"`
+	RunTTLSecs           *int           `json:"run_ttl_secs,omitzero"`
+	QueueName            *string        `json:"queue_name,omitzero"`
+	MaxConcurrency       *int           `json:"max_concurrency,omitzero"`
+	MaxConcurrencyPerKey *int           `json:"max_concurrency_per_key,omitzero"`
+	RateLimitMax         *int           `json:"rate_limit_max,omitzero"`
+	RateLimitWindowSecs  *int           `json:"rate_limit_window_secs,omitzero"`
+	DebounceWindowSecs   *int           `json:"debounce_window_secs,omitzero"`
+	BatchWindowSecs      *int           `json:"batch_window_secs,omitzero"`
+	BatchMaxSize         *int           `json:"batch_max_size,omitzero"`
+}
+
+// DescribedSchedule is one schedule that the code declares for a job or a workflow. Its name starts with "code:".
+type DescribedSchedule struct {
+	Name          string         `json:"name"`
+	Cron          string         `json:"cron"`
+	Timezone      string         `json:"timezone,omitempty"`
+	OverlapPolicy string         `json:"overlap_policy,omitempty"`
+	Payload       jsontext.Value `json:"payload,omitzero"`
 }
 
 // describeAnswer is the body of the answer.

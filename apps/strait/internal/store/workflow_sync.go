@@ -14,7 +14,7 @@ import (
 
 // The reads and writes of an endpoint sync (POST /v2/endpoints/sync) that a registration does not already do: the
 // environment named by its slug, the secret Strait signs the describe call with, the endpoint row of the address the
-// sync names, and the workflows the endpoint no longer describes.
+// sync names, the schedules made by code, and the workflows the endpoint no longer describes.
 
 // GetEnvironmentBySlug returns the environment of the project with this slug, or ErrEnvironmentNotFound. It reads
 // every environment of the project, so a caller bound to one environment can tell another one from none.
@@ -117,4 +117,35 @@ func (q *Queries) ListMissingWorkflows(ctx context.Context, scope TenantScope, p
 		return nil, fmt.Errorf("list missing workflows: %w", err)
 	}
 	return slugs, nil
+}
+
+// ListCodeSchedules lists the schedules made by code (domain.CodeSchedulePrefix) of these targets that the scope
+// reaches, by id: whatever locks several schedules locks them in that order (specs/schedule-locks).
+func (q *Queries) ListCodeSchedules(ctx context.Context, scope TenantScope, targetIDs []string) ([]domain.Schedule, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCodeSchedules")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list code schedules: %w", err)
+	}
+	args := sqlArgs{projectID, targetIDs, domain.CodeSchedulePrefix}
+	rows, err := q.db.Query(ctx, `SELECT `+scheduleResourceColumns+` FROM schedules s
+		WHERE s.project_id = $1 AND s.target_id = ANY($2::uuid[]) AND starts_with(s.name, $3)
+		  AND `+liveProject("$1")+inEnvironment(&args, "s.environment_id", environmentID)+`
+		ORDER BY s.id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list code schedules: %w", err)
+	}
+	schedules, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Schedule, error) {
+		schedule, err := scanScheduleResource(row)
+		if err != nil {
+			return domain.Schedule{}, err
+		}
+		return *schedule, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list code schedules: %w", err)
+	}
+	return schedules, nil
 }

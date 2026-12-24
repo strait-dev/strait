@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,12 +59,42 @@ type Description struct {
 	PerBuildURL string
 	Workflows   []domain.WorkflowDefinitionInput
 	Jobs        []DescribedJob
+	// Schedules are those the code declares for its jobs and then its workflows.
+	Schedules []DescribedSchedule
 }
 
 // DescribedJob is a job of a description. A schema it does not have is nil.
 type DescribedJob struct {
 	Slug                      string
 	InputSchema, ResultSchema json.RawMessage
+	Settings                  JobSettings
+}
+
+// JobSettings are the settings of a job that its code sets, by the names of the job routes. A nil one is not in the
+// code. Their values are not checked here: the job routes know the rules.
+type JobSettings struct {
+	MaxAttempts          *int            `json:"max_attempts"`
+	RetryPolicy          json.RawMessage `json:"retry_policy"`
+	TimeoutSecs          *int            `json:"timeout_secs"`
+	RunTimeoutSecs       *int            `json:"run_timeout_secs"`
+	RunTTLSecs           *int            `json:"run_ttl_secs"`
+	QueueName            *string         `json:"queue_name"`
+	MaxConcurrency       *int            `json:"max_concurrency"`
+	MaxConcurrencyPerKey *int            `json:"max_concurrency_per_key"`
+	RateLimitMax         *int            `json:"rate_limit_max"`
+	RateLimitWindowSecs  *int            `json:"rate_limit_window_secs"`
+	DebounceWindowSecs   *int            `json:"debounce_window_secs"`
+	BatchWindowSecs      *int            `json:"batch_window_secs"`
+	BatchMaxSize         *int            `json:"batch_max_size"`
+}
+
+// DescribedSchedule is a schedule that the code declares, with the defaults of what it leaves out. Its target has no
+// id yet, only a slug.
+type DescribedSchedule struct {
+	// Field is where the answer has it, such as jobs[0].schedules[1].
+	Field      string
+	TargetSlug string
+	Schedule   domain.Schedule
 }
 
 // describeAnswer is the answer of a describe call as serve() sends it.
@@ -87,12 +118,26 @@ type describedWorkflow struct {
 	TimeoutMS         int64           `json:"timeout_ms"`
 	RunTimeoutMS      int64           `json:"run_timeout_ms"`
 	VersionGonePolicy string          `json:"version_gone_policy"`
+
+	Schedules []describedScheduleAnswer `json:"schedules"`
 }
 
 type describedJobAnswer struct {
+	JobSettings
+
 	Slug         string          `json:"slug"`
 	InputSchema  json.RawMessage `json:"input_schema"`
 	ResultSchema json.RawMessage `json:"result_schema"`
+
+	Schedules []describedScheduleAnswer `json:"schedules"`
+}
+
+type describedScheduleAnswer struct {
+	Name          string          `json:"name"`
+	Cron          string          `json:"cron"`
+	Timezone      string          `json:"timezone"`
+	OverlapPolicy string          `json:"overlap_policy"`
+	Payload       json.RawMessage `json:"payload"`
 }
 
 func describeInvalid(field, message string) *Error {
@@ -230,6 +275,9 @@ func (s *Service) parseDescription(ctx context.Context, body []byte) (*Descripti
 		return nil, err
 	}
 	desc.Jobs = jobs
+	if desc.Schedules, err = checkDescribedSchedules(&answer); err != nil {
+		return nil, err
+	}
 	return desc, nil
 }
 
@@ -266,7 +314,8 @@ func checkDescribedJobs(answer []describedJobAnswer) ([]DescribedJob, error) {
 	}
 	seen := make(map[string]struct{}, len(answer))
 	jobs := make([]DescribedJob, len(answer))
-	for i, j := range answer {
+	for i := range answer {
+		j := &answer[i]
 		field := "jobs[" + strconv.Itoa(i) + "].slug"
 		if err := domain.CheckSlug(j.Slug, domain.MaxJobSlugLength); err != nil {
 			return nil, describeInvalid(field, err.Error())
@@ -275,9 +324,64 @@ func checkDescribedJobs(answer []describedJobAnswer) ([]DescribedJob, error) {
 			return nil, describeInvalid(field, "is listed twice")
 		}
 		seen[j.Slug] = struct{}{}
-		jobs[i] = DescribedJob{Slug: j.Slug, InputSchema: nullIsAbsent(j.InputSchema), ResultSchema: nullIsAbsent(j.ResultSchema)}
+		settings := j.JobSettings
+		settings.RetryPolicy = nullIsAbsent(settings.RetryPolicy)
+		jobs[i] = DescribedJob{
+			Slug: j.Slug, InputSchema: nullIsAbsent(j.InputSchema), ResultSchema: nullIsAbsent(j.ResultSchema), Settings: settings,
+		}
 	}
 	return jobs, nil
+}
+
+func checkDescribedSchedules(answer *describeAnswer) ([]DescribedSchedule, error) {
+	var all []DescribedSchedule
+	add := func(field string, kind domain.ScheduleTargetKind, slug string, answered []describedScheduleAnswer) error {
+		schedules, err := schedulesOfTarget(field+".schedules", kind, slug, answered)
+		all = append(all, schedules...)
+		return err
+	}
+	for i := range answer.Jobs {
+		job := &answer.Jobs[i]
+		if err := add("jobs["+strconv.Itoa(i)+"]", domain.ScheduleTargetJob, job.Slug, job.Schedules); err != nil {
+			return nil, err
+		}
+	}
+	for i := range answer.Workflows {
+		workflow := &answer.Workflows[i]
+		if err := add("workflows["+strconv.Itoa(i)+"]", domain.ScheduleTargetWorkflow, workflow.Slug, workflow.Schedules); err != nil {
+			return nil, err
+		}
+	}
+	return all, nil
+}
+
+// schedulesOfTarget checks the schedules of one job or workflow for what they can be checked for without the project.
+// Each name has the mark of a schedule made by code: without it a sync could take over one that a person made.
+func schedulesOfTarget(field string, kind domain.ScheduleTargetKind, slug string, answered []describedScheduleAnswer) ([]DescribedSchedule, error) {
+	if len(answered) > domain.MaxSchedulesPerTarget {
+		return nil, describeInvalid(field, "there are more than "+strconv.Itoa(domain.MaxSchedulesPerTarget)+" schedules")
+	}
+	seen := make(map[string]struct{}, len(answered))
+	schedules := make([]DescribedSchedule, len(answered))
+	for i, s := range answered {
+		at := field + "[" + strconv.Itoa(i) + "]"
+		if name, marked := strings.CutPrefix(s.Name, domain.CodeSchedulePrefix); !marked || name == "" {
+			return nil, describeInvalid(at+".name", "must be a name after "+strconv.Quote(domain.CodeSchedulePrefix))
+		}
+		if _, ok := seen[s.Name]; ok {
+			return nil, describeInvalid(at+".name", "is listed twice")
+		}
+		seen[s.Name] = struct{}{}
+		schedule := domain.Schedule{
+			TargetKind: kind, Name: s.Name, Cron: s.Cron, Timezone: s.Timezone,
+			OverlapPolicy: cmp.Or(domain.CronOverlapPolicy(s.OverlapPolicy), domain.OverlapPolicyAllow), Payload: nullIsAbsent(s.Payload),
+		}
+		if err := domain.CheckSchedule(&schedule); err != nil {
+			return nil, describeInvalid(at, err.Error())
+		}
+		schedules[i] = DescribedSchedule{Field: at, TargetSlug: slug, Schedule: schedule}
+	}
+	return schedules, nil
 }
 
 // asDescribeInvalid makes a refusal of the fields of a registration a refusal of the answer that held them.
