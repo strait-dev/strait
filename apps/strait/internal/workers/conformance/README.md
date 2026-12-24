@@ -85,7 +85,7 @@ installed in its app (for `strait-ts`: `sh test/conformance-app/pack.sh`):
 ```sh
 cd apps/strait
 go test -tags integration -count=1 -timeout 90m ./internal/workers/conformance/ -run 'TestSDK$' -args \
-  -app-dir /path/to/strait-ts/test/conformance-app -sdk @strait/ts -sdk-version 0.7.0 \
+  -app-dir /path/to/strait-ts/test/conformance-app -sdk @strait/ts -sdk-version 0.8.0 \
   -result /path/to/conformance-result.json
 ```
 
@@ -129,7 +129,7 @@ The cases, each asserting the state the REST API shows:
 - The reconnect session (WRK-142) against `Refuser`, with no server.
 
 The result is a `protocol.ConformanceResult`: `sdk`, `version`, `strait_commit`, `at`, `protocols` (the worker and
-workflow protocol versions every case of that mode passed), `passed` (every case passed), and `cases` (`release`,
+workflow protocol versions every case of that mode passed), `passed` (every case ran and passed), and `cases` (`release`,
 `deployment`, `mode`, `name`, `passed`). Committed under `internal/workers/protocol/conformance`, it is what
 `cmd/protocompat` needs before an SDK row of `releases.json` may stand.
 

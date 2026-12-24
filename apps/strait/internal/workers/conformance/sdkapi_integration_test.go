@@ -27,13 +27,15 @@ const (
 
 // sdkScopes are what the key of the app holds: register its jobs and workflows, connect a worker, trigger,
 // send events and read what they did. Registering the workflows at another address, as a second code version
-// does, also needs secrets:write.
+// does, also needs secrets:write. Registering jobs that exist needs schedules:read, as register keeps the schedules
+// of the code in step.
 var sdkScopes = []string{
 	domain.PermissionJobsRead, domain.PermissionJobsWrite, domain.PermissionJobsTrigger,
 	domain.PermissionWorkflowsRead, domain.PermissionWorkflowsWrite, domain.PermissionWorkflowsTrigger,
 	domain.PermissionRunsRead, domain.PermissionRunsWrite,
 	domain.PermissionEventsRead, domain.PermissionEventsWrite, domain.PermissionEventsSend,
 	domain.PermissionWorkersConnect, domain.PermissionWorkersRead, domain.PermissionSecretsWrite,
+	domain.PermissionSchedulesRead,
 }
 
 // sdkProject is one project of the server for the app, and a project-wide API key of it. The key is not bound
