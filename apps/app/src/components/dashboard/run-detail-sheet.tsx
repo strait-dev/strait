@@ -5,11 +5,6 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@setluca/ui/components/accordion";
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from "@setluca/ui/components/alert";
 import { Button } from "@setluca/ui/components/button";
 import { CodeBlock } from "@setluca/ui/components/code-block";
 import {
@@ -30,12 +25,16 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@setluca/ui/components/sheet";
+import { Skeleton } from "@setluca/ui/components/skeleton";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Fragment } from "react";
+import { useState } from "react";
 import { RelativeTime } from "@/components/common/relative-time";
 import { RunValue } from "@/components/dashboard/run-value";
+import { useRunTargetNames } from "@/components/dashboard/use-run-target-names";
+import { RunStory } from "@/components/run-graph/run-story";
+import { CancelRunsDialog } from "@/components/runs/cancel-runs-dialog";
 import { RunTargetLink } from "@/components/runs/run-target";
 import type {
   PaginatedResponse,
@@ -46,21 +45,19 @@ import type {
 import {
   runEventsQueryOptions,
   runQueryOptions,
-  useCancelRun,
   useReplayRun,
 } from "@/hooks/api/use-runs";
 import type { ProjectPermissionFlags } from "@/hooks/auth/use-project-permissions";
 import { formatDuration } from "@/lib/format";
 import {
-  AlertIcon,
   BriefcaseIcon,
   ClockIcon,
   RefreshIcon,
   XCircleIcon,
 } from "@/lib/icons";
 import { canReplayRun } from "@/lib/resource-permissions";
-import { runEnded, runFailed } from "@/lib/run-status";
-import { RUN_KIND_LABELS } from "@/lib/status";
+import { runEnded, shownStatus } from "@/lib/run-status";
+import { RUN_KIND_LABELS, triggerLabel } from "@/lib/status";
 
 type RunDetailSheetProps = {
   run: RunSummary | null;
@@ -76,7 +73,8 @@ const RunDetailSheet = ({
   permissions,
 }: RunDetailSheetProps) => {
   const replayRun = useReplayRun();
-  const cancelRun = useCancelRun();
+  const [cancelIds, setCancelIds] = useState<string[]>([]);
+  const nameOf = useRunTargetNames();
   const { data: eventsData } = useQuery({
     ...runEventsQueryOptions(run?.id ?? ""),
     enabled: Boolean(run?.id) && open,
@@ -92,7 +90,6 @@ const RunDetailSheet = ({
     return null;
   }
 
-  const isFailed = runFailed(run.status);
   const canReplay = canReplayRun(permissions, run);
 
   return (
@@ -102,15 +99,16 @@ const RunDetailSheet = ({
         data-testid="run-detail-sheet"
       >
         <SheetHeader>
-          <SheetTitle className="break-all font-mono text-sm">
+          <SheetTitle>{nameOf(run.target)}</SheetTitle>
+          <p className="break-all font-mono text-muted-foreground text-xs">
             {run.id}
-          </SheetTitle>
+          </p>
         </SheetHeader>
 
         <div className="mt-4 flex-1 space-y-6 overflow-y-auto px-6">
           {/* Status */}
           <div className="flex items-center gap-2">
-            <StatusBadge status={run.status} />
+            <StatusBadge status={shownStatus(run)} />
           </div>
 
           <DescriptionList orientation="horizontal" size="sm">
@@ -122,13 +120,11 @@ const RunDetailSheet = ({
             </DescriptionDetails>
           </DescriptionList>
 
-          {/* Error Alert */}
-          {isFailed && run.error && (
-            <Alert variant="destructive">
-              <HugeiconsIcon className="size-4" icon={AlertIcon} />
-              <AlertTitle>Error</AlertTitle>
-              <AlertDescription>{String(run.error)}</AlertDescription>
-            </Alert>
+          {detail ? (
+            // Another run starts with nothing selected.
+            <RunStory compact key={detail.id} run={detail} />
+          ) : (
+            <Skeleton className="h-64 w-full" />
           )}
 
           {/* Execution details */}
@@ -143,9 +139,9 @@ const RunDetailSheet = ({
                   </DescriptionDetails>
                 </>
               )}
-              <DescriptionTerm>Triggered by</DescriptionTerm>
-              <DescriptionDetails className="tabular-nums">
-                {run.triggered_by}
+              <DescriptionTerm>Started by</DescriptionTerm>
+              <DescriptionDetails>
+                {triggerLabel(run.triggered_by)}
               </DescriptionDetails>
               <DescriptionTerm icon={ClockIcon}>Duration</DescriptionTerm>
               <DescriptionDetails className="tabular-nums">
@@ -168,32 +164,6 @@ const RunDetailSheet = ({
               </DescriptionDetails>
             </DescriptionList>
           </div>
-
-          {/* Dispatch trace */}
-          {detail?.dispatch_trace && (
-            <div>
-              <h3 className="mb-3 text-section-title">Dispatch trace</h3>
-              <DescriptionList orientation="horizontal" size="sm">
-                {(
-                  [
-                    ["Queue wait", detail.dispatch_trace.queue_wait_ms],
-                    ["Dequeue", detail.dispatch_trace.dequeue_ms],
-                    ["Connect", detail.dispatch_trace.connect_ms],
-                    ["TTFB", detail.dispatch_trace.ttfb_ms],
-                    ["Transfer", detail.dispatch_trace.transfer_ms],
-                    ["Total", detail.dispatch_trace.total_ms],
-                  ] as const
-                ).map(([label, ms]) => (
-                  <Fragment key={label}>
-                    <DescriptionTerm>{label}</DescriptionTerm>
-                    <DescriptionDetails className="tabular-nums">
-                      {ms}ms
-                    </DescriptionDetails>
-                  </Fragment>
-                ))}
-              </DescriptionList>
-            </div>
-          )}
 
           <Accordion
             defaultValue={["logs", "payload"]}
@@ -259,7 +229,7 @@ const RunDetailSheet = ({
         </div>
         <SheetFooter>
           <Button
-            className="flex-1"
+            className="sm:flex-1"
             render={<Link params={{ id: run.id }} to="/app/runs/$id" />}
             variant="outline"
           >
@@ -267,7 +237,7 @@ const RunDetailSheet = ({
           </Button>
           {canReplay && runEnded(run.status) && (
             <Button
-              className="flex-1"
+              className="sm:flex-1"
               disabled={replayRun.isPending}
               onClick={() => replayRun.mutate({ run_id: run.id })}
               variant="outline"
@@ -278,9 +248,8 @@ const RunDetailSheet = ({
           )}
           {permissions.canWriteRuns && !runEnded(run.status) && (
             <Button
-              className="flex-1"
-              disabled={cancelRun.isPending}
-              onClick={() => cancelRun.mutate({ run_id: run.id })}
+              className="sm:flex-1"
+              onClick={() => setCancelIds([run.id])}
               variant="outline"
             >
               <HugeiconsIcon className="size-4" icon={XCircleIcon} />
@@ -288,6 +257,7 @@ const RunDetailSheet = ({
             </Button>
           )}
         </SheetFooter>
+        <CancelRunsDialog ids={cancelIds} onClose={() => setCancelIds([])} />
       </SheetContent>
     </Sheet>
   );

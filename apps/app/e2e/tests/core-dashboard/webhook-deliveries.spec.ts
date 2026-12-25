@@ -92,7 +92,7 @@ test.describe("Webhook delivery dashboard", () => {
     // Every pipeline that completes in the shared project also fans out to this
     // subscription, so more than one failed delivery row can be listed.
     await expect(
-      page.getByRole("row", { name: /Failed\s+400/ }).first()
+      page.getByRole("row", { name: /Gave up\s+400/ }).first()
     ).toBeVisible();
   });
 
@@ -148,7 +148,7 @@ test.describe("Webhook delivery dashboard", () => {
     // Every pipeline that completes in the shared project also fans out to this
     // subscription, so more than one failed delivery row can be listed.
     await expect(
-      page.getByRole("row", { name: /Failed\s+400/ }).first()
+      page.getByRole("row", { name: /Gave up\s+400/ }).first()
     ).toBeVisible();
   });
 });

@@ -37,6 +37,7 @@ import {
   Delete02Icon,
   Download01Icon,
   File01Icon,
+  Flag02Icon,
   GitBranchIcon,
   Globe02Icon,
   Home07Icon,
@@ -86,6 +87,7 @@ export const PencilEditIcon = PencilEdit02Icon;
 export const AlertIcon = Alert02Icon;
 export const XCircleIcon = Cancel01Icon;
 export const CheckCircleIcon = CheckmarkCircle01Icon;
+export const ResultIcon = Flag02Icon;
 export const CheckIcon = Tick02Icon;
 export const HelpCircleIcon = _HelpCircleIcon;
 export const ClockIcon = Clock01Icon;

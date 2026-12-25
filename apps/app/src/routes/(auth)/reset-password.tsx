@@ -30,7 +30,7 @@ const resetPasswordSearchSchema = authSearchSchema
 const resetPasswordSchema = z
   .object({
     password: z.string().min(8, "Password must be at least 8 characters"),
-    confirmPassword: z.string().min(1, "Please confirm your password"),
+    confirmPassword: z.string().min(1, "Enter the password again"),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: "Passwords don't match",
@@ -74,9 +74,11 @@ function ResetPasswordPage() {
         });
         toast.error(
           result.error.message ??
-            "Failed to reset password. The link may have expired."
+            "Unable to reset password. The link may have expired. Request a new one."
         );
-        throw new Error(result.error.message ?? "Failed to reset password");
+        throw new Error(
+          result.error.message ?? "Unable to reset password. Try again."
+        );
       }
     },
   });
@@ -94,7 +96,7 @@ function ResetPasswordPage() {
         <Alert variant="destructive">
           <AlertDescription>
             {searchError === "INVALID_TOKEN"
-              ? "This reset link is invalid or has expired. Please request a new one."
+              ? "This reset link is invalid or has expired. Request a new one."
               : searchError}
           </AlertDescription>
         </Alert>

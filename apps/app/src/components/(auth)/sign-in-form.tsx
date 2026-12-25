@@ -77,8 +77,8 @@ function handleSignInError(
     email,
     provider: "email",
   });
-  toast.error(message || "Failed to sign in. Please try again.");
-  throw new Error(message || "Failed to sign in");
+  toast.error(message || "Unable to sign in. Try again.");
+  throw new Error(message || "Unable to sign in. Try again.");
 }
 
 const SignInForm = ({
@@ -128,7 +128,7 @@ const SignInForm = ({
       });
       toast.success("Verification email sent. Check your inbox.");
     } catch {
-      toast.error("Failed to resend verification email.");
+      toast.error("Unable to resend verification email. Try again.");
     }
     setIsResending(false);
   };

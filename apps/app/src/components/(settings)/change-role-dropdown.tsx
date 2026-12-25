@@ -75,7 +75,9 @@ const ChangeRoleDropdown = ({
       toast.success(`Role updated to ${role}.`);
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to update role."
+        error instanceof Error
+          ? error.message
+          : "Unable to update role. Try again."
       );
     }
   };
@@ -87,17 +89,23 @@ const ChangeRoleDropdown = ({
         role: "owner",
         organizationId,
       });
-      toast.success("Ownership transferred successfully.");
+      toast.success("Ownership transferred.");
       setOwnerConfirmOpen(false);
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to transfer ownership."
+        error instanceof Error
+          ? error.message
+          : "Unable to transfer ownership. Try again."
       );
     }
   };
 
   if (disabled) {
-    return <Badge variant={roleBadgeVariant(currentRole)}>{currentRole}</Badge>;
+    return (
+      <Badge className="capitalize" variant={roleBadgeVariant(currentRole)}>
+        {currentRole}
+      </Badge>
+    );
   }
 
   return (
@@ -107,7 +115,7 @@ const ChangeRoleDropdown = ({
           disabled={isUpdating}
           render={<Button size="xs" variant="ghost" />}
         >
-          <Badge variant={roleBadgeVariant(currentRole)}>
+          <Badge className="capitalize" variant={roleBadgeVariant(currentRole)}>
             {isUpdating ? <Spinner size="xs" /> : currentRole}
           </Badge>
         </DropdownMenuTrigger>

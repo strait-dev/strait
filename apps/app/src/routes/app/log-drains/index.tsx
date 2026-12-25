@@ -7,14 +7,13 @@ import { ConfirmDelete } from "@/components/common/confirm-delete";
 import ErrorComponent from "@/components/common/error-component";
 import InlineError from "@/components/common/inline-error";
 import NoProjectState from "@/components/common/no-project-state";
+import { Nothing } from "@/components/common/nothing";
 import { PageHeading } from "@/components/common/page-heading";
 import { RelativeTime } from "@/components/common/relative-time";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
-import {
-  DRAIN_TYPE_LABELS,
-  LogDrainFormDialog,
-} from "@/components/log-drains/log-drain-form-dialog";
+import { LogDrainFormDialog } from "@/components/log-drains/log-drain-form-dialog";
+import { DRAIN_TYPE_LABELS } from "@/components/log-drains/log-drain-input";
 import { createActionsColumn } from "@/components/tables/shared-columns";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { LogDrain } from "@/hooks/api/types";
@@ -25,6 +24,7 @@ import {
 } from "@/hooks/api/use-log-drains";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import type { AppColumnDef } from "@/hooks/use-app-react-table";
+import { capitalize } from "@/lib/format";
 import {
   FileTextIcon,
   PauseActionIcon,
@@ -66,7 +66,7 @@ const columns: AppColumnDef<LogDrain>[] = [
     accessorKey: "endpoint_url",
     header: "Endpoint",
     cell: ({ row }) => (
-      <span className="font-mono text-xs">{row.original.endpoint_url}</span>
+      <span className="type-id">{row.original.endpoint_url}</span>
     ),
   },
   {
@@ -74,7 +74,7 @@ const columns: AppColumnDef<LogDrain>[] = [
     header: "Status",
     cell: ({ row }) => (
       <StatusBadge
-        label={row.original.status}
+        label={capitalize(row.original.status)}
         status={DRAIN_STATUS[row.original.status]}
       />
     ),
@@ -84,7 +84,7 @@ const columns: AppColumnDef<LogDrain>[] = [
     header: "Last error",
     cell: ({ row }) => (
       <span className="line-clamp-1 text-muted-foreground text-xs">
-        {row.original.last_error || "-"}
+        {row.original.last_error || <Nothing />}
       </span>
     ),
   },
@@ -137,7 +137,7 @@ function LogDrains() {
     <>
       {isError ? (
         <InlineError
-          message="The log drains could not be read"
+          message="Unable to load the log drains. Try again."
           onRetry={() => refetch()}
         />
       ) : (
@@ -170,7 +170,11 @@ function LogDrains() {
           ]}
           empty={{
             icon: FileTextIcon,
-            title: "No log drains",
+            title: "No log drains yet",
+            docs: {
+              label: "What a log drain sends",
+              path: "/concepts/log-drains",
+            },
             description:
               "Create one to keep the logs of your runs in your own tools.",
           }}

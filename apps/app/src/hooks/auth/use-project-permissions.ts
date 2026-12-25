@@ -21,7 +21,7 @@ const fetchProjectPermissionsFn = createServerFn({ method: "GET" })
     return flagsFromPermissions(await projectPermissions(projectId));
   });
 
-const projectPermissionsQueryOptions = (projectId?: string | null) =>
+export const projectPermissionsQueryOptions = (projectId?: string | null) =>
   queryOptions({
     queryKey: queryKeys.projectPermissions.detail(projectId ?? "none").queryKey,
     queryFn: () => fetchProjectPermissionsFn(),

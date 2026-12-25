@@ -15,15 +15,8 @@ import {
   DataGridScrollArea,
   DataGridTable,
 } from "@setluca/ui/components/data-grid";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemGroup,
-  ItemTitle,
-} from "@setluca/ui/components/item";
-import { MetricCard } from "@setluca/ui/components/metric-card";
 import { Shell } from "@setluca/ui/components/shell";
+import { Skeleton } from "@setluca/ui/components/skeleton";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import {
   Tabs,
@@ -33,14 +26,22 @@ import {
 } from "@setluca/ui/components/tabs";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import { PageHeading } from "@/components/common/page-heading";
 import { PlainValue } from "@/components/common/plain-value";
 import { RelativeTime } from "@/components/common/relative-time";
-import PipelineDAGFlow from "@/components/dashboard/pipeline-dag-flow";
+import { numbersOfRuns } from "@/components/run-history/health-numbers";
+import {
+  DurationScale,
+  RunDuration,
+} from "@/components/run-history/run-duration";
+import { RunHealth } from "@/components/run-history/run-health";
+import { Tags } from "@/components/run-history/tags";
+import { useRowHighlights } from "@/components/run-history/use-live-rows";
+import { RunRows } from "@/components/runs/recent-runs";
 import { TargetSchedules } from "@/components/schedules/target-schedules";
 import { RESOURCE_TABLE_CLASS_NAMES } from "@/components/tables/resource-table";
 import { TableEmpty } from "@/components/tables/table-empty";
@@ -69,23 +70,29 @@ import {
 } from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import { formatLimit, formatMillis } from "@/lib/format";
+import { formatLimit } from "@/lib/format";
 import {
   ActivityIcon,
-  CheckCircleIcon,
   ClockIcon,
   PauseActionIcon,
-  PipelineIcon,
   PlayActionIcon,
   RefreshIcon,
-  TagIcon,
 } from "@/lib/icons";
 import { loadEntityOrNotFound } from "@/lib/missing-entity";
 import { idParams } from "@/lib/public-id";
 import { scheduleResourcePermissions } from "@/lib/resource-permissions";
 import { shortRunId } from "@/lib/run-id";
 import { seo } from "@/lib/seo";
+import { triggerLabel } from "@/lib/status";
 import type { AppRouteContext } from "@/routes/app/layout";
+
+/** The graph library is large, and the health above it does not wait for it. */
+const PipelineDAGFlow = lazy(
+  () => import("@/components/dashboard/pipeline-dag-flow")
+);
+
+/** How many of the newest runs the page reads, for its chart and its table. */
+const SHOWN_RUNS = 100;
 
 export const Route = createFileRoute("/app/pipelines/$id")({
   params: idParams("pipe"),
@@ -102,7 +109,7 @@ export const Route = createFileRoute("/app/pipelines/$id")({
         ),
       () =>
         context.queryClient.ensureQueryData(
-          runsQueryOptions({ target_id: params.id })
+          runsQueryOptions({ target_id: params.id, limit: SHOWN_RUNS })
         )
     );
     return { session };
@@ -117,38 +124,6 @@ export const Route = createFileRoute("/app/pipelines/$id")({
   ),
   component: PipelineDetailPage,
 });
-
-function formatPipelineRunDuration(run: RunSummary) {
-  if (!(run.started_at && run.finished_at)) {
-    return "-";
-  }
-
-  return formatMillis(
-    new Date(run.finished_at).getTime() - new Date(run.started_at).getTime()
-  );
-}
-
-function averagePipelineRunDuration(runs: RunSummary[]) {
-  const durations = runs
-    .map((run) => {
-      if (!(run.started_at && run.finished_at)) {
-        return null;
-      }
-      const ms =
-        new Date(run.finished_at).getTime() -
-        new Date(run.started_at).getTime();
-      return Number.isFinite(ms) && ms >= 0 ? ms : null;
-    })
-    .filter((duration): duration is number => duration !== null);
-
-  if (durations.length === 0) {
-    return "-";
-  }
-
-  const avg =
-    durations.reduce((sum, duration) => sum + duration, 0) / durations.length;
-  return formatMillis(avg);
-}
 
 const pipelineRunColumns: AppColumnDef<RunSummary>[] = [
   {
@@ -174,15 +149,13 @@ const pipelineRunColumns: AppColumnDef<RunSummary>[] = [
     accessorKey: "triggered_by",
     header: "Trigger",
     cell: ({ row }) => (
-      <Badge className="capitalize" variant="outline">
-        {row.original.triggered_by}
-      </Badge>
+      <Badge variant="outline">{triggerLabel(row.original.triggered_by)}</Badge>
     ),
   },
   {
     id: "duration",
     header: "Duration",
-    cell: ({ row }) => formatPipelineRunDuration(row.original),
+    cell: ({ row }) => <RunDuration run={row.original} />,
   },
   {
     accessorKey: "error",
@@ -208,81 +181,6 @@ const pipelineRunColumns: AppColumnDef<RunSummary>[] = [
     cell: ({ row }) => <RelativeTime value={row.original.created_at} />,
   },
 ];
-
-type PipelineDagStep = {
-  dependencies: string[];
-  id: string;
-  name: string;
-  status: "pending";
-  type: string;
-};
-
-function PipelineStepsCard({ steps }: { steps: PipelineDagStep[] }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Pipeline steps</CardTitle>
-      </CardHeader>
-      <CardContent>
-        {steps.length === 0 ? (
-          <p className="text-muted-foreground text-sm">
-            No pipeline steps are available for the current version.
-          </p>
-        ) : (
-          <ItemGroup>
-            {steps.map((step, index) => {
-              const dependencies = step.dependencies.filter(Boolean);
-              return (
-                <Item key={step.id} size="xs" variant="ghost">
-                  <Badge className="font-mono" variant="secondary-light">
-                    {index + 1}
-                  </Badge>
-                  <ItemContent>
-                    <ItemTitle>{step.name}</ItemTitle>
-                    <p className="text-muted-foreground text-xs">
-                      {step.type}
-                      {dependencies.length > 0
-                        ? ` after ${dependencies.join(", ")}`
-                        : " with no dependencies"}
-                    </p>
-                  </ItemContent>
-                  <ItemActions>
-                    <Badge size="xs" variant="outline">
-                      {dependencies.length > 0
-                        ? `${dependencies.length} ${dependencies.length === 1 ? "dependency" : "dependencies"}`
-                        : "root step"}
-                    </Badge>
-                  </ItemActions>
-                </Item>
-              );
-            })}
-          </ItemGroup>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function FailureSummaryCard({ failedRuns }: { failedRuns: number }) {
-  if (failedRuns === 0) {
-    return null;
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Failure summary</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <p className="text-muted-foreground text-sm">
-          {failedRuns} recent pipeline run
-          {failedRuns === 1 ? " has" : "s have"} failed or timed out. Open the
-          Recent runs tab to inspect the failed run rows and errors.
-        </p>
-      </CardContent>
-    </Card>
-  );
-}
 
 function PipelineActions({
   permissions,
@@ -342,12 +240,14 @@ function PipelineDetailPage() {
     pipelineStepsQueryOptions(id)
   ) as { data: PipelineStep[] | undefined };
   const { data: runsData } = useSuspenseQuery(
-    runsQueryOptions({ target_id: id })
+    runsQueryOptions({ target_id: id, limit: SHOWN_RUNS })
   ) as {
     data: PaginatedResponse<RunSummary> | undefined;
   };
   const runs = runsData?.data ?? [];
   const tableData = useHydratedTableData(runs);
+  const tableRef = useRef<HTMLDivElement>(null);
+  useRowHighlights(tableRef, runsData?.data, id);
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
   const [activeTab, setActiveTab] = useState("overview");
 
@@ -364,18 +264,6 @@ function PipelineDetailPage() {
     data: tableData.data,
     columns: pipelineRunColumns,
   });
-
-  // Compute overview stats from runs
-  const totalRuns = runs?.length ?? 0;
-  const successfulRuns =
-    runs?.filter((r) => r.status === "completed").length ?? 0;
-  const failedRuns =
-    runs?.filter((r) => r.status === "failed" || r.status === "timed_out")
-      .length ?? 0;
-  const successRate =
-    totalRuns > 0 ? Math.round((successfulRuns / totalRuns) * 100) : 0;
-  const avgDuration = averagePipelineRunDuration(runs);
-  const recentRuns = (runs ?? []).slice(0, 5);
 
   if (!pipeline) {
     return (
@@ -405,117 +293,58 @@ function PipelineDetailPage() {
       <Tabs className="w-full" onValueChange={setActiveTab} value={activeTab}>
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="dag">DAG</TabsTrigger>
           <TabsTrigger value="runs">Recent runs</TabsTrigger>
           <TabsTrigger value="settings">Settings</TabsTrigger>
         </TabsList>
 
         {/* Overview Tab */}
         <TabsContent className="mt-6 space-y-6" value="overview">
-          {/* Stats row */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-            <MetricCard
-              icon={CheckCircleIcon}
-              size="sm"
-              title="Success rate"
-              value={`${successRate}%`}
-            />
-            <MetricCard
-              icon={ActivityIcon}
-              size="sm"
-              title="Total runs"
-              value={totalRuns}
-            />
-            <MetricCard
-              icon={PipelineIcon}
-              size="sm"
-              title="Steps"
-              value={dagSteps.length}
-            />
-            <MetricCard
-              icon={ClockIcon}
-              size="sm"
-              title="Avg duration"
-              value={avgDuration}
-            />
-          </div>
-
-          <PipelineStepsCard steps={dagSteps} />
-
-          {/* Recent activity timeline */}
+          <RunHealth
+            emptyHint="Trigger the pipeline to start one."
+            numbers={numbersOfRuns(runs, runsData?.has_more ?? false)}
+            runs={runs}
+          />
+          <section aria-label="Steps" className="space-y-3">
+            <h2 className="text-section-title">Steps</h2>
+            <Suspense fallback={<Skeleton className="h-[400px] w-full" />}>
+              <PipelineDAGFlow steps={dagSteps} />
+            </Suspense>
+          </section>
           <Card>
-            <CardHeader>
-              <CardTitle>Recent activity</CardTitle>
+            <CardHeader className="pb-1">
+              <CardTitle level={2}>Latest runs</CardTitle>
             </CardHeader>
             <CardContent>
-              {recentRuns.length === 0 ? (
-                <p className="text-muted-foreground text-sm">
-                  No recent activity.
-                </p>
-              ) : (
-                <ItemGroup>
-                  {recentRuns.map((run) => (
-                    <Item key={run.id} size="xs" variant="ghost">
-                      <StatusBadge showDot size="xs" status={run.status} />
-                      <ItemContent>
-                        <ItemTitle className="font-mono" title={run.id}>
-                          {shortRunId(run.id)}
-                        </ItemTitle>
-                      </ItemContent>
-                      <Badge size="xs" variant="outline">
-                        {run.triggered_by}
-                      </Badge>
-                      {run.error ? (
-                        <Badge size="xs" variant="destructive">
-                          {run.error}
-                        </Badge>
-                      ) : null}
-                      <ItemActions>
-                        <span className="text-muted-foreground">
-                          {formatPipelineRunDuration(run)}
-                        </span>
-                        <RelativeTime value={run.created_at} />
-                      </ItemActions>
-                    </Item>
-                  ))}
-                </ItemGroup>
-              )}
-            </CardContent>
-          </Card>
-          <FailureSummaryCard failedRuns={failedRuns} />
-        </TabsContent>
-
-        {/* DAG Tab */}
-        <TabsContent className="mt-6 space-y-4" value="dag">
-          <Card>
-            <CardContent className="p-0">
-              <PipelineDAGFlow steps={dagSteps} />
+              <RunRows runs={runs} />
             </CardContent>
           </Card>
         </TabsContent>
 
-        {/* Recent runs Tab */}
         <TabsContent className="mt-6" value="runs">
-          <DataGrid
-            emptyMessage={
-              <TableEmpty
-                description="No runs yet. Trigger this pipeline to start an execution."
-                icon={ActivityIcon}
-                title="No runs found"
-              />
-            }
-            loading={tableData.isLoading}
-            recordCount={tableData.isHydrated ? runs.length : 0}
-            table={runsTable}
-            tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
-          >
-            <DataGridContainer>
-              <DataGridScrollArea>
-                <DataGridTable />
-              </DataGridScrollArea>
-              <DataGridPagination />
-            </DataGridContainer>
-          </DataGrid>
+          <DurationScale runs={runs}>
+            <div ref={tableRef}>
+              <DataGrid
+                emptyMessage={
+                  <TableEmpty
+                    description="No runs yet. Trigger this pipeline to start an execution."
+                    icon={ActivityIcon}
+                    title="No runs found"
+                  />
+                }
+                loading={tableData.isLoading}
+                recordCount={tableData.isHydrated ? runs.length : 0}
+                table={runsTable}
+                tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
+              >
+                <DataGridContainer>
+                  <DataGridScrollArea>
+                    <DataGridTable />
+                  </DataGridScrollArea>
+                  <DataGridPagination />
+                </DataGridContainer>
+              </DataGrid>
+            </div>
+          </DurationScale>
         </TabsContent>
 
         {/* Settings Tab */}
@@ -523,7 +352,7 @@ function PipelineDetailPage() {
           {/* Configuration */}
           <Card>
             <CardHeader>
-              <CardTitle>Configuration</CardTitle>
+              <CardTitle level={2}>Configuration</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5">
               <ConfigRow
@@ -558,6 +387,7 @@ function PipelineDetailPage() {
                 label="Version policy"
                 value={<PlainValue>{pipeline.version_policy}</PlainValue>}
               />
+              <Tags tags={pipeline.tags} />
             </CardContent>
           </Card>
 
@@ -567,25 +397,6 @@ function PipelineDetailPage() {
             )}
             target={{ kind: "pipeline", id }}
           />
-
-          {/* Tags */}
-          {pipeline.tags && Object.keys(pipeline.tags).length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-1.5">
-                  <HugeiconsIcon icon={TagIcon} size={12} />
-                  Tags
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="flex flex-wrap gap-1.5">
-                {Object.entries(pipeline.tags).map(([key, val]) => (
-                  <Badge key={key} variant="secondary">
-                    {key}: {val}
-                  </Badge>
-                ))}
-              </CardContent>
-            </Card>
-          )}
         </TabsContent>
       </Tabs>
     </Shell>

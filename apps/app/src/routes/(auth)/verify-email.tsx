@@ -56,7 +56,7 @@ function VerifyEmailPage() {
           <EmptyMedia media="icon" size="lg" variant="success">
             <HugeiconsIcon className="size-6" icon={CheckCircleIcon} />
           </EmptyMedia>
-          <p className="text-section-title">Email verified successfully</p>
+          <p className="text-section-title">Email verified</p>
           <p className="text-muted-foreground text-sm">
             Your email has been verified. You can now sign in.
           </p>

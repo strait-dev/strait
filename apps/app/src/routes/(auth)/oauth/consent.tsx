@@ -116,7 +116,7 @@ function OAuthConsentPage() {
       setError(
         err instanceof Error
           ? err.message
-          : "Failed to process authorization request"
+          : "Unable to process authorization request. Try again."
       );
     }
   }

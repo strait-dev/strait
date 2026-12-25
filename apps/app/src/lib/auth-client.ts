@@ -6,6 +6,7 @@ import {
   twoFactorClient,
 } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
+import { forgetSession } from "@/lib/auth-handler";
 
 const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as
   | string
@@ -17,6 +18,8 @@ const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as
  * magic link, passkey, Google One Tap.
  */
 export const authClient = createAuthClient({
+  // It runs before the `onSuccess` of a call, which may open the next page.
+  fetchOptions: { onResponse: forgetSession },
   plugins: [
     organizationClient(),
     passkeyClient(),

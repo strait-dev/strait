@@ -13,6 +13,7 @@ import type {
   Run,
   RunEvent,
   RunFilter,
+  RunGraph,
   RunStep,
   RunSummary,
 } from "@/hooks/api/types";
@@ -120,6 +121,18 @@ const fetchRunSteps = createServerFn({ method: "GET" })
     return { data: steps, has_more: true, next_cursor: cursor };
   });
 
+const fetchRunGraph = createServerFn({ method: "GET" })
+  .validator((data: { runId: string }) => data)
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }): Promise<RunGraph> => {
+    await requireActiveProjectAccess(context);
+    return await runWithSentryReport(
+      apiEffect("GET", "/v2/runs/{run_id}/graph", {
+        path: { run_id: data.runId },
+      })
+    );
+  });
+
 /** The two values of a run that can be downloaded. */
 export type RunValueName = "payload" | "result";
 
@@ -205,6 +218,17 @@ export const runStepsQueryOptions = (runId: string) =>
   queryOptions({
     queryKey: queryKeys.runs.steps(runId).queryKey,
     queryFn: () => fetchRunSteps({ data: { runId } }),
+    staleTime: HIGH_CHURN_STALE_TIME,
+    gcTime: DEFAULT_GC_TIME,
+    retry: RUN_DETAIL_RETRY_COUNT,
+    retryDelay: runDetailRetryDelay,
+  });
+
+/** The graph of a pipeline run. A run of another kind has none. */
+export const runGraphQueryOptions = (runId: string) =>
+  queryOptions({
+    queryKey: [...queryKeys.runs.steps(runId).queryKey, "graph"],
+    queryFn: () => fetchRunGraph({ data: { runId } }),
     staleTime: HIGH_CHURN_STALE_TIME,
     gcTime: DEFAULT_GC_TIME,
     retry: RUN_DETAIL_RETRY_COUNT,

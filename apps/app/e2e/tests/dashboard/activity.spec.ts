@@ -9,10 +9,9 @@ test.describe("Dashboard Activity", () => {
     await expect(page.getByText("Recent runs", { exact: true })).toBeVisible();
   });
 
-  test("live activity feed section renders", async ({ page }) => {
-    await expect(
-      page.getByText("Live activity", { exact: true })
-    ).toBeVisible();
+  test("the runs that are not over open the list of them", async ({ page }) => {
+    await page.getByRole("link", { name: /^Queued/ }).click();
+    await expect(page).toHaveURL(/\/app\/runs\?.*queued/);
   });
 
   test("project cost card renders when project is active", async ({ page }) => {

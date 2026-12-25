@@ -47,13 +47,18 @@ test.describe("Job run edge cases", () => {
     }).toPass({ timeout: 90_000 });
 
     await page.goto(`/app/runs/${run.id}`, { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+    await expect(page.getByText(run.id, { exact: true })).toBeVisible();
     await expect(
       page
         .getByText(/queued|waiting|delayed|completed|succeeded|dead letter/i)
         .first()
     ).toBeVisible();
-    await expect(page.getByText("Attempt")).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Timeline" })
+        .getByText("Attempt")
+        .first()
+    ).toBeVisible();
   });
 
   test("times out slow endpoints and exposes timeout context in run detail", async ({
@@ -74,11 +79,13 @@ test.describe("Job run edge cases", () => {
     expect(["failed", "timed_out", "dead_letter"]).toContain(failed.status);
 
     await page.goto(`/app/runs/${run.id}`, { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+    await expect(page.getByText(run.id, { exact: true })).toBeVisible();
     await expect(
       page.getByText(/failed|timed out|dead letter/i).first()
     ).toBeVisible();
-    await expect(page.getByText("What happened")).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "What happened" })
+    ).toBeVisible();
   });
 
   test("cancels an active long-running job run through the Go API", async () => {

@@ -32,7 +32,8 @@ const PasskeyButton = ({ disabled }: PasskeyButtonProps) => {
         });
         toast.error(
           String(
-            result.error.message ?? "Passkey sign in failed. Please try again."
+            result.error.message ??
+              "Unable to sign in with the passkey. Try again."
           )
         );
       }
@@ -41,7 +42,7 @@ const PasskeyButton = ({ disabled }: PasskeyButtonProps) => {
         operation: "passkey",
         provider: "passkey",
       });
-      toast.error("Passkey sign in failed. Please try again.");
+      toast.error("Unable to sign in with the passkey. Try again.");
     }
     setIsLoading(false);
   };

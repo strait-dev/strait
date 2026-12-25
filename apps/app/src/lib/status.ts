@@ -40,6 +40,21 @@ export const RUN_KIND_LABELS = {
   workflow: "Workflow",
 } as const satisfies Record<RunKind, string>;
 
+const TRIGGER_LABELS = new Map([
+  ["manual", "API or dashboard"],
+  ["cron", "Schedule"],
+  ["event", "Event"],
+  ["spawn", "Another run"],
+  ["pipeline", "Pipeline"],
+  ["retry", "Retry"],
+  ["debounce", "Debounce"],
+  ["replay", "Replay"],
+]);
+
+/** What started a run, in words. */
+export const triggerLabel = (trigger: string): string =>
+  TRIGGER_LABELS.get(trigger) ?? (trigger || "Not known");
+
 export const RUN_KINDS = Object.keys(RUN_KIND_LABELS) as RunKind[];
 
 // Job/Schedule/Pipeline enabled/disabled options

@@ -40,7 +40,7 @@ const FeedbackDialog = () => (
 
     <CredenzaContent>
       <CredenzaHeader>
-        <CredenzaTitle>Do you have any suggestions?</CredenzaTitle>
+        <CredenzaTitle>Send feedback</CredenzaTitle>
         <CredenzaDescription>
           Strait is open source. Tell us what to improve on GitHub.
         </CredenzaDescription>

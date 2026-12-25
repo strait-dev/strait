@@ -63,7 +63,7 @@ test.describe("Waits dashboard", () => {
       })
     ).toBeVisible();
     await expect(
-      page.getByRole("cell", { name: "pipeline_step" })
+      page.getByRole("cell", { name: "pipeline step" })
     ).toBeVisible();
     await expect(
       page.getByRole("cell", { name: "event", exact: true })
@@ -113,7 +113,7 @@ test.describe("Waits dashboard", () => {
       })
     ).toBeVisible();
     await expect(
-      waitsRegion.getByRole("cell", { name: "pipeline_step" }).first()
+      waitsRegion.getByRole("cell", { name: "pipeline step" }).first()
     ).toBeVisible();
     await expect(
       waitsRegion.getByRole("cell", { name: "event", exact: true }).first()

@@ -1,5 +1,4 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Avatar, AvatarFallback } from "@setluca/ui/components/avatar";
 import { Button } from "@setluca/ui/components/button";
 import {
   Card,
@@ -24,7 +23,7 @@ import {
 } from "@/hooks/auth/use-organization";
 import { queryKeys } from "@/hooks/query-keys";
 import { formatFieldErrors } from "@/lib/form-errors";
-import { PencilEditIcon, StoreIcon } from "@/lib/icons";
+import { PencilEditIcon } from "@/lib/icons";
 import { captureException } from "@/lib/sentry";
 
 const orgFormSchema = z.object({
@@ -115,7 +114,7 @@ const OrganizationInfo = ({
               success: "Organization updated",
               error: (err: unknown) => {
                 captureException(err);
-                return "Failed to update organization.";
+                return "Unable to update organization. Try again.";
               },
             }
           );
@@ -162,7 +161,7 @@ const OrganizationInfo = ({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Organization details</CardTitle>
+        <CardTitle level={2}>Organization details</CardTitle>
         <CardDescription>
           Update your organization's name and public information.
         </CardDescription>
@@ -176,21 +175,6 @@ const OrganizationInfo = ({
       >
         <CardContent className="pb-6">
           <div className="flex flex-col gap-6">
-            <div className="flex items-center gap-3">
-              <Avatar className="size-16">
-                <AvatarFallback className="text-lg">
-                  <HugeiconsIcon className="size-6" icon={StoreIcon} />
-                </AvatarFallback>
-              </Avatar>
-              <div className="flex flex-col gap-1">
-                <span className="text-section-title">{organization.name}</span>
-                <span className="text-muted-foreground text-sm">
-                  Logo uploads are not available yet.
-                </span>
-              </div>
-            </div>
-
-            {/* Name & Slug */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <form.Field name="name">
                 {(field) => (

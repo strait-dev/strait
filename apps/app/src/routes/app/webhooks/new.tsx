@@ -23,11 +23,8 @@ import { useState } from "react";
 import { z } from "zod/v4";
 import ErrorComponent from "@/components/common/error-component";
 import { PageHeading } from "@/components/common/page-heading";
-import {
-  EVERY_RUN,
-  RunChoiceFields,
-  runChoiceFields,
-} from "@/components/webhooks/webhook-runs";
+import { EVERY_RUN, runChoiceFields } from "@/components/webhooks/run-choice";
+import { RunChoiceFields } from "@/components/webhooks/webhook-runs";
 import {
   type CreateWebhookResult,
   useCreateWebhook,
@@ -41,83 +38,85 @@ const EVENTS = [
   {
     value: "run.completed",
     label: "Run completed",
-    description: "Fired when a run completes",
+    description: "When a run completes",
   },
   {
     value: "run.failed",
     label: "Run failed",
-    description: "Fired when a run fails, also when it becomes a dead letter",
+    description: "When a run fails, also when it becomes a dead letter",
   },
   {
     value: "run.timed_out",
     label: "Run timed out",
-    description: "Fired when a run goes over its timeout",
+    description: "When a run goes over its timeout",
   },
   {
     value: "run.canceled",
     label: "Run canceled",
-    description: "Fired when a run is canceled or expires before it starts",
+    description: "When a run is canceled or expires before it starts",
   },
   {
     value: "undo.completed",
     label: "Undo completed",
-    description: "Fired when every undo job of a pipeline run completed",
+    description: "When every undo job of a pipeline run completed",
   },
   {
     value: "undo.failed",
     label: "Undo failed",
-    description: "Fired when an undo job of a pipeline run failed",
+    description: "When an undo job of a pipeline run failed",
   },
   {
     value: "slo.budget_warning",
     label: "SLO budget warning",
-    description: "Fired when SLO error budget is running low",
+    description: "When SLO error budget is running low",
   },
   {
     value: "approval.requested",
     label: "Approval requested",
-    description: "Fired when an approval starts to wait for an answer",
+    description: "When an approval starts to wait for an answer",
   },
   {
     value: "approval.escalated",
     label: "Approval escalated",
-    description: "Fired when the escalation list may answer an approval",
+    description: "When the escalation list may answer an approval",
   },
   {
     value: "approval.approved",
     label: "Approval approved",
-    description: "Fired when an approval is approved",
+    description: "When an approval is approved",
   },
   {
     value: "approval.rejected",
     label: "Approval rejected",
-    description: "Fired when an approval is rejected",
+    description: "When an approval is rejected",
   },
   {
     value: "approval.expired",
     label: "Approval expired",
-    description: "Fired when nobody answered an approval in time",
+    description: "When nobody answered an approval in time",
   },
   {
     value: "approval.canceled",
     label: "Approval canceled",
-    description: "Fired when the run of an approval ended first",
+    description: "When the run of an approval ended first",
   },
   {
     value: "run.version_held",
     label: "Run held",
     description:
-      "Fired when a workflow run is paused because its code version is gone",
+      "When a workflow run is paused because its code version is gone",
   },
   {
     value: "cleanup.failed",
     label: "Workflow cleanup failed",
-    description: "Fired when a cleanup run ends and leaves a cleanup undone",
+    description: "When a cleanup run ends and leaves a cleanup undone",
   },
 ] as const;
 
 const createWebhookSchema = z.object({
-  webhook_url: z.url("Must be a valid URL"),
+  webhook_url: z.url(
+    "Enter a full address, as in https://example.com/webhooks"
+  ),
   event_types: z.array(z.string()).min(1, "Select at least one event type"),
   kinds: z.array(z.enum(RUN_KINDS)).min(1, "Select at least one kind of run"),
   topLevelOnly: z.boolean(),
@@ -167,7 +166,7 @@ function CreateWebhookPage() {
       {
         loading: "Creating webhook…",
         success: "Webhook created. Copy the signing secret now.",
-        error: "Failed to create webhook. Please try again.",
+        error: "Unable to create webhook. Try again.",
       }
     );
   }
@@ -191,7 +190,7 @@ function CreateWebhookPage() {
       />
 
       {createdWebhook && (
-        <Alert className="mb-6 max-w-3xl" variant="success">
+        <Alert className="mb-6 max-w-4xl" variant="success">
           <HugeiconsIcon className="size-4" icon={CheckIcon} />
           <AlertTitle>Webhook created</AlertTitle>
           <AlertDescription>
@@ -219,7 +218,7 @@ function CreateWebhookPage() {
       )}
 
       <form
-        className="max-w-3xl space-y-6"
+        className="max-w-4xl space-y-6"
         onSubmit={(e) => {
           e.preventDefault();
           handleSubmit();
@@ -227,7 +226,7 @@ function CreateWebhookPage() {
       >
         <Card>
           <CardHeader>
-            <CardTitle>Endpoint</CardTitle>
+            <CardTitle level={2}>Endpoint</CardTitle>
             <CardDescription>
               The address that receives the events.
             </CardDescription>
@@ -250,19 +249,19 @@ function CreateWebhookPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Event types</CardTitle>
+            <CardTitle level={2}>Event types</CardTitle>
             <CardDescription>
               Strait calls the address for each of these.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <Field>
-              <div className="grid gap-2">
+              <div className="grid gap-2 lg:grid-cols-2">
                 {EVENTS.map((event) => {
                   const checked = eventTypes.includes(event.value);
                   return (
                     <label
-                      className="relative flex w-full cursor-pointer items-start gap-2 rounded-md border border-input p-4 hover:bg-muted/50 has-[:checked]:border-ring"
+                      className="relative flex w-full cursor-pointer items-start gap-2 rounded-md border border-input px-3 py-2.5 transition-colors duration-150 hover:bg-muted/50 has-[:checked]:border-foreground/40 has-[:checked]:bg-muted/60"
                       htmlFor={`event-type-${event.value}`}
                       key={event.value}
                     >
@@ -276,11 +275,11 @@ function CreateWebhookPage() {
                         }
                         type="checkbox"
                       />
-                      <span className="grid grow gap-1">
-                        <span className="text-section-title">
+                      <span className="grid grow gap-0.5">
+                        <span className="font-medium text-sm">
                           {event.label}
                         </span>
-                        <span className="text-description text-muted-foreground">
+                        <span className="text-muted-foreground text-xs leading-normal">
                           {event.description}
                         </span>
                       </span>
@@ -299,7 +298,7 @@ function CreateWebhookPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Runs</CardTitle>
+            <CardTitle level={2}>Runs</CardTitle>
             <CardDescription>
               Choose which runs the run events are about. The other events do
               not look at this.

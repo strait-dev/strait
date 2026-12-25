@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { ApiHelper, expect, test } from "../../fixtures";
-import { checkUntilChecked } from "../../support/navigation";
+import { checkUntilChecked, selectTab } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
 import { webhookRow } from "../../support/webhooks";
 
@@ -97,6 +97,7 @@ test.describe("Webhook CRUD", () => {
   test("the runs of a webhook can be narrowed", async ({ page }) => {
     const { id } = await seedWebhook("webhook-runs");
     await page.goto(`/app/webhooks/${id}`, { waitUntil: "domcontentloaded" });
+    await selectTab(page, "Settings");
 
     const jobRuns = page.getByRole("checkbox", { name: "Job runs" });
     await expect(jobRuns).toBeChecked();
@@ -105,6 +106,7 @@ test.describe("Webhook CRUD", () => {
     await expect(page.getByText("Webhook changed.")).toBeVisible();
 
     await page.reload({ waitUntil: "domcontentloaded" });
+    await selectTab(page, "Settings");
     await expect(jobRuns).not.toBeChecked();
     await expect(
       page.getByRole("checkbox", { name: "Pipeline runs" })

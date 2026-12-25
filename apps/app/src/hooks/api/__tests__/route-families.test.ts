@@ -52,6 +52,7 @@ vi.mock("@tanstack/react-start", async (original) => ({
   },
 }));
 vi.mock("@tanstack/react-start/server", () => ({
+  getRequest: () => new Request("http://app.test/"),
   getRequestHeaders: () => new Headers(),
 }));
 vi.mock("@/lib/auth.server", () => ({
@@ -185,15 +186,15 @@ describe("the list of runs", () => {
       })
     );
 
-    expect(
-      Object.fromEntries(new URL(`http://api.test${called()}`).searchParams)
-    ).toEqual({
-      kind: "pipeline",
-      target_id: ID,
-      top_level: "true",
-      statuses: "failed,timed_out",
-      limit: "20",
-    });
+    const sent = [...new URL(`http://api.test${called()}`).searchParams];
+    expect(sent.sort()).toEqual([
+      ["kind", "pipeline"],
+      ["limit", "20"],
+      ["statuses", "failed"],
+      ["statuses", "timed_out"],
+      ["target_id", ID],
+      ["top_level", "true"],
+    ]);
   });
 });
 

@@ -41,9 +41,11 @@ const MagicLinkForm = ({ redirectTo, disabled }: MagicLinkFormProps) => {
           provider: "magic-link",
         });
         toast.error(
-          result.error.message ?? "Failed to send magic link. Please try again."
+          result.error.message ?? "Unable to send magic link. Try again."
         );
-        throw new Error(result.error.message ?? "Failed to send magic link");
+        throw new Error(
+          result.error.message ?? "Unable to send magic link. Try again."
+        );
       }
 
       getPostHog()?.capture("auth_signed_in", { method: "magic_link" });

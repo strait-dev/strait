@@ -16,12 +16,13 @@ import {
   DescriptionTerm,
 } from "@setluca/ui/components/description-list";
 import { Shell } from "@setluca/ui/components/shell";
-import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import ApprovalOutcome from "@/components/approvals/approval-outcome";
+import { ApprovalStatusBadge } from "@/components/approvals/approval-status";
 import DecideForm from "@/components/approvals/decide-form";
+import { NextApproval } from "@/components/approvals/next-approval";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
@@ -38,17 +39,13 @@ import {
 } from "@/hooks/api/use-approvals";
 import { membersQueryOptions } from "@/hooks/auth/use-member";
 import { apiErrorStatus } from "@/lib/api-error-status";
-import {
-  type ApprovalNames,
-  approvalBadge,
-  approverLabel,
-  isWaiting,
-} from "@/lib/approvals";
+import { type ApprovalNames, approverLabel, isWaiting } from "@/lib/approvals";
 import {
   isMissingEntityError,
   loadEntityOrNotFound,
 } from "@/lib/missing-entity";
 import { idParams } from "@/lib/public-id";
+import { shortRunId } from "@/lib/run-id";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
@@ -84,6 +81,8 @@ export const Route = createFileRoute("/app/approvals/$id")({
     return { session };
   },
   head: () => ({ meta: seo({ title: "Approval" }) }),
+  // The page links to the next approval, which starts with an empty form.
+  remountDeps: ({ params }) => params,
   pendingComponent: DetailPageSkeleton,
   errorComponent: ErrorComponent,
   // Inline: the route splitter cannot export a component the page also uses.
@@ -139,10 +138,9 @@ function ApprovalPage() {
   return (
     <Shell>
       <PageHeading
-        badge={<StatusBadge showDot {...approvalBadge(approval)} />}
+        badge={<ApprovalStatusBadge approval={approval} />}
         description={
           <>
-            {" "}
             Asked <RelativeTime value={approval.requested_at} />
             {waiting && approval.expires_at ? (
               <>
@@ -157,15 +155,15 @@ function ApprovalPage() {
 
       {loadError ? (
         <InlineError
-          message="This approval could not be refreshed"
+          message="Unable to refresh this approval. Try again."
           onRetry={() => refetch()}
         />
       ) : null}
 
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-6">
         <section
           aria-label="Answer"
-          className="flex flex-col gap-3 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="flex flex-col gap-3 rounded-lg outline-none focus-visible:outline-focus"
           ref={answerRef}
           tabIndex={-1}
         >
@@ -188,6 +186,7 @@ function ApprovalPage() {
                 names={names}
                 userId={session.user.id}
               />
+              <NextApproval after={approval.id} />
             </>
           )}
         </section>
@@ -230,7 +229,7 @@ function WaitingApproval({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>This waits for you</CardTitle>
+        <CardTitle level={2}>This waits for you</CardTitle>
       </CardHeader>
       <CardContent>
         <DecideForm
@@ -263,10 +262,10 @@ function ApprovalDetails({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Details</CardTitle>
+        <CardTitle level={2}>Details</CardTitle>
       </CardHeader>
       <CardContent className="break-words">
-        <DescriptionList size="sm">
+        <DescriptionList orientation="horizontal" size="sm">
           {approval.requested_by ? (
             <>
               <DescriptionTerm>Asked by</DescriptionTerm>
@@ -302,9 +301,20 @@ function ApprovalDetails({
             </>
           ) : null}
           <DescriptionTerm>Run</DescriptionTerm>
-          <DescriptionDetails className="flex min-w-0 items-center gap-2 font-mono">
-            <span className="min-w-0 break-all">{approval.run_id}</span>
-            <CopyButton aria-label="Copy run ID" text={approval.run_id} />
+          <DescriptionDetails className="flex min-w-0 items-center gap-1">
+            <Link
+              className="type-id underline underline-offset-4 focus-visible:outline-focus"
+              params={{ id: approval.run_id }}
+              title={approval.run_id}
+              to="/app/runs/$id"
+            >
+              {shortRunId(approval.run_id)}
+            </Link>
+            <CopyButton
+              aria-label="Copy run ID"
+              className="size-7"
+              text={approval.run_id}
+            />
           </DescriptionDetails>
         </DescriptionList>
       </CardContent>

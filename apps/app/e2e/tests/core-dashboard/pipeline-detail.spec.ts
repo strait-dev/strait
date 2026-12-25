@@ -18,7 +18,7 @@ test.describe("Pipeline detail dashboard", () => {
     await data?.cleanup.run();
   });
 
-  test("renders pipeline runs, DAG steps, settings, and pause state", async ({
+  test("renders pipeline runs, steps, settings, and pause state", async ({
     page,
   }) => {
     const job = await data.job("pipeline-detail-step");
@@ -58,6 +58,10 @@ test.describe("Pipeline detail dashboard", () => {
       page.getByText(/running|completed|failed/i).first()
     ).toBeVisible();
 
+    const steps = page.getByRole("region", { name: "Steps" });
+    await expect(steps.getByText("fetch-record").first()).toBeVisible();
+    await expect(steps.getByText("Job").first()).toBeVisible();
+
     await selectTab(page, "Recent runs");
     await expect(
       page.getByRole("tabpanel", { name: "Recent runs" }).getByRole("table")
@@ -70,10 +74,6 @@ test.describe("Pipeline detail dashboard", () => {
         ),
       })
     ).toBeVisible();
-
-    await selectTab(page, "DAG");
-    await expect(page.getByText("fetch-record")).toBeVisible();
-    await expect(page.getByText("Job").first()).toBeVisible();
 
     await selectTab(page, "Settings");
     await expect(page.getByText("Version policy")).toBeVisible();

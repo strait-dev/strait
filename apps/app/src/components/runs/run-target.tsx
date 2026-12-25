@@ -8,7 +8,7 @@ export function RunKindBadge({ kind }: { kind: RunKind }) {
   return <Badge variant="outline">{RUN_KIND_LABELS[kind]}</Badge>;
 }
 
-const TARGET_PAGES = {
+export const TARGET_PAGES = {
   job: "/app/jobs/$id",
   pipeline: "/app/pipelines/$id",
   workflow: "/app/workflows/$id",

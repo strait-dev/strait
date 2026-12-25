@@ -1,12 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@setluca/ui/components/badge";
 import { Button } from "@setluca/ui/components/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@setluca/ui/components/card";
 import { CodeBlock } from "@setluca/ui/components/code-block";
 import {
   Tabs,
@@ -14,10 +7,12 @@ import {
   TabsList,
   TabsTrigger,
 } from "@setluca/ui/components/tabs";
-import { useState } from "react";
+import { cn } from "@setluca/ui/utils";
+import { type ReactNode, useState } from "react";
+import { DocsLink } from "@/components/common/docs-link";
+import { PageHeading } from "@/components/common/page-heading";
 import { useOrganizationRole } from "@/hooks/auth/use-permissions";
-import { ArrowUpRightIcon, CheckCircleIcon, PlusIcon } from "@/lib/icons";
-import { DOCS_URL } from "@/lib/project-links";
+import { CheckIcon, PlusIcon } from "@/lib/icons";
 import type { AuthUser } from "@/routes/__root";
 import CreateProjectDialog from "../project/create-project-dialog";
 
@@ -35,7 +30,11 @@ const JOB_CODE = `import { defineJob, serve } from "@strait/ts";
 import { z } from "zod";
 
 const summarize = defineJob(
-  { slug: "summarize", name: "Summarize", input: z.object({ text: z.string() }) },
+  {
+    slug: "summarize",
+    name: "Summarize",
+    input: z.object({ text: z.string() }),
+  },
   async (input) => ({ summary: input.text.slice(0, 80) })
 );
 
@@ -45,39 +44,84 @@ const SYNC_COMMANDS = `brew install strait-dev/tap/strait
 strait login
 strait sync --url https://your-app.example.com/api/strait --env production`;
 
-const StepHeader = ({
-  children,
-  completed,
-  step,
-}: {
-  children: string;
-  completed?: boolean;
+type StepProps = {
+  children: ReactNode;
+  description: ReactNode;
+  state: "done" | "next" | "later";
   step: number;
-}) => (
-  <CardHeader className="pb-2">
-    <div className="flex items-center gap-3">
-      <Badge
-        radius="pill"
-        size="lg"
-        variant={completed ? "success-light" : "secondary-outline"}
-      >
-        {completed ? <HugeiconsIcon icon={CheckCircleIcon} size={14} /> : step}
-      </Badge>
-      <CardTitle>{children}</CardTitle>
+  title: string;
+};
+
+const MARKERS = {
+  done: "border-transparent bg-success/15 text-success",
+  next: "border-transparent bg-foreground text-background",
+  later: "bg-background text-muted-foreground",
+} as const;
+
+/** One step on the line that joins them. The marker says which one is next. */
+const Step = ({ children, description, state, step, title }: StepProps) => (
+  <li
+    aria-current={state === "next" ? "step" : undefined}
+    className="group relative grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-4 pb-10 last:pb-0"
+  >
+    <span
+      aria-hidden="true"
+      className="absolute start-3.5 top-9 bottom-2 w-px -translate-x-1/2 bg-border group-last:hidden"
+    />
+    <span
+      className={cn(
+        "flex size-7 items-center justify-center rounded-full border font-medium text-xs tabular-nums",
+        MARKERS[state]
+      )}
+    >
+      {state === "done" ? (
+        <HugeiconsIcon aria-hidden="true" icon={CheckIcon} size={14} />
+      ) : (
+        <span aria-hidden="true">{step}</span>
+      )}
+      <span className="sr-only">
+        {state === "done" ? `Step ${step}, done` : `Step ${step}`}
+      </span>
+    </span>
+    <div className="flex min-w-0 flex-col gap-3 pt-0.5">
+      <div className="flex flex-col gap-1">
+        <h2 className="type-section">{title}</h2>
+        <p className="max-w-prose text-pretty text-muted-foreground text-sm leading-normal">
+          {description}
+        </p>
+      </div>
+      {children}
     </div>
-  </CardHeader>
+  </li>
 );
 
-const DocsLink = ({ path, children }: { path: string; children: string }) => (
-  <a
-    className="text-foreground underline underline-offset-4"
-    href={`${DOCS_URL}${path}`}
-    rel="noopener noreferrer"
-    target="_blank"
-  >
-    {children}
-  </a>
-);
+const GUIDES = [
+  {
+    path: "/concepts/durable-workflows",
+    title: "Write a workflow",
+    description:
+      "Durable functions that wait, retry and pick up where they stopped.",
+  },
+  {
+    path: "/concepts/pipelines",
+    title: "Join jobs in a pipeline",
+    description: "A fixed graph of steps, with approvals between them.",
+  },
+  {
+    path: "/guides/private-workers",
+    title: "Run on your own workers",
+    description: "For code that no public address can reach.",
+  },
+] as const;
+
+const projectText = (hasProject: boolean, mayCreate: boolean) => {
+  if (hasProject) {
+    return "Your project is open. It holds your jobs, pipelines and workflows.";
+  }
+  return mayCreate
+    ? "A project holds your jobs, pipelines and workflows, with their runs and their keys."
+    : "A project holds your jobs, pipelines and workflows. Ask an owner or admin of your organization for a role in one.";
+};
 
 export const GettingStarted = ({ user }: Props) => {
   const [createOpen, setCreateOpen] = useState(false);
@@ -89,27 +133,21 @@ export const GettingStarted = ({ user }: Props) => {
   );
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-3xl space-y-6">
-      <div>
-        <h1 className="text-balance text-h4">Get started</h1>
-        <p className="mt-1 text-muted-foreground">
-          Follow these steps to set up your first job.
-        </p>
-      </div>
-
-      <div className="space-y-4">
-        <Card>
-          <StepHeader completed={hasProject} step={1}>
-            Create a project
-          </StepHeader>
-          <CardContent className="pl-6 sm:pl-14">
-            <p className="text-muted-foreground text-sm">
-              {role && !(canCreateProject || hasProject)
-                ? "Projects hold your jobs, pipelines and workflows. Ask an owner or admin of your organization for a role in one."
-                : "Projects hold your jobs, pipelines and workflows."}
-            </p>
+    <div className="grid min-w-0 gap-x-16 gap-y-10 xl:grid-cols-[minmax(0,44rem)_minmax(0,18rem)]">
+      <div className="flex min-w-0 flex-col gap-8">
+        <PageHeading
+          description="Four steps, from an empty project to a job of yours that Strait runs, retries and records."
+          title="Get your first job running"
+        />
+        <ol className="flex flex-col">
+          <Step
+            description={projectText(hasProject, canCreateProject || !role)}
+            state={hasProject ? "done" : "next"}
+            step={1}
+            title="Create a project"
+          >
             {canCreateProject && !hasProject ? (
-              <div className="mt-3">
+              <div>
                 <Button
                   onClick={() => setCreateOpen(true)}
                   variant="brand-solid"
@@ -119,18 +157,15 @@ export const GettingStarted = ({ user }: Props) => {
                 </Button>
               </div>
             ) : null}
-          </CardContent>
-        </Card>
+          </Step>
 
-        <Card>
-          <StepHeader step={2}>Install the TypeScript SDK</StepHeader>
-          <CardContent className="pl-6 sm:pl-14">
-            <p className="text-muted-foreground text-sm">
-              Add it to your app. In{" "}
-              <DocsLink path="/sdks/other-languages">another language</DocsLink>
-              , call the REST API.
-            </p>
-            <Tabs className="mt-3" defaultValue="npm">
+          <Step
+            description="Add it to the app that holds your code. In another language, call the REST API."
+            state={hasProject ? "next" : "later"}
+            step={2}
+            title="Install the TypeScript SDK"
+          >
+            <Tabs defaultValue="npm">
               <TabsList>
                 {INSTALLS.map((tab) => (
                   <TabsTrigger key={tab.value} value={tab.value}>
@@ -144,45 +179,57 @@ export const GettingStarted = ({ user }: Props) => {
                 </TabsContent>
               ))}
             </Tabs>
-          </CardContent>
-        </Card>
+            <DocsLink path="/sdks/other-languages">
+              Use another language
+            </DocsLink>
+          </Step>
 
-        <Card>
-          <StepHeader step={3}>Write a job and serve it</StepHeader>
-          <CardContent className="flex flex-col gap-3 pl-6 sm:pl-14">
-            <p className="text-muted-foreground text-sm">
-              Strait calls your app at this route. In Next.js it is{" "}
-              <code className="font-mono">app/api/strait/route.ts</code>. Set{" "}
-              <code className="font-mono">STRAIT_SIGNING_SECRET</code> where
-              your app runs, to a secret of 32 characters or more.
-            </p>
+          <Step
+            description={
+              <>
+                Strait calls your app at this route. In Next.js it is{" "}
+                <code className="type-id">app/api/strait/route.ts</code>. Set{" "}
+                <code className="type-id">STRAIT_SIGNING_SECRET</code> where
+                your app runs, to a secret of 32 characters or more.
+              </>
+            }
+            state="later"
+            step={3}
+            title="Write a job and serve it"
+          >
             <CodeBlock code={JOB_CODE} language="ts" />
-          </CardContent>
-        </Card>
+          </Step>
 
-        <Card>
-          <StepHeader step={4}>Deploy your app and sync it</StepHeader>
-          <CardContent className="flex flex-col gap-3 pl-6 sm:pl-14">
-            <p className="text-muted-foreground text-sm">
-              A sync tells Strait which code is live. The first one also needs
-              the signing secret:{" "}
-              <DocsLink path="/guides/sync-endpoint">how a sync works</DocsLink>
-              .
-            </p>
+          <Step
+            description="A sync tells Strait which code is live. The first one also needs the signing secret."
+            state="later"
+            step={4}
+            title="Deploy your app and sync it"
+          >
             <CodeBlock code={SYNC_COMMANDS} language="bash" />
-          </CardContent>
-        </Card>
+            <DocsLink path="/guides/sync-endpoint">How a sync works</DocsLink>
+          </Step>
+        </ol>
       </div>
 
-      {/* Docs link */}
-      <div className="flex justify-center pb-4">
-        <a href={DOCS_URL} rel="noopener noreferrer" target="_blank">
-          <Button variant="outline">
-            Read the full documentation
-            <HugeiconsIcon className="size-4" icon={ArrowUpRightIcon} />
-          </Button>
-        </a>
-      </div>
+      <aside
+        aria-labelledby="after-the-first-job"
+        className="flex flex-col gap-4 xl:sticky xl:top-8 xl:self-start xl:pt-2"
+      >
+        <h2 className="type-eyebrow" id="after-the-first-job">
+          After the first job
+        </h2>
+        <ul className="grid gap-5 sm:grid-cols-3 xl:grid-cols-1">
+          {GUIDES.map((guide) => (
+            <li className="flex flex-col items-start gap-1" key={guide.path}>
+              <DocsLink path={guide.path}>{guide.title}</DocsLink>
+              <p className="text-pretty text-muted-foreground text-sm leading-normal">
+                {guide.description}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </aside>
 
       {organizationId && canCreateProject ? (
         <CreateProjectDialog

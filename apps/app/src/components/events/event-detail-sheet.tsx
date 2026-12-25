@@ -46,12 +46,12 @@ export function EventDetailSheet({ eventId, onClose }: EventDetailSheetProps) {
     >
       <SheetContent className="flex flex-col overflow-y-auto">
         <SheetHeader>
-          <SheetTitle className="font-mono text-sm">{eventId}</SheetTitle>
+          <SheetTitle className="type-id break-all">{eventId}</SheetTitle>
         </SheetHeader>
         <div className="mt-4 flex-1 space-y-6 overflow-y-auto px-6 pb-6">
           {isError ? (
             <InlineError
-              message="The event could not be read"
+              message="Unable to load the event. Try again."
               onRetry={() => refetch()}
             />
           ) : null}
@@ -83,7 +83,7 @@ function EventFacts({ event }: { event: EventDetail }) {
       </DescriptionList>
 
       <section aria-label="What it did" className="space-y-2">
-        <h3 className="text-section-title">What it did</h3>
+        <h3 className="type-section">What it did</h3>
         {outcomes.length === 0 && endedWaits.length === 0 ? (
           <p className="text-muted-foreground text-sm">
             {event.key && !event.delivered_at
@@ -123,7 +123,7 @@ function EventFacts({ event }: { event: EventDetail }) {
       </section>
 
       <section aria-label="Payload" className="space-y-2">
-        <h3 className="text-section-title">Payload</h3>
+        <h3 className="type-section">Payload</h3>
         <CodeBlock
           code={
             event.payload == null

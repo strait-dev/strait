@@ -18,6 +18,8 @@
   --success: oklch(53% 0.15 148);
   --success-accent: oklch(45% 0.13 148);
   --warning: oklch(84% 0.17 92);
+  /* The yellow of a badge is too light for a thin line or an icon on white. */
+  --status-waiting: oklch(62% 0.13 80);
   --warning-accent: oklch(45% 0.1 80);
   /* Pinker than the brand, so an error never reads as the brand. */
   --destructive: oklch(55% 0.22 20);
@@ -39,6 +41,7 @@
   --success: oklch(76% 0.19 150);
   --success-accent: oklch(82% 0.17 150);
   --warning: oklch(85% 0.16 92);
+  --status-waiting: var(--warning);
   --warning-accent: oklch(87% 0.14 92);
   --destructive: oklch(66% 0.21 12);
   --destructive-accent: oklch(78% 0.14 12);
@@ -46,4 +49,98 @@
   --attention-foreground: var(--warning-foreground);
   --attention-soft: var(--warning-soft);
   --attention-accent: var(--warning-accent);
+}
+
+/*
+ * The type scale of the dashboard, on top of the steps of @setluca/ui. A page has one title, its sections one step
+ * under it, and an eyebrow names a group. The names do not start with `text-`, which `cn` would read as a color.
+ */
+@utility type-section {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.006em;
+}
+
+@utility type-eyebrow {
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+@utility type-figure {
+  font-size: 1.5rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+@utility type-id {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums slashed-zero;
+  letter-spacing: -0.01em;
+}
+
+/*
+ * The frame that every page shares. It is not in a layer, so it wins over the padding that the library gives a shell
+ * and a page does not set its own.
+ */
+[data-slot="shell"] {
+  gap: 1.25rem;
+  max-width: 96rem;
+  padding: 1.25rem 1rem 3rem;
+  margin-inline: auto;
+}
+
+@media (width >= 48rem) {
+  [data-slot="shell"] {
+    padding: 1.75rem 2rem 4rem;
+  }
+}
+
+[data-slot="page-header-title"] {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+[data-slot="page-header-description"] {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+[data-slot="table"],
+[data-slot="data-grid-table"] {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-slot="table-head"],
+[data-slot="data-grid-table-head-cell"] {
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+
+.loading-line {
+  opacity: 0;
+  transform: scaleX(0);
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+
+.loading-line[data-loading] {
+  opacity: 1;
+  transform: scaleX(0.9);
+  transition:
+    opacity var(--duration-fast) var(--ease-out) 250ms,
+    transform 6s cubic-bezier(0.05, 0.7, 0.1, 1) 250ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-line[data-loading] {
+    transform: none;
+    transition: opacity 0s 250ms;
+  }
 }

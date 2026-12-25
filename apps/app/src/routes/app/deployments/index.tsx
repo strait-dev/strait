@@ -107,13 +107,10 @@ function DeploymentsPage() {
       size: 340,
       cell: ({ row }) => (
         <div className="flex max-w-[420px] flex-col gap-0.5">
-          <span
-            className="truncate font-mono text-sm"
-            title={row.original.artifact_uri}
-          >
+          <span className="type-id truncate" title={row.original.artifact_uri}>
             {row.original.artifact_uri}
           </span>
-          <span className="font-mono text-muted-foreground text-xs">
+          <span className="type-id text-muted-foreground">
             {row.original.id}
           </span>
         </div>
@@ -140,7 +137,7 @@ function DeploymentsPage() {
       header: "Runtime",
       size: 90,
       cell: ({ row }) => (
-        <span className="font-mono text-xs">{row.original.runtime}</span>
+        <span className="type-id">{row.original.runtime}</span>
       ),
     },
     {
@@ -186,6 +183,7 @@ function DeploymentsPage() {
         empty={{
           icon: DeploymentIcon,
           title: "No deployments yet",
+          docs: { label: "How to deploy", path: "/guides/deployment" },
           description: "Deploy with the Strait CLI to see it here.",
         }}
         footer={<ListFooter page={data} pagination={pagination} />}

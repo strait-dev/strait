@@ -12,6 +12,7 @@ import {
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { ThemeProvider } from "next-themes";
+import { MotionProvider } from "@/components/providers/motion-provider";
 import { getSession } from "@/lib/auth-handler";
 import { captureException } from "@/lib/sentry";
 import { seo, siteStructuredData } from "@/lib/seo";
@@ -128,7 +129,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           storageKey="strait-theme"
           themes={["light", "dark"]}
         >
-          {children}
+          <MotionProvider>{children}</MotionProvider>
           <Toaster position="bottom-right" />
           {import.meta.env.DEV &&
             import.meta.env.VITE_DISABLE_DEVTOOLS !== "1" && (

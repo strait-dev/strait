@@ -58,19 +58,19 @@ const PersonalInfo = ({ user }: Props) => {
                 });
                 if (result.error) {
                   throw new Error(
-                    result.error.message ?? "Failed to change email"
+                    result.error.message ?? "Unable to change email. Try again."
                   );
                 }
               }
             }),
             {
-              loading: "Updating data…",
+              loading: "Saving profile…",
               success: emailChanged
-                ? "Data updated! Check your new email for a verification link."
-                : "Data updated",
+                ? "Profile saved. Open the link we sent to your new email."
+                : "Profile saved",
               error: (err: unknown) => {
                 captureException(err);
-                return "Something went wrong while updating your data";
+                return "Unable to save your profile. Try again.";
               },
             }
           );
@@ -86,8 +86,10 @@ const PersonalInfo = ({ user }: Props) => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Your data</CardTitle>
-        <CardDescription>Update your personal information</CardDescription>
+        <CardTitle level={2}>Profile</CardTitle>
+        <CardDescription>
+          Your name and the email you sign in with.
+        </CardDescription>
       </CardHeader>
       <form
         onSubmit={(e) => {
@@ -116,7 +118,7 @@ const PersonalInfo = ({ user }: Props) => {
                     id={field.name}
                     onBlur={field.handleBlur}
                     onInput={(e) => field.handleChange(e.currentTarget.value)}
-                    placeholder="Enter your full name"
+                    placeholder="Ada Lovelace"
                     type="text"
                     value={field.state.value}
                   />
@@ -148,7 +150,7 @@ const PersonalInfo = ({ user }: Props) => {
                     id={field.name}
                     onBlur={field.handleBlur}
                     onInput={(e) => field.handleChange(e.currentTarget.value)}
-                    placeholder="Enter your email"
+                    placeholder="you@example.com"
                     type="email"
                     value={field.state.value}
                   />

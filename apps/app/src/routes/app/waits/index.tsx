@@ -18,7 +18,7 @@ import { PageHeading } from "@/components/common/page-heading";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import { waitColumns } from "@/components/events/wait-columns";
-import WaitDetail from "@/components/events/wait-detail";
+import { WaitDetailSheet } from "@/components/events/wait-detail-sheet";
 import { RESOURCE_TABLE_CLASS_NAMES } from "@/components/tables/resource-table";
 import { TableEmpty } from "@/components/tables/table-empty";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
@@ -27,6 +27,7 @@ import { waitsQueryOptions } from "@/hooks/api/use-waits";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
+import { capitalize } from "@/lib/format";
 import { ClockIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
 import { WAIT_STATUSES } from "@/lib/status";
@@ -88,7 +89,7 @@ function WaitsPage() {
     enabled: hasProject,
   });
 
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const typed = data as PaginatedResponse<Wait> | undefined;
 
@@ -125,13 +126,13 @@ function WaitsPage() {
     });
   }
 
-  function handleRowClick(wait: Wait) {
-    setExpandedId((prev) => (prev === wait.id ? null : wait.id));
-  }
-
   const emptyState = hasProject ? (
     <TableEmpty
       description="A run that waits for an event shows up here, with the key it waits for."
+      docs={{
+        label: "Wait for an event in a run",
+        path: "/guides/wait-for-events",
+      }}
       icon={ClockIcon}
       onClearFilters={
         search.query || selectedStatuses.length > 0
@@ -146,7 +147,7 @@ function WaitsPage() {
               })
           : undefined
       }
-      title="No waits"
+      title="Nothing is waiting"
     />
   ) : (
     <NoProjectState user={session.user} />
@@ -158,7 +159,7 @@ function WaitsPage() {
         description="Runs that wait for an event, and the key that each one waits for."
         title="Waits"
       />
-      <div className="flex items-center gap-3 pb-2.5">
+      <div className="flex items-center gap-3">
         <SearchField
           onQueryChange={(query) =>
             navigate({
@@ -172,7 +173,7 @@ function WaitsPage() {
         <FacetedStatusFilter
           onChange={handleStatusFiltersChange}
           options={WAIT_STATUSES.map((status) => ({
-            label: status,
+            label: capitalize(status.replaceAll("_", " ")),
             value: status,
           }))}
           values={selectedStatuses}
@@ -183,7 +184,9 @@ function WaitsPage() {
         <DataGrid
           emptyMessage={emptyState}
           loading={tableData.isLoading}
-          onRowClick={rowClickGuard.guardRowClick(handleRowClick)}
+          onRowClick={rowClickGuard.guardRowClick((wait: Wait) =>
+            setOpenId(wait.id)
+          )}
           recordCount={
             tableData.isHydrated ? table.getRowModel().rows.length : 0
           }
@@ -213,13 +216,10 @@ function WaitsPage() {
         </DataGrid>
       </section>
 
-      {/* Expanded detail */}
-      {expandedId && (
-        <WaitDetail
-          onClose={() => setExpandedId(null)}
-          wait={waits.find((wait) => wait.id === expandedId) ?? null}
-        />
-      )}
+      <WaitDetailSheet
+        onClose={() => setOpenId(null)}
+        wait={waits.find((wait) => wait.id === openId) ?? null}
+      />
     </Shell>
   );
 }

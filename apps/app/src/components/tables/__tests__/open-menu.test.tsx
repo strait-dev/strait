@@ -13,6 +13,11 @@ vi.stubGlobal(
     disconnect = vi.fn();
   }
 );
+vi.stubGlobal("matchMedia", () => ({
+  addEventListener: vi.fn(),
+  matches: false,
+  removeEventListener: vi.fn(),
+}));
 
 const page = (status: string, onClick: () => void) => (
   <ResourceGrid

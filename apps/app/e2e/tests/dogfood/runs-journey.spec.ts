@@ -46,10 +46,12 @@ test.describe("Dogfood runs journey", () => {
         .first()
         .click();
       await expect(page).toHaveURL(new RegExp(`/app/runs/${failed.run.id}`));
+      await expect(page.getByText(failed.run.id, { exact: true })).toBeVisible({
+        timeout: 15_000,
+      });
       await expect(
-        page.getByRole("heading", { name: failed.run.id })
-      ).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByText("What happened")).toBeVisible();
+        page.getByRole("region", { name: "What happened" })
+      ).toBeVisible();
       await expect(page.getByRole("tab", { name: /Payload/ })).toBeVisible();
       await expect(page.getByRole("tab", { name: /Response/ })).toBeVisible();
     } finally {
@@ -79,7 +81,7 @@ test.describe("Dogfood runs journey", () => {
       await page.goto(`/app/runs/${run.id}`, {
         waitUntil: "domcontentloaded",
       });
-      await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+      await expect(page.getByText(run.id, { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.getByRole("button", { name: "Cancel run" }).click();
 

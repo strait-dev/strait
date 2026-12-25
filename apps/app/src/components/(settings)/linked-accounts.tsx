@@ -56,7 +56,9 @@ const LinkedAccounts = () => {
       });
     } catch (error) {
       captureException(error);
-      toast.error(`Failed to link ${PROVIDER_LABELS[provider] ?? provider}.`);
+      toast.error(
+        `Unable to link ${PROVIDER_LABELS[provider] ?? provider}. Try again.`
+      );
       setLinkingProvider(null);
     }
   };
@@ -77,7 +79,7 @@ const LinkedAccounts = () => {
       toast.error(
         error instanceof Error
           ? error.message
-          : `Failed to unlink ${PROVIDER_LABELS[provider] ?? provider}.`
+          : `Unable to unlink ${PROVIDER_LABELS[provider] ?? provider}. Try again.`
       );
     }
   };
@@ -85,10 +87,8 @@ const LinkedAccounts = () => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Linked accounts</CardTitle>
-        <CardDescription>
-          Manage the sign-in methods connected to your account.
-        </CardDescription>
+        <CardTitle level={2}>Linked accounts</CardTitle>
+        <CardDescription>Other accounts that can sign you in.</CardDescription>
       </CardHeader>
       <CardContent>
         {isLoading && (
@@ -135,6 +135,7 @@ const LinkedAccounts = () => {
                       <Button
                         disabled={isProcessing}
                         onClick={() => handleLink(provider)}
+                        variant="outline"
                       >
                         {isProcessing ? <Spinner size="xs" /> : null}
                         Link

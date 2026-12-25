@@ -18,8 +18,8 @@ import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
 import EntityNotFound from "@/components/common/entity-not-found";
+import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
 import { PageHeading } from "@/components/common/page-heading";
 import type { Project } from "@/hooks/api/types";
@@ -43,7 +43,7 @@ export const Route = createFileRoute("/app/projects/$projectId/settings")({
     return { session };
   },
   head: () => ({ meta: seo({ title: "Project settings" }) }),
-  errorComponent: DefaultCatchBoundary,
+  errorComponent: ErrorComponent,
   notFoundComponent: () => <NotFound />,
   component: RouteComponent,
 });
@@ -105,7 +105,7 @@ function GeneralSettings({
   return (
     <Card className="max-w-3xl">
       <CardHeader>
-        <CardTitle>General</CardTitle>
+        <CardTitle level={2}>General</CardTitle>
         <CardDescription>
           {canRename || !isReady
             ? "The name is shown to everyone in the project."

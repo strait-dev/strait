@@ -43,7 +43,9 @@ test.describe("Authenticated app shell", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
 
-    await expect(page.getByText("Total runs (24h)")).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Runs over time" })
+    ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Get help" }).locator("svg")
     ).toBeVisible();

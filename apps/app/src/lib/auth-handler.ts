@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeaders } from "@tanstack/react-start/server";
-import { getAuth } from "./auth.server";
+import type { getAuth } from "./auth.server";
+import { requestSession } from "./request-session.server";
+import { reuseSession } from "./session-reuse";
 
 type BetterAuthSession = NonNullable<
   Awaited<ReturnType<Awaited<ReturnType<typeof getAuth>>["api"]["getSession"]>>
@@ -24,31 +25,19 @@ function toPublicSession(
   };
 }
 
-/**
- * Retrieves the current user session from request headers.
- * Returns null if no valid session exists.
- */
-export const getSession = createServerFn({ method: "GET" }).handler(
-  async () => {
-    const headers = getRequestHeaders();
-    const session = await (await getAuth()).api.getSession({ headers });
-    return toPublicSession(session ?? null);
-  }
-);
+const readSession = createServerFn({ method: "GET" }).handler(async () => {
+  const session = await requestSession();
+  return toPublicSession(session ?? null);
+});
+
+const session = reuseSession(() => readSession());
 
 /**
- * Retrieves the current session or throws if not authenticated.
- * Use in server functions that require authentication.
+ * The session of the person, or null when no one is signed in. It decides which
+ * page opens and what it shows. Every server function reads the session again
+ * by itself, so an answer that is a few seconds old gives no access.
  */
-export const ensureSession = createServerFn({ method: "GET" }).handler(
-  async () => {
-    const headers = getRequestHeaders();
-    const session = await (await getAuth()).api.getSession({ headers });
+export const getSession = session.read;
 
-    if (!session) {
-      throw new Error("Unauthorized");
-    }
-
-    return toPublicSession(session) as PublicSession;
-  }
-);
+/** Makes the next page ask for the session again. */
+export const forgetSession = session.forget;

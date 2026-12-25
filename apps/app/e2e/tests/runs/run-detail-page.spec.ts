@@ -33,16 +33,22 @@ test.describe("Run detail page", () => {
         waitUntil: "domcontentloaded",
       });
 
-      await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+      await expect(page.getByText(run.id, { exact: true })).toBeVisible();
       await expect(
         page.getByText(/queued|running|completed|failed|dead letter/i).first()
       ).toBeVisible();
-      await expect(page.getByText("What happened")).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "What happened" })
+      ).toBeVisible();
 
       await selectTab(page, "Payload");
-      await expect(page.getByText("expected")).toBeVisible();
+      await expect(
+        page.getByRole("tabpanel").getByText("expected")
+      ).toBeVisible();
       await selectTab(page, "Response");
-      await expect(page.locator("pre").first()).toBeVisible();
+      await expect(
+        page.getByRole("tabpanel").locator("pre").first()
+      ).toBeVisible();
       await selectTab(page, "Logs");
       await expect(page.getByText(/No log events|run/i).first()).toBeVisible();
     } finally {
@@ -64,15 +70,19 @@ test.describe("Run detail page", () => {
         waitUntil: "domcontentloaded",
       });
 
-      await expect(
-        page.getByRole("heading", { name: failedRunId })
-      ).toBeVisible();
+      await expect(page.getByText(failedRunId, { exact: true })).toBeVisible();
       await expect(page.getByText(/failed|dead letter/i).first()).toBeVisible();
-      await expect(page.getByText("What happened")).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "What happened" })
+      ).toBeVisible();
       await selectTab(page, "Payload");
-      await expect(page.getByText("expected")).toBeVisible();
+      await expect(
+        page.getByRole("tabpanel").getByText("expected")
+      ).toBeVisible();
       await selectTab(page, "Response");
-      await expect(page.locator("pre").first()).toBeVisible();
+      await expect(
+        page.getByRole("tabpanel").locator("pre").first()
+      ).toBeVisible();
     } finally {
       await data.cleanup.run();
     }

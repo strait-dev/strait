@@ -54,7 +54,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
       });
 
       if (result.error) {
-        setError(result.error.message ?? "Failed to enable 2FA.");
+        setError(result.error.message ?? "Unable to enable 2FA. Try again.");
         setIsLoading(false);
         return;
       }
@@ -73,7 +73,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
       setStep("qr");
     } catch (err) {
       captureException(err);
-      setError("Something went wrong.");
+      setError("Unable to change two-factor sign-in. Try again.");
     }
     setIsLoading(false);
   };
@@ -119,7 +119,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
       });
 
       if (result.error) {
-        setError(result.error.message ?? "Failed to disable 2FA.");
+        setError(result.error.message ?? "Unable to disable 2FA. Try again.");
         setIsLoading(false);
         return;
       }
@@ -131,7 +131,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.auth._def });
     } catch (err) {
       captureException(err);
-      setError("Something went wrong.");
+      setError("Unable to change two-factor sign-in. Try again.");
     }
     setIsLoading(false);
   };
@@ -140,7 +140,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Set up authenticator</CardTitle>
+          <CardTitle level={2}>Set up authenticator</CardTitle>
           <CardDescription>
             Scan this QR code with your authenticator app (Google Authenticator,
             Authy, etc.), then enter the 6-digit code to verify.
@@ -202,7 +202,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Save your backup codes</CardTitle>
+          <CardTitle level={2}>Save your backup codes</CardTitle>
           <CardDescription>
             Store these codes in a safe place. Each code can only be used once
             to sign in if you lose access to your authenticator app.
@@ -230,7 +230,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Disable two-factor authentication</CardTitle>
+          <CardTitle level={2}>Disable two-factor authentication</CardTitle>
           <CardDescription>
             Enter your password to confirm disabling 2FA.
           </CardDescription>
@@ -280,7 +280,7 @@ const TwoFactorSetup = ({ enabled }: Props) => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Two-factor authentication</CardTitle>
+        <CardTitle level={2}>Two-factor authentication</CardTitle>
         <CardDescription>
           {enabled
             ? "Two-factor authentication is enabled on your account."

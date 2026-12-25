@@ -46,9 +46,7 @@ test.describe("Pipeline Detail Page", () => {
     ]);
   });
 
-  test("overview shows actions, metrics, and recent activity", async ({
-    page,
-  }) => {
+  test("overview shows actions, metrics, and latest runs", async ({ page }) => {
     await page.goto(`/app/pipelines/${pipelineId}`, {
       waitUntil: "domcontentloaded",
     });
@@ -60,9 +58,7 @@ test.describe("Pipeline Detail Page", () => {
     await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
     await expect(page.getByText("Success rate")).toBeVisible();
     await expect(page.getByText("Total runs")).toBeVisible();
-    await expect(
-      page.getByText("Recent activity", { exact: true })
-    ).toBeVisible();
+    await expect(page.getByText("Latest runs", { exact: true })).toBeVisible();
   });
 
   test("deletes pipelines before their referenced jobs without cleanup errors", async () => {

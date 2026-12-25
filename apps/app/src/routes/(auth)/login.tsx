@@ -18,18 +18,19 @@ import { seoHead } from "@/lib/seo";
 import { storeUtmParams } from "@/lib/utm";
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
-  OAuthSignin: "Could not start the sign-in process. Please try again.",
-  OAuthCallback: "Something went wrong during sign-in. Please try again.",
+  OAuthSignin: "Unable to start signing in. Try again.",
+  OAuthCallback: "Unable to finish signing in. Try again.",
   OAuthCreateAccount:
-    "Could not create your account. An account with this email may already exist.",
+    "Unable to create your account. This email may already have an account. Try signing in.",
   OAuthAccountNotLinked:
-    "This email is already associated with another sign-in method. Try signing in with your original method.",
+    "This email already signs in another way. Use the way you signed in before.",
   account_not_linked:
-    "This email is already associated with another sign-in method. Try signing in with your original method.",
+    "This email already signs in another way. Use the way you signed in before.",
   email_not_verified:
     "This email is not verified. Verify it with your provider, or use the link in our email, and sign in again.",
-  AccessDenied: "Access was denied. You may have cancelled the sign-in.",
-  Verification: "The verification link has expired or has already been used.",
+  AccessDenied: "The sign-in was canceled. Try again, or use another way.",
+  Verification:
+    "This link has expired or was used before. Sign in to get a new one.",
 };
 
 function formatOAuthError(error: string): string {
@@ -103,7 +104,7 @@ function LoginPage() {
           <SocialProviders providers={providers} redirectTo={redirectTo} />
         </>
       ) : null}
-      <AuthDivider label="or continue with" />
+      <AuthDivider />
       <PasskeyButton />
       <Button
         className="w-full"

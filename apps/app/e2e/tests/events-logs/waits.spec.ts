@@ -102,14 +102,12 @@ test.describe("Waits", () => {
     await expect(waitRow(page, otherEventKey)).toBeVisible();
   });
 
-  test("clicking a row expands its detail and close hides it", async ({
+  test("clicking a row opens its detail and close hides it", async ({
     page,
   }) => {
     const detail = page.getByRole("button", { name: "Close" });
     await clickUntilVisible(waitRow(page, eventKey), detail);
-    await expect(
-      page.getByRole("paragraph").filter({ hasText: eventKey })
-    ).toBeVisible();
+    await expect(page.getByRole("dialog", { name: eventKey })).toBeVisible();
 
     await detail.click();
 

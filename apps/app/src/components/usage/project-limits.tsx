@@ -6,6 +6,7 @@ import {
   CardTitle,
 } from "@setluca/ui/components/card";
 import { Progress } from "@setluca/ui/components/progress";
+import { Skeleton } from "@setluca/ui/components/skeleton";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
 import InlineError from "@/components/common/inline-error";
@@ -34,7 +35,7 @@ function LimitRow({ limit }: { limit: UsageLimit }) {
   return (
     <li className="flex flex-col gap-2 py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="flex items-center gap-2 text-section-title">
+        <span className="flex items-center gap-2 font-medium text-sm">
           {name}
           {limit.remaining <= 0 ? (
             <StatusBadge label="Limit reached" status="failed" />
@@ -60,14 +61,14 @@ function LimitRow({ limit }: { limit: UsageLimit }) {
 
 /** Where the active project stands against its limits. */
 export function ProjectLimits() {
-  const { data, isError, refetch } = useQuery({
+  const { data, isError, isPending, refetch } = useQuery({
     ...usageLimitsQueryOptions(),
     throwOnError: false,
   });
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Limits of this project</CardTitle>
+        <CardTitle level={2}>Limits</CardTitle>
         <CardDescription>
           Whoever runs this Strait sets the limits. At a limit, new work is
           refused until the period ends.
@@ -76,10 +77,11 @@ export function ProjectLimits() {
       <CardContent>
         {isError ? (
           <InlineError
-            message="The limits could not be read"
+            message="Unable to load the limits. Try again."
             onRetry={() => refetch()}
           />
         ) : null}
+        {isPending ? <Skeleton className="h-16 w-full" /> : null}
         {data?.length === 0 ? (
           <p className="text-muted-foreground text-sm">
             This project has no usage limits.

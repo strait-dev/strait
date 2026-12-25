@@ -45,10 +45,12 @@ const PasskeyManagement = () => {
   const handleAdd = async () => {
     try {
       await addPasskey.mutateAsync();
-      toast.success("Passkey added successfully.");
+      toast.success("Passkey added.");
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to add passkey."
+        error instanceof Error
+          ? error.message
+          : "Unable to add passkey. Try again."
       );
     }
   };
@@ -59,7 +61,9 @@ const PasskeyManagement = () => {
       toast.success("Passkey removed.");
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to remove passkey."
+        error instanceof Error
+          ? error.message
+          : "Unable to remove passkey. Try again."
       );
     }
   };
@@ -67,14 +71,18 @@ const PasskeyManagement = () => {
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <CardTitle>Passkeys</CardTitle>
+            <CardTitle level={2}>Passkeys</CardTitle>
             <CardDescription>
-              Manage passkeys for passwordless sign in.
+              Sign in with your fingerprint, your face or a security key.
             </CardDescription>
           </div>
-          <Button disabled={addPasskey.isPending} onClick={handleAdd}>
+          <Button
+            disabled={addPasskey.isPending}
+            onClick={handleAdd}
+            variant="outline"
+          >
             {addPasskey.isPending ? (
               <Spinner size="xs" />
             ) : (
@@ -93,7 +101,7 @@ const PasskeyManagement = () => {
         )}
         {!isLoading && passkeys.length === 0 && (
           <p className="text-muted-foreground text-sm">
-            No passkeys registered. Add one to enable passwordless sign in.
+            No passkeys yet. Add one to sign in without a password.
           </p>
         )}
         {!isLoading && passkeys.length > 0 && (
@@ -121,7 +129,7 @@ const PasskeyManagement = () => {
                     <Button
                       disabled={isDeleting}
                       onClick={() => handleDelete(passkey.id)}
-                      variant="destructive"
+                      variant="outline"
                     >
                       {isDeleting ? (
                         <Spinner size="xs" />

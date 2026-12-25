@@ -70,7 +70,7 @@ test.describe("Runs List", () => {
     page,
   }) => {
     const search = page.getByLabel("Search");
-    await expect(search).toHaveAttribute("placeholder", "Search runs");
+    await expect(search).toHaveAttribute("placeholder", "Search this page");
 
     await fillUntil(search, completedRunId, async () => {
       await expect(runRow(page, failedRunId)).toHaveCount(0, { timeout: 2000 });
@@ -91,11 +91,28 @@ test.describe("Runs List", () => {
       page.getByRole("option", { name: "Status" })
     );
     await page.getByRole("option", { name: "Status" }).click();
-    await page.getByRole("option", { name: "completed", exact: true }).click();
+    await page.getByRole("option", { name: "Completed", exact: true }).click();
     await page.keyboard.press("Escape");
 
     await expect(runRow(page, completedRunId)).toBeVisible();
     await expect(runRow(page, failedRunId)).toHaveCount(0);
+  });
+
+  test("the status menu stays open for a second status", async ({ page }) => {
+    await clickUntilVisible(
+      page.getByRole("button", { name: "Filter" }),
+      page.getByRole("option", { name: "Status" })
+    );
+    await page.getByRole("option", { name: "Status" }).click();
+    await page.getByRole("option", { name: "Completed", exact: true }).click();
+    await expect(runRow(page, failedRunId)).toHaveCount(0);
+
+    await page
+      .getByRole("option", { name: "Dead letter", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await expect(runRow(page, completedRunId)).toBeVisible();
+    await expect(runRow(page, failedRunId)).toBeVisible();
   });
 
   test("the kind filter keeps only the runs of that kind", async ({ page }) => {
@@ -141,7 +158,10 @@ test.describe("Runs List", () => {
   test("clicking a row opens the run detail sheet", async ({ page }) => {
     const sheet = page.getByTestId("run-detail-sheet");
     await clickUntilVisible(
-      runRow(page, completedRunId).getByRole("cell").nth(3),
+      runRow(page, completedRunId).getByRole("cell", {
+        name: "Job",
+        exact: true,
+      }),
       sheet
     );
 

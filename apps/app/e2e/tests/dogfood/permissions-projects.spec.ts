@@ -211,9 +211,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await page.goto(`/app/runs/${readableFailedRun.id}`, {
       waitUntil: "domcontentloaded",
     });
-    await expect(
-      page.getByRole("heading", { name: readableFailedRun.id })
-    ).toBeVisible();
+    await expect(page.getByText(readableFailedRun.id).first()).toBeVisible();
 
     const replayButton = page.getByRole("button", { name: "Replay" });
     await expect(replayButton).toBeHidden();
@@ -348,7 +346,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await page.getByText("Run completed", { exact: true }).click();
     await page.getByRole("button", { name: "Create webhook" }).last().click();
     await expect(
-      page.getByText(/Failed to create webhook/i).first()
+      page.getByText(/Unable to create webhook/i).first()
     ).toBeVisible({
       timeout: 15_000,
     });

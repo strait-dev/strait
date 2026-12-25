@@ -45,11 +45,11 @@ export function AuthorizedApps() {
     setRevokingId(consentId);
     revokeMutation.mutate(consentId, {
       onSuccess: () => {
-        toast.success("Access revoked successfully");
+        toast.success("Access revoked");
         setRevokingId(null);
       },
       onError: () => {
-        toast.error("Failed to revoke access");
+        toast.error("Unable to revoke access. Try again.");
         setRevokingId(null);
       },
     });
@@ -59,7 +59,7 @@ export function AuthorizedApps() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Authorized apps</CardTitle>
+          <CardTitle level={2}>Authorized apps</CardTitle>
           <CardDescription>
             Applications that have access to your account via OAuth.
           </CardDescription>
@@ -77,7 +77,7 @@ export function AuthorizedApps() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Authorized apps</CardTitle>
+        <CardTitle level={2}>Authorized apps</CardTitle>
         <CardDescription>
           Applications that have access to your account via OAuth. Revoking
           access will immediately invalidate all tokens for that application.

@@ -40,10 +40,9 @@ export type NavItem = {
 
 export type SidebarCommandItem = {
   label: string;
-  href?: string;
-  url?: string;
+  url: string;
+  search?: { create: "1" };
   icon?: typeof DashboardIcon;
-  shortcut?: string;
   keywords?: string[];
 };
 
@@ -156,9 +155,9 @@ export function buildQuickCreateCommands(
   if (jobActions.canCreate) {
     items.push({
       label: "Create job",
-      href: "/app/jobs?create=1",
+      url: "/app/jobs",
+      search: { create: "1" },
       icon: BriefcaseIcon,
-      shortcut: "⌘N",
       keywords: ["new", "create", "add"],
     });
   }
@@ -166,7 +165,8 @@ export function buildQuickCreateCommands(
   if (scheduleResourcePermissions(permissions).canCreate) {
     items.push({
       label: "Create schedule",
-      href: "/app/schedules?create=1",
+      url: "/app/schedules",
+      search: { create: "1" },
       icon: ClockIcon,
       keywords: ["new", "create", "add", "cron"],
     });
@@ -175,7 +175,8 @@ export function buildQuickCreateCommands(
   if (pipelineActions.canCreate) {
     items.push({
       label: "Create pipeline",
-      href: "/app/pipelines?create=1",
+      url: "/app/pipelines",
+      search: { create: "1" },
       icon: PipelineIcon,
       keywords: ["new", "create", "add", "pipeline"],
     });
@@ -190,7 +191,7 @@ export function buildSidebarCommandGroups(
 ): SidebarCommandGroup[] {
   const groups: SidebarCommandGroup[] = [
     {
-      heading: "Navigation",
+      heading: "Go to",
       items: visibleNav(
         [gettingStarted, ...navGroups.flatMap(({ items }) => items)],
         permissions
@@ -222,8 +223,8 @@ export function buildSidebarCommandGroups(
   const quickActions = buildQuickCreateCommands(permissions);
 
   if (quickActions.length > 0) {
-    groups.push({
-      heading: "Quick actions",
+    groups.splice(1, 0, {
+      heading: "Create",
       items: quickActions,
     });
   }

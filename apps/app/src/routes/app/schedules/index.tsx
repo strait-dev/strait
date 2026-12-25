@@ -18,7 +18,11 @@ import { PageHeading } from "@/components/common/page-heading";
 import { ResourceGrid } from "@/components/common/resource-grid";
 import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
+import { withHistory, withTargetNames } from "@/components/run-history/columns";
+import { RunHistoryProvider } from "@/components/run-history/list-history";
+import { TargetNames } from "@/components/run-history/target-names";
 import { deleteScheduleText } from "@/components/schedules/code-schedule";
+import { NextRuns } from "@/components/schedules/next-runs";
 import { PauseScheduleDialog } from "@/components/schedules/pause-schedule-dialog";
 import { ScheduleFormDialog } from "@/components/schedules/schedule-form-dialog";
 import { createScheduleColumns } from "@/components/tables/schedules-columns";
@@ -216,57 +220,70 @@ function SchedulesPage() {
         ) : null}
       </div>
 
-      <ResourceGrid
-        columns={createScheduleColumns({
-          canStart,
-          canStop,
-          onDelete: (schedule) => setDialog({ name: "delete", schedule }),
-          onEdit: (schedule) => setDialog({ name: "edit", schedule }),
-          onPause: (schedule) => setDialog({ name: "pause", schedule }),
-          onResume: ({ id }) => resumeSchedule.mutate({ id }),
-        })}
-        empty={{
-          icon: CalendarIcon,
-          onClearFilters:
-            query || search.kind || search.target
-              ? () =>
-                  navigate({
-                    search: (prev) => ({
-                      ...prev,
-                      query: undefined,
-                      kind: undefined,
-                      target: undefined,
-                      cursor: undefined,
-                    }),
-                  })
-              : undefined,
-          title: "No schedules yet",
-          description:
-            "Create one to start a job, a pipeline or a workflow at set times. One target can have several.",
-        }}
-        footer={
-          <CursorPagination
-            cursor={{
-              pageSize: pagination.perPage,
-              hasMore: page?.has_more ?? false,
-              canGoBack: pagination.canGoBack,
-              onNext: () => {
-                if (page?.next_cursor) {
-                  pagination.goNext(page.next_cursor);
-                }
-              },
-              onPrev: pagination.goPrev,
-              onPageSizeChange: pagination.setPerPage,
+      <RunHistoryProvider enabled={!!page} source="schedule">
+        <TargetNames
+          kinds={[...new Set(schedules.map(({ target }) => target.kind))]}
+        >
+          <NextRuns schedules={schedules} />
+          <ResourceGrid
+            columns={withHistory(
+              withTargetNames(
+                createScheduleColumns({
+                  canStart,
+                  canStop,
+                  onDelete: (schedule) =>
+                    setDialog({ name: "delete", schedule }),
+                  onEdit: (schedule) => setDialog({ name: "edit", schedule }),
+                  onPause: (schedule) => setDialog({ name: "pause", schedule }),
+                  onResume: ({ id }) => resumeSchedule.mutate({ id }),
+                })
+              ),
+              { after: "next_fire_at", marksOnly: true }
+            )}
+            empty={{
+              icon: CalendarIcon,
+              onClearFilters:
+                query || search.kind || search.target
+                  ? () =>
+                      navigate({
+                        search: (prev) => ({
+                          ...prev,
+                          query: undefined,
+                          kind: undefined,
+                          target: undefined,
+                          cursor: undefined,
+                        }),
+                      })
+                  : undefined,
+              title: "No schedules yet",
+              description:
+                "Create one to start a job, a pipeline or a workflow at set times. One target can have several.",
             }}
-            rowCount={schedules.length}
+            footer={
+              <CursorPagination
+                cursor={{
+                  pageSize: pagination.perPage,
+                  hasMore: page?.has_more ?? false,
+                  canGoBack: pagination.canGoBack,
+                  onNext: () => {
+                    if (page?.next_cursor) {
+                      pagination.goNext(page.next_cursor);
+                    }
+                  },
+                  onPrev: pagination.goPrev,
+                  onPageSizeChange: pagination.setPerPage,
+                }}
+                rowCount={schedules.length}
+              />
+            }
+            label="Schedules"
+            onRowClick={({ id }) =>
+              navigate({ to: "/app/schedules/$id", params: { id } })
+            }
+            rows={schedules}
           />
-        }
-        label="Schedules"
-        onRowClick={({ id }) =>
-          navigate({ to: "/app/schedules/$id", params: { id } })
-        }
-        rows={schedules}
-      />
+        </TargetNames>
+      </RunHistoryProvider>
 
       {dialog?.name === "create" ? (
         <ScheduleFormDialog

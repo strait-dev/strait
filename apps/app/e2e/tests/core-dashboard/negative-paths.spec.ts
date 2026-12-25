@@ -57,7 +57,7 @@ test.describe("Core dashboard negative paths", () => {
       await expect(page.getByText("Analytics could not be loaded")).toBeVisible(
         { timeout: 15_000 }
       );
-      await expect(page.getByText("n/a")).toHaveCount(3);
+      await expect(page.getByText("Success rate")).toHaveCount(0);
     });
 
     test("shows no jobs of a project in another organization", async ({
@@ -135,8 +135,6 @@ test.describe("Core dashboard negative paths", () => {
     await expect(
       page.getByRole("heading", { name: "Dashboard" })
     ).toBeVisible();
-    await expect(
-      page.getByText("Run duration by job", { exact: true })
-    ).toBeVisible();
+    await expect(page.getByText("Right now", { exact: true })).toBeVisible();
   });
 });

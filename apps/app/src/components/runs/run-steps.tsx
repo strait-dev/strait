@@ -1,148 +1,76 @@
-import { HugeiconsIcon } from "@hugeicons/react";
-import { CodeBlock } from "@setluca/ui/components/code-block";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@setluca/ui/components/collapsible";
-import {
-  DescriptionDetails,
-  DescriptionList,
-  DescriptionTerm,
-} from "@setluca/ui/components/description-list";
-import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { cn } from "@setluca/ui/utils";
-import { type ComponentProps, useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 import { RelativeTime } from "@/components/common/relative-time";
-import { RunLink } from "@/components/runs/run-target";
-import type { Run, RunStep } from "@/hooks/api/types";
-import { formatBytes, formatMillis } from "@/lib/format";
-import {
-  BriefcaseIcon,
-  ChevronRightIcon,
-  ClockIcon,
-  LayersIcon,
-  PipelineIcon,
-  PlayActionIcon,
-  RefreshIcon,
-  TagIcon,
-  ZapIcon,
-} from "@/lib/icons";
+import { Took, useNow } from "@/components/run-graph/elapsed";
+import { type GraphNode, isOpen } from "@/components/run-graph/model";
+import { StatusGlyph } from "@/components/run-graph/status-glyph";
+import { isSleep, statusText } from "@/components/run-graph/words";
+import type { Run } from "@/hooks/api/types";
+import { formatMillis } from "@/lib/format";
 import { runEnded } from "@/lib/run-status";
-import { type StepBar, stepEnded, stepTimeline } from "@/lib/step-timeline";
+import { statusColor } from "@/lib/status-color";
+import { type StepBar, stepTimeline } from "@/lib/step-timeline";
 
-type Icon = ComponentProps<typeof HugeiconsIcon>["icon"];
+/** The kinds that only pass time. Their bars are striped, so that work stands out. */
+const WAITS = new Set([
+  "queue",
+  "sleep",
+  "sleep_until",
+  "wait_for_event",
+  "select",
+  "approval",
+]);
 
-/** What the kinds of steps of a workflow are called, and their icons. */
-const STEP_KINDS: Record<string, { label: string; icon: Icon }> = {
-  run: { label: "Step", icon: PlayActionIcon },
-  sleep: { label: "Sleep", icon: ClockIcon },
-  sleep_until: { label: "Sleep", icon: ClockIcon },
-  wait_for_event: { label: "Wait for an event", icon: ZapIcon },
-  invoke: { label: "Run of another target", icon: BriefcaseIcon },
-  select: { label: "First of several waits", icon: PipelineIcon },
-  race: { label: "First of several branches", icon: PipelineIcon },
-  all: { label: "All of several branches", icon: LayersIcon },
-  patched: { label: "Code change check", icon: TagIcon },
-  defer: { label: "Cleanup to run later", icon: RefreshIcon },
-  cleanup: { label: "Cleanup", icon: RefreshIcon },
-};
-const PIPELINE_STEP = { label: "Job", icon: BriefcaseIcon };
+/** The kinds that are moments of the run and take no time of their own. */
+const MOMENTS = new Set(["trigger", "result", "between_steps"]);
 
-const stepKind = (step: RunStep) =>
-  step.workflow
-    ? (STEP_KINDS[step.workflow.kind] ?? {
-        label: step.workflow.kind,
-        icon: PlayActionIcon,
-      })
-    : PIPELINE_STEP;
-
-/** A saved step that is "running" has failed once and waits for its next try, unless its try has started. */
-const shownStatus = (step: RunStep) =>
-  step.status === "running" && step.workflow?.next_try_at
-    ? "retrying"
-    : step.status;
-
-const BAR_COLORS: Record<string, string> = {
-  completed: "bg-success",
-  failed: "bg-destructive",
-  running: "bg-brand",
-  retrying: "bg-warning",
-  waiting: "bg-warning",
-};
-
-const SECOND_MS = 1000;
-
-/** The time, moving once a second while `moving`. Undefined until the page is in the browser. */
-function useNow(moving: boolean): number | undefined {
-  const [now, setNow] = useState<number>();
-  useEffect(() => {
-    setNow(Date.now());
-    if (!moving) {
-      return;
-    }
-    const timer = setInterval(() => setNow(Date.now()), SECOND_MS);
-    return () => clearInterval(timer);
-  }, [moving]);
-  return now;
-}
-
-/** How long a step took, or how long it goes on already. */
-function durationText(step: RunStep, now: number | undefined): string {
-  if (!step.started_at) {
-    return "-";
-  }
-  const start = new Date(step.started_at).getTime();
-  if (step.finished_at) {
-    return formatMillis(
-      Math.max(new Date(step.finished_at).getTime() - start, 0)
-    );
-  }
-  return stepEnded(step) || now === undefined
-    ? "-"
-    : formatMillis(Math.max(now - start, 0));
-}
+/** The nodes of a graph that have a row in the timeline. */
+export const timelineNodes = (nodes: GraphNode[]) =>
+  nodes.filter(({ kind }) => !MOMENTS.has(kind));
 
 /** What a reader has to know of a step besides its status. */
-function StepNotes({ step }: { step: RunStep }) {
-  const { workflow } = step;
+function StepNotes({ node }: { node: GraphNode }) {
   return (
     <>
-      {step.attempt > 1 ? <span>try {step.attempt}</span> : null}
-      {workflow?.next_try_at ? (
+      {node.step && node.attempt !== undefined && node.attempt > 1 ? (
+        <span>try {node.attempt}</span>
+      ) : null}
+      {node.nextTryAt ? (
         <span>
-          next try <RelativeTime value={workflow.next_try_at} />
+          next try <RelativeTime focusable={false} value={node.nextTryAt} />
         </span>
       ) : null}
-      {workflow?.wait_until ? (
+      {node.waitUntil ? (
         <span>
-          {workflow.kind.startsWith("sleep") ? "wakes" : "times out"}{" "}
-          <RelativeTime value={workflow.wait_until} />
+          {isSleep(node) ? "wakes" : "times out"}{" "}
+          <RelativeTime focusable={false} value={node.waitUntil} />
         </span>
       ) : null}
-      {workflow?.timed_out ? <span>timed out</span> : null}
-      {workflow?.branch ? <span>in {workflow.branch}</span> : null}
+      {node.timedOut ? <span>timed out</span> : null}
+      {node.branch ? <span>in {node.branch}</span> : null}
     </>
   );
 }
 
-function Bar({ bar, status }: { bar: StepBar | null; status: string }) {
+function Bar({ bar, node }: { bar: StepBar | null; node: GraphNode }) {
+  const color = statusColor(node.status ?? "");
+  const striped = WAITS.has(node.kind) || node.status === "retrying";
   return (
     <span
       aria-hidden="true"
-      className="relative block h-2 w-full overflow-hidden rounded-full bg-muted"
+      className="relative col-span-2 block h-2 w-full overflow-hidden rounded-full bg-foreground/8 md:col-span-1"
     >
       {bar ? (
         <span
-          className={cn(
-            "absolute inset-y-0 min-w-1 rounded-full",
-            BAR_COLORS[status] ?? "bg-muted-foreground"
-          )}
+          className="absolute inset-y-0 min-w-1 rounded-full"
           data-testid="step-bar"
           style={{
             // Kept inside the track, also for a step of no length at the end.
             left: `min(${bar.left}%, calc(100% - 0.25rem))`,
             width: `${bar.width}%`,
+            background: striped
+              ? `repeating-linear-gradient(135deg, ${color} 0 3px, color-mix(in oklab, ${color} 35%, transparent) 3px 6px)`
+              : color,
           }}
         />
       ) : null}
@@ -150,174 +78,129 @@ function Bar({ bar, status }: { bar: StepBar | null; status: string }) {
   );
 }
 
-const asText = (value: unknown) =>
-  typeof value === "string" ? value : JSON.stringify(value, null, 2);
-
-function StepDetails({ step }: { step: RunStep }) {
-  const childRun = step.pipeline?.job_run_id ?? step.workflow?.child_run_id;
-  const error = step.error || step.workflow?.error;
-  const hasResult = step.output !== undefined && step.output !== null;
-  return (
-    <div className="flex flex-col gap-4 border-t bg-muted/30 px-3 py-4">
-      <DescriptionList orientation="horizontal" size="sm">
-        <DescriptionTerm>Kind</DescriptionTerm>
-        <DescriptionDetails>{stepKind(step).label}</DescriptionDetails>
-        {childRun ? (
-          <>
-            <DescriptionTerm>Run</DescriptionTerm>
-            <DescriptionDetails>
-              <RunLink id={childRun} />
-            </DescriptionDetails>
-          </>
-        ) : null}
-        <DescriptionTerm>Try</DescriptionTerm>
-        <DescriptionDetails className="tabular-nums">
-          {step.attempt}
-        </DescriptionDetails>
-      </DescriptionList>
-      {error ? (
-        <div className="flex flex-col gap-1.5">
-          <h3 className="text-section-title">Error</h3>
-          <CodeBlock
-            code={asText(error)}
-            language="text"
-            maxHeight={240}
-            wrap
-          />
-        </div>
-      ) : null}
-      {step.output_ref ? (
-        <p className="text-muted-foreground text-sm">
-          The result is {formatBytes(step.output_ref.size)}, too large to show
-          here.
-        </p>
-      ) : null}
-      {hasResult ? (
-        <div className="flex flex-col gap-1.5">
-          <h3 className="text-section-title">Saved result</h3>
-          <CodeBlock
-            code={JSON.stringify(step.output, null, 2)}
-            language="json"
-            maxHeight={320}
-            wrap
-          />
-        </div>
-      ) : null}
-      {error || hasResult || step.output_ref ? null : (
-        <p className="text-muted-foreground text-sm">
-          This step has no saved result.
-        </p>
-      )}
-    </div>
-  );
-}
-
 const ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_6.5rem] items-center gap-x-4 gap-y-2 md:grid-cols-[minmax(0,2fr)_7rem_minmax(0,3fr)_5rem]";
-
-function StepRow({
-  step,
-  bar,
-  now,
-}: {
-  step: RunStep;
-  bar: StepBar | null;
-  now: number | undefined;
-}) {
-  const { label, icon } = stepKind(step);
-  const status = shownStatus(step);
-  return (
-    <Collapsible render={<li />}>
-      <CollapsibleTrigger
-        className={cn(
-          ROW_GRID,
-          "group w-full cursor-pointer px-3 py-2.5 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-        )}
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <HugeiconsIcon
-            aria-hidden="true"
-            className="shrink-0 text-muted-foreground transition-transform group-data-[panel-open]:rotate-90"
-            icon={ChevronRightIcon}
-            size={14}
-          />
-          <HugeiconsIcon
-            aria-label={label}
-            className="shrink-0 text-muted-foreground"
-            icon={icon}
-            role="img"
-            size={16}
-          />
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate font-mono text-sm" title={step.step_ref}>
-              {step.step_ref}
-            </span>
-            <span className="flex flex-wrap gap-x-2 text-muted-foreground text-xs empty:hidden">
-              <StepNotes step={step} />
-            </span>
-          </span>
-        </span>
-        <span className="justify-self-end md:justify-self-start">
-          <StatusBadge status={status} />
-        </span>
-        <Bar bar={bar} status={status} />
-        <span className="text-right text-muted-foreground text-xs tabular-nums">
-          {durationText(step, now)}
-        </span>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <StepDetails step={step} />
-      </CollapsibleContent>
-    </Collapsible>
-  );
-}
+  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_4.5rem]";
 
 type RunStepsProps = {
-  run: Pick<Run, "status" | "started_at" | "finished_at">;
-  steps: RunStep[];
-  /** Whether the run has more steps than `steps`. */
+  run: Pick<Run, "status" | "started_at" | "finished_at" | "retrying_since">;
+  nodes: GraphNode[];
+  selectedId?: string;
+  onSelect: (id: string) => void;
+  /** Whether the run has more steps than `nodes`. */
   hasMore?: boolean;
 };
 
-/** The steps of a run in the order they started, with a bar for when each one ran. */
-export function RunSteps({ run, steps, hasMore = false }: RunStepsProps) {
-  const now = useNow(!runEnded(run.status));
-  const { rows, totalMs } = stepTimeline(steps, run, now);
+/** When each part of a run ran, in the order they started. It says in words all that the graph shows. */
+export function RunSteps({
+  run,
+  nodes,
+  selectedId,
+  onSelect,
+  hasMore = false,
+}: RunStepsProps) {
+  const now = useNow(!runEnded(run.status) && nodes.some(isOpen));
+  // A job that waits for its next attempt has no start for it. The wait began with the first failure.
+  const timed = nodes.map((node) =>
+    node.status === "retrying" && !node.started_at
+      ? { ...node, started_at: run.retrying_since }
+      : node
+  );
+  const { rows, totalMs } = stepTimeline(timed, run, now);
+  const list = useRef<HTMLOListElement>(null);
+
+  // Shows the selected row inside the list, without moving the page.
+  useEffect(() => {
+    const box = list.current;
+    const row = selectedId
+      ? box?.querySelector<HTMLElement>(
+          `[data-row="${CSS.escape(selectedId)}"]`
+        )
+      : null;
+    if (!(box && row)) {
+      return;
+    }
+    const top = row.offsetTop;
+    if (top < box.scrollTop) {
+      box.scrollTop = top;
+    } else if (top + row.offsetHeight > box.scrollTop + box.clientHeight) {
+      box.scrollTop = top + row.offsetHeight - box.clientHeight;
+    }
+  }, [selectedId]);
+
   return (
-    <section aria-label="Steps" className="flex flex-col gap-2">
-      <h2 className="text-section-title">Steps</h2>
+    <section aria-label="Timeline" className="flex min-w-0 flex-col">
+      <div
+        className={cn(
+          ROW_GRID,
+          "border-b py-2.5 text-muted-foreground text-xs"
+        )}
+      >
+        <h2 className="font-medium text-foreground text-sm">Timeline</h2>
+        <span
+          aria-hidden="true"
+          className="hidden justify-between tabular-nums md:flex"
+        >
+          <span>0</span>
+          <span>{formatMillis(totalMs / 2)}</span>
+          <span>{formatMillis(totalMs)}</span>
+        </span>
+      </div>
       {rows.length === 0 ? (
-        <p className="text-muted-foreground text-sm">
+        <p className="p-4 text-muted-foreground text-sm">
           No step of this run has started yet.
         </p>
       ) : (
-        <div className="overflow-hidden rounded-lg border">
-          <div
-            aria-hidden="true"
-            className={cn(
-              ROW_GRID,
-              "hidden border-b px-3 py-2 text-muted-foreground text-xs md:grid"
-            )}
-          >
-            <span>Step</span>
-            <span>Status</span>
-            <span className="flex justify-between tabular-nums">
-              <span>0</span>
-              <span>{formatMillis(totalMs / 2)}</span>
-              <span>{formatMillis(totalMs)}</span>
-            </span>
-            <span className="text-right">Duration</span>
-          </div>
-          <ol className="divide-y">
-            {rows.map(({ step, bar }) => (
-              <StepRow bar={bar} key={step.id} now={now} step={step} />
-            ))}
-          </ol>
-        </div>
+        <ol
+          className="relative max-h-[28rem] divide-y overflow-y-auto overscroll-contain"
+          ref={list}
+        >
+          {rows.map(({ step: node, bar }) => (
+            <li data-row={node.id} key={node.id}>
+              <button
+                aria-pressed={node.id === selectedId}
+                className={cn(
+                  ROW_GRID,
+                  "w-full cursor-pointer py-2.5 text-start outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  node.id === selectedId && "bg-muted hover:bg-muted"
+                )}
+                onClick={() => onSelect(node.id)}
+                type="button"
+              >
+                <span className="flex min-w-0 items-start gap-2">
+                  <span className="mt-0.5 flex">
+                    <StatusGlyph
+                      reached={node.reached || isOpen(node)}
+                      status={node.status ?? ""}
+                    />
+                  </span>
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span
+                      className={cn(
+                        "truncate text-sm",
+                        node.step && "font-mono text-xs leading-5"
+                      )}
+                      title={node.label}
+                    >
+                      {node.label}
+                    </span>
+                    <span className="flex flex-wrap gap-x-2 text-muted-foreground text-xs">
+                      <span>{statusText(node)}</span>
+                      <StepNotes node={node} />
+                    </span>
+                  </span>
+                </span>
+                <span className="text-end text-muted-foreground text-xs tabular-nums md:order-last">
+                  <Took node={node} />
+                </span>
+                <Bar bar={bar} node={node} />
+              </button>
+            </li>
+          ))}
+        </ol>
       )}
       {hasMore ? (
-        <p className="text-muted-foreground text-sm">
-          This run has more steps than the {steps.length} shown here.
+        <p className="border-t p-4 text-muted-foreground text-sm">
+          This run has more steps than the {nodes.length} shown here.
         </p>
       ) : null}
     </section>

@@ -58,6 +58,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { z } from "zod/v4";
 import { RotateApiKey } from "@/components/(settings)/rotate-api-key";
+import { BadgeList } from "@/components/common/badge-list";
 import type { APIKey } from "@/hooks/api/types";
 import {
   apiKeysQueryOptions,
@@ -138,7 +139,9 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
         form.reset();
       } catch (error) {
         toast.error(
-          error instanceof Error ? error.message : "Failed to create API key."
+          error instanceof Error
+            ? error.message
+            : "Unable to create API key. Try again."
         );
       }
     },
@@ -150,7 +153,9 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
       toast.success(`API key "${keyName}" revoked.`);
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to revoke API key."
+        error instanceof Error
+          ? error.message
+          : "Unable to revoke API key. Try again."
       );
     }
   };
@@ -168,22 +173,14 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
       header: "Key",
       cell: ({ row }) => (
         <Badge className="font-mono" variant="secondary">
-          {row.original.key_prefix}...
+          {row.original.key_prefix}…
         </Badge>
       ),
     },
     {
       accessorKey: "scopes",
       header: "Scopes",
-      cell: ({ row }) => (
-        <div className="flex flex-wrap gap-1">
-          {(row.original.scopes ?? []).map((scope) => (
-            <Badge key={scope} variant="outline">
-              {scope}
-            </Badge>
-          ))}
-        </div>
-      ),
+      cell: ({ row }) => <BadgeList values={row.original.scopes ?? []} />,
     },
     {
       accessorKey: "created_at",
@@ -225,7 +222,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
                   <AlertDialog>
                     <AlertDialogTrigger
                       render={
-                        <Button disabled={isRevoking} variant="destructive" />
+                        <Button disabled={isRevoking} variant="outline" />
                       }
                     >
                       {isRevoking ? (
@@ -241,8 +238,8 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
                           Revoke "{row.original.name}"?
                         </AlertDialogTitle>
                         <AlertDialogDescription>
-                          This will permanently revoke this API key.
-                          Applications using it will lose access immediately.
+                          Code that uses this key is refused from now on. A
+                          revoked key cannot come back.
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
@@ -251,6 +248,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
                           onClick={() =>
                             handleRevoke(row.original.id, row.original.name)
                           }
+                          variant="destructive"
                         >
                           Revoke key
                         </AlertDialogAction>
@@ -278,11 +276,11 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
       <RotateApiKey apiKey={rotating} onClose={() => setRotating(null)} />
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <CardTitle>API keys</CardTitle>
+              <CardTitle level={2}>API keys</CardTitle>
               <CardDescription>
-                Manage API keys for programmatic access to your organization.
+                Manage API keys. Your code and the CLI use one to call Strait.
               </CardDescription>
             </div>
             {canManageApiKeys && (
@@ -334,7 +332,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
                       <DialogHeader>
                         <DialogTitle>Create API key</DialogTitle>
                         <DialogDescription>
-                          Create a new API key for programmatic access.
+                          Your code and the CLI use a key to call Strait.
                         </DialogDescription>
                       </DialogHeader>
                       <div className="flex flex-col gap-4 py-4">
@@ -505,10 +503,9 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
           {!isLoading && keys.length === 0 && (
             <Empty border={false} className="py-4">
               <EmptyHeader>
-                <EmptyTitle>No API keys created yet</EmptyTitle>
+                <EmptyTitle>No API keys yet</EmptyTitle>
                 <EmptyDescription>
-                  Create an API key to authenticate requests from your own
-                  services.
+                  Your code and the CLI use a key to call Strait.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

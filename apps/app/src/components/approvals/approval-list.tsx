@@ -1,54 +1,65 @@
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemTitle,
-} from "@setluca/ui/components/item";
-import { StatusBadge } from "@setluca/ui/components/status-badge";
+import { HugeiconsIcon } from "@hugeicons/react";
 import { Link } from "@tanstack/react-router";
 import { RelativeTime } from "@/components/common/relative-time";
 import type { Approval } from "@/hooks/api/types";
-import { approvalBadge, isWaiting } from "@/lib/approvals";
+import { isWaiting } from "@/lib/approvals";
+import { ChevronRightIcon } from "@/lib/icons";
+import { ApprovalStatusBadge } from "./approval-status";
 
 /** The approvals as a list of links, so a row opens with a tap or with Enter. */
 const ApprovalList = ({ approvals }: { approvals: Approval[] }) => (
-  <ul aria-label="Approvals" className="flex flex-col gap-2">
+  <ul
+    aria-label="Approvals"
+    className="divide-y overflow-hidden rounded-lg border"
+  >
     {approvals.map((approval) => (
       <li key={approval.id}>
-        <Item
-          className="flex-nowrap items-start"
-          render={<Link params={{ id: approval.id }} to="/app/approvals/$id" />}
-          variant="outline"
+        <Link
+          className="group flex min-w-0 items-center gap-4 px-4 py-3.5 transition-colors duration-(--duration-instant) hover:bg-muted/50 focus-visible:outline-focus focus-visible:-outline-offset-2"
+          params={{ id: approval.id }}
+          to="/app/approvals/$id"
         >
-          <ItemContent className="min-w-0">
-            <ItemTitle className="line-clamp-2 w-full break-words">
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="line-clamp-2 break-words font-medium text-sm leading-snug">
               {approval.summary || "No summary"}
-            </ItemTitle>
-            <ItemDescription>
+            </span>
+            <span className="text-label text-muted-foreground">
               Asked{" "}
               <RelativeTime focusable={false} value={approval.requested_at} />
-              {isWaiting(approval) && approval.expires_at ? (
-                <>
-                  {" · expires "}
-                  <RelativeTime focusable={false} value={approval.expires_at} />
-                </>
-              ) : null}
-              {approval.decided_at ? (
-                <>
-                  {" · ended "}
-                  <RelativeTime focusable={false} value={approval.decided_at} />
-                </>
-              ) : null}
-            </ItemDescription>
-          </ItemContent>
-          <ItemActions className="shrink-0">
-            <StatusBadge showDot {...approvalBadge(approval)} />
-          </ItemActions>
-        </Item>
+              <Ending approval={approval} />
+            </span>
+          </span>
+          <ApprovalStatusBadge approval={approval} />
+          <HugeiconsIcon
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground transition-transform duration-(--duration-fast) ease-out group-hover:translate-x-0.5"
+            icon={ChevronRightIcon}
+          />
+        </Link>
       </li>
     ))}
   </ul>
 );
+
+/** When the time to answer runs out, or when the approval ended. */
+function Ending({ approval }: { approval: Approval }) {
+  if (approval.decided_at) {
+    return (
+      <>
+        {" · ended "}
+        <RelativeTime focusable={false} value={approval.decided_at} />
+      </>
+    );
+  }
+  if (isWaiting(approval) && approval.expires_at) {
+    return (
+      <>
+        {" · expires "}
+        <RelativeTime focusable={false} value={approval.expires_at} />
+      </>
+    );
+  }
+  return null;
+}
 
 export default ApprovalList;

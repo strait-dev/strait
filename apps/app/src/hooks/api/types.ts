@@ -165,3 +165,6 @@ export type Project = {
   created_at: string;
   updated_at: string;
 };
+
+/** The graph of a pipeline run, with the steps of the version it ran. */
+export type RunGraph = ApiAnswer<"GET", "/v2/runs/{run_id}/graph">;

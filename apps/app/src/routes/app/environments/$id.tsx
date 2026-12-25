@@ -140,12 +140,12 @@ function EnvironmentPage() {
       />
 
       {environment.archived_at ? (
-        <p className="pb-4 text-muted-foreground text-sm">
+        <p className="text-muted-foreground text-sm">
           The jobs of this environment are paused.
         </p>
       ) : null}
       {parent ? (
-        <p className="pb-4 text-muted-foreground text-sm">
+        <p className="text-muted-foreground text-sm">
           Takes variables from{" "}
           <Link
             className="text-foreground underline underline-offset-4"

@@ -160,7 +160,7 @@ function WorkerDetailPage() {
       <div className="space-y-6">
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle>Connection</CardTitle>
+            <CardTitle level={2}>Connection</CardTitle>
           </CardHeader>
           <CardContent>
             <DescriptionList orientation="horizontal" size="sm">
@@ -188,8 +188,8 @@ function WorkerDetailPage() {
           </CardContent>
         </Card>
 
-        <div>
-          <h2 className="pb-3 text-section-title">Runs it was sent</h2>
+        <div className="flex flex-col gap-3">
+          <h2 className="type-section">Runs it was sent</h2>
           <ResourceGrid
             columns={columns}
             empty={{

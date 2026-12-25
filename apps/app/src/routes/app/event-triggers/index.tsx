@@ -118,7 +118,7 @@ function EventTriggersPage() {
       id: "filter",
       header: "Filter",
       cell: ({ row }) => (
-        <span className="line-clamp-1 max-w-[300px] font-mono text-xs">
+        <span className="type-id line-clamp-1 max-w-[300px]">
           {row.original.filter
             ? JSON.stringify(row.original.filter)
             : "Every event"}
@@ -179,7 +179,11 @@ function EventTriggersPage() {
         columns={columns}
         empty={{
           icon: ZapIcon,
-          title: "No event triggers",
+          title: "No event triggers yet",
+          docs: {
+            label: "How event triggers work",
+            path: "/concepts/event-triggers",
+          },
           description:
             "Create one to start a job, a pipeline or a workflow when an event comes in.",
         }}

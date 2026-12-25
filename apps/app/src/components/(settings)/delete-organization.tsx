@@ -157,7 +157,7 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Failed to request deletion. Please try again."
+          : "Unable to request deletion. Try again."
       );
     }
   };
@@ -178,14 +178,14 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Failed to resend code. Please try again."
+          : "Unable to resend code. Try again."
       );
     }
   };
 
   const handleVerifyAndDelete = async () => {
     if (verificationCode.length < 6) {
-      toast.error("Please enter a valid verification code.");
+      toast.error("Enter the code from the email.");
       return;
     }
 
@@ -198,7 +198,7 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
       });
 
       if (!result.verificationToken) {
-        toast.error("Failed to verify code. Please try again.");
+        toast.error("Unable to verify code. Try again.");
         dispatchDialog({ type: "set-step", step: "verify" });
         return;
       }
@@ -222,14 +222,14 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
 
       await queryClient.invalidateQueries();
       router.invalidate();
-      toast.success("Organization deleted successfully.");
+      toast.success("Organization deleted.");
       handleClose();
       navigate({ to: "/app" });
     } catch (error) {
       toast.error(
         error instanceof Error
           ? error.message
-          : "Failed to delete organization. Please try again."
+          : "Unable to delete organization. Try again."
       );
       dispatchDialog({ type: "set-step", step: "verify" });
     }
@@ -243,9 +243,9 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Delete organization</CardTitle>
+        <CardTitle level={2}>Delete organization</CardTitle>
         <CardDescription>
-          Permanently delete this organization and all associated data.
+          Deletes its projects, its runs and its keys, for everyone in it.
         </CardDescription>
       </CardHeader>
       <CardContent className="pb-6">
@@ -253,8 +253,8 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
           <HugeiconsIcon className="size-4" icon={AlertIcon} />
           <AlertDescription>
             {isLastOrg
-              ? "Warning: This is your only organization. Deleting it will reset your workspace and return you to onboarding."
-              : "Warning: This action is irreversible and all organization data will be permanently lost."}
+              ? "This is your only organization. After it is gone you start again with a new one."
+              : "Nothing in it can be brought back."}
           </AlertDescription>
         </Alert>
       </CardContent>
@@ -271,11 +271,10 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
             {step === "confirm" && (
               <>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Delete organization</AlertDialogTitle>
+                  <AlertDialogTitle>Delete organization?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This will permanently delete{" "}
-                    <strong>{organizationName}</strong> and all its data. Type
-                    the organization name to confirm.
+                    <strong>{organizationName}</strong> goes with its projects,
+                    its runs and its keys. None of it can be brought back.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <div className="py-2">
@@ -328,14 +327,16 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Enter verification code</AlertDialogTitle>
                   <AlertDialogDescription>
-                    A verification code has been sent to your email. Enter it
-                    below to confirm deletion.
+                    We sent a code to your email. Enter it to delete the
+                    organization.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <div className="py-2">
                   <Field>
                     <FieldLabel>Verification code</FieldLabel>
                     <Input
+                      autoComplete="one-time-code"
+                      inputMode="numeric"
                       maxLength={6}
                       onChange={(e) =>
                         dispatchDialog({
@@ -343,7 +344,7 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
                           value: e.target.value,
                         })
                       }
-                      placeholder="Enter 6-digit code"
+                      placeholder="123456"
                       value={verificationCode}
                     />
                   </Field>
@@ -395,7 +396,7 @@ const DeleteOrganization = ({ organizationId, organizationName }: Props) => {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Deleting organization…</AlertDialogTitle>
                   <AlertDialogDescription>
-                    Please wait while we delete your organization.
+                    Deleting your organization. This can take a minute.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <div className="flex items-center justify-center py-6">

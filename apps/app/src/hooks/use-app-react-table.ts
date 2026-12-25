@@ -11,6 +11,8 @@ import {
   type TableOptions,
   useTable,
 } from "@tanstack/react-table";
+import { useMemo } from "react";
+import { useIsPhone } from "@/hooks/use-is-phone";
 
 /** A column of a table that the data grid draws. */
 export type AppColumnDef<TData extends RowData> = ColumnDef<
@@ -31,6 +33,18 @@ export type AppCellContext<TData extends RowData> = CellContext<
   unknown
 >;
 
+const PHONE_NAME_WIDTH = 156;
+
+/** Leaves room on a phone for the column after the name, which is the status in most lists. */
+const narrowName = <TData extends RowData>(
+  column: AppColumnDef<TData>
+): AppColumnDef<TData> =>
+  "accessorKey" in column &&
+  column.accessorKey === "name" &&
+  (column.size ?? 0) > PHONE_NAME_WIDTH
+    ? { ...column, size: PHONE_NAME_WIDTH }
+    : column;
+
 /**
  * A table with the features of the data grid. They sort, filter and page the rows in the browser, so a table whose
  * pages come from the server sets `manualPagination`: without it only the first ten rows show.
@@ -38,8 +52,14 @@ export type AppCellContext<TData extends RowData> = CellContext<
 export function useAppReactTable<TData extends RowData>(
   options: Omit<TableOptions<DataGridFeatures, TData>, "features">
 ): AppTable<TData> {
+  const isPhone = useIsPhone();
+  const columns = useMemo(
+    () => (isPhone ? options.columns.map(narrowName) : options.columns),
+    [isPhone, options.columns]
+  );
   return useTable<DataGridFeatures, TData>({
     ...options,
+    columns,
     features: dataGridFeatures,
   });
 }

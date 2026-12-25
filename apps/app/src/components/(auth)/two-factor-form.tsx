@@ -45,7 +45,10 @@ const TwoFactorForm = ({ redirectTo, disabled }: TwoFactorFormProps) => {
           operation: "2fa-verify",
           provider: "email",
         });
-        toast.error(result.error.message ?? "Invalid code. Please try again.");
+        toast.error(
+          result.error.message ??
+            "That code is not right. Enter the newest one."
+        );
         setCode("");
         setIsSubmitting(false);
         return;
@@ -57,7 +60,7 @@ const TwoFactorForm = ({ redirectTo, disabled }: TwoFactorFormProps) => {
         operation: "2fa-verify",
         provider: "email",
       });
-      toast.error("Verification failed. Please try again.");
+      toast.error("Unable to check the code. Try again.");
       setCode("");
       setIsSubmitting(false);
     }
@@ -80,7 +83,8 @@ const TwoFactorForm = ({ redirectTo, disabled }: TwoFactorFormProps) => {
           provider: "email",
         });
         toast.error(
-          result.error.message ?? "Invalid backup code. Please try again."
+          result.error.message ??
+            "That backup code is not right. Try another one."
         );
         setBackupCode("");
         setIsSubmitting(false);
@@ -93,7 +97,7 @@ const TwoFactorForm = ({ redirectTo, disabled }: TwoFactorFormProps) => {
         operation: "2fa-verify",
         provider: "email",
       });
-      toast.error("Verification failed. Please try again.");
+      toast.error("Unable to check the code. Try again.");
       setBackupCode("");
       setIsSubmitting(false);
     }

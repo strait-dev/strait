@@ -63,13 +63,15 @@ const HeaderUserMenu = ({ user }: Props) => {
           },
           onError: (ctx: { error: Error & { message?: string } }) => {
             captureException(ctx.error);
-            toast.error("Error signing out. Please try again.");
+            toast.error(
+              "Unable to sign out. Check your connection and try again."
+            );
           },
         },
       });
     } catch (error) {
       captureException(error);
-      toast.error("Error signing out. Please try again.");
+      toast.error("Unable to sign out. Check your connection and try again.");
     }
     setIsSigningOut(false);
   };

@@ -1,6 +1,6 @@
-import { Badge } from "@setluca/ui/components/badge";
 import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { Link } from "@tanstack/react-router";
+import { BadgeList } from "@/components/common/badge-list";
 import { RelativeTime } from "@/components/common/relative-time";
 import type { WebhookSubscription } from "@/hooks/api/types";
 import type { AppColumnDef } from "@/hooks/use-app-react-table";
@@ -23,7 +23,7 @@ export const createWebhookColumns = (
     cell: ({ row }) => (
       <Link
         aria-label={`View webhook ${row.original.webhook_url}`}
-        className="block max-w-[300px] truncate font-mono text-xs hover:underline"
+        className="type-id block max-w-[420px] truncate hover:underline"
         params={{ id: row.original.id }}
         to="/app/webhooks/$id"
       >
@@ -41,15 +41,7 @@ export const createWebhookColumns = (
   {
     accessorKey: "event_types",
     header: "Events",
-    cell: ({ row }) => (
-      <div className="flex flex-wrap gap-1">
-        {(row.original.event_types ?? []).map((event) => (
-          <Badge key={event} variant="secondary">
-            {event}
-          </Badge>
-        ))}
-      </div>
-    ),
+    cell: ({ row }) => <BadgeList values={row.original.event_types ?? []} />,
   },
   {
     accessorKey: "created_at",

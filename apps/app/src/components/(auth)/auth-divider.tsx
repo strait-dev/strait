@@ -5,7 +5,7 @@ type AuthDividerProps = {
 };
 
 const AuthDivider = ({ label = "or" }: AuthDividerProps) => (
-  <FieldSeparator className="*:data-[slot=field-separator-content]:bg-card">
+  <FieldSeparator className="*:data-[slot=field-separator-content]:bg-background">
     {label}
   </FieldSeparator>
 );

@@ -17,15 +17,15 @@ test.describe("Settings - Account", () => {
     await expect(page.getByRole("textbox", { name: "Full name" })).toHaveValue(
       E2E_USER_NAME
     );
-    await expect(
-      page.getByPlaceholder("Enter your email", { exact: true })
-    ).toHaveValue(E2E_USER_EMAIL);
+    await expect(page.getByRole("textbox", { name: "Email" })).toHaveValue(
+      E2E_USER_EMAIL
+    );
   });
 
   test("lists every account section", async ({ page }) => {
     const panel = page.getByRole("tabpanel", { name: "Account" });
     for (const section of [
-      "Your data",
+      "Profile",
       "Change password",
       "Two-factor authentication",
       "Linked accounts",

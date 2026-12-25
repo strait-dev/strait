@@ -6,6 +6,7 @@ import { apiRequest } from "@/lib/api-client.server";
 import { isMissingEntityError, loadOrNotFound } from "@/lib/missing-entity";
 
 vi.mock("@tanstack/react-start/server", () => ({
+  getRequest: () => new Request("http://app.test/"),
   getRequestHeaders: () => new Headers(),
 }));
 vi.mock("@/lib/auth.server", () => ({

@@ -9,7 +9,7 @@ import {
 } from "@setluca/ui/components/tabs";
 import { createFileRoute } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
-import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
+import ErrorComponent from "@/components/common/error-component";
 import InlineError from "@/components/common/inline-error";
 import NotFound from "@/components/common/not-found";
 import { PageHeading } from "@/components/common/page-heading";
@@ -51,7 +51,7 @@ export const Route = createFileRoute("/app/usage/")({
     return { canReadUsage, hasProject, session };
   },
   head: () => ({ meta: seo({ title: "Usage" }) }),
-  errorComponent: DefaultCatchBoundary,
+  errorComponent: ErrorComponent,
   notFoundComponent: () => <NotFound />,
   component: RouteComponent,
 });
@@ -100,7 +100,7 @@ function UsageTabs() {
         <QueryErrorBoundary
           fallback={({ resetErrorBoundary }) => (
             <InlineError
-              message="Failed to load project costs"
+              message="Unable to load project costs. Try again."
               onRetry={resetErrorBoundary}
             />
           )}
@@ -115,7 +115,7 @@ function UsageTabs() {
         <QueryErrorBoundary
           fallback={({ resetErrorBoundary }) => (
             <InlineError
-              message="Failed to load anomaly alerts"
+              message="Unable to load anomaly alerts. Try again."
               onRetry={resetErrorBoundary}
             />
           )}

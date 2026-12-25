@@ -1,30 +1,14 @@
 import { expect, test } from "../../fixtures";
 
 test.describe("Dashboard Charts", () => {
-  test.beforeEach(async ({ page }) => {
+  test("the runs of the last 24 hours have a chart and a table", async ({
+    page,
+  }) => {
     await page.goto("/app/dashboard");
-  });
-
-  test("run duration chart renders", async ({ page }) => {
-    await expect(
-      page.getByText("Run duration by job", { exact: true })
-    ).toBeVisible();
-  });
-
-  test("status distribution chart renders", async ({ page }) => {
-    await expect(
-      page.getByText("Status distribution", { exact: true })
-    ).toBeVisible();
-  });
-
-  test("failed runs by job chart renders", async ({ page }) => {
-    await expect(
-      page.getByText("Failed runs by job", { exact: true })
-    ).toBeVisible();
-  });
-
-  test("top jobs chart renders", async ({ page }) => {
-    await expect(page.getByText("Top jobs by number of runs")).toBeVisible();
+    const chart = page.getByRole("region", { name: "Runs over time" });
+    await expect(chart).toBeVisible();
+    await expect(chart.getByRole("link", { name: /^Failed/ })).toBeVisible();
+    await expect(chart.getByRole("link", { name: /^Completed/ })).toBeVisible();
   });
 
   test("dashboard charts render without Recharts zero-size warnings", async ({
@@ -45,10 +29,8 @@ test.describe("Dashboard Charts", () => {
 
     await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
     await expect(
-      page.getByText("Run duration by job", { exact: true })
+      page.getByRole("region", { name: "Runs over time" })
     ).toBeVisible();
-    await expect(page.getByText("Status distribution")).toBeVisible();
-    await expect(page.getByText("Top jobs by number of runs")).toBeVisible();
 
     expect(rechartsWarnings).toEqual([]);
   });

@@ -8,25 +8,17 @@ import {
   DropdownMenuTrigger,
 } from "@setluca/ui/components/dropdown-menu";
 import { SidebarMenuButton } from "@setluca/ui/components/sidebar";
-import { toast } from "@setluca/ui/components/toast";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import type { Project } from "@/hooks/api/types";
-import {
-  projectsQueryOptions,
-  useSetActiveProject,
-} from "@/hooks/api/use-projects";
+import { projectsQueryOptions } from "@/hooks/api/use-projects";
 import { useOrganizationRole } from "@/hooks/auth/use-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import {
-  BriefcaseIcon,
-  ChevronDownIcon,
-  PlusIcon,
-  SettingsOutlineIcon,
-} from "@/lib/icons";
+import { PlusIcon, SettingsOutlineIcon, UnfoldMoreIcon } from "@/lib/icons";
 import type { AuthUser } from "@/routes/__root";
 import CreateProjectDialog from "./create-project-dialog";
+import { useSwitchProject } from "./use-switch-project";
 
 type Props = {
   user: AuthUser;
@@ -36,7 +28,7 @@ const ProjectSwitcher = ({ user }: Props) => {
   const [createOpen, setCreateOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const isHydrated = useIsHydrated();
-  const setActiveProject = useSetActiveProject();
+  const { isSwitching, switchProject } = useSwitchProject();
 
   const organizationId = user.defaultOrganizationId ?? "";
   const [localActiveProject, setLocalActiveProject] = useState(() => ({
@@ -59,31 +51,19 @@ const ProjectSwitcher = ({ user }: Props) => {
 
   const activeProject = projects?.find((p) => p.id === activeProjectId);
 
-  const handleSwitch = async (projectId: string) => {
-    if (projectId === activeProjectId) {
-      setDropdownOpen(false);
-      return;
-    }
-    if (setActiveProject.isPending) {
+  const handleSwitch = async (project: Project) => {
+    setDropdownOpen(false);
+    if (project.id === activeProjectId || isSwitching) {
       return;
     }
 
     const previousLocalActiveProject = localActiveProject;
     setLocalActiveProject({
       baseProjectId: user.activeProjectId,
-      projectId,
+      projectId: project.id,
     });
-    setDropdownOpen(false);
-    const switchPromise = setActiveProject.mutateAsync({ projectId });
-
-    toast.promise(switchPromise, {
-      loading: "Switching project…",
-      success: "Project switched",
-      error: "Failed to switch project",
-    });
-
     try {
-      await switchPromise;
+      await switchProject(project);
     } catch {
       setLocalActiveProject(previousLocalActiveProject);
     }
@@ -108,12 +88,8 @@ const ProjectSwitcher = ({ user }: Props) => {
           disabled={!(isHydrated && canCreateProject)}
           onClick={() => setCreateOpen(true)}
         >
-          <HugeiconsIcon
-            className="text-muted-foreground"
-            icon={PlusIcon}
-            size={18}
-          />
-          <span className="text-muted-foreground text-sm">
+          <HugeiconsIcon icon={PlusIcon} />
+          <span>
             {role && !canCreateProject ? "No projects yet" : "Create a project"}
           </span>
         </SidebarMenuButton>
@@ -132,31 +108,34 @@ const ProjectSwitcher = ({ user }: Props) => {
       <DropdownMenu onOpenChange={setDropdownOpen} open={dropdownOpen}>
         <DropdownMenuTrigger
           render={
-            <SidebarMenuButton className="w-full" disabled={!isHydrated} />
+            <SidebarMenuButton
+              className="w-full text-foreground data-popup-open:bg-sidebar-accent"
+              disabled={!isHydrated}
+            />
           }
         >
-          <HugeiconsIcon
-            className="text-muted-foreground"
-            icon={BriefcaseIcon}
-            size={18}
-          />
-          <span className="flex-1 truncate text-sm">
+          <span className="min-w-0 flex-1 truncate font-medium">
             {activeProject?.name ?? "Select project"}
           </span>
           <HugeiconsIcon
-            className="size-3 text-muted-foreground"
-            icon={ChevronDownIcon}
+            aria-hidden="true"
+            className="text-muted-foreground"
+            icon={UnfoldMoreIcon}
           />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="min-w-48" sideOffset={4}>
+        <DropdownMenuContent
+          align="start"
+          className="min-w-56 max-w-72"
+          sideOffset={4}
+        >
           {projects.map((project) => (
             <DropdownMenuCheckboxItem
               checked={project.id === activeProjectId}
-              disabled={setActiveProject.isPending}
+              disabled={isSwitching}
               key={project.id}
               onClick={(event) => {
                 event.preventDefault();
-                handleSwitch(project.id);
+                handleSwitch(project);
               }}
             >
               {project.name}

@@ -18,6 +18,7 @@ const { getSession, captureException } = vi.hoisted(() => ({
   captureException: vi.fn(),
 }));
 vi.mock("@tanstack/react-start/server", () => ({
+  getRequest: () => new Request("http://app.test/"),
   getRequestHeaders: () => new Headers({ cookie: "session=ana" }),
 }));
 vi.mock("@/lib/auth.server", () => ({
