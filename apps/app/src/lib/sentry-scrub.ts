@@ -63,7 +63,12 @@ function scrubValue(value: unknown, seen = new WeakSet<object>()): unknown {
   return scrubbed;
 }
 
-export function scrubSentryEvent<E extends Sentry.Event>(event: E): E | null {
+/**
+ * Hides the secrets in the page addresses that the SDK adds to an event by
+ * itself. `beforeSend` sees errors only. An event processor sees recordings and
+ * feedback too, and this is what it runs on them.
+ */
+export function scrubSentryPageAddress<E extends Sentry.Event>(event: E): E {
   if (event.request?.url) {
     event.request.url = scrubSensitiveUrl(event.request.url);
   }
@@ -72,6 +77,33 @@ export function scrubSentryEvent<E extends Sentry.Event>(event: E): E | null {
       event.request.headers
     ) as Record<string, string>;
   }
+  if (event.transaction) {
+    event.transaction = scrubString(event.transaction);
+  }
+  if ("urls" in event && Array.isArray(event.urls)) {
+    event.urls = event.urls.map((url) => scrubString(String(url)));
+  }
+  const feedback = event.contexts?.feedback;
+  if (typeof feedback?.url === "string") {
+    feedback.url = scrubSensitiveUrl(feedback.url);
+  }
+  return event;
+}
+
+type SentrySpan = Parameters<
+  NonNullable<NonNullable<Parameters<typeof Sentry.init>[0]>["beforeSendSpan"]>
+>[0];
+
+export function scrubSentrySpan(span: SentrySpan): SentrySpan {
+  if (span.description) {
+    span.description = scrubString(span.description);
+  }
+  span.data = scrubValue(span.data) as SentrySpan["data"];
+  return span;
+}
+
+export function scrubSentryEvent<E extends Sentry.Event>(event: E): E | null {
+  scrubSentryPageAddress(event);
   if (event.request && "data" in event.request) {
     event.request.data = scrubValue(event.request.data);
   }
@@ -141,4 +173,15 @@ export function scrubSentryLog<T extends SentryScrubLog>(log: T): T {
     next.attributes = scrubValue(log.attributes) as Record<string, unknown>;
   }
   return next as T;
+}
+
+type RecordingEvent = { data: unknown };
+
+/** The clicks, requests and page changes that a recording lists. */
+export function scrubSentryRecording<T extends RecordingEvent>(event: T): T {
+  const data = event.data as { payload?: unknown; tag?: string } | undefined;
+  if (data?.payload && data.tag !== "options") {
+    data.payload = scrubValue(data.payload);
+  }
+  return event;
 }

@@ -1,10 +1,13 @@
 import * as Sentry from "@sentry/tanstackstart-react";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AuthUser } from "@/routes/__root";
+import { REPLAY_OPTIONS, recordSafePages } from "./sentry-replay";
 import {
   scrubSentryBreadcrumb,
   scrubSentryEvent,
   scrubSentryLog,
+  scrubSentryPageAddress,
+  scrubSentrySpan,
 } from "./sentry-scrub";
 
 /**
@@ -19,10 +22,11 @@ const ANDROID_WEBOS_IPHONE_IPAD_IPOD_BLACKBERRY_IEMOBILE_OPERA_MINI_REGEX =
 const MAX_USER_AGENT_LENGTH = 200;
 
 type BrowserOnlySentry = typeof Sentry & {
-  replayIntegration?: (options: {
-    maskAllText: boolean;
-    blockAllMedia: boolean;
-  }) => ReturnType<typeof Sentry.tanstackRouterBrowserTracingIntegration>;
+  replayIntegration?: (options: typeof REPLAY_OPTIONS) => ReturnType<
+    typeof Sentry.tanstackRouterBrowserTracingIntegration
+  > & {
+    stop: () => Promise<void>;
+  };
   browserProfilingIntegration?: () => ReturnType<
     typeof Sentry.tanstackRouterBrowserTracingIntegration
   >;
@@ -50,25 +54,21 @@ export function initializeSentry(router: AnyRouter) {
     const isProduction = import.meta.env.PROD;
     const browserSentry = Sentry as BrowserOnlySentry;
 
-    Sentry.init({
+    const client = Sentry.init({
       dsn: sentryDsn,
       // Use explicit env var if set, otherwise infer from Vite's PROD flag
       environment:
         sentryEnvironment || (isProduction ? "production" : "development"),
       sendDefaultPii: false,
       beforeSend: scrubSentryEvent,
+      beforeSendTransaction: scrubSentryEvent,
+      beforeSendSpan: scrubSentrySpan,
       beforeBreadcrumb: scrubSentryBreadcrumb,
       beforeSendLog: scrubSentryLog,
       integrations: [
         // performance
         Sentry.tanstackRouterBrowserTracingIntegration(router),
         // performance
-        // session-replay
-        browserSentry.replayIntegration?.({
-          maskAllText: true,
-          blockAllMedia: true,
-        }),
-        // session-replay
         // browser profiling
         browserSentry.browserProfilingIntegration?.(),
         // browser profiling
@@ -112,6 +112,17 @@ export function initializeSentry(router: AnyRouter) {
       profilesSampleRate: 1.0,
       // browser profiling
     });
+    client?.addEventProcessor(scrubSentryPageAddress);
+
+    const replay = browserSentry.replayIntegration?.(REPLAY_OPTIONS);
+    if (client && replay) {
+      recordSafePages(router, {
+        add: () => client.addIntegration(replay),
+        stop: () => {
+          replay.stop();
+        },
+      });
+    }
   }
 }
 
