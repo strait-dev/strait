@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestProtectedHeaders_AllBlocked verifies every entry in ProtectedHeaders is filtered.
-func TestProtectedHeaders_AllBlocked(t *testing.T) {
+// TestProtectedHeaders_AllBlocked_EVT187 verifies every entry in protectedHeaders is filtered.
+func TestProtectedHeaders_AllBlocked_EVT187(t *testing.T) {
 	t.Parallel()
 
 	expected := []string{
@@ -18,11 +18,9 @@ func TestProtectedHeaders_AllBlocked(t *testing.T) {
 	}
 
 	for _, h := range expected {
-		assert.True(t, ProtectedHeaders[h])
+		assert.True(t, protectedHeaders[h])
 	}
-	assert.Len(t, ProtectedHeaders,
-
-		len(expected))
+	assert.Len(t, protectedHeaders, len(expected))
 }
 
 // TestProtectedHeaders_CaseInsensitive verifies the filtering uses lowercase comparison.
@@ -32,7 +30,8 @@ func TestProtectedHeaders_CaseInsensitive(t *testing.T) {
 	variants := []string{"HOST", "Host", "host", "HoSt"}
 	for _, v := range variants {
 		lower := strings.ToLower(v)
-		assert.True(t, ProtectedHeaders[lower])
+		assert.True(t, protectedHeaders[lower])
+		assert.True(t, IsProtectedHeader(v))
 	}
 }
 
@@ -41,7 +40,7 @@ func TestProtectedHeaders_CaseInsensitive(t *testing.T) {
 // "header" auth type allows arbitrary custom headers except the protected ones.
 func TestProtectedHeaders_CustomInjection(t *testing.T) {
 	t.Parallel()
-	require.False(t, ProtectedHeaders[strings.ToLower("Authorization")])
+	require.False(t, protectedHeaders[strings.ToLower("Authorization")])
 
 	// Authorization is intentionally allowed for custom header auth.
 }
@@ -52,7 +51,7 @@ func TestProtectedHeaders_NullByteBypass(t *testing.T) {
 
 	malicious := "host\x00"
 	lower := strings.ToLower(malicious)
-	require.False(t, ProtectedHeaders[lower])
+	require.False(t, protectedHeaders[lower])
 	require.NotEqual(t,
 		"host", lower,
 	)
@@ -75,15 +74,15 @@ func FuzzProtectedHeaders(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, header string) {
 		lower := strings.ToLower(header)
-		blocked := ProtectedHeaders[lower]
+		blocked := protectedHeaders[lower]
 		assert.False(t, blocked &&
-			!ProtectedHeaders[lower])
+			!protectedHeaders[lower])
 
 		// If blocked, the lowercase form must be in the map.
 
 		// Verify idempotency: double-lowercase should not change the result.
 		doubleLower := strings.ToLower(lower)
 		assert.Equal(t, blocked,
-			ProtectedHeaders[doubleLower])
+			protectedHeaders[doubleLower])
 	})
 }

@@ -2,31 +2,31 @@
 
 > Open-source job orchestration for background jobs and workflows. Strait runs as a single Go binary backed by PostgreSQL and Redis. Customer job code runs on customer infrastructure.
 
-For a short index, see https://app.strait.dev/llms.txt.
+For a short index, see /llms.txt on your dashboard.
 
 ## What Strait Does
 
-Strait lets teams define jobs, trigger runs, retry failures, schedule recurring work, coordinate workflow steps, and inspect execution history. Jobs can run through HTTP endpoints or private workers connected to Strait.
+Strait lets teams define jobs, trigger runs, retry failures, schedule recurring work, coordinate pipeline steps, and inspect execution history. Jobs can run through HTTP endpoints or private workers connected to Strait.
 
 Strait is useful when you need more than a message queue or cron:
 
 - clear run history
 - retries and `dead_letter` recovery
 - schedules with time zones and overlap controls
-- workflow steps with approvals and waits
+- pipeline steps with approvals and waits
 - live updates, webhooks, audit events, and logs
 - SDKs for TypeScript, Python, Go, Ruby, and Rust
 
 ## How Strait Works
 
-Strait is a job orchestration and workflow platform shipped as a single Go binary. PostgreSQL is the source of truth. Strait owns run state, execution ownership, retries, workflows, workers, observability, and APIs; its internal queue uses a vendored SQL snapshot of PgQue as the ready-event log. Redis powers pub/sub and Server-Sent Events for live updates.
+Strait is a job orchestration and workflow platform shipped as a single Go binary. PostgreSQL is the source of truth. Strait owns run state, execution ownership, retries, pipelines, workers, observability, and APIs; its internal queue uses a vendored SQL snapshot of PgQue as the ready-event log. Redis powers pub/sub and Server-Sent Events for live updates.
 
 Strait never runs your code itself. Job code lives on your infrastructure and is reached one of two ways:
 
 - HTTP dispatch: Strait sends an HTTP POST to an endpoint you expose.
-- Worker plane: a long-lived worker process connects to the API over gRPC and streams runs back, keeping your code inside a private network with no inbound ports.
+- Worker plane: a long-lived worker process connects to Strait over gRPC and streams runs back, keeping your code inside a private network with no inbound ports.
 
-The binary runs in `api`, `worker`, or `all` mode, so a single deployment can serve the API and process work, or the roles can scale independently. Two editions are selected at compile time: community (self-hosted, open source, no billing) and cloud (the hosted orchestrator at strait.dev with Stripe billing, multi-region, and advanced analytics). In every edition, customer job code runs on customer infrastructure.
+The binary runs in `api`, `engine`, `gateway`, or `all` mode, so a single deployment can serve the API and process work, or the roles can scale independently. Strait is self-hosted only. Customer job code always runs on customer infrastructure.
 
 Learn more: https://docs.strait.dev/architecture
 
@@ -43,7 +43,7 @@ Learn more: https://docs.strait.dev/architecture
 
 - Background Jobs: https://docs.strait.dev/use-cases/background-jobs
 - Scheduled Work: https://docs.strait.dev/use-cases/scheduled-work
-- Multi-Step Workflows: https://docs.strait.dev/use-cases/multi-step-workflows
+- Multi-Step Pipelines: https://docs.strait.dev/use-cases/multi-step-pipelines
 - Private Network Jobs: https://docs.strait.dev/use-cases/private-network-jobs
 - Replay Failed Work: https://docs.strait.dev/use-cases/replay-failed-work
 
@@ -62,12 +62,12 @@ Runs are individual executions of a job. A run usually moves from `queued` to `e
 Learn more: https://docs.strait.dev/concepts/runs
 Related: https://docs.strait.dev/guides/handle-failed-runs
 
-### Workflows
+### Pipelines
 
-Workflows coordinate multiple jobs and workflow steps. Steps can run in order or in parallel, wait for approvals, pause for external events, and recover failed branches with compensation steps.
+Pipelines coordinate multiple jobs and pipeline steps. Steps can run in order or in parallel, wait for approvals, pause for external events, and recover failed branches with compensation steps.
 
-Learn more: https://docs.strait.dev/concepts/workflows
-Related: https://docs.strait.dev/guides/workflow-approvals
+Learn more: https://docs.strait.dev/concepts/pipelines
+Related: https://docs.strait.dev/guides/pipeline-approvals
 
 ### Execution Modes
 
@@ -110,13 +110,13 @@ Learn more: https://docs.strait.dev/concepts/projects
 - Audit Logging: https://docs.strait.dev/concepts/audit-logging
 - Audit Events: https://docs.strait.dev/guides/audit-events
 
-## Advanced Workflows
+## Advanced Pipelines
 
-- Durable Workflows: https://docs.strait.dev/concepts/durable-workflows
+- Durable Pipelines: https://docs.strait.dev/concepts/durable-pipelines
 - Compensating Transactions: https://docs.strait.dev/concepts/compensating-transactions
-- Workflow Simulator: https://docs.strait.dev/concepts/workflow-simulator
-- Workflow Test Suites: https://docs.strait.dev/concepts/workflow-test-suites
-- Workflow Debugger: https://docs.strait.dev/concepts/workflow-debugger
+- Pipeline Simulator: https://docs.strait.dev/concepts/pipeline-simulator
+- Pipeline Test Suites: https://docs.strait.dev/concepts/pipeline-test-suites
+- Pipeline Debugger: https://docs.strait.dev/concepts/pipeline-debugger
 
 ## Reliability and Operations
 
@@ -130,7 +130,7 @@ Learn more: https://docs.strait.dev/concepts/projects
 - Incident Response: https://docs.strait.dev/operations/incident-response
 - Queue Backlog: https://docs.strait.dev/operations/queue-backlog
 - Database Saturation: https://docs.strait.dev/operations/database-saturation
-- Redis and Sequin Outage: https://docs.strait.dev/operations/redis-sequin-outage
+- Live Updates Outage: https://docs.strait.dev/operations/live-updates-outage
 - Webhook Delivery Backlog: https://docs.strait.dev/operations/webhook-delivery-backlog
 - Worker Fleet Scaling: https://docs.strait.dev/operations/worker-fleet-scaling
 
@@ -145,8 +145,8 @@ Learn more: https://docs.strait.dev/concepts/projects
 - Idempotency: https://docs.strait.dev/guides/idempotency
 - Security: https://docs.strait.dev/guides/security
 - SDK Integration: https://docs.strait.dev/guides/sdk-integration
-- Cloud Dashboard: https://docs.strait.dev/guides/cloud-dashboard
-- Cloud Project Setup: https://docs.strait.dev/guides/cloud-project-setup
+- Dashboard: https://docs.strait.dev/guides/dashboard
+- Project Setup: https://docs.strait.dev/guides/project-setup
 
 ## Troubleshooting
 
@@ -165,7 +165,7 @@ Learn more: https://docs.strait.dev/concepts/projects
 
 ## SDKs
 
-Use SDKs to trigger jobs, report progress, manage runs, and define workflows from application code.
+Use SDKs to trigger jobs, report progress, manage runs, and define pipelines from application code.
 
 - Overview: https://docs.strait.dev/sdks/overview
 - Configuration: https://docs.strait.dev/sdks/configuration
@@ -186,11 +186,6 @@ Use SDKs to trigger jobs, report progress, manage runs, and define workflows fro
 - Upgrades: https://docs.strait.dev/guides/self-host-upgrades
 - Environment Variables: https://docs.strait.dev/configuration/environment-variables
 
-## Billing
-
-- Pricing: https://docs.strait.dev/billing/pricing
-- Billing FAQ: https://docs.strait.dev/billing/faq
-
 ## Integrations
 
 - Integrations: https://docs.strait.dev/integrations/index
@@ -199,7 +194,7 @@ Use SDKs to trigger jobs, report progress, manage runs, and define workflows fro
 
 - Strait and Message Queues: https://docs.strait.dev/compare/message-queues
 - Strait and Cron: https://docs.strait.dev/compare/cron
-- Strait and Workflow Engines: https://docs.strait.dev/compare/workflow-engines
+- Strait and Pipeline Engines: https://docs.strait.dev/compare/pipeline-engines
 - When Not to Use Strait: https://docs.strait.dev/compare/when-not-to-use-strait
 
 ## API and CLI

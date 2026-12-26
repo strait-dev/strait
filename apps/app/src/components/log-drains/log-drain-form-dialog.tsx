@@ -1,0 +1,147 @@
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Button } from "@setluca/ui/components/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@setluca/ui/components/dialog";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@setluca/ui/components/native-select";
+import { PasswordInput } from "@setluca/ui/components/password-input";
+import { useState } from "react";
+import {
+  DRAIN_TYPE_LABELS,
+  type DrainType,
+  EMPTY_FORM,
+  type LogDrainForm,
+  logDrainInput,
+} from "@/components/log-drains/log-drain-input";
+import { useCreateLogDrain } from "@/hooks/api/use-log-drains";
+import { useIsHydrated } from "@/hooks/use-is-hydrated";
+import { PlusIcon } from "@/lib/icons";
+
+export function LogDrainFormDialog() {
+  const isHydrated = useIsHydrated();
+  const createDrain = useCreateLogDrain();
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [error, setError] = useState<string | null>(null);
+  const update = (change: Partial<LogDrainForm>) =>
+    setForm((current) => ({ ...current, ...change }));
+
+  function handleOpenChange(next: boolean) {
+    setOpen(next);
+    if (!next) {
+      // The token must not wait in the page for the next time.
+      setForm(EMPTY_FORM);
+      createDrain.reset();
+      setError(null);
+    }
+  }
+
+  function submit() {
+    const input = logDrainInput(form);
+    if ("error" in input) {
+      setError(input.error);
+      return;
+    }
+    setError(null);
+    createDrain.mutate(input, { onSuccess: () => handleOpenChange(false) });
+  }
+
+  return (
+    <>
+      <Button
+        disabled={!isHydrated}
+        onClick={() => setOpen(true)}
+        variant="brand-solid"
+      >
+        <HugeiconsIcon className="size-4" icon={PlusIcon} />
+        Create log drain
+      </Button>
+      <Dialog onOpenChange={handleOpenChange} open={open}>
+        <DialogContent>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit();
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Create log drain</DialogTitle>
+              <DialogDescription>
+                Sends the log events of every run in this project to an address
+                of yours.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4 py-4">
+              <Field>
+                <FieldLabel htmlFor="log-drain-name">Name</FieldLabel>
+                <Input
+                  autoFocus
+                  id="log-drain-name"
+                  onChange={(event) => update({ name: event.target.value })}
+                  value={form.name}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="log-drain-type">Send to</FieldLabel>
+                <NativeSelect
+                  className="w-full"
+                  id="log-drain-type"
+                  onChange={(event) =>
+                    update({ type: event.target.value as DrainType })
+                  }
+                  value={form.type}
+                >
+                  {Object.entries(DRAIN_TYPE_LABELS).map(([type, label]) => (
+                    <NativeSelectOption key={type} value={type}>
+                      {label}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="log-drain-url">Endpoint URL</FieldLabel>
+                <Input
+                  id="log-drain-url"
+                  onChange={(event) => update({ url: event.target.value })}
+                  placeholder="https://logs.example.com/ingest"
+                  value={form.url}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="log-drain-token">
+                  {form.type === "http" ? "Bearer token (optional)" : "Token"}
+                </FieldLabel>
+                <PasswordInput
+                  autoComplete="off"
+                  id="log-drain-token"
+                  onChange={(event) => update({ token: event.target.value })}
+                  value={form.token}
+                />
+              </Field>
+              {error ? <FieldError>{error}</FieldError> : null}
+            </div>
+            <DialogFooter>
+              <DialogClose render={<Button variant="secondary" />}>
+                Cancel
+              </DialogClose>
+              <Button disabled={createDrain.isPending} type="submit">
+                {createDrain.isPending ? "Saving…" : "Create log drain"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

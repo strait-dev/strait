@@ -9,10 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/pubsub"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/pubsub"
 )
 
 type memoryBusPublisher struct {
@@ -386,13 +387,47 @@ func TestBusReadinessGuards(t *testing.T) {
 	require.True(t, bus.canSubscribe(registry))
 }
 
+// A node that cannot subscribe keeps serving and keeps trying until shutdown.
 func TestBus_SubscribeFailureFailsOpen(t *testing.T) {
 	t.Parallel()
 
 	publisher := newMemoryBusPublisher()
 	publisher.subscribeErr = errors.New("redis down")
 	bus := NewBus(publisher, BusConfig{Origin: "node-a"})
-	require.NoError(t, bus.Run(t.Context(), NewRegistry(RegistryConfig{Origin: "node-a"})))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+
+	require.NoError(t, bus.Run(ctx, NewRegistry(RegistryConfig{Origin: "node-a"})))
+	require.Error(t, ctx.Err(), "Run returned while the node was still up")
+}
+
+type failingBusPublisher struct {
+	err error
+}
+
+func (f failingBusPublisher) Publish(context.Context, string, []byte) error { return f.err }
+
+func (f failingBusPublisher) PublishBatch(context.Context, []pubsub.PubSubMessage) error {
+	return f.err
+}
+
+func (f failingBusPublisher) Subscribe(context.Context, string) (*pubsub.Subscription, error) {
+	return nil, f.err
+}
+
+func (f failingBusPublisher) Close() error { return nil }
+
+func TestBus_PublishPropagatesPublisherFailure(t *testing.T) {
+	t.Parallel()
+
+	errDown := errors.New("redis publisher down")
+	bus := NewBus(failingBusPublisher{err: errDown}, BusConfig{Origin: "node-a"})
+
+	require.ErrorIs(t, bus.PublishInvalidate(t.Context(), "jobs", "job-1", 2), errDown)
+	require.ErrorIs(t, bus.PublishUpdate(t.Context(), "jobs", "job-1", 2, json.RawMessage(`{}`)), errDown)
+	require.ErrorIs(t, bus.PublishInvalidations(t.Context(), []domain.CacheInvalidation{
+		{Namespace: "jobs", Key: "job-1", Version: 2},
+	}), errDown)
 }
 
 func TestBus_ClosedSubscriptionStopsWithoutPanic(t *testing.T) {
@@ -402,7 +437,11 @@ func TestBus_ClosedSubscriptionStopsWithoutPanic(t *testing.T) {
 	close(ch)
 	publisher := &closedSubPublisher{sub: pubsub.NewSubscription(ch, func() {})}
 	bus := NewBus(publisher, BusConfig{Origin: "node-a"})
-	require.NoError(t, bus.Run(t.Context(), NewRegistry(RegistryConfig{Origin: "node-a"})))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+
+	require.NoError(t, bus.Run(ctx, NewRegistry(RegistryConfig{Origin: "node-a"})))
+	require.Error(t, ctx.Err(), "Run returned while the node was still up")
 }
 
 type closedSubPublisher struct {

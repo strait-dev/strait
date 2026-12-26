@@ -5,12 +5,14 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import type { Project } from "@/hooks/api/types";
+import { useResourceMutation } from "@/hooks/api/use-resource-mutation";
 import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { getPostHog } from "@/lib/analytics";
 import {
   createProjectServerFn,
   listProjectsServerFn,
+  renameProjectServerFn,
   setActiveProjectServerFn,
 } from "@/lib/project-handler";
 
@@ -27,7 +29,7 @@ const invalidateProjectScopedQueries = (queryClient: QueryClient) => {
   queryClient.invalidateQueries({ queryKey: queryKeys.auth._def });
   queryClient.invalidateQueries({ queryKey: queryKeys.jobs._def });
   queryClient.invalidateQueries({ queryKey: queryKeys.runs._def });
-  queryClient.invalidateQueries({ queryKey: queryKeys.workflows._def });
+  queryClient.invalidateQueries({ queryKey: queryKeys.pipelines._def });
   queryClient.invalidateQueries({ queryKey: queryKeys.schedules._def });
   queryClient.invalidateQueries({ queryKey: queryKeys.webhooks._def });
   queryClient.invalidateQueries({ queryKey: queryKeys.events._def });
@@ -103,3 +105,13 @@ export const useSetActiveProject = () => {
     },
   });
 };
+
+export const useRenameProject = () =>
+  useResourceMutation({
+    event: "project_renamed",
+    mutate: (data: { projectId: string; name: string }) =>
+      renameProjectServerFn({ data }),
+    keys: [queryKeys.projects._def],
+    done: "Project renamed.",
+    failed: "The project was not renamed.",
+  });

@@ -6,13 +6,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestStandardLoadTestJobConfigsIncludeEnduranceAndErrorJobs(t *testing.T) {
+	t.Parallel()
+
 	configs := standardLoadTestJobConfigs("project-1", "http://127.0.0.1:9000", "secret")
 	bySlug := make(map[string]JobConfig, len(configs))
 	for _, cfg := range configs {
@@ -32,6 +34,8 @@ func TestStandardLoadTestJobConfigsIncludeEnduranceAndErrorJobs(t *testing.T) {
 }
 
 func TestHarnessResolveJobIDUsesSetupIDs(t *testing.T) {
+	t.Parallel()
+
 	h := &Harness{
 		jobIDs: map[string]string{
 			"loadtest-fast-echo": "job-uuid",
@@ -54,8 +58,7 @@ func TestHarnessGetQueueStats_RejectsHTTPErrorPayload(t *testing.T) {
 	h := NewHarness(HarnessConfig{StraitURL: srv.URL})
 	_, err := h.GetQueueStats(context.Background(), "project-1")
 	require.Error(t, err)
-	require.True(t, strings.Contains(err.Error(), "status 500"))
-
+	require.Contains(t, err.Error(), "status 500")
 }
 
 func TestHarnessGetQueueStats_RejectsJSONErrorEnvelope(t *testing.T) {
@@ -70,17 +73,16 @@ func TestHarnessGetQueueStats_RejectsJSONErrorEnvelope(t *testing.T) {
 	h := NewHarness(HarnessConfig{StraitURL: srv.URL})
 	_, err := h.GetQueueStats(context.Background(), "project-1")
 	require.Error(t, err)
-	require.True(t, strings.Contains(err.Error(), "stats disabled"))
-
+	require.Contains(t, err.Error(), "stats disabled")
 }
 
 func TestHarnessGetQueueStats_DecodesValidStats(t *testing.T) {
 	t.Parallel()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "project-1", r.Header.Get("X-Project-Id"))
+		assert.Equal(t, "project-1", r.Header.Get("X-Project-Id"))
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"queued":2,"executing":1,"delayed":3,"failed":4,"completed":5}`))
+		_, _ = w.Write([]byte(`{"queued":2,"running":1,"scheduled":3,"failed":4,"completed":5}`))
 	}))
 	defer srv.Close()
 
@@ -91,11 +93,10 @@ func TestHarnessGetQueueStats_DecodesValidStats(t *testing.T) {
 		err)
 	require.False(t, stats.
 		QueueDepth() !=
-		5 || stats.Executing !=
+		5 || stats.Running !=
 		1 || stats.
 		Failed !=
 		4 || stats.
 		Completed !=
 		5)
-
 }

@@ -1,0 +1,106 @@
+# Worker protocol, version 1
+
+What Strait and a customer's worker say to each other on one gRPC stream, as tables and examples. There is no product
+code here. [worker.proto](../../../proto/worker/v1/worker.proto) defines the messages and says what each field means.
+The [module README](../../../internal/workers/README.md) says how the gateway keeps its side.
+
+## Files
+
+- `examples/`: whole streams, message by message. Every message of `worker.proto` is in at least one.
+- [`../../shapes.json`](../../shapes.json): the shapes that this protocol shares with REST and with the
+  [workflow protocol](../../workflow/v1/README.md).
+
+## The states of a stream
+
+A stream goes from one state to the next and never back. A worker that connects again starts a new stream.
+
+| State | What it means |
+|---|---|
+| `connecting` | The stream is open and the server has not sent `connected`. |
+| `registered` | The server has sent `connected`. The worker may get calls. |
+| `draining` | The worker or the server shuts down. No new call follows, and the calls the worker has go on. |
+| `closed` | The stream has ended, with a gRPC status. |
+
+Either side may end the stream in every state. An end by the server with a status other than `OK` has an `ErrorDetail`
+in its details, unless the server itself is broken.
+
+### What a worker may send
+
+| Message | connecting | registered | draining |
+|---|---|---|---|
+| `registration` | handle | ignore | ignore |
+| `heartbeat` | close | handle | handle |
+| `task_result` | close | handle | handle |
+| `log_line` | close | handle | handle |
+| `ack` | close | handle | handle |
+| `credits` | close | handle | handle |
+| `token_refresh` | close | handle | handle |
+| `drain` | close | handle | handle |
+| `tool_catalog` | close | ignore | ignore |
+| `step_save` | close | handle | handle |
+| any other | close | refuse | refuse |
+
+- **handle**: the server acts on it.
+- **ignore**: the server drops it and changes nothing. A later server may act on it.
+- **refuse**: the server drops it and answers with an `error` that has `ERROR_CODE_INVALID_MESSAGE`. The fifth refusal in
+  one minute ends the stream. A message with a bad field is refused in the same way, in every state.
+- **close**: the server ends the stream with `ERROR_CODE_INVALID_MESSAGE`.
+
+While the stream is `connecting`, the server reads one message. What a worker sends right after its registration waits
+and is read once the stream is `registered`. The examples send nothing before `connected` arrives, which also works with
+an older server. Nobody reads a message that arrives after the stream is `closed`.
+
+### What the server may send
+
+| Message | connecting | registered | draining | The stream is then |
+|---|---|---|---|---|
+| `task_assignment` | no | yes | no | as before |
+| `cancel_task` | no | yes | yes | as before |
+| `ack` | yes | no | no | as before |
+| `connected` | yes | no | no | registered |
+| `connection_token` | no | yes | yes | as before |
+| `drain` | no | yes | yes | draining |
+| `error` | no | yes | yes | as before |
+| `drain_confirmed` | no | yes | yes | draining |
+| `step_save_reply` | no | yes | yes | as before |
+
+A worker ignores a message it does not know. An assignment that was on its way when the worker sent `drain` arrives
+before `drain_confirmed`.
+
+## How to read the examples
+
+Each file is one stream: a `title` and an `exchange`. An entry has who sent it (`from`: `worker` or `strait`), a `note` for
+a person, and one of these:
+
+- `message`: the message in the JSON form of protobuf, with the field names of the `.proto` file. A field that ends in
+  `_json` holds the JSON value itself, where the JSON form of protobuf has its bytes in base64. Other bytes are in
+  base64. `refused` beside it names the field for which the server refuses the message.
+- `end`: the end of the stream, with the gRPC `status`, and the `error` from its details.
+
+Ids, tokens and hashes are made up. A client can play the worker's side of a file against a fake server, and the other
+way around.
+
+## Words shared with REST
+
+`shapes.json` lists each shape with its fields in the words of REST, and how a protocol spells a field in another way. The
+differences of this protocol are older than the rule and stay for version 1:
+
+| REST | Here |
+|---|---|
+| `status` of a step and of the run it started | `state` |
+| `key` and `size` of a value reference | `uri` and `size_bytes` |
+| `data` of a typed error, `result` of a step | `data_json`, `result_json` |
+| an error code such as `auth_failed` | `ERROR_CODE_AUTH_FAILED` |
+| `sha256` in lower case hex | 32 bytes |
+
+A new field has the name of REST: snake_case, `_ms` for a measured time, `_at` for a point in time, `<kind>_id` for a
+reference, and `status` for where a thing is in its life.
+
+## Testing
+
+From `apps/strait`: `go test ./internal/workers/ -run 'PROTO044|PROTO045'`. The tests parse each example with the
+generated code, hold it against the checks of the gateway and the two tables, and compare the tables here with the one
+the gateway reads (`internal/workers/protocol/states.go`). A failure prints the table as it must be. The conformance
+suite (`internal/workers/conformance`) holds the messages of a real server against the same table.
+
+A change that an older worker or server cannot follow needs a new version, with a directory of its own.

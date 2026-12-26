@@ -15,7 +15,7 @@ const (
 	ComplexityBatch         ComplexityClass = "O(batch)"
 	ComplexityProjectActive ComplexityClass = "O(project_active)"
 	ComplexityJobHistory    ComplexityClass = "O(job_history)"
-	ComplexityWorkflowSteps ComplexityClass = "O(workflow_steps)"
+	ComplexityPipelineSteps ComplexityClass = "O(pipeline_steps)"
 	ComplexityRequest       ComplexityClass = "O(request)"
 	ComplexityStatement     ComplexityClass = "O(statement)"
 	ComplexityPayload       ComplexityClass = "O(payload)"
@@ -125,7 +125,7 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 			Area:              "job health stats",
 			Current:           ComplexityJobHistory,
 			Target:            ComplexityConstant,
-			Evidence:          "GetJobHealthStats aggregates over job_runs history for each requested window",
+			Evidence:          "GetJobHealthStats aggregates over finished runs for each requested window",
 			ImprovementReason: "incremental or bounded stats avoid history scans in trigger/executor hot paths",
 		},
 		{
@@ -136,18 +136,18 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 			ImprovementReason: "passing the resolved job through helpers removes extra round trips",
 		},
 		{
-			Area:              "workflow progression",
-			Current:           ComplexityWorkflowSteps,
+			Area:              "pipeline progression",
+			Current:           ComplexityPipelineSteps,
 			Target:            ComplexityBatch,
-			Evidence:          "fan-in progression can revisit workflow step state per completion",
-			ImprovementReason: "batching by workflow run bounds progression work per processor batch",
+			Evidence:          "fan-in progression can revisit pipeline step state per completion",
+			ImprovementReason: "batching by pipeline run bounds progression work per processor batch",
 		},
 		{
-			Area:              "cdc side effects",
+			Area:              "event fan-out",
 			Current:           ComplexityBatch,
 			Target:            ComplexityBatch,
-			Evidence:          "one CDC message can run best-effort fan-out and durable handlers together",
-			ImprovementReason: "separating durable side effects prevents redelivery amplification",
+			Evidence:          "one relay pass writes delivery and audit rows per run event and publishes the batch to Redis",
+			ImprovementReason: "batched inserts would remove the per-event round trips",
 		},
 		{
 			Area:              "side-effect outbox claim",
@@ -160,15 +160,22 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 			Area:              "json envelopes",
 			Current:           ComplexityPayload,
 			Target:            ComplexityPayload,
-			Evidence:          "hot request and CDC envelopes use reflection-backed encoding/json until pprof proves exact cost",
-			ImprovementReason: "fast compatible encoders and generated marshaling reduce CPU/alloc per payload",
+			Evidence:          "allocs profile of the real binary at 120 triggers/s: encoding/json is under 1% of allocated bytes on the API path; the largest JSON cost is the audit chain canonical form in the outbox relay",
+			ImprovementReason: "a faster encoder is not worth its risk on the API path; the relay's per-entry canonical string and hash are the payload cost to remove",
 		},
 		{
 			Area:              "request buffers",
 			Current:           ComplexityRequest,
 			Target:            ComplexityRequest,
-			Evidence:          "request decode/encode paths allocate fresh buffers except for logdrain NDJSON",
-			ImprovementReason: "pooled scratch buffers reduce GC churn without changing semantics",
+			Evidence:          "per-request allocations in the middleware chain were security headers, the request status attribute, breadcrumb and scope work with no Sentry DSN, and the run insert statement text; each is now built once",
+			ImprovementReason: "what remains per request is the context chain in attachAuditContext and the pgx context watcher, which are driver and lane costs",
+		},
+		{
+			Area:              "dispatch connection reuse",
+			Current:           ComplexityRequest,
+			Target:            ComplexityConstant,
+			Evidence:          "the dispatch client kept 10 idle connections per host while the pool runs 25 calls at once, so 22.5% of calls to one endpoint dialed a new TLS connection",
+			ImprovementReason: "one idle connection per pool slot lets a burst reuse connections; dials fell to 1% of calls",
 		},
 		{
 			Area:              "endpoint circuit check",
@@ -181,7 +188,7 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 			Area:              "health percentiles",
 			Current:           ComplexityJobHistory,
 			Target:            ComplexityConstant,
-			Evidence:          "PERCENTILE_CONT sorts matching job_runs in synchronous health calls",
+			Evidence:          "PERCENTILE_CONT sorts matching runs in synchronous health calls",
 			ImprovementReason: "hot paths need cheap counts; full percentiles can be async or observability-only",
 		},
 		{
@@ -207,10 +214,10 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 		},
 		{
 			Area:              "rate limit checks",
-			Current:           ComplexityRequest,
+			Current:           ComplexityConstant,
 			Target:            ComplexityConstant,
-			Evidence:          "projectRateLimit uses one Redis Lua Eval per limited request",
-			ImprovementReason: "local-first and unlimited short-circuiting remove avoidable Redis round trips",
+			Evidence:          "projectRateLimit admits from a slice of the window the node leased: a busy key costs a Redis call per slice and per second, not per request",
+			ImprovementReason: "a small limit, or under one request a second on a node, still costs one call per request",
 		},
 		{
 			Area:              "access logging",
@@ -395,7 +402,9 @@ func (r PerformanceBaselineReport) Markdown() string {
 		fmt.Fprintf(&b, "## Runtime\n\n")
 		fmt.Fprintf(&b, "| Path | Allocs/op | Bytes/op | Spans/op | Redis ops/op | Log lines/op |\n")
 		fmt.Fprintf(&b, "|---|---:|---:|---:|---:|---:|\n")
-		for _, metric := range sortedRuntime(r.Runtime) {
+		runtimeMetrics := sortedRuntime(r.Runtime)
+		for i := range runtimeMetrics {
+			metric := &runtimeMetrics[i]
 			fmt.Fprintf(&b, "| `%s` | %.2f | %.2f | %.2f | %.2f | %.2f |\n",
 				metric.Name,
 				metric.AllocsPerOp,
@@ -424,6 +433,7 @@ func (r PerformanceBaselineReport) Markdown() string {
 	return b.String()
 }
 
+//nolint:gocritic // a report is built once per benchmark; by value, the reader cannot change it
 func (c PerformanceBaselineComparison) Markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", c.Name)
@@ -621,7 +631,7 @@ func complexityRank(class ComplexityClass) int {
 		return 2
 	case ComplexityProjectActive:
 		return 3
-	case ComplexityWorkflowSteps:
+	case ComplexityPipelineSteps:
 		return 4
 	case ComplexityJobHistory:
 		return 5
@@ -672,8 +682,9 @@ func transactionMap(values []TransactionMetric) map[string]TransactionMetric {
 
 func runtimeMap(values []RuntimeMetric) map[string]RuntimeMetric {
 	out := make(map[string]RuntimeMetric, len(values))
-	for _, value := range values {
-		out[value.Name] = value
+	for i := range values {
+		value := &values[i]
+		out[value.Name] = *value
 	}
 	return out
 }
@@ -757,13 +768,15 @@ func transactionNames(a, b []TransactionMetric) []string {
 func runtimeNames(a, b []RuntimeMetric) []string {
 	names := make([]string, 0, len(a)+len(b))
 	seen := make(map[string]bool, len(a)+len(b))
-	for _, value := range a {
+	for i := range a {
+		value := &a[i]
 		if !seen[value.Name] {
 			names = append(names, value.Name)
 			seen[value.Name] = true
 		}
 	}
-	for _, value := range b {
+	for i := range b {
+		value := &b[i]
 		if !seen[value.Name] {
 			names = append(names, value.Name)
 			seen[value.Name] = true

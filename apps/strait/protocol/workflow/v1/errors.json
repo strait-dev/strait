@@ -1,0 +1,294 @@
+{
+  "description": "Every error code of the workflow protocol. save: answers of the routes under /v2/sdk/runs/{run_id}/steps and the error of a step_save_reply. refusals: answers of serve() with the header Strait-Refusal. register: answers of POST /v2/workflows/register, and the error of one workflow in connected. types: the error types that Strait and its clients give to steps and runs.",
+  "save": [
+    {
+      "code": "bad_request",
+      "status": 400,
+      "retry": "no",
+      "client": "end failed: strait.protocol_error"
+    },
+    {
+      "code": "upgrade_required",
+      "status": 400,
+      "retry": "no",
+      "client": "end failed: strait.protocol_error"
+    },
+    {
+      "code": "server_older",
+      "status": 400,
+      "retry": "no",
+      "client": "end failed: strait.protocol_error"
+    },
+    {
+      "code": "authentication_required",
+      "status": 401,
+      "retry": "no",
+      "client": "end stopped"
+    },
+    {
+      "code": "forbidden",
+      "status": 403,
+      "retry": "no",
+      "client": "end stopped"
+    },
+    {
+      "code": "not_found",
+      "status": 404,
+      "retry": "no",
+      "client": "end stopped"
+    },
+    {
+      "code": "claim_lost",
+      "status": 409,
+      "retry": "no",
+      "client": "end stopped"
+    },
+    {
+      "code": "code_changed",
+      "status": 409,
+      "retry": "no",
+      "client": "end code_changed"
+    },
+    {
+      "code": "too_many_steps",
+      "status": 409,
+      "retry": "no",
+      "client": "end failed: strait.too_many_steps"
+    },
+    {
+      "code": "run_ended",
+      "status": 410,
+      "retry": "no",
+      "client": "end stopped"
+    },
+    {
+      "code": "too_large",
+      "status": 413,
+      "retry": "no",
+      "client": "end failed: strait.protocol_error"
+    },
+    {
+      "code": "value_missing",
+      "status": 422,
+      "retry": "after upload",
+      "client": "upload the value again and save again, once; then end failed: strait.value_unavailable"
+    },
+    {
+      "code": "unsupported_step_type",
+      "status": 422,
+      "retry": "no",
+      "client": "end failed: strait.unsupported_step_type"
+    },
+    {
+      "code": "rate_limited",
+      "status": 429,
+      "retry": "yes",
+      "client": "send the same save again"
+    },
+    {
+      "code": "internal_error",
+      "status": 500,
+      "retry": "yes",
+      "client": "send the same save again"
+    },
+    {
+      "code": "service_unavailable",
+      "status": 503,
+      "retry": "yes",
+      "client": "send the same save again"
+    }
+  ],
+  "register": [
+    {
+      "code": "bad_request",
+      "status": 400,
+      "when": "The request breaks its schema, or the input schema of a workflow is not a JSON Schema"
+    },
+    {
+      "code": "upgrade_required",
+      "status": 400,
+      "when": "The protocol version of the client is too old"
+    },
+    {
+      "code": "server_older",
+      "status": 400,
+      "when": "The protocol version of the client is newer than that of the server"
+    },
+    {
+      "code": "authentication_required",
+      "status": 401,
+      "when": "No API key, or one that is not valid"
+    },
+    {
+      "code": "forbidden",
+      "status": 403,
+      "when": "The key lacks workflows:write, or secrets:write for a change of the address or the secret"
+    },
+    {
+      "code": "code_version_conflict",
+      "status": 409,
+      "when": "This code version is registered with another definition. Give the new code a new version"
+    },
+    {
+      "code": "url_not_allowed",
+      "status": 422,
+      "when": "The address is private, or not HTTPS where HTTPS is required"
+    },
+    {
+      "code": "rate_limited",
+      "status": 429,
+      "when": "Try again after retry_after_ms"
+    },
+    {
+      "code": "internal_error",
+      "status": 500,
+      "when": "Try again"
+    },
+    {
+      "code": "service_unavailable",
+      "status": 503,
+      "when": "Try again"
+    }
+  ],
+  "unknown_code": {
+    "401, 403, 404, 409, 410": "end stopped",
+    "408, 425, 429, 5xx": "send the same save again",
+    "any other": "end failed: strait.protocol_error"
+  },
+  "refusals": [
+    {
+      "code": "invalid_signature",
+      "status": 401,
+      "retry": false,
+      "failed_call": true
+    },
+    {
+      "code": "stale_signature",
+      "status": 401,
+      "retry": true,
+      "failed_call": true
+    },
+    {
+      "code": "invalid_call",
+      "status": 400,
+      "retry": false,
+      "failed_call": true
+    },
+    {
+      "code": "protocol_unsupported",
+      "status": 400,
+      "retry": false,
+      "failed_call": true
+    },
+    {
+      "code": "unknown_workflow",
+      "status": 404,
+      "retry": true,
+      "failed_call": true
+    },
+    {
+      "code": "duplicate_call",
+      "status": 409,
+      "retry": true,
+      "failed_call": true
+    },
+    {
+      "code": "version_gone",
+      "status": 410,
+      "retry": true,
+      "failed_call": false
+    }
+  ],
+  "types": [
+    {
+      "type": "strait.branch_canceled",
+      "reason": "job_error",
+      "set_by": "strait",
+      "when": "Another branch decided the race or the all"
+    },
+    {
+      "type": "strait.target_not_found",
+      "reason": "non_retryable",
+      "set_by": "strait",
+      "when": "An invoke names a job, pipeline, workflow or version that this project does not have"
+    },
+    {
+      "type": "strait.depth_exceeded",
+      "reason": "non_retryable",
+      "set_by": "strait",
+      "when": "An invoke would start a run at depth 11"
+    },
+    {
+      "type": "strait.quota_exceeded",
+      "reason": "non_retryable",
+      "set_by": "strait",
+      "when": "The child of an invoke found its project at a run quota until the invoke's timeout or the run's deadline passed"
+    },
+    {
+      "type": "strait.wait_too_long",
+      "reason": "non_retryable",
+      "set_by": "strait",
+      "when": "A sleep of more than 30 days"
+    },
+    {
+      "type": "strait.child_failed",
+      "reason": "job_error",
+      "set_by": "strait",
+      "when": "The child ended other than completed, and its error has no type"
+    },
+    {
+      "type": "strait.value_too_large",
+      "reason": "system_error",
+      "set_by": "client",
+      "when": "A result over 10 MB"
+    },
+    {
+      "type": "strait.value_limit",
+      "reason": "system_error",
+      "set_by": "client",
+      "when": "The run may not upload more values"
+    },
+    {
+      "type": "strait.value_unavailable",
+      "reason": "system_error",
+      "set_by": "client",
+      "when": "A value is gone, does not have its hash, or the server has no object storage"
+    },
+    {
+      "type": "strait.not_json",
+      "reason": "non_retryable",
+      "set_by": "client",
+      "when": "A result that cannot become JSON"
+    },
+    {
+      "type": "strait.invalid_step",
+      "reason": "non_retryable",
+      "set_by": "client",
+      "when": "A name, an argument or a number of branches against the rules"
+    },
+    {
+      "type": "strait.too_many_steps",
+      "reason": "system_error",
+      "set_by": "client",
+      "when": "The journal is full"
+    },
+    {
+      "type": "strait.unsupported_step_type",
+      "reason": "system_error",
+      "set_by": "client",
+      "when": "Strait does not know this type of step"
+    },
+    {
+      "type": "strait.protocol_error",
+      "reason": "system_error",
+      "set_by": "client",
+      "when": "Strait refused a message as malformed"
+    },
+    {
+      "type": "strait.cleanup_failed",
+      "reason": "job_error",
+      "set_by": "client",
+      "when": "A cleanup used up its tries"
+    }
+  ]
+}

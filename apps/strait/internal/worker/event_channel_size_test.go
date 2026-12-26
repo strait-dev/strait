@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 func TestResolveEventChannelSize(t *testing.T) {
@@ -32,7 +32,7 @@ func TestResolveEventChannelSize(t *testing.T) {
 
 func TestNewExecutor_AppliesEventChannelSize(t *testing.T) {
 	t.Parallel()
-	e := NewExecutor(ExecutorConfig{EventChannelSize: 2048})
+	e := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, EventChannelSize: 2048})
 	require.Equal(t, 2048, cap(e.
 		eventCh))
 	require.Equal(t, 2048, e.eventChannelSize)
@@ -40,7 +40,7 @@ func TestNewExecutor_AppliesEventChannelSize(t *testing.T) {
 
 func TestNewExecutor_DefaultEventChannelSize(t *testing.T) {
 	t.Parallel()
-	e := NewExecutor(ExecutorConfig{})
+	e := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey})
 	require.Equal(t,
 		defaultEventChannelSize,
 
@@ -52,7 +52,7 @@ func TestNewExecutor_DefaultEventChannelSize(t *testing.T) {
 // to trigger drops. It asserts that emit never blocks (no deadlock) and that
 // the warning throttle does not panic or leak state.
 func TestEmit_SaturationDropsAndNoDeadlock(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 	exec := &Executor{
@@ -62,7 +62,7 @@ func TestEmit_SaturationDropsAndNoDeadlock(t *testing.T) {
 		subscribers:        []RunEventSubscriber{func(_ context.Context, _ RunLifecycleEvent) {}},
 		saturationLastWarn: make(map[eventChannelKind]time.Time),
 	}
-	run := &domain.JobRun{ID: "r1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "r1"}
 
 	done := make(chan struct{})
 	concWG.Go(func() {

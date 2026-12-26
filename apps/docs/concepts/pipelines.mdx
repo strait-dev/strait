@@ -1,0 +1,254 @@
+---
+title: "Pipelines"
+description: "Coordinate multi-step work with dependencies, approvals, and retries."
+icon: "diagram-project"
+---
+
+## Common Tasks
+
+- [Build multi-step pipelines](/use-cases/multi-step-pipelines)
+- [Configure approvals](/guides/pipeline-approvals)
+- [Debug pipelines](/concepts/pipeline-debugger)
+
+A pipeline is a set of steps that run in a defined order. Use pipelines when one job depends on another, when several jobs can run in parallel, or when a process needs approvals, waits, or recovery steps.
+
+Each pipeline trigger creates a pipeline run. Each job step creates its own [run](/concepts/runs), so you can inspect every step separately. A pipeline run is a run of the kind `pipeline`, and all the routes of `/v2/runs` work for it.
+
+To run a pipeline at set times, create a [schedule](/concepts/scheduling) for it.
+
+## Create a Pipeline
+
+This pipeline validates an order, processes payment, then sends a confirmation.
+
+```bash
+curl -X POST http://localhost:8080/v2/pipelines \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Order Pipeline",
+    "slug": "order-pipeline",
+    "steps": [
+      {
+        "step_ref": "validate",
+        "step_type": "job",
+        "job_id": "job_01ma47ahe7fhfrztc0j3r8me8g"
+      },
+      {
+        "step_ref": "charge",
+        "step_type": "job",
+        "job_id": "job_01ma47ahe9f5y8f1eydvgg26r8",
+        "depends_on": ["validate"]
+      },
+      {
+        "step_ref": "notify",
+        "step_type": "job",
+        "job_id": "job_01ma47ahebfxrranh84rrpp8sh",
+        "depends_on": ["charge"]
+      }
+    ]
+  }'
+```
+
+The slug follows the [slug rule](/concepts/jobs#slugs), with at most 255 characters.
+
+Trigger it:
+
+```bash
+curl -X POST "http://localhost:8080/v2/pipelines/$STRAIT_PIPELINE_ID/trigger" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "payload": { "order_id": "ord_42" } }'
+```
+
+A pipeline can be saved without steps, but it cannot run: a trigger of a pipeline with no steps is answered with `409` and code `conflict`, and no run is created. So is a trigger of a disabled pipeline.
+
+## Dependencies
+
+Steps with no dependencies start first. A step with `depends_on` waits until its dependencies finish.
+
+```json
+{
+  "step_ref": "ship",
+  "step_type": "job",
+  "job_id": "job_01ma47aheeev49h2q807ke76dn",
+  "depends_on": ["charge", "reserve_inventory"]
+}
+```
+
+A pipeline has at most 1,000 steps, and at most 200 steps start from one step. A project can [raise both](/concepts/projects#settings).
+
+This lets you model fan-out and fan-in without writing polling code.
+
+## Step Types
+
+| Type | Use it for |
+|---|---|
+| `job` | Run a Strait job. |
+| `approval` | Wait for a person to approve or reject. |
+| `wait_for_event` | Wait for an external callback or event. |
+| `sleep` | Wait for a duration without keeping a worker busy. |
+| `sub_pipeline` | Reuse another pipeline as a step. |
+
+### Loops between pipelines
+
+A pipeline cannot start itself again, in a `sub_pipeline` step that names it or through other pipelines. Creating, changing or publishing a pipeline that would close such a loop is refused with `400`, and nothing is saved.
+
+## Passing Data Between Steps
+
+Each step receives the pipeline payload, its own configured payload, and outputs from parent steps.
+
+The outputs of parent steps arrive in the step's payload under `parent_outputs`, keyed by step ref. Use templates in the configured payload to copy values out of the pipeline payload, or out of a parent's output with `{{parent_outputs.<step_ref>.<path>}}`:
+
+```json
+{
+  "step_ref": "notify",
+  "step_type": "job",
+  "job_id": "job_01ma47ahebfxrranh84rrpp8sh",
+  "depends_on": ["charge"],
+  "payload": {
+    "order_id": "{{order.id}}",
+    "first_item": "{{order.items.0}}",
+    "charge_id": "{{parent_outputs.charge.id}}"
+  }
+}
+```
+
+An output over 256 KB still reaches the next step whole. The step may then get its payload as a reference: see [Large Values](/concepts/large-values#pipeline-steps).
+
+A string that is only a placeholder takes the value's JSON type. A number is written as the pipeline payload spells it, so large integer ids keep every digit. A number in a path indexes an array. A placeholder that names nothing is left as it is.
+
+## Conditions
+
+Use conditions when a step should run only in some cases.
+
+```json
+{
+  "step_ref": "manual-review",
+  "step_type": "approval",
+  "depends_on": ["risk-check"],
+  "condition": {
+    "type": "step_status",
+    "step_ref": "risk-check",
+    "status": "failed"
+  }
+}
+```
+
+A condition compares values and the status of steps. Two numbers are compared by their value, at any size: `1` and `1.0` are equal, and two large ids that differ only in the last digit are not. Everything else is compared by its text. A condition is checked when the pipeline is defined: an unknown `type`, a step the pipeline does not have, an operand of the wrong kind (the status of a step in `gt`, `gte`, `lt` or `lte`, or as the list of `in`), or a `{{...}}` template is refused with a `400`.
+
+A trigger can turn steps off for one run with `step_overrides`. It cannot turn off a step that the condition of another step reads, because that condition would have no answer: the trigger is refused with a `400` that names the step. An override of a step that does not exist, and overrides that turn off every step, get a `400` too. A plan with the same overrides and a replay of a run that was triggered with them are refused in the same way. Turn off the step that has the condition too, or leave both on.
+
+If the condition is false, the step is skipped. This applies to every step, the first ones included, so a pipeline whose steps are all skipped completes as soon as it is triggered.
+
+The pipeline's parallel limit and a step's `concurrency_key` and `resource_class` also apply from the first step: a step they hold back waits for a running one to finish.
+
+## Failure Behavior
+
+By default, a failed step fails the pipeline. You can change this per step with `on_failure`.
+
+Canceling the job run of one step counts as a failure of that step. The step shows `canceled`, its `on_failure` policy applies, and by default the pipeline run ends `failed`. To stop the whole pipeline, cancel the pipeline run instead.
+
+A step that cannot start fails too, and its `error` says why: for example, the `event_key` of an event wait is empty once its template is filled in, or the pipeline of a `sub_pipeline` step is disabled. This includes the first steps: the trigger answers with a run that is already `failed`.
+
+A `sub_pipeline` step whose pipeline is at `max_concurrent_runs` does not fail. It waits, and starts within about ten seconds of a place becoming free. It waits the same way while the [project is suspended](/concepts/projects), and starts once the project is active again.
+
+When a pipeline run is canceled, fails, or times out, the runs its steps [spawned](/concepts/runs) are canceled with it, also those of a step that had already completed. Runs in another project go on.
+
+| Policy | Behavior |
+|---|---|
+| `fail_pipeline` | Stop the pipeline and mark it failed. |
+| `skip_dependents` | Skip steps that depend on the failed step. The other branches go on, and the run then ends failed. |
+| `continue` | Continue as if the step succeeded. |
+
+Use [undo jobs](/concepts/compensating-transactions) when your pipeline performs side effects that may need to be undone. A canceled run is undone by itself, and a failed one too when the pipeline has `undo_on_failure: true`.
+
+## Approvals and Event Waits
+
+Approval steps pause the pipeline until a person approves or rejects.
+
+Event waits pause until your application sends an event to Strait.
+
+```bash
+curl -X POST http://localhost:8080/v2/events \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "key": "order:ord_42", "payload": { "status": "approved" } }'
+```
+
+See [Pipeline Approvals](/guides/pipeline-approvals) and [Wait for an Event](/guides/wait-for-events).
+
+## Pipeline Run Statuses
+
+A pipeline run has one of these statuses. List the runs in one of them with `GET /v2/runs?kind=pipeline&status=failed`.
+
+| Status | Meaning |
+|---|---|
+| `running` | Steps are executing. A replay that waits for the undo of the old run is `running` with no `started_at`. |
+| `paused` | The run is [paused](#pause-and-resume). It can return to `running`, or end as `completed`, `failed`, `timed_out`, or `canceled`. |
+| `completed` | Every step finished. |
+| `failed` | The run ended because a step failed. |
+| `timed_out` | The run did not finish in time. |
+| `canceled` | The run was canceled. |
+
+`completed`, `failed`, `timed_out`, and `canceled` are final: the run never changes its status again. A replay makes a new run whose `replay_of_run_id` names the old one.
+
+A `failed` run has a `failure_reason`: `job_error` when a step failed, and `system_error` when Strait ended the run, for example because it made no progress. When the steps of a run are undone, `undo_status` says how far that is. See [Undo](/concepts/compensating-transactions#undo-statuses).
+
+A job run of a step ends no later than its pipeline run: it gets the earlier of its own run timeout and the timeout of the pipeline run.
+
+Canceling a run, its timeout, and the `fail_pipeline` stalled-run action all cancel its open steps, job runs, and event waits. The sub-pipeline runs it started are canceled with it, as are the runs those started. When the run is a sub-pipeline, the step waiting for it fails and that step's failure policy applies.
+
+## Pause and Resume
+
+`POST /v2/runs/{run_id}/pause` pauses a running pipeline run, and `POST /v2/runs/{run_id}/resume` lets it go on.
+
+While the run is paused, no step starts. The job runs of its steps that are queued, executing, or waiting for a retry become `paused`, and Strait ignores the result of an execution that was under way. A run that was not started yet because a limit or an endpoint held it back also stays where it is.
+
+The resume queues those job runs again. No attempt is spent, a retry keeps its time, and a job run that had not started gets its full start window again. A step that a [cost budget](/concepts/cost-budgets#held-runs) holds stays held: it starts when a person approves it or the budget has room. You can approve it while the run is paused, and it then starts with the resume.
+
+## Versioning
+
+Pipelines are versioned. A pipeline run keeps using the version it started with, even if you edit the pipeline while that run is active.
+
+Use `breaking_change: true` when an update intentionally changes the pipeline contract.
+
+See [Versioning](/concepts/versioning) for details.
+
+## Inspect and Recover
+
+A finished run never runs again. A replay answers `201` with a new run, and the old run does not change. `from` says what the new run does:
+
+| Body of `POST /v2/runs/{run_id}/replay` | What the new run does |
+|---|---|
+| `{"from": "start"}` | Runs every step again. |
+| `{"from": "unfinished"}` | Keeps the results of the steps that completed and runs the others. When every step had completed, it ends `completed` at once. |
+| `{"from": "step", "step": "charge"}` | Runs the step `charge` and every step after it again, also when they had completed. Keeps the results of the others. |
+
+Other ways to look into a run:
+
+| Operation | Endpoint | Use it when |
+|---|---|---|
+| View the graph | `GET /v2/runs/{run_id}/graph` | You need to see which steps ran, failed, or are waiting. |
+| List the steps | `GET /v2/runs/{run_id}/steps` | You need the status, times and output of each step. |
+| Explain a run | `GET /v2/runs/{run_id}/step-decisions` | You need to know why a step did or did not run. |
+| Skip a step | `POST /v2/runs/{run_id}/steps/{step_ref}/skip` | A step of a running pipeline is not needed. |
+| Complete a step by hand | `POST /v2/runs/{run_id}/steps/{step_ref}/force-complete` | The work of a step was done elsewhere. |
+| Undo the steps | `POST /v2/runs/{run_id}/undo` | The work of a failed run must be [taken back](/concepts/compensating-transactions). |
+
+### Dead Letters of Pipeline Events
+
+These are not runs. When Strait cannot apply a pipeline event, such as a finished step or a timer, it tries again up to ten times, waiting one second at first and at most five minutes between tries. After that the event becomes a dead letter. Only the run it belongs to waits; other pipelines keep running.
+
+| Operation | Endpoint | Permission |
+|---|---|---|
+| List dead letters | `GET /v2/pipeline-dead-letters` | `dead-letters:read` |
+| Replay a dead letter | `POST /v2/pipeline-dead-letters/{pipeline_dead_letter_id}/replay` | `dead-letters:replay` |
+
+A dead letter shows the kind of event, the pipeline run, the number of attempts, and the last error. Fix the cause, then replay it: the event is tried again at once with a new set of retries. Dead letters belong to the whole project, so an API key bound to one environment cannot read or replay them.
+
+## Related
+
+- [Build a Data Pipeline](/tutorials/data-pipeline)
+- [Pipeline Approvals](/guides/pipeline-approvals)
+- [Durable Pipelines](/concepts/durable-pipelines)
+- [Undo](/concepts/compensating-transactions)

@@ -10,7 +10,7 @@ export const Route = createFileRoute("/(auth)/forgot-password")({
   validateSearch: authSearchSchema,
   beforeLoad: ({ context, search }) => {
     if (context.isAuthenticated) {
-      throw redirect({ to: search.redirect ?? "/app" });
+      throw redirect({ href: search.redirect ?? "/app" });
     }
   },
   head: () =>

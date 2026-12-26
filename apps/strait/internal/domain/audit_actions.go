@@ -1,7 +1,7 @@
 package domain
 
 // Audit action names. Every call to emitAuditEvent / emitAuditEventAsync in
-// the api package MUST reference one of these constants — the AST-based
+// the api package MUST reference one of these constants: the AST-based
 // TestAuditActionRegistryCoverage test enforces this.
 //
 // Adding a new action:
@@ -9,7 +9,7 @@ package domain
 //   2. Add a short description in audit_schema.go (AuditActionSchemas)
 //   3. Use the const from the handler
 //
-// Renaming an action is a breaking change for downstream consumers — prefer
+// Renaming an action is a breaking change for downstream consumers: prefer
 // adding a new action over renaming.
 //
 // Naming convention: <resource_type>.<past_tense_verb>. The few historical
@@ -24,6 +24,11 @@ const (
 	AuditActionAPIKeyRotated  = "api_key.rotate"
 	AuditActionAPIKeyListRead = "api_key.list_read"
 
+	// Support grants. A bundle read is staff of the operator reading the debug bundle of a run.
+	AuditActionSupportGrantCreated = "support_grant.created"
+	AuditActionSupportGrantRevoked = "support_grant.revoked"
+	AuditActionSupportBundleRead   = "support_grant.bundle_read"
+
 	// SDK run-token auth.
 	AuditActionAuthRunTokenRejected = "auth.run_token.rejected"
 
@@ -35,6 +40,7 @@ const (
 	AuditActionAuditChainVerified = "audit.chain_verified"
 	AuditActionKeyRotated         = "audit.key_rotated"
 	AuditActionRetentionTrimmed   = "audit.retention_trimmed"
+	AuditActionRecordPurged       = "audit.record_purged"
 	AuditActionDeadletterRead     = "audit.deadletter_read"
 	AuditActionDeadletterReplayed = "audit.deadletter_replayed"
 	AuditActionDeadletterDropped  = "audit.deadletter_dropped"
@@ -47,13 +53,20 @@ const (
 
 	// Projects.
 	AuditActionProjectCreated         = "project.created"
+	AuditActionProjectRenamed         = "project.renamed"
 	AuditActionProjectDeleted         = "project.deleted"
+	AuditActionProjectDeleteRequested = "project.delete_requested"
 	AuditActionProjectSettingsUpdated = "project_settings.updated"
+	AuditActionProjectSuspended       = "project.suspended"
+	AuditActionProjectResumed         = "project.resumed"
 
 	// Environments.
 	AuditActionEnvironmentCreated = "environment.created"
 	AuditActionEnvironmentUpdated = "environment.updated"
 	AuditActionEnvironmentDeleted = "environment.deleted"
+
+	AuditActionEnvironmentArchived   = "environment.archived"
+	AuditActionEnvironmentUnarchived = "environment.unarchived"
 
 	// Jobs (lifecycle).
 	AuditActionJobCreated       = "job.created"
@@ -68,6 +81,20 @@ const (
 	AuditActionJobTriggered     = "job.triggered"
 	AuditActionJobBulkTriggered = "job.bulk_triggered"
 	AuditActionJobsExported     = "jobs.exported"
+
+	// Workflows.
+	AuditActionWorkflowTriggered  = "workflow.triggered"
+	AuditActionWorkflowUpdated    = "workflow.updated"
+	AuditActionWorkflowArchived   = "workflow.archived"
+	AuditActionWorkflowUnarchived = "workflow.unarchived"
+
+	// Schedules.
+	AuditActionScheduleCreated = "schedule.created"
+	AuditActionScheduleUpdated = "schedule.updated"
+	AuditActionScheduleDeleted = "schedule.deleted"
+	AuditActionSchedulePaused  = "schedule.paused"
+	AuditActionScheduleResumed = "schedule.resumed"
+	AuditActionCleanupFailed   = "cleanup.failed"
 
 	// Job groups.
 	AuditActionJobGroupCreated    = "job_group.created"
@@ -101,6 +128,7 @@ const (
 	AuditActionSecretDeleted  = "secret.deleted"
 	AuditActionSecretListRead = "secret.list_read"
 	AuditActionSecretRead     = "secret.read"
+	AuditActionSecretUpdated  = "secret.updated"
 
 	// SSE token.
 	AuditActionSSETokenCreated = "sse_token.created"
@@ -112,61 +140,90 @@ const (
 	AuditActionRoleSystemSeeded      = "role.system_seeded"
 	AuditActionPermissionGranted     = "permission.granted"
 	AuditActionPermissionRevoked     = "permission.revoked"
+	AuditActionOIDCMappingCreated    = "oidc_mapping.created"
+	AuditActionOIDCMappingDeleted    = "oidc_mapping.deleted"
 	AuditActionResourcePolicyCreated = "resource_policy.created"
 	AuditActionResourcePolicyDeleted = "resource_policy.deleted"
 	AuditActionTagPolicyCreated      = "tag_policy.created"
 	AuditActionTagPolicyDeleted      = "tag_policy.deleted"
 
-	// Workflows (lifecycle).
-	AuditActionWorkflowCreated         = "workflow.created"
-	AuditActionWorkflowUpdated         = "workflow.updated"
-	AuditActionWorkflowUpdatedBreaking = "workflow.updated_breaking"
-	AuditActionWorkflowDeleted         = "workflow.deleted"
-	AuditActionWorkflowTriggered       = "workflow.triggered"
-	AuditActionWorkflowDryRun          = "workflow.dry_run"
-	AuditActionWorkflowPlanRequested   = "workflow.plan_requested"
-	AuditActionWorkflowCloned          = "workflow.cloned"
-	AuditActionWorkflowsExported       = "workflows.exported"
+	// Pipelines (lifecycle).
+	AuditActionPipelineCreated         = "pipeline.created"
+	AuditActionPipelineUpdated         = "pipeline.updated"
+	AuditActionPipelineUpdatedBreaking = "pipeline.updated_breaking"
+	AuditActionPipelineDeleted         = "pipeline.deleted"
+	AuditActionPipelineTriggered       = "pipeline.triggered"
+	AuditActionPipelineDryRun          = "pipeline.dry_run"
+	AuditActionPipelinePlanRequested   = "pipeline.plan_requested"
+	AuditActionPipelineCloned          = "pipeline.cloned"
+	AuditActionPipelineDraftSaved      = "pipeline.draft_saved"
+	AuditActionPipelineDraftDiscarded  = "pipeline.draft_discarded"
+	AuditActionPipelinesExported       = "pipelines.exported"
 
-	// Workflow runs.
-	AuditActionWorkflowRunCancelled       = "workflow_run.cancelled"
-	AuditActionWorkflowRunPaused          = "workflow_run.paused"
-	AuditActionWorkflowRunResumed         = "workflow_run.resumed"
-	AuditActionWorkflowRunRetried         = "workflow_run.retried"
-	AuditActionWorkflowRunSubtreeReplayed = "workflow_run.subtree_replayed"
-	AuditActionWorkflowRunBulkCancelled   = "workflow_run.bulk_cancelled"
-	AuditActionWorkflowRunBulkReplayed    = "workflow_run.bulk_replayed"
-	AuditActionWorkflowRunCompensated     = "workflow_run.compensated"
+	// Pipeline simulations.
+	AuditActionPipelineSimulationSaved        = "pipeline_simulation.saved"
+	AuditActionPipelineSimulationShared       = "pipeline_simulation.shared"
+	AuditActionPipelineSimulationShareRevoked = "pipeline_simulation.share_revoked"
 
-	// Workflow steps.
-	AuditActionWorkflowStepApproved       = "workflow_step.approved"
-	AuditActionWorkflowStepSkipped        = "workflow_step.skipped"
-	AuditActionWorkflowStepForceCompleted = "workflow_step.force_completed"
-	AuditActionWorkflowStepRetried        = "workflow_step.retried"
+	// Pipeline runs.
+	AuditActionPipelineRunCancelled       = "pipeline_run.cancelled"
+	AuditActionPipelineRunPaused          = "pipeline_run.paused"
+	AuditActionPipelineRunResumed         = "pipeline_run.resumed"
+	AuditActionPipelineDeadLetterReplayed = "pipeline_dead_letter.replayed"
+	AuditActionPipelineRunRetried         = "pipeline_run.retried"
+	AuditActionPipelineRunSubtreeReplayed = "pipeline_run.subtree_replayed"
+	AuditActionPipelineRunBulkCancelled   = "pipeline_run.bulk_cancelled"
+	AuditActionPipelineRunBulkReplayed    = "pipeline_run.bulk_replayed"
+	AuditActionPipelineRunCompensated     = "pipeline_run.compensated"
 
-	// Workflow policies + canary.
-	AuditActionWorkflowPolicyUpserted     = "workflow_policy.upserted"
+	// Pipeline steps.
+	AuditActionPipelineStepSkipped        = "pipeline_step.skipped"
+	AuditActionPipelineStepForceCompleted = "pipeline_step.force_completed"
+	AuditActionPipelineStepRetried        = "pipeline_step.retried"
+
+	// Pipeline policies + canary.
+	AuditActionPipelinePolicyUpserted     = "pipeline_policy.upserted"
 	AuditActionCanaryDeploymentCreated    = "canary_deployment.created"
 	AuditActionCanaryDeploymentUpdated    = "canary_deployment.updated"
 	AuditActionCanaryDeploymentRolledBack = "canary_deployment.rolled_back"
+	AuditActionJobCanaryCreated           = "job_canary.created"
+	AuditActionJobCanaryUpdated           = "job_canary.updated"
+	AuditActionJobCanaryRolledBack        = "job_canary.rolled_back"
 
 	// Webhooks.
 	AuditActionWebhookTested                   = "webhook.tested"
 	AuditActionWebhookDeliveryReplayed         = "webhook.delivery_replayed"
 	AuditActionWebhookDeliveryRetried          = "webhook_delivery.retried"
 	AuditActionWebhookSubscriptionCreated      = "webhook_subscription.created"
+	AuditActionWebhookSubscriptionUpdated      = "webhook_subscription.updated"
 	AuditActionWebhookSubscriptionDeleted      = "webhook_subscription.deleted"
 	AuditActionWebhookSubscriptionRotateSecret = "webhook_subscription.rotate_secret"
+	AuditActionWebhookURLReviewUpdated         = "webhook_url_review.updated"
+	AuditActionWebhookURLApproved              = "webhook_url.approved"
+	AuditActionProjectWebhookSecretRotated     = "project_webhook_secret.rotated"
+	AuditActionDeliveriesPaused                = "deliveries.paused"
+	AuditActionDeliveriesResumed               = "deliveries.resumed"
 
 	// Log drains.
 	AuditActionLogDrainCreated = "log_drain.created"
 	AuditActionLogDrainUpdated = "log_drain.updated"
 	AuditActionLogDrainDeleted = "log_drain.deleted"
+	// AuditActionLogDrainRunsDropped records runs a log drain gave up on.
+	AuditActionLogDrainRunsDropped = "log_drain.runs_dropped"
+	// AuditActionLogDrainStopped records that Strait turned a log drain off because it kept failing.
+	AuditActionLogDrainStopped = "log_drain.stopped"
 
 	// Notification channels.
 	AuditActionNotificationChannelCreated = "notification_channel.created"
 	AuditActionNotificationChannelUpdated = "notification_channel.updated"
 	AuditActionNotificationChannelDeleted = "notification_channel.deleted"
+
+	// Approvals. The module writes the entries about an approval itself.
+	AuditActionApprovalDecisionRefused  = "approval.decision_refused"
+	AuditActionApprovalRouteCreated     = "approval_route.created"
+	AuditActionApprovalRouteUpdated     = "approval_route.updated"
+	AuditActionApprovalRouteArchived    = "approval_route.archived"
+	AuditActionApprovalSettingsReplaced = "approval_settings.replaced"
 
 	// Event sources + subscriptions + triggers.
 	AuditActionEventSourceCreated       = "event_source.created"
@@ -174,6 +231,7 @@ const (
 	AuditActionEventSourceDeleted       = "event_source.deleted"
 	AuditActionEventSourceSubscribed    = "event_source.subscribed"
 	AuditActionEventSourceDispatched    = "event_source.dispatched"
+	AuditActionEventSubscriptionUpdated = "event_subscription.updated"
 	AuditActionEventSubscriptionDeleted = "event_subscription.deleted"
 	AuditActionEventSent                = "event.sent"
 	AuditActionEventSentByPrefix        = "event.sent_by_prefix"
@@ -190,41 +248,64 @@ const (
 	AuditActionEndpointSet      = "endpoint.set"
 	AuditActionEndpointVerified = "endpoint.verified"
 
-	// Billing / usage / org settings.
-	AuditActionSpendingLimitUpdated    = "spending_limit.updated"
-	AuditActionEmailPreferencesUpdated = "email_preferences.updated"
-	AuditActionUsageExported           = "usage.exported"
-	AuditActionProjectBudgetUpdated    = "project_budget.updated"
-	AuditActionAnomalyConfigUpdated    = "anomaly_config.updated"
+	// Usage exports, project budgets, and anomaly thresholds.
+	AuditActionUsageExported        = "usage.exported"
+	AuditActionProjectBudgetUpdated = "project_budget.updated"
+	AuditActionCostBudgetUpdated    = "cost_budget.updated"
+	AuditActionCostBudgetDeleted    = "cost_budget.deleted"
+	AuditActionCostHoldApproved     = "cost_hold.approved"
+	// An organization's day and month budgets reset in its time zone.
+	AuditActionCostBudgetTimezoneUpdated = "cost_budget.timezone_updated"
+	AuditActionAnomalyConfigUpdated      = "anomaly_config.updated"
 
 	// Worker connections (gRPC streaming).
 	AuditActionWorkerConnected         = "worker.connected"
 	AuditActionWorkerDisconnected      = "worker.disconnected"
 	AuditActionWorkerForceDisconnected = "worker.force_disconnected"
-	AuditActionWorkerTaskRouted        = "worker.task_routed"
 	AuditActionWorkerDeleteAcked       = "worker.delete.acked"
 	AuditActionWorkerDeleteTimeout     = "worker.delete.timeout"
-
-	// Quota and cron lifecycle (billing-period enforcement).
-	AuditActionSubscriptionChanged   = "subscription.changed"
-	AuditActionUsageThresholdReached = "usage.threshold_reached"
 
 	// Internal-secret callers that skip the project_id requirement on
 	// otherwise project-scoped handlers. Recorded so a leaked
 	// X-Internal-Secret header leaves an audit trail naming the gate
 	// that was skipped and the resource that was touched.
 	AuditActionInternalSecretBypass = "auth.internal_secret_bypass"
+	AuditActionInternalSecretWrite  = "auth.internal_secret_write"
+	// A read of run data with the internal secret.
+	AuditActionInternalSecretRead = "auth.internal_secret_read"
+)
+
+// AuditDetailAuthenticatedWith is the detail that says how the request of an entry was authenticated. It is
+// set to AuditInternalSecret on every entry of a request made with the internal secret: the actor of such an
+// entry is the one the caller named, not one that signed in.
+const (
+	AuditDetailAuthenticatedWith = "authenticated_with"
+	AuditInternalSecret          = "internal_secret"
 )
 
 // allAuditActions is the set of every action name the emit path will accept.
 // It is built from the const block above so adding a new const automatically
 // widens the set. The coverage guard test verifies every handler uses one of
-// these constants — so the registry is both the allowlist and the taxonomy.
+// these constants, so the registry is both the allowlist and the taxonomy.
 var allAuditActions = map[string]struct{}{
 	AuditActionAPIKeyCreated:                   {},
+	AuditActionWorkflowUpdated:                 {},
+	AuditActionWorkflowArchived:                {},
+	AuditActionWorkflowUnarchived:              {},
+	AuditActionScheduleCreated:                 {},
+	AuditActionScheduleUpdated:                 {},
+	AuditActionScheduleDeleted:                 {},
+	AuditActionSchedulePaused:                  {},
+	AuditActionScheduleResumed:                 {},
+	AuditActionEventSubscriptionUpdated:        {},
+	AuditActionProjectWebhookSecretRotated:     {},
+	AuditActionProjectRenamed:                  {},
 	AuditActionAPIKeyRevoked:                   {},
 	AuditActionAPIKeyRotated:                   {},
 	AuditActionAPIKeyListRead:                  {},
+	AuditActionSupportGrantCreated:             {},
+	AuditActionSupportGrantRevoked:             {},
+	AuditActionSupportBundleRead:               {},
 	AuditActionAuthRunTokenRejected:            {},
 	AuditActionAuditExported:                   {},
 	AuditActionAuditExportCapped:               {},
@@ -233,6 +314,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionAuditChainVerified:              {},
 	AuditActionKeyRotated:                      {},
 	AuditActionRetentionTrimmed:                {},
+	AuditActionRecordPurged:                    {},
 	AuditActionDeadletterRead:                  {},
 	AuditActionDeadletterReplayed:              {},
 	AuditActionDeadletterDropped:               {},
@@ -242,10 +324,15 @@ var allAuditActions = map[string]struct{}{
 	AuditActionDeviceCodeApproved:              {},
 	AuditActionProjectCreated:                  {},
 	AuditActionProjectDeleted:                  {},
+	AuditActionProjectDeleteRequested:          {},
 	AuditActionProjectSettingsUpdated:          {},
+	AuditActionProjectSuspended:                {},
+	AuditActionProjectResumed:                  {},
 	AuditActionEnvironmentCreated:              {},
 	AuditActionEnvironmentUpdated:              {},
 	AuditActionEnvironmentDeleted:              {},
+	AuditActionEnvironmentArchived:             {},
+	AuditActionEnvironmentUnarchived:           {},
 	AuditActionJobCreated:                      {},
 	AuditActionJobUpdated:                      {},
 	AuditActionJobCloned:                       {},
@@ -258,6 +345,8 @@ var allAuditActions = map[string]struct{}{
 	AuditActionJobTriggered:                    {},
 	AuditActionJobBulkTriggered:                {},
 	AuditActionJobsExported:                    {},
+	AuditActionWorkflowTriggered:               {},
+	AuditActionCleanupFailed:                   {},
 	AuditActionJobGroupCreated:                 {},
 	AuditActionJobGroupUpdated:                 {},
 	AuditActionJobGroupDeleted:                 {},
@@ -283,6 +372,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionSecretDeleted:                   {},
 	AuditActionSecretListRead:                  {},
 	AuditActionSecretRead:                      {},
+	AuditActionSecretUpdated:                   {},
 	AuditActionSSETokenCreated:                 {},
 	AuditActionRoleCreated:                     {},
 	AuditActionRoleUpdated:                     {},
@@ -290,47 +380,69 @@ var allAuditActions = map[string]struct{}{
 	AuditActionRoleSystemSeeded:                {},
 	AuditActionPermissionGranted:               {},
 	AuditActionPermissionRevoked:               {},
+	AuditActionOIDCMappingCreated:              {},
+	AuditActionOIDCMappingDeleted:              {},
 	AuditActionResourcePolicyCreated:           {},
 	AuditActionResourcePolicyDeleted:           {},
 	AuditActionTagPolicyCreated:                {},
 	AuditActionTagPolicyDeleted:                {},
-	AuditActionWorkflowCreated:                 {},
-	AuditActionWorkflowUpdated:                 {},
-	AuditActionWorkflowUpdatedBreaking:         {},
-	AuditActionWorkflowDeleted:                 {},
-	AuditActionWorkflowTriggered:               {},
-	AuditActionWorkflowDryRun:                  {},
-	AuditActionWorkflowPlanRequested:           {},
-	AuditActionWorkflowCloned:                  {},
-	AuditActionWorkflowsExported:               {},
-	AuditActionWorkflowRunCancelled:            {},
-	AuditActionWorkflowRunPaused:               {},
-	AuditActionWorkflowRunResumed:              {},
-	AuditActionWorkflowRunRetried:              {},
-	AuditActionWorkflowRunSubtreeReplayed:      {},
-	AuditActionWorkflowRunBulkCancelled:        {},
-	AuditActionWorkflowRunBulkReplayed:         {},
-	AuditActionWorkflowRunCompensated:          {},
-	AuditActionWorkflowStepApproved:            {},
-	AuditActionWorkflowStepSkipped:             {},
-	AuditActionWorkflowStepForceCompleted:      {},
-	AuditActionWorkflowStepRetried:             {},
-	AuditActionWorkflowPolicyUpserted:          {},
+	AuditActionPipelineCreated:                 {},
+	AuditActionPipelineUpdated:                 {},
+	AuditActionPipelineUpdatedBreaking:         {},
+	AuditActionPipelineDeleted:                 {},
+	AuditActionPipelineTriggered:               {},
+	AuditActionPipelineDryRun:                  {},
+	AuditActionPipelinePlanRequested:           {},
+	AuditActionPipelineCloned:                  {},
+	AuditActionPipelineSimulationSaved:         {},
+	AuditActionPipelineSimulationShared:        {},
+	AuditActionPipelineSimulationShareRevoked:  {},
+	AuditActionPipelineDraftSaved:              {},
+	AuditActionPipelineDraftDiscarded:          {},
+	AuditActionPipelinesExported:               {},
+	AuditActionPipelineRunCancelled:            {},
+	AuditActionPipelineRunPaused:               {},
+	AuditActionPipelineRunResumed:              {},
+	AuditActionPipelineDeadLetterReplayed:      {},
+	AuditActionPipelineRunRetried:              {},
+	AuditActionPipelineRunSubtreeReplayed:      {},
+	AuditActionPipelineRunBulkCancelled:        {},
+	AuditActionPipelineRunBulkReplayed:         {},
+	AuditActionPipelineRunCompensated:          {},
+	AuditActionPipelineStepSkipped:             {},
+	AuditActionPipelineStepForceCompleted:      {},
+	AuditActionPipelineStepRetried:             {},
+	AuditActionPipelinePolicyUpserted:          {},
 	AuditActionCanaryDeploymentCreated:         {},
 	AuditActionCanaryDeploymentUpdated:         {},
 	AuditActionCanaryDeploymentRolledBack:      {},
+	AuditActionJobCanaryCreated:                {},
+	AuditActionJobCanaryUpdated:                {},
+	AuditActionJobCanaryRolledBack:             {},
 	AuditActionWebhookTested:                   {},
 	AuditActionWebhookDeliveryReplayed:         {},
 	AuditActionWebhookDeliveryRetried:          {},
 	AuditActionWebhookSubscriptionCreated:      {},
+	AuditActionWebhookSubscriptionUpdated:      {},
 	AuditActionWebhookSubscriptionDeleted:      {},
 	AuditActionWebhookSubscriptionRotateSecret: {},
+	AuditActionWebhookURLReviewUpdated:         {},
+	AuditActionWebhookURLApproved:              {},
+	AuditActionDeliveriesPaused:                {},
+	AuditActionDeliveriesResumed:               {},
 	AuditActionLogDrainCreated:                 {},
 	AuditActionLogDrainUpdated:                 {},
 	AuditActionLogDrainDeleted:                 {},
+	AuditActionLogDrainRunsDropped:             {},
+	AuditActionLogDrainStopped:                 {},
 	AuditActionNotificationChannelCreated:      {},
 	AuditActionNotificationChannelUpdated:      {},
 	AuditActionNotificationChannelDeleted:      {},
+	AuditActionApprovalDecisionRefused:         {},
+	AuditActionApprovalRouteCreated:            {},
+	AuditActionApprovalRouteUpdated:            {},
+	AuditActionApprovalRouteArchived:           {},
+	AuditActionApprovalSettingsReplaced:        {},
 	AuditActionEventSourceCreated:              {},
 	AuditActionEventSourceUpdated:              {},
 	AuditActionEventSourceDeleted:              {},
@@ -347,20 +459,21 @@ var allAuditActions = map[string]struct{}{
 	AuditActionDeploymentVersionRolledBack:     {},
 	AuditActionEndpointSet:                     {},
 	AuditActionEndpointVerified:                {},
-	AuditActionSpendingLimitUpdated:            {},
-	AuditActionEmailPreferencesUpdated:         {},
 	AuditActionUsageExported:                   {},
 	AuditActionProjectBudgetUpdated:            {},
+	AuditActionCostBudgetUpdated:               {},
+	AuditActionCostBudgetDeleted:               {},
+	AuditActionCostHoldApproved:                {},
+	AuditActionCostBudgetTimezoneUpdated:       {},
 	AuditActionAnomalyConfigUpdated:            {},
 	AuditActionWorkerConnected:                 {},
 	AuditActionWorkerDisconnected:              {},
 	AuditActionWorkerForceDisconnected:         {},
-	AuditActionWorkerTaskRouted:                {},
 	AuditActionWorkerDeleteAcked:               {},
 	AuditActionWorkerDeleteTimeout:             {},
-	AuditActionSubscriptionChanged:             {},
-	AuditActionUsageThresholdReached:           {},
 	AuditActionInternalSecretBypass:            {},
+	AuditActionInternalSecretWrite:             {},
+	AuditActionInternalSecretRead:              {},
 }
 
 // IsKnownAuditAction reports whether action is a registered audit action.

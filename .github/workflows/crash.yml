@@ -1,0 +1,149 @@
+name: Crash
+
+# The crash harness (apps/strait/internal/crash) kills real strait processes
+# with SIGKILL under load and checks from the database that no run is lost,
+# stuck, or repeated. ci.yml calls it for the ci:crash label and the release
+# pull request at 200 kills, two shards at once in each job. A phase exit runs
+# it by hand from the Actions tab, where the defaults are 1,000 kills, strict,
+# with the nightly shards, one shard at a time.
+#
+# The shards live in .github/crash-shards.json, each with the number of the job
+# that runs it. Every job fails when a crash test belongs to no shard or to two,
+# or a shard selects nothing, so a new test never silently skips CI. The
+# production-lease shard runs the job kill matrix with the shipped 20 s stale
+# threshold and 30 s reaper (STRAIT_CRASH_LEASE=production); every other shard
+# uses a 4 s lease and a 1 s reaper.
+
+on:
+  workflow_call:
+    inputs:
+      jobs:
+        description: JSON list of the job numbers of crash-shards.json to run
+        type: string
+        required: true
+      lanes:
+        description: Shards a job runs at once
+        type: number
+        default: 2
+      kills:
+        description: Kills per kill-loop test, unless a shard sets its own
+        type: string
+        default: "200"
+      strict:
+        description: Run the known failures instead of skipping them
+        type: boolean
+        default: false
+      nightly:
+        description: Add the shards marked nightly
+        type: boolean
+        default: false
+      job_timeout_minutes:
+        type: number
+        default: 30
+      go_test_timeout:
+        type: string
+        default: 25m
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: JSON list of the job numbers of crash-shards.json to run
+        type: string
+        default: "[1,2,3,4,5,6]"
+      lanes:
+        description: Shards a job runs at once; the timing limits are measured with one at this kill count
+        type: number
+        default: 1
+      kills:
+        description: Kills per kill-loop test, unless a shard sets its own
+        type: string
+        default: "1000"
+      strict:
+        description: Run the known failures instead of skipping them
+        type: boolean
+        default: true
+      nightly:
+        description: Add the shards marked nightly
+        type: boolean
+        default: true
+      job_timeout_minutes:
+        type: number
+        default: 240
+      go_test_timeout:
+        type: string
+        default: 110m
+
+permissions:
+  contents: read
+
+jobs:
+  crash:
+    name: crash (${{ matrix.job }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.job_timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(inputs.jobs) }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-go
+        with:
+          cache: crash
+
+      - uses: $/.github/actions/service-images
+
+      # A crash test of workflows or pipelines checks what it recorded across the kills against the models.
+      - uses: $/.github/actions/everystate
+
+      - name: Check every crash test is in exactly one shard
+        run: apps/strait/scripts/crash-shards.sh check .github/crash-shards.json
+
+      # The kill points compile to no-ops without the tag, so their own tests
+      # only run here, in the first job of the run. So do the crash tests of the
+      # approvals and workflows modules, which need a database and no server.
+      - name: Test crashpoint, approvals and workflows with the crash tag
+        if: ${{ matrix.job == fromJSON(inputs.jobs)[0] }}
+        working-directory: apps/strait
+        run: go test -tags crash -count=1 ./internal/crashpoint/... ./internal/approvals/... ./internal/workflows/...
+
+      - name: Run crash shards
+        working-directory: apps/strait
+        env:
+          JOB: ${{ matrix.job }}
+          LANES: ${{ inputs.lanes }}
+          NIGHTLY: ${{ inputs.nightly }}
+          KILLS: ${{ inputs.kills }}
+          STRICT: ${{ inputs.strict }}
+          GO_TEST_TIMEOUT: ${{ inputs.go_test_timeout }}
+        run: ../../.github/scripts/crash-job.sh
+
+      - name: Publish crash summary
+        if: always()
+        working-directory: apps/strait
+        run: |
+          for log in crash-*.log; do
+            [ -f "$log" ] || continue
+            {
+              echo "## Crash tests: ${log%.log}"
+              echo
+              echo '```text'
+              grep -E '^(shard=|=== RUN|--- (PASS|FAIL|SKIP)|ok |FAIL|PASS)|kill loop:|runs:|DUR-079 finding' "$log" || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload crash test logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: crash-test-log-${{ matrix.job }}
+          if-no-files-found: ignore
+          path: apps/strait/crash-*.log
+
+      - name: Cleanup crash testcontainers
+        if: always()
+        run: |
+          docker ps -aq --filter 'name=strait-test-' | xargs -r docker rm -f

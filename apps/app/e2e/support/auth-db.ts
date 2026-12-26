@@ -31,44 +31,12 @@ async function withAuthPool<T>(fn: (pool: pg.Pool) => Promise<T>) {
   }
 }
 
-/** Give a local e2e org enough backend quota for full-suite browser runs. */
-export async function ensureUnlimitedE2EPlan(orgId: string) {
-  loadE2EEnv();
-  const databaseUrl = process.env.DATABASE_URL ?? process.env.AUTH_DATABASE_URL;
-  if (!databaseUrl) {
-    return;
-  }
-
-  const pool = new pg.Pool({ connectionString: databaseUrl });
-  try {
-    await pool.query(
-      `
-        INSERT INTO organization_subscriptions (
-          id,
-          org_id,
-          plan_tier,
-          status,
-          entitlements,
-          created_at,
-          updated_at
-        )
-        VALUES ($1, $2, 'enterprise', 'active', '{}'::jsonb, NOW(), NOW())
-        ON CONFLICT (org_id) DO UPDATE SET
-          plan_tier = 'enterprise',
-          status = 'active',
-          entitlements = '{}'::jsonb,
-          updated_at = NOW()
-      `,
-      [crypto.randomUUID(), orgId]
-    );
-  } finally {
-    await pool.end();
-  }
-}
-
-/** Point the e2e user's active project at a specific project id. */
-export async function setE2EUserActiveProjectId(projectId: string | null) {
-  const userId = readRunContext()?.userId;
+/** Point the active project of the e2e owner, or of the limited member, at a specific project id. */
+export async function setE2EUserActiveProjectId(
+  projectId: string | null,
+  person: "userId" | "limitedUserId" = "userId"
+) {
+  const userId = readRunContext()?.[person];
   if (!userId) {
     throw new Error("e2e user context is required");
   }
@@ -78,21 +46,6 @@ export async function setE2EUserActiveProjectId(projectId: string | null) {
       projectId,
       userId,
     ]);
-  });
-}
-
-/** Remove the e2e user's membership from an organization. */
-export async function removeE2EUserMembership(orgId: string) {
-  const userId = readRunContext()?.userId;
-  if (!userId) {
-    throw new Error("e2e user context is required");
-  }
-
-  await withAuthPool(async (pool) => {
-    await pool.query(
-      `DELETE FROM "member" WHERE "organizationId" = $1 AND "userId" = $2`,
-      [orgId, userId]
-    );
   });
 }
 
@@ -127,10 +80,15 @@ export async function createIsolatedOrgProject(
   }
 
   const orgId = crypto.randomUUID();
-  const projectId = crypto.randomUUID();
-  const projectName = `${namePrefix}-${projectId.slice(0, 8)}`;
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const projectName = `${namePrefix}-${suffix}`;
   const orgSlug = `e2e-org-${orgId.slice(0, 8)}`;
-  const projectSlug = `e2e-project-${projectId.slice(0, 8)}`;
+  const projectSlug = `e2e-project-${suffix}`;
+  // The Go service generates the project id.
+  const { id: projectId } = await api.createProject({
+    organization_id: orgId,
+    name: projectName,
+  });
   const pool = new pg.Pool({ connectionString: authDbUrl });
 
   try {
@@ -153,8 +111,6 @@ export async function createIsolatedOrgProject(
     await pool.end();
   }
 
-  await api.createProject({ id: projectId, org_id: orgId, name: projectName });
-  await ensureUnlimitedE2EPlan(orgId);
   return { orgId, projectId, projectName };
 }
 
@@ -174,9 +130,13 @@ export async function createOrgProject(
     );
   }
 
-  const projectId = crypto.randomUUID();
-  const projectName = `${namePrefix}-${projectId.slice(0, 8)}`;
-  const projectSlug = `e2e-project-${projectId.slice(0, 8)}`;
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const projectName = `${namePrefix}-${suffix}`;
+  const projectSlug = `e2e-project-${suffix}`;
+  const { id: projectId } = await api.createProject({
+    organization_id: orgId,
+    name: projectName,
+  });
   const pool = new pg.Pool({ connectionString: authDbUrl });
 
   try {
@@ -189,7 +149,6 @@ export async function createOrgProject(
     await pool.end();
   }
 
-  await api.createProject({ id: projectId, org_id: orgId, name: projectName });
   return { orgId, projectId, projectName };
 }
 

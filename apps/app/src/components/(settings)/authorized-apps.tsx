@@ -7,26 +7,26 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@strait/ui/components/alert-dialog";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert-dialog";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Frame, FramePanel } from "@strait/ui/components/frame";
-import { IdCell } from "@strait/ui/components/id-cell";
-import { Skeleton } from "@strait/ui/components/skeleton";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/empty";
+import { Frame, FramePanel } from "@setluca/ui/components/frame";
+import { IdCell } from "@setluca/ui/components/id-cell";
+import { Skeleton } from "@setluca/ui/components/skeleton";
+import { toast } from "@setluca/ui/components/toast";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { OAuthConsentItem } from "@/hooks/api/use-oauth-consents";
@@ -37,20 +37,19 @@ import {
 
 export function AuthorizedApps() {
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const { data: consents = [], isLoading } = useQuery(
-    oauthConsentsQueryOptions()
-  );
+  const { data, isLoading } = useQuery(oauthConsentsQueryOptions());
+  const consents = data?.consents ?? [];
   const revokeMutation = useRevokeOAuthConsent();
 
   function handleRevoke(consentId: string) {
     setRevokingId(consentId);
     revokeMutation.mutate(consentId, {
       onSuccess: () => {
-        toast.success("Access revoked successfully");
+        toast.success("Access revoked");
         setRevokingId(null);
       },
       onError: () => {
-        toast.error("Failed to revoke access");
+        toast.error("Unable to revoke access. Try again.");
         setRevokingId(null);
       },
     });
@@ -60,7 +59,7 @@ export function AuthorizedApps() {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Authorized apps</CardTitle>
+          <CardTitle level={2}>Authorized apps</CardTitle>
           <CardDescription>
             Applications that have access to your account via OAuth.
           </CardDescription>
@@ -78,7 +77,7 @@ export function AuthorizedApps() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Authorized apps</CardTitle>
+        <CardTitle level={2}>Authorized apps</CardTitle>
         <CardDescription>
           Applications that have access to your account via OAuth. Revoking
           access will immediately invalidate all tokens for that application.
@@ -158,7 +157,7 @@ function ConsentRow({
           <AlertDialogTrigger
             render={
               <Button disabled={revoking} variant="destructive">
-                {revoking ? "Revoking..." : "Revoke"}
+                {revoking ? "Revoking…" : "Revoke"}
               </Button>
             }
           />

@@ -3,45 +3,32 @@ package worker
 import (
 	"context"
 
-	"strait/internal/domain"
-	"strait/internal/httputil"
-
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/propagation"
+
+	"strait/internal/httputil"
+	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
-// TracingMiddleware creates the top-level executor.Execute span and injects
-// trace context from run metadata (W3C Traceparent/Tracestate).
+// TracingMiddleware creates the top-level executor.Execute span, in the trace
+// the run was stored with.
 func TracingMiddleware() ExecutionMiddleware {
 	return func(next ExecutionHandler) ExecutionHandler {
 		return func(ctx context.Context, ec *ExecutionContext) {
-			// Inject parent trace context from run metadata if present.
-			if ec.Run.Metadata != nil {
-				if tp, ok := ec.Run.Metadata[domain.RunMetadataTraceParent]; ok && tp != "" {
-					carrier := propagation.MapCarrier{
-						"traceparent": tp,
-					}
-					if ts, ok := ec.Run.Metadata[domain.RunMetadataTraceState]; ok && ts != "" {
-						carrier["tracestate"] = ts
-					}
-					ctx = otel.GetTextMapPropagator().Extract(ctx, carrier)
-				}
-			}
-
-			ctx, span := otel.Tracer("strait").Start(ctx, "executor.Execute")
+			ctx = store.ContextWithRunTrace(ctx, ec.Run.Metadata)
+			ctx, span := telemetry.StartSpan(ctx, telemetry.SpanExecutorExecute)
 			defer span.End()
 
 			span.SetAttributes(
-				attribute.String("run.id", ec.Run.ID),
-				attribute.String("job.id", ec.Run.JobID),
-				attribute.String("project.id", ec.Run.ProjectID),
-				attribute.Int("run.attempt", ec.Run.Attempt),
+				attribute.String(telemetry.SpanKeyRunID, ec.Run.ID),
+				attribute.String(telemetry.SpanKeyJobID, ec.Run.JobID),
+				attribute.String(telemetry.SpanKeyProjectID, ec.Run.ProjectID),
+				attribute.Int(telemetry.SpanKeyAttempt, ec.Run.Attempt),
 			)
 			if ec.Job != nil {
 				span.SetAttributes(
-					attribute.String("job.endpoint", httputil.RedactURLForLog(ec.Job.EndpointURL)),
-					attribute.Int("job.version", ec.Job.Version),
+					attribute.String(telemetry.SpanKeyEndpoint, httputil.RedactURLForLog(ec.Job.EndpointURL)),
+					attribute.Int(telemetry.SpanKeyJobVersion, ec.Job.Version),
 				)
 			}
 

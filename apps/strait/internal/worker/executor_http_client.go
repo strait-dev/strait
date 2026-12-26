@@ -4,39 +4,31 @@ import (
 	"net/http"
 	"time"
 
-	"strait/internal/httputil"
+	"strait/internal/dispatch"
 )
 
-const (
-	defaultExecutorHTTPTimeout     time.Duration = 300_000_000_000
-	defaultExecutorIdleConnTimeout time.Duration = 90_000_000_000
-)
+// defaultExecutorHTTPTimeout is how long an attempt of a job without a timeout of its own may take.
+const defaultExecutorHTTPTimeout = 300 * time.Second
 
-func resolveExecutorHTTPClient(cfg ExecutorConfig) *http.Client {
+func resolveDefaultAttemptTimeout(d time.Duration) time.Duration {
+	if d <= 0 {
+		return defaultExecutorHTTPTimeout
+	}
+	return d
+}
+
+// resolveExecutorHTTPClient returns the client of the calls. It has no timeout of its own: the context of an
+// attempt bounds its call, and a job may ask for longer than any one default.
+func resolveExecutorHTTPClient(cfg ExecutorConfig) *http.Client { //nolint:gocritic // reads a copy of the config the executor is built from
 	if cfg.HTTPClient != nil {
 		return cfg.HTTPClient
 	}
-
-	execTimeout := cfg.ExecutorHTTPTimeout
-	if execTimeout <= 0 {
-		execTimeout = defaultExecutorHTTPTimeout
-	}
-	execIdleTimeout := cfg.ExecutorIdleConnTimeout
-	if execIdleTimeout <= 0 {
-		execIdleTimeout = defaultExecutorIdleConnTimeout
-	}
-
-	transport := httputil.NewExternalTransport(cfg.AllowPrivateEndpoints)
-	transport.MaxIdleConns = 100
-	transport.MaxIdleConnsPerHost = 10
-	transport.IdleConnTimeout = execIdleTimeout
-	transport.TLSHandshakeTimeout = 10 * time.Second
-
-	return &http.Client{
-		Timeout:   execTimeout,
-		Transport: transport,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return dispatch.NewHTTPClient(dispatch.HTTPClientConfig{
+		IdleConnTimeout:       cfg.ExecutorIdleConnTimeout,
+		AllowPrivateEndpoints: cfg.AllowPrivateEndpoints,
+		// Every run of one job calls the same endpoint, so the pool can hold
+		// that many calls to one host at once; idle connections for all of
+		// them keep a burst from paying a handshake per call.
+		MaxIdleConnsPerHost: cfg.Pool.Concurrency(),
+	})
 }

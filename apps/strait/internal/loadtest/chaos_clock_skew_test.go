@@ -5,14 +5,12 @@ package loadtest
 import (
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/assert"
 )
 
 // TestClockSkewVerdict locks in that the clock-skew chaos scenario fails when
-// fewer than the inserted future-dated rows survive the reaper soak. Previously
-// the survivor count was scanned but never compared, so the scenario passed even
-// if the reaper wrongly deleted not-yet-due runs, making the stated invariant a
-// no-op.
+// fewer than the inserted future-dated rows survive the reaper soak, so the
+// scenario cannot pass when the reaper deletes not-yet-due runs.
 func TestClockSkewVerdict(t *testing.T) {
 	t.Parallel()
 
@@ -22,24 +20,21 @@ func TestClockSkewVerdict(t *testing.T) {
 		inserted  int
 		wantErr   bool
 	}{
-		{name: "all survive", remaining: 100, inserted: 100, wantErr: false},
-		{name: "more than inserted", remaining: 120, inserted: 100, wantErr: false},
-		{name: "one reaped", remaining: 99, inserted: 100, wantErr: true},
-		{name: "all reaped", remaining: 0, inserted: 100, wantErr: true},
+		{name: "DUR-091 all future-dated rows survive", remaining: 100, inserted: 100, wantErr: false},
+		{name: "DUR-091 more rows than inserted survive", remaining: 120, inserted: 100, wantErr: false},
+		{name: "DUR-091 one future-dated row reaped", remaining: 99, inserted: 100, wantErr: true},
+		{name: "DUR-091 every future-dated row reaped", remaining: 0, inserted: 100, wantErr: true},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			err := clockSkewVerdict(tc.remaining, tc.inserted)
-			require.False(t, tc.
-				wantErr && err ==
-
-				nil)
-			require.False(t, !tc.
-				wantErr && err !=
-				nil)
-
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
 		})
 	}
 }

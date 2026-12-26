@@ -14,9 +14,6 @@ test.describe("Keyboard and accessibility interactions", () => {
       page.getByRole("button", { name: /search/i })
     );
 
-    await expect(
-      page.getByRole("heading", { name: "Command palette" })
-    ).toBeVisible();
     await expect(page.getByRole("link", { name: "Webhooks" })).toBeVisible();
 
     await page.getByRole("link", { name: "Webhooks" }).focus();
@@ -34,12 +31,13 @@ test.describe("Keyboard and accessibility interactions", () => {
       await gotoAndExpect(
         page,
         "/app/dlq",
-        page.getByRole("table", { name: "Dead letter queue" })
+        page.getByRole("region", { name: "Dead letters" }).getByRole("table")
       );
       const row = page
-        .getByRole("table", { name: "Dead letter queue" })
+        .getByRole("region", { name: "Dead letters" })
+        .getByRole("table")
         .locator("tbody tr")
-        .filter({ hasText: run.id.slice(0, 8) })
+        .filter({ hasText: run.id.slice(-8) })
         .first();
       await expect(row).toBeVisible();
 
@@ -64,9 +62,9 @@ test.describe("Keyboard and accessibility interactions", () => {
     );
 
     await expect(page.getByRole("main")).toBeVisible();
-    await expect(page.getByRole("navigation").first()).toBeVisible();
-    await expect(page.getByRole("link", { name: "Jobs" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Workflows" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Runs" })).toBeVisible();
+    const menu = page.getByRole("navigation", { name: "Main" });
+    for (const name of ["Jobs", "Pipelines", "Runs"]) {
+      await expect(menu.getByRole("link", { name })).toBeVisible();
+    }
   });
 });

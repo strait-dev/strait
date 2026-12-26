@@ -1,6 +1,6 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
 import { AlertIcon } from "@/lib/icons";
 
 type InlineErrorProps = {
@@ -9,15 +9,20 @@ type InlineErrorProps = {
 };
 
 const InlineError = ({
-  message = "Failed to load",
+  message = "Unable to load this. Try again.",
   onRetry,
 }: InlineErrorProps) => (
   <Alert variant="destructive">
     <HugeiconsIcon className="size-4" icon={AlertIcon} />
     <AlertDescription className="flex items-center justify-between gap-3">
-      <span>{message}</span>
+      <span className="min-w-0">{message}</span>
       {onRetry && (
-        <Button onClick={onRetry} variant="outline">
+        <Button
+          className="shrink-0"
+          onClick={onRetry}
+          size="sm"
+          variant="outline"
+        >
           Retry
         </Button>
       )}

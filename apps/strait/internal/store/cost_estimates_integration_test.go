@@ -23,8 +23,7 @@ func TestGetJobCostEstimate_NoHistory(t *testing.T) {
 	assert.EqualValues(t, 20, est.
 		AvgCostMicrousd,
 	)
-	assert.EqualValues(t, 0, est.
+	assert.Equal(t, 0, est.
 		SampleCount,
 	)
-
 }

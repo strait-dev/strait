@@ -1,30 +1,31 @@
 import { expect, test } from "../../fixtures";
 
 test.describe("Theme", () => {
-  test("theme toggle button exists", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    // Theme toggle is typically a button with sun/moon icon
-    const themeBtn = page
-      .locator("button[aria-label*='theme'], button[aria-label*='mode']")
-      .first();
-    const anyThemeBtn = page
-      .locator("button")
-      .filter({ has: page.locator("[class*='sun'], [class*='moon']") })
-      .first();
-    if (await themeBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await expect(themeBtn).toBeVisible();
-    } else if (
-      await anyThemeBtn.isVisible({ timeout: 3000 }).catch(() => false)
-    ) {
-      await expect(anyThemeBtn).toBeVisible();
-    }
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
   });
 
-  test("page has a color scheme class", async ({ page }) => {
-    await page.goto("/app/dashboard");
+  test("the page carries a light or dark color scheme class", async ({
+    page,
+  }) => {
+    await expect(page.locator("html")).toHaveClass(/\b(light|dark)\b/);
+  });
+
+  test("the theme toggle switches the color scheme", async ({ page }) => {
     const html = page.locator("html");
-    const cls = await html.getAttribute("class");
-    // Should have either 'dark' or 'light' class
-    expect(cls).toBeTruthy();
+    const toggle = page.getByRole("button", { name: "Toggle theme" });
+    await expect(toggle).toBeVisible();
+    const before = (await html.getAttribute("class"))?.includes("dark")
+      ? "dark"
+      : "light";
+    const after = before === "dark" ? "light" : "dark";
+
+    await expect(async () => {
+      await toggle.click({ timeout: 2000 });
+      await expect(html).toHaveClass(new RegExp(`\\b${after}\\b`), {
+        timeout: 2000,
+      });
+    }).toPass({ timeout: 30_000 });
+    await expect(html).not.toHaveClass(new RegExp(`\\b${before}\\b`));
   });
 });

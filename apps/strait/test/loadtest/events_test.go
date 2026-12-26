@@ -1,23 +1,22 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
 import (
 	"fmt"
-	"net/http"
+	"sync/atomic"
 	"testing"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 )
 
 func TestEvents_ListEventTriggers(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-evt-list-" + newID()
+	projectID := newProject(t)
 	for range 10 {
 		seedEventTrigger(t, projectID)
 	}
 
-	tgt := newProjectTargeter("GET", "/v1/events/", projectID, nil)
+	tgt := newTargeter("GET", "/v2/waits/", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-event-triggers", tgt)
@@ -26,22 +25,21 @@ func TestEvents_ListEventTriggers(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-event-triggers", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-event-triggers", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestEvents_GetEventTrigger(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-evt-get-" + newID()
-	_, eventKey := seedEventTrigger(t, projectID)
+	projectID := newProject(t)
+	waitID, _ := seedEventTrigger(t, projectID)
 
-	tgt := newProjectTargeter("GET", "/v1/events/"+eventKey, projectID, nil)
+	tgt := newTargeter("GET", "/v2/waits/"+waitID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-event-trigger", tgt)
@@ -50,24 +48,23 @@ func TestEvents_GetEventTrigger(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-event-trigger", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-event-trigger", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestEvents_GetEventTriggerStats(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-evt-stats-" + newID()
+	projectID := newProject(t)
 	for range 10 {
 		seedEventTrigger(t, projectID)
 	}
 
-	tgt := newProjectTargeter("GET", "/v1/events/stats", projectID, nil)
+	tgt := newTargeter("GET", "/v2/waits/stats", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "event-trigger-stats", tgt)
@@ -76,24 +73,34 @@ func TestEvents_GetEventTriggerStats(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "event-trigger-stats", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "event-trigger-stats", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestEvents_SendEvent(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-evt-send-" + newID()
-	_, eventKey := seedEventTrigger(t, projectID)
+	projectID := newProject(t)
+	// Each baseline request ends a wait of its own.
+	eventKeys := make([]string, baselineRequests())
+	for i := range eventKeys {
+		_, eventKeys[i] = seedEventTrigger(t, projectID)
+	}
 
-	tgt := newProjectTargeter("POST", "/v1/events/"+eventKey+"/send", projectID, func() []byte {
-		return fmt.Appendf(nil, `{"payload":{"data":"%s"}}`, newID())
-	})
+	var counter atomic.Int64
+	tgt := func(tgt *vegeta.Target) error {
+		i := counter.Add(1) - 1
+		tgt.Method = "POST"
+		tgt.URL = baseURL + "/v2/events"
+		tgt.Header = internalHeader()
+		tgt.Header.Set("X-Project-Id", projectID)
+		tgt.Body = fmt.Appendf(nil, `{"key":"%s","payload":{"data":"%s"}}`, eventKeys[i%int64(len(eventKeys))], newID())
+		return nil
+	}
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "send-event", tgt)
@@ -107,15 +114,19 @@ func TestEvents_SendEvent(t *testing.T) {
 }
 
 func TestEvents_SendEventByPrefix(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-evt-pfx-" + newID()
+	projectID := newProject(t)
 	for range 5 {
 		seedEventTrigger(t, projectID)
 	}
 
-	tgt := newProjectTargeter("POST", "/v1/events/prefix/load/send", projectID, func() []byte {
-		return fmt.Appendf(nil, `{"payload":{"data":"%s"}}`, newID())
+	send := newTargeter("POST", "/v2/events", func() []byte {
+		return fmt.Appendf(nil, `{"key_prefix":"load:","payload":{"data":"%s"}}`, newID())
 	})
+	tgt := func(tgt *vegeta.Target) error {
+		err := send(tgt)
+		tgt.Header.Set("X-Project-Id", projectID)
+		return err
+	}
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "send-event-prefix", tgt)
@@ -129,25 +140,20 @@ func TestEvents_SendEventByPrefix(t *testing.T) {
 }
 
 func TestEvents_CancelEventTrigger(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-evt-cancel-" + newID()
+	projectID := newProject(t)
 
-	eventKeys := make([]string, 200)
-	for i := range 200 {
-		_, eventKeys[i] = seedEventTrigger(t, projectID)
+	waitIDs := make([]string, baselineRequests())
+	for i := range waitIDs {
+		waitIDs[i], _ = seedEventTrigger(t, projectID)
 	}
 
-	var counter int64
+	var counter atomic.Int64
 	tgt := func(tgt *vegeta.Target) error {
-		i := counter
-		counter++
-		pos := i % int64(len(eventKeys))
-		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/events/" + eventKeys[pos]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"X-Project-Id":      []string{projectID},
-		}
+		i := counter.Add(1) - 1
+		pos := i % int64(len(waitIDs))
+		tgt.Method = "POST"
+		tgt.URL = baseURL + "/v2/waits/" + waitIDs[pos] + "/cancel"
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -159,14 +165,13 @@ func TestEvents_CancelEventTrigger(t *testing.T) {
 }
 
 func TestEvents_PurgeEventTriggers(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-evt-purge-" + newID()
+	projectID := newProject(t)
 	for range 10 {
 		seedEventTrigger(t, projectID)
 	}
 
-	tgt := newProjectTargeter("POST", "/v1/events/purge", projectID, func() []byte {
-		return fmt.Appendf(nil, `{"project_id":"%s","older_than_hours":0}`, projectID)
+	tgt := newTargeter("POST", "/v2/waits/purge", func() []byte {
+		return []byte(`{"older_than_days":1}`)
 	})
 
 	t.Run("baseline", func(t *testing.T) {

@@ -16,15 +16,16 @@ import (
 	"syscall"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 type config struct {
@@ -45,7 +46,7 @@ func main() {
 	cfg, err := loadConfig()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		os.Exit(1) //nolint:gocritic // the process is exiting; nothing is left for cancel to release
 	}
 
 	if err := run(ctx, cfg); err != nil && !errors.Is(err, context.Canceled) {
@@ -65,13 +66,13 @@ func loadConfig() (config, error) {
 		WorkDelay:         envDuration("DOGFOOD_WORKER_DELAY", 100*time.Millisecond),
 	}
 	if cfg.APIKey == "" {
-		return cfg, fmt.Errorf("DOGFOOD_WORKER_API_KEY is required")
+		return cfg, errors.New("DOGFOOD_WORKER_API_KEY is required")
 	}
 	if cfg.Slots <= 0 {
-		return cfg, fmt.Errorf("DOGFOOD_WORKER_SLOTS must be greater than zero")
+		return cfg, errors.New("DOGFOOD_WORKER_SLOTS must be greater than zero")
 	}
 	if raw := strings.TrimSpace(os.Getenv("DOGFOOD_WORKER_JOB_SLUGS")); raw != "" {
-		for _, part := range strings.Split(raw, ",") {
+		for part := range strings.SplitSeq(raw, ",") {
 			if slug := strings.TrimSpace(part); slug != "" {
 				cfg.JobSlugs = append(cfg.JobSlugs, slug)
 			}
@@ -80,21 +81,28 @@ func loadConfig() (config, error) {
 	return cfg, nil
 }
 
+// run connects the worker and serves its stream until ctx ends or the stream does. The reader and
+// the tasks end with the loop. A panic in one of them ends the worker.
 func run(ctx context.Context, cfg config) error {
 	conn, err := grpc.NewClient(
 		cfg.GRPCAddr,
 		grpc.WithTransportCredentials(transportCredentials(cfg.GRPCAddr)),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(protocol.MaxServerMessageBytes)),
 	)
 	if err != nil {
 		return fmt.Errorf("dial %s: %w", cfg.GRPCAddr, err)
 	}
 	defer conn.Close()
 
-	client := workerv1.NewWorkerServiceClient(conn)
-	streamCtx, streamCancel := context.WithCancel(ctx)
-	defer streamCancel()
+	_, err = tick.Run(ctx, tick.NoLimit, func(ctx context.Context, g *tick.Group) (tick.None, error) {
+		return tick.None{}, serveStream(ctx, g, workerv1.NewWorkerServiceClient(conn), cfg)
+	})
+	return err
+}
 
-	outCtx := metadata.NewOutgoingContext(streamCtx, metadata.Pairs("authorization", "Bearer "+cfg.APIKey))
+//nolint:cyclop,gocognit,gocyclo,maintidx // the one stream loop of a manual test worker
+func serveStream(ctx context.Context, g *tick.Group, client workerv1.WorkerServiceClient, cfg config) error {
+	outCtx := metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+cfg.APIKey))
 	stream, err := client.StreamTasks(outCtx)
 	if err != nil {
 		return fmt.Errorf("open stream: %w", err)
@@ -103,41 +111,39 @@ func run(ctx context.Context, cfg config) error {
 	if err := stream.Send(registrationMessage(cfg)); err != nil {
 		return fmt.Errorf("send registration: %w", err)
 	}
-	slog.Info("dogfood worker registered", "worker_id", cfg.WorkerID, "queue", cfg.QueueName)
-
-	var wg conc.WaitGroup
-	defer wg.Wait()
+	slog.Info("dogfood worker registering", "worker_id", cfg.WorkerID, "queue", cfg.QueueName)
 
 	inbound := make(chan *workerv1.ServerMessage, 16)
 	outbound := make(chan *workerv1.WorkerMessage, 16)
 	recvErr := make(chan error, 1)
 
-	wg.Go(func() {
+	g.Go("receive", func(context.Context) (tick.None, error) {
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
 				select {
 				case recvErr <- err:
-				case <-streamCtx.Done():
+				case <-ctx.Done():
 				}
-				return
+				return tick.None{}, nil
 			}
 			select {
 			case inbound <- msg:
-			case <-streamCtx.Done():
-				return
+			case <-ctx.Done():
+				return tick.None{}, nil
 			}
 		}
 	})
 
+	var tokens protocol.TokenKeeper
 	ticker := time.NewTicker(cfg.HeartbeatInterval)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-streamCtx.Done():
+		case <-ctx.Done():
 			_ = stream.CloseSend()
-			return streamCtx.Err()
+			return ctx.Err()
 		case err := <-recvErr:
 			if isCleanStreamClose(err) {
 				return nil
@@ -147,25 +153,38 @@ func run(ctx context.Context, cfg config) error {
 			if err := stream.Send(heartbeatMessage(cfg)); err != nil {
 				return fmt.Errorf("send heartbeat: %w", err)
 			}
+			if refresh := tokens.Refresh(time.Now()); refresh != nil {
+				if err := stream.Send(refresh); err != nil {
+					return fmt.Errorf("send token refresh: %w", err)
+				}
+			}
 		case msg := <-outbound:
 			if err := stream.Send(msg); err != nil {
 				return fmt.Errorf("send task result: %w", err)
 			}
 		case msg := <-inbound:
-			switch payload := msg.Payload.(type) {
+			tokens.Receive(msg, time.Now())
+			switch payload := msg.GetPayload().(type) {
 			case *workerv1.ServerMessage_TaskAssignment:
-				assignment := payload.TaskAssignment
-				wg.Go(func() {
-					result := executeAssignment(streamCtx, cfg, assignment)
+				assignment := payload.TaskAssignment //nolint:nilaway // the type switch matched a non-nil oneof wrapper
+				g.Go("task", func(ctx context.Context) (tick.None, error) {
+					result := executeAssignment(ctx, cfg, assignment)
 					select {
 					case outbound <- result:
-					case <-streamCtx.Done():
+					case <-ctx.Done():
 					}
+					return tick.None{}, nil
 				})
 			case *workerv1.ServerMessage_Ack:
-				slog.Info("dogfood worker ack", "id", payload.Ack.GetId())
+				slog.Info("dogfood worker ack", "id", payload.Ack.GetId()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
+			case *workerv1.ServerMessage_Connected:
+				slog.Info("dogfood worker connected",
+					"protocol_version", payload.Connected.GetProtocolVersion(), //nolint:nilaway // the type switch matched a non-nil oneof wrapper
+					"upgrade_notice", payload.Connected.GetUpgradeNotice())
+			case *workerv1.ServerMessage_Error:
+				slog.Warn("dogfood worker error", "code", payload.Error.GetCode(), "message", payload.Error.GetMessage()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 			case *workerv1.ServerMessage_CancelTask:
-				slog.Info("dogfood worker cancel", "run_id", payload.CancelTask.GetRunId(), "reason", payload.CancelTask.GetReason())
+				slog.Info("dogfood worker cancel", "run_id", payload.CancelTask.GetRunId(), "reason", payload.CancelTask.GetReason()) //nolint:nilaway // the type switch matched a non-nil oneof wrapper
 			}
 		}
 	}
@@ -175,15 +194,16 @@ func registrationMessage(cfg config) *workerv1.WorkerMessage {
 	return &workerv1.WorkerMessage{
 		Payload: &workerv1.WorkerMessage_Registration{
 			Registration: &workerv1.WorkerRegistration{
-				WorkerId:       cfg.WorkerID,
-				Name:           "dogfood-worker",
-				Queues:         []string{cfg.QueueName},
-				JobSlugs:       cfg.JobSlugs,
-				SdkVersion:     "dogfood/1.0",
-				SdkLanguage:    "go",
-				Hostname:       "local-dogfood",
-				SlotsTotal:     cfg.Slots,
-				SlotsAvailable: cfg.Slots,
+				ProtocolVersion: protocol.Current().Protocol.Newest().String(),
+				WorkerId:        cfg.WorkerID,
+				Name:            "dogfood-worker",
+				Queues:          []string{cfg.QueueName},
+				JobSlugs:        cfg.JobSlugs,
+				SdkVersion:      "dogfood/1.0",
+				SdkLanguage:     "go",
+				Hostname:        "local-dogfood",
+				SlotsTotal:      cfg.Slots,
+				SlotsAvailable:  cfg.Slots,
 				Metadata: map[string]string{
 					"mode": "dogfood",
 				},

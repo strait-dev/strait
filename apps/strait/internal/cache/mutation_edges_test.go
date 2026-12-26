@@ -49,6 +49,8 @@ func (s *scriptedL2[K, V]) Delete(context.Context, K) error {
 }
 
 func TestBusMutationEdges(t *testing.T) {
+	t.Parallel()
+
 	var nilBus *Bus
 	require.Empty(t, nilBus.Origin())
 
@@ -134,46 +136,9 @@ func TestBusMutationEdges(t *testing.T) {
 	}
 }
 
-func TestReadModelDeleteMutationEdges(t *testing.T) {
-	var nilModel *ReadModel[string]
-	require.NoError(t, nilModel.Delete(t.Context(), "missing"))
-	ok, err := nilModel.DeleteVersion(t.Context(), "missing", 1)
-	require.NoError(t, err)
-	require.False(t, ok)
-
-	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	t.Cleanup(func() { _ = rdb.Close() })
-	model := NewReadModel[string](ReadModelConfig[string]{
-		Client:    rdb,
-		Namespace: "delete_edges",
-		TTL:       time.Minute,
-	})
-
-	ok, err = model.CompareAndSet(t.Context(), "delete", "cached", 1)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.NoError(t, model.Delete(t.Context(), "delete"))
-	_, err = model.Get(t.Context(), "delete")
-	require.ErrorIs(t, err, ErrCacheMiss)
-
-	ok, err = model.CompareAndSet(t.Context(), "versioned", "cached", 5)
-	require.NoError(t, err)
-	require.True(t, ok)
-	ok, err = model.DeleteVersion(t.Context(), "versioned", 0)
-	require.Error(t, err)
-	require.False(t, ok)
-	ok, err = model.DeleteVersion(t.Context(), "versioned", 4)
-	require.NoError(t, err)
-	require.False(t, ok)
-	ok, err = model.DeleteVersion(t.Context(), "versioned", 6)
-	require.NoError(t, err)
-	require.True(t, ok)
-	_, err = model.Get(t.Context(), "versioned")
-	require.ErrorIs(t, err, ErrCacheMiss)
-}
-
 func TestRegistryMutationEdges(t *testing.T) {
+	t.Parallel()
+
 	NamespaceHandlerFuncs{}.InvalidateCacheKey(t.Context(), "k", 1)
 	NamespaceHandlerFuncs{}.ApplyCacheUpdate(t.Context(), "k", 1, nil)
 
@@ -245,6 +210,8 @@ func TestRegistryMutationEdges(t *testing.T) {
 }
 
 func TestTierMutationEdges(t *testing.T) {
+	t.Parallel()
+
 	deleteErr := errors.New("delete failed")
 	l2 := newFakeL2[string, string]()
 	l2.delErr = deleteErr
@@ -269,6 +236,8 @@ func TestTierMutationEdges(t *testing.T) {
 }
 
 func TestTierApplyUpdateMutationEdges(t *testing.T) {
+	t.Parallel()
+
 	var l1Rejects atomic.Int64
 	tier := NewTier[string, string](TierConfig[string, string]{
 		Name:        "apply_update_l1_reject",
@@ -335,6 +304,8 @@ func TestTierApplyUpdateMutationEdges(t *testing.T) {
 }
 
 func TestTierLoadThroughL2MutationEdges(t *testing.T) {
+	t.Parallel()
+
 	var misses atomic.Int64
 	l2 := newFakeL2[string, string]()
 	l2.values["barrier"] = cacheEntry[string]{Version: 7, Barrier: true}
@@ -386,6 +357,8 @@ func TestTierLoadThroughL2MutationEdges(t *testing.T) {
 }
 
 func TestTierLoadThroughL2CASRejectMutationEdges(t *testing.T) {
+	t.Parallel()
+
 	var rejects atomic.Int64
 	l2 := &scriptedL2[string, string]{
 		getEntries: []cacheEntry[string]{
@@ -433,6 +406,8 @@ func TestTierLoadThroughL2CASRejectMutationEdges(t *testing.T) {
 }
 
 func TestTierVersionedLoadMutationEdges(t *testing.T) {
+	t.Parallel()
+
 	var misses atomic.Int64
 	var hits atomic.Int64
 	l2 := newFakeL2[string, string]()
@@ -469,6 +444,8 @@ func TestTierVersionedLoadMutationEdges(t *testing.T) {
 }
 
 func TestTierVersionedCASRejectMutationEdges(t *testing.T) {
+	t.Parallel()
+
 	l2 := &scriptedL2[string, string]{
 		getEntries: []cacheEntry[string]{
 			{},
@@ -507,6 +484,8 @@ func TestTierVersionedCASRejectMutationEdges(t *testing.T) {
 }
 
 func TestRedisL2MutationEdges(t *testing.T) {
+	t.Parallel()
+
 	var nilL2 *redisL2[string, string]
 	require.NoError(t, nilL2.Set(t.Context(), "k", cacheEntry[string]{Version: 1, Value: "ignored"}, time.Minute))
 	require.NoError(t, nilL2.Delete(t.Context(), "k"))

@@ -1,0 +1,192 @@
+---
+title: "Waits"
+description: "Hold a run until an event arrives, then go on."
+icon: "hourglass-half"
+---
+
+## Common Tasks
+
+- [Make a pipeline wait for an event](/guides/wait-for-events)
+- [Find out why a run does not go on](/guides/troubleshooting-event-triggers)
+- [Start a run when an event arrives](/concepts/event-triggers)
+
+A wait holds a run until something happens outside of it: a payment is confirmed, a person answers, another system finishes. It can last minutes or days, and it keeps no worker busy.
+
+<Note>
+A wait belongs to a run that is already active. To start a new run when an event arrives, use an [event trigger](/concepts/event-triggers).
+</Note>
+
+## How It Works
+
+1. A pipeline step or a job opens a wait with an `event_key`.
+2. The run moves to `waiting`.
+3. Your system sends an event with the same key to `POST /v2/events`.
+4. Strait ends the wait, and the run goes on with the payload of the event.
+
+```text
+check-order -> wait-for-approval -> fulfill-order
+                    ^
+                    |
+        POST /v2/events  { "key": "approval:order_123" }
+```
+
+This page is about pipelines and jobs. A code-first workflow waits with a call in its code: see [Workflow Waits](/concepts/workflow-waits).
+
+## Event Keys
+
+The key names what the run waits for. Make it unique to the real thing:
+
+```text
+approval:order_123
+payment:invoice_456
+aml-check:user_abc123
+```
+
+Several runs, and several steps of one run, can wait on one key. One event ends every wait on its key. So start a key with a type and an id, and two things never share a key by accident.
+
+Keys that start with `spawn-await:` belong to Strait, which uses them while a run waits for a child it started. Sending an event on such a key, waiting on one, or naming one as the `event_emit_key` of a step is refused. A send by prefix never reaches them.
+
+## Wait in a Pipeline
+
+Use a `wait_for_event` step:
+
+```json
+{
+  "step_ref": "approval",
+  "step_type": "wait_for_event",
+  "event_key": "approval:{{order_id}}",
+  "event_timeout_secs": 86400,
+  "depends_on": ["create-order"]
+}
+```
+
+A name in `{{...}}` is a field of the payload that the pipeline was triggered with, such as `{{order_id}}` or `{{order.id}}`. When the event arrives, the step completes and the pipeline goes on.
+
+To wait for a known time and not for an event, use a `sleep` step:
+
+```json
+{
+  "step_ref": "cooldown",
+  "step_type": "sleep",
+  "sleep_duration_secs": 1800,
+  "depends_on": ["notify"]
+}
+```
+
+A sleep ends at its wake time, and a wait times out at its deadline. Both usually happen within a second of that time, and later when many are due at once.
+
+## Wait in a Job
+
+A job can hold its own run. It calls this route with the run token that Strait sent in `X-Run-Token`, not with an API key:
+
+```bash
+curl -X POST "http://localhost:8080/v2/sdk/runs/$STRAIT_RUN_ID/wait-for-event" \
+  -H "Authorization: Bearer $STRAIT_RUN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "event_key": "approval:order_123",
+    "timeout_secs": 7200
+  }'
+```
+
+When the event arrives, Strait queues the run again and your handler gets the payload of the event.
+
+A job can also wait for a child run: start it with `spawn` and `await_completion`. When the child ends in any way, its wait closes, and the parent is queued again once it has no other open wait. A child that was started without `await_completion` never queues its parent again.
+
+When the project has an [`event_triggers` limit](/configuration/environment-variables) and its jobs already hold that many open waits, `wait-for-event` and an awaited spawn answer `429` with the code `limit_exceeded`, and the run goes on. Waits of pipeline steps do not count.
+
+## End a Wait with an Event
+
+```bash
+curl -X POST http://localhost:8080/v2/events \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "key": "approval:order_123",
+    "payload": {
+      "approved": true,
+      "reviewer": "alice@example.com"
+    }
+  }'
+```
+
+Strait answers `201` as soon as the event is stored, and ends the waits right after that. It does not matter how many waits there are, or whether there is one yet. The key needs the permission `events:send`. [Send an Event](/concepts/event-sources#send-an-event) has every field.
+
+### Events That Arrive Early
+
+An event counts for a run from the moment the run was created. When a run opens a wait and an event with that key has already arrived since then, the wait ends at once. An event that was sent before the run was created does not count.
+
+Each run uses an event once. A run that waits twice on one key needs two events, and takes the oldest one first.
+
+### Send to Many Keys
+
+Send `key_prefix` in place of `key` to reach every open wait whose key starts with it:
+
+```json
+{ "key_prefix": "batch-42:", "payload": { "approved": true } }
+```
+
+Strait stores one event for each key that a run waits on now, in the order of the keys, and at most 1,000 in one request. When more keys match, the answer has `has_more: true` and `next_after`. Send the same body again with that value in `after`, and repeat until `has_more` is `false`:
+
+```json
+{ "key_prefix": "batch-42:", "after": "batch-42:0999", "payload": { "approved": true } }
+```
+
+A send without `after` starts at the first key again, so a key gets one event for each series that you start. A wait that opens on a key before the cursor while the series runs is not reached by it.
+
+## Filter a Wait
+
+A wait can say which events end it. Give `filter_expr` to the call of a job, or `event_filter_expr` to a `wait_for_event` step. Both take the [filter expressions](/concepts/event-triggers#filter-expressions) of an event trigger.
+
+```json
+{
+  "event_key": "payment:invoice_456",
+  "filter_expr": { "eq": [["status", "paid"]] }
+}
+```
+
+An event that does not match leaves the wait open, until one matches or the wait times out. The sender gets the same answer either way, because the event is stored before Strait looks at its waits.
+
+A filter that cannot be read is refused when the wait or the pipeline is created.
+
+## Timeouts
+
+Set a timeout, so that a run does not wait forever.
+
+| Who waits | What happens at the timeout |
+| :--- | :--- |
+| A pipeline step | The step fails, and its [failure policy](/concepts/pipelines#failure-behavior) applies. |
+| A job | The run moves to `timed_out`. |
+
+Use a long timeout for an answer of a person, and a short one for a call between machines.
+
+## Read and Cancel Waits
+
+| Operation | Method and path | Permission |
+| :--- | :--- | :--- |
+| List waits | `GET /v2/waits` | `runs:read` |
+| Read a wait | `GET /v2/waits/{wait_id}` | `runs:read` |
+| Follow a wait live | `GET /v2/waits/{wait_id}/stream` | `runs:read` |
+| Cancel a wait | `POST /v2/waits/{wait_id}/cancel` | `runs:write` |
+| Count waits by status | `GET /v2/waits/stats` | `runs:read` |
+| Delete old waits that ended | `POST /v2/waits/purge` | `runs:write` |
+
+A wait has an id of its own, because several waits can share a key. Find one with the filters `key`, `run_id` and `status`:
+
+```bash
+curl "http://localhost:8080/v2/waits?key=approval:order_123&status=waiting" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+```
+
+The status of a wait is `waiting`, `received`, `timed_out` or `canceled`.
+
+<Warning>
+Canceling a wait is more than dropping it. A waiting job run is canceled. A waiting pipeline step fails, which ends the pipeline run unless the step has another [failure policy](/concepts/pipelines#failure-behavior).
+</Warning>
+
+## Related
+
+- [Event Sources](/concepts/event-sources): how events come in.
+- [Event Triggers](/concepts/event-triggers): start a run when an event arrives.
+- [Approvals](/concepts/approvals): wait for the answer of a person.
+- [Durable Pipelines](/concepts/durable-pipelines)

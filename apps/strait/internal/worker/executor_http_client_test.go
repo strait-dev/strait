@@ -24,11 +24,7 @@ func TestResolveExecutorHTTPClient_Defaults(t *testing.T) {
 	t.Parallel()
 
 	client := resolveExecutorHTTPClient(ExecutorConfig{})
-	require.Equal(t,
-		defaultExecutorHTTPTimeout,
-
-		client.
-			Timeout)
+	require.Zero(t, client.Timeout, "the context of an attempt bounds its call")
 	require.NotNil(
 		t, client.CheckRedirect,
 	)
@@ -39,7 +35,7 @@ func TestResolveExecutorHTTPClient_Defaults(t *testing.T) {
 			"CheckRedirect error = %v, want %v", err, http.ErrUseLastResponse)
 	}
 
-	transport, ok := client.Transport.(*http.Transport)
+	transport, ok := baseTransport(client)
 	require.True(t,
 		ok)
 	require.Equal(t, 100, transport.
@@ -49,7 +45,7 @@ func TestResolveExecutorHTTPClient_Defaults(t *testing.T) {
 		MaxIdleConnsPerHost,
 	)
 	require.Equal(t,
-		defaultExecutorIdleConnTimeout,
+		90*time.Second,
 
 		transport.IdleConnTimeout)
 	require.Equal(t,
@@ -66,13 +62,9 @@ func TestResolveExecutorHTTPClient_OverridesTimeouts(t *testing.T) {
 		ExecutorHTTPTimeout:     15 * time.Second,
 		ExecutorIdleConnTimeout: 20 * time.Second,
 	})
-	require.Equal(t,
-		15*time.
-			Second, client.
-			Timeout,
-	)
+	require.Zero(t, client.Timeout, "a job may ask for longer than the default")
 
-	transport, ok := client.Transport.(*http.Transport)
+	transport, ok := baseTransport(client)
 	require.True(t,
 		ok)
 	require.Equal(t,

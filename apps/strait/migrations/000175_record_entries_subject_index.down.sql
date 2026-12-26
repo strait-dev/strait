@@ -1,0 +1,1 @@
+DROP INDEX CONCURRENTLY IF EXISTS record_entries_project_other_subject_created;

@@ -15,6 +15,7 @@ const (
 	EventTimedOut     RunEventType = "timed_out"
 	EventSnoozed      RunEventType = "snoozed"
 	EventRetried      RunEventType = "retried"
+	EventFailed       RunEventType = "failed"
 	EventDeadLettered RunEventType = "dead_lettered"
 	EventSystemFailed RunEventType = "system_failed"
 )
@@ -24,8 +25,8 @@ type RunLifecycleEvent struct {
 	Type       RunEventType
 	Run        *domain.JobRun
 	Job        *domain.Job
-	FromStatus domain.RunStatus
-	ToStatus   domain.RunStatus
+	FromStatus domain.RunStateName
+	ToStatus   domain.RunStateName
 	ExecTrace  *domain.ExecutionTrace
 	QueueWait  time.Duration
 	ExecDur    time.Duration
@@ -37,6 +38,6 @@ type RunEventSubscriber func(ctx context.Context, event RunLifecycleEvent)
 
 // runEventEnvelope wraps an event with its originating context.
 type runEventEnvelope struct {
-	ctx   context.Context
+	ctx   context.Context //nolint:containedctx // carries the publisher's context to the subscriber goroutine
 	event RunLifecycleEvent
 }

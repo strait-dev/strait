@@ -1,0 +1,193 @@
+{
+  "title": "A typed error that is retried, one that is not, and a run that is canceled",
+  "exchange": [
+    {
+      "from": "worker",
+      "message": {
+        "registration": {
+          "worker_id": "worker-1",
+          "name": "Receipts",
+          "queues": ["default"],
+          "job_slugs": ["send-receipt"],
+          "sdk_version": "2.0.0",
+          "sdk_language": "typescript",
+          "hostname": "ip-10-0-0-1",
+          "slots_total": 8,
+          "slots_available": 8,
+          "metadata": {
+            "region": "us-east-1"
+          },
+          "protocol_version": "1.0"
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "ack": {
+          "id": "worker-1"
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "connected": {
+          "protocol_version": "1.0",
+          "connection_token": {
+            "token": "example-connection-token",
+            "expires_at": "2026-12-19T12:05:00Z",
+            "refresh_after_ms": 200000
+          }
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "task_assignment": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "job_slug": "send-receipt",
+          "queue": "default",
+          "payload_json": {
+            "order_id": "ord_123"
+          },
+          "timeout_ms": 300000,
+          "run_token_jwt": "example-run-token",
+          "metadata": {
+            "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+          },
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "attempt": 1,
+          "idempotency_key": "example-idempotency-key",
+          "claim_generation": 3,
+          "deadline": "2026-12-19T12:05:00Z"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "message": {
+        "ack": {
+          "id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "failure_reason is for a server that does not know declared_error.",
+      "message": {
+        "task_result": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "status": "failed",
+          "declared_error": {
+            "type": "card_declined",
+            "message": "no funds",
+            "retry": true,
+            "retry_after_ms": 60000,
+            "data_json": {
+              "code": 51
+            }
+          },
+          "error_message": "no funds",
+          "failure_reason": "FAILURE_REASON_JOB_ERROR",
+          "duration_ms": 412,
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "attempt": 1,
+          "claim_generation": 3
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "note": "The next attempt. The idempotency key is the one of the first.",
+      "message": {
+        "task_assignment": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "job_slug": "send-receipt",
+          "queue": "default",
+          "payload_json": {
+            "order_id": "ord_123"
+          },
+          "timeout_ms": 300000,
+          "run_token_jwt": "example-run-token",
+          "metadata": {
+            "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+          },
+          "assignment_id": "019b1c5e-8a41-7f02-b6d3-52c9e07a4418",
+          "attempt": 2,
+          "idempotency_key": "example-idempotency-key",
+          "claim_generation": 4,
+          "deadline": "2026-12-19T12:05:00Z"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "message": {
+        "ack": {
+          "id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "019b1c5e-8a41-7f02-b6d3-52c9e07a4418"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "The run ends.",
+      "message": {
+        "task_result": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "status": "failed",
+          "error_message": "card is gone",
+          "failure_reason": "FAILURE_REASON_NON_RETRYABLE",
+          "duration_ms": 412,
+          "assignment_id": "019b1c5e-8a41-7f02-b6d3-52c9e07a4418",
+          "attempt": 2,
+          "claim_generation": 4
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "task_assignment": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02r",
+          "job_slug": "send-receipt",
+          "queue": "default",
+          "payload_json": {
+            "order_id": "ord_123"
+          },
+          "timeout_ms": 300000,
+          "run_token_jwt": "example-run-token",
+          "metadata": {
+            "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+          },
+          "assignment_id": "019b1c5e-9b52-7a13-8c44-61dafe8b5529",
+          "attempt": 1,
+          "idempotency_key": "example-idempotency-key",
+          "claim_generation": 1,
+          "deadline": "2026-12-19T12:05:00Z"
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "note": "Stop this call only. Another attempt of the run may be on the worker.",
+      "message": {
+        "cancel_task": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02r",
+          "reason": "run canceled",
+          "assignment_id": "019b1c5e-9b52-7a13-8c44-61dafe8b5529"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "The worker closes its side. Strait has stored every result once the stream ends with OK.",
+      "end": {
+        "status": "OK"
+      }
+    }
+  ]
+}

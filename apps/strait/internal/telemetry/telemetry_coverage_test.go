@@ -235,6 +235,9 @@ func TestObservePool_NegativeRunningWorkers(t *testing.T) {
 		reader.Collect(context.
 			Background(), &rm),
 	)
+	values := collectMetricValues(t, rm)
+	require.Contains(t, values, "strait_worker_pool_running")
+	assert.Zero(t, values["strait_worker_pool_running"], "OBS-023 a negative number of workers is reported as zero")
 }
 
 func TestObservePool_CallbackReflectsLiveState(t *testing.T) {
@@ -503,21 +506,6 @@ func TestInitMetrics_AllPoolMetricsInitialized(t *testing.T) {
 	)
 }
 
-func TestInitMetrics_NotificationMetricsInitialized(t *testing.T) {
-	t.Parallel()
-	m, _, shutdown, err := InitMetrics("test-notification-init", "test")
-	if err != nil {
-		if strings.Contains(err.Error(), "conflicting Schema URL") {
-			t.Skipf("OTel schema URL conflict: %v", err)
-		}
-		require.NoError(t, err)
-	}
-	defer func() { _ = shutdown(context.Background()) }()
-	assert.NotNil(t, m.
-		NotificationDeliveryFailures,
-	)
-}
-
 func TestInitMetrics_OperationalMetricsInitialized(t *testing.T) {
 	t.Parallel()
 	m, _, shutdown, err := InitMetrics("test-ops-init", "test")
@@ -545,9 +533,6 @@ func TestInitMetrics_OperationalMetricsInitialized(t *testing.T) {
 	)
 	assert.NotNil(t, m.
 		ClickHouseFlushFailures,
-	)
-	assert.NotNil(t, m.
-		DBPoolTotalConns,
 	)
 	assert.NotNil(t, m.
 		HTTPRequestDuration,

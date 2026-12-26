@@ -1,6 +1,6 @@
-import { Button } from "@strait/ui/components/button";
-import { Field, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
+import { Button } from "@setluca/ui/components/button";
+import { Field, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
 
 type SsoFormProps = {
   redirectTo?: string;
@@ -36,7 +36,7 @@ const SsoForm = (_props: SsoFormProps) => (
       </Button>
 
       <p className="text-center text-muted-foreground text-xs">
-        SSO is not available in launch plans. Please use another sign-in method.
+        SSO is not available. Use another way to sign in.
       </p>
     </div>
   </form>

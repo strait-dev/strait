@@ -1,292 +1,293 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { ConfigRow } from "@strait/ui/components/config-row";
+} from "@setluca/ui/components/card";
 import {
-  DataGrid,
-  DataGridContainer,
-  DataGridPagination,
-  DataGridScrollArea,
-  DataGridTable,
-} from "@strait/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@strait/ui/components/tabs";
-import { useSuspenseQuery } from "@tanstack/react-query";
+  DescriptionDetails,
+  DescriptionList,
+  DescriptionTerm,
+} from "@setluca/ui/components/description-list";
+import { Shell } from "@setluca/ui/components/shell";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  getCoreRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { useState } from "react";
+import { ConfirmDelete } from "@/components/common/confirm-delete";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
-import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
+import { PageHeading } from "@/components/common/page-heading";
+import { ResourceGrid } from "@/components/common/resource-grid";
+import { withDurationBars } from "@/components/run-history/columns";
+import { numbersOfRuns } from "@/components/run-history/health-numbers";
+import { DurationScale } from "@/components/run-history/run-duration";
+import { RunHealth } from "@/components/run-history/run-health";
+import { TargetNames } from "@/components/run-history/target-names";
+import { RunTargetLink } from "@/components/runs/run-target";
+import {
+  CodeScheduleBadge,
+  deleteScheduleText,
+} from "@/components/schedules/code-schedule";
+import { NextRun } from "@/components/schedules/next-runs";
+import { PauseScheduleDialog } from "@/components/schedules/pause-schedule-dialog";
+import {
+  OVERLAP_LABELS,
+  ScheduleFormDialog,
+} from "@/components/schedules/schedule-form-dialog";
+import {
+  LastRefusal,
+  ScheduleStatus,
+} from "@/components/schedules/schedule-status";
+import { TargetSchedules } from "@/components/schedules/target-schedules";
 import { createRunColumns } from "@/components/tables/runs-columns";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { Job, JobRun, PaginatedResponse } from "@/hooks/api/types";
-import {
-  jobQueryOptions,
-  usePauseJob,
-  useResumeJob,
-  useTriggerJob,
-} from "@/hooks/api/use-jobs";
+import type {
+  PaginatedResponse,
+  RunSummary,
+  Schedule,
+} from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
+import {
+  scheduleQueryOptions,
+  useDeleteSchedule,
+  useResumeSchedule,
+} from "@/hooks/api/use-schedules";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
-import { useAppReactTable } from "@/hooks/use-app-react-table";
-import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import {
   ActivityIcon,
-  CalendarIcon,
-  ClockIcon,
-  GlobeIcon,
   PauseActionIcon,
+  PencilEditIcon,
   PlayActionIcon,
-  RefreshIcon,
-  TagIcon,
+  TrashIcon,
 } from "@/lib/icons";
+import { loadEntityOrNotFound } from "@/lib/missing-entity";
+import { idParams } from "@/lib/public-id";
+import { scheduleResourcePermissions } from "@/lib/resource-permissions";
 import { seo } from "@/lib/seo";
+import { RUN_KIND_LABELS } from "@/lib/status";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/schedules/$id")({
+  params: idParams("sched"),
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await Promise.all([
-      context.queryClient.ensureQueryData(jobQueryOptions(params.id)),
-      context.queryClient.ensureQueryData(
-        runsQueryOptions({ job_id: params.id })
-      ),
-    ]);
+    await loadEntityOrNotFound("sched", params.id, () =>
+      context.queryClient.ensureQueryData(scheduleQueryOptions(params.id))
+    );
     return { session };
   },
   head: () => ({ meta: seo({ title: "Schedule" }) }),
   pendingComponent: DetailPageSkeleton,
   errorComponent: ErrorComponent,
+  notFoundComponent: () => (
+    <Shell>
+      <EntityNotFound backTo="/app/schedules" entity="Schedule" />
+    </Shell>
+  ),
   component: ScheduleDetailPage,
 });
+
+/** How many of the newest runs of the schedule the page shows. */
+const SHOWN_RUNS = 100;
+
+const RUN_COLUMNS = withDurationBars(
+  createRunColumns().filter(
+    ({ id }) => id !== "select" && id !== "actions" && id !== "target"
+  )
+);
 
 function ScheduleDetailPage() {
   const { id } = Route.useParams();
   const { session } = Route.useLoaderData();
+  const navigate = Route.useNavigate();
   usePageEvent("schedule_detail_viewed", { schedule_id: id });
-  const { data: job } = useSuspenseQuery(jobQueryOptions(id)) as {
-    data: Job | undefined;
-  };
-  const { data: runs } = useSuspenseQuery(runsQueryOptions({ job_id: id })) as {
-    data: PaginatedResponse<JobRun> | undefined;
-  };
-  const [activeTab, setActiveTab] = useState("history");
   const isHydrated = useIsHydrated();
-  const triggerJob = useTriggerJob();
-  const pauseJob = usePauseJob();
-  const resumeJob = useResumeJob();
-  const projectId = session.user.activeProjectId || job?.project_id || "active";
-  const { permissions } = useProjectPermissions(projectId);
-  const tableData = useHydratedTableData(runs?.data ?? []);
-
-  const runsTable = useAppReactTable({
-    data: tableData.data,
-    columns: createRunColumns(),
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-  });
-
-  if (!job) {
-    return (
-      <Shell>
-        <EntityNotFound backTo="/app/schedules" entity="Schedule" />
-      </Shell>
-    );
-  }
-
-  const isPaused = job.paused || !job.enabled;
-  const canMutateSchedule =
-    permissions.canWriteJobs || job.created_by === session.user.id;
-  const canTriggerSchedule = permissions.canTriggerJobs || canMutateSchedule;
+  const { data: schedule } = useSuspenseQuery(scheduleQueryOptions(id)) as {
+    data: Schedule;
+  };
+  const {
+    data: runs,
+    isError,
+    refetch,
+  } = useQuery({
+    ...runsQueryOptions({ schedule_id: id, limit: SHOWN_RUNS }),
+    // The runs of the schedule shown before must not stand in for these.
+    placeholderData: undefined,
+    throwOnError: false,
+  }) as {
+    data: PaginatedResponse<RunSummary> | undefined;
+    isError: boolean;
+    refetch: () => void;
+  };
+  const resumeSchedule = useResumeSchedule();
+  const deleteSchedule = useDeleteSchedule();
+  const { permissions } = useProjectPermissions(session.user.activeProjectId);
+  const { canCreate, canStart, canStop, kinds } =
+    scheduleResourcePermissions(permissions);
+  const [dialog, setDialog] = useState<"edit" | "pause" | "delete" | null>(
+    null
+  );
+  const close = () => setDialog(null);
+  const mayStart = canStart(schedule);
 
   return (
     <Shell>
-      {/* Header */}
-      <div className="flex items-start justify-between pt-4 pb-6">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-3">
-            <h1 className="text-balance font-normal text-xl tracking-tight">
-              {job.name}
-            </h1>
-            <StatusBadge showDot status={isPaused ? "paused" : "completed"} />
-          </div>
-          {job.description && (
-            <p className="text-muted-foreground text-sm">{job.description}</p>
-          )}
-        </div>
-        <div className="flex gap-2">
-          {canTriggerSchedule && (
-            <Button
-              disabled={!isHydrated || triggerJob.isPending}
-              onClick={() => triggerJob.mutate({ id })}
-            >
-              <HugeiconsIcon
-                className="mr-1.5 size-3.5"
-                icon={PlayActionIcon}
-              />
-              Trigger
-            </Button>
-          )}
-          {canMutateSchedule && (
-            <Button
-              disabled={
-                !isHydrated || pauseJob.isPending || resumeJob.isPending
-              }
-              onClick={() =>
-                isPaused ? resumeJob.mutate({ id }) : pauseJob.mutate({ id })
-              }
-              variant="outline"
-            >
-              <HugeiconsIcon
-                className="mr-1.5 size-3.5"
-                icon={isPaused ? PlayActionIcon : PauseActionIcon}
-              />
-              {isPaused ? "Resume" : "Pause"}
-            </Button>
-          )}
-        </div>
-      </div>
+      <PageHeading
+        actions={
+          <>
+            {mayStart ? (
+              <Button
+                disabled={!isHydrated}
+                onClick={() => setDialog("edit")}
+                variant="outline"
+              >
+                <HugeiconsIcon className="size-4" icon={PencilEditIcon} />
+                Edit
+              </Button>
+            ) : null}
+            {canStop && !schedule.paused_at ? (
+              <Button
+                disabled={!isHydrated}
+                onClick={() => setDialog("pause")}
+                variant="outline"
+              >
+                <HugeiconsIcon className="size-4" icon={PauseActionIcon} />
+                Pause
+              </Button>
+            ) : null}
+            {mayStart && schedule.paused_at ? (
+              <Button
+                disabled={!isHydrated || resumeSchedule.isPending}
+                onClick={() => resumeSchedule.mutate({ id })}
+                variant="outline"
+              >
+                <HugeiconsIcon className="size-4" icon={PlayActionIcon} />
+                Resume
+              </Button>
+            ) : null}
+            {canStop ? (
+              <Button
+                disabled={!isHydrated || deleteSchedule.isPending}
+                onClick={() => setDialog("delete")}
+                variant="destructive"
+              >
+                <HugeiconsIcon className="size-4" icon={TrashIcon} />
+                Delete
+              </Button>
+            ) : null}
+          </>
+        }
+        badge={
+          <>
+            <ScheduleStatus schedule={schedule} />
+            <CodeScheduleBadge schedule={schedule} />
+          </>
+        }
+        description={
+          schedule.paused_at && schedule.pause_reason
+            ? `Paused: ${schedule.pause_reason}`
+            : undefined
+        }
+        title={schedule.name}
+      />
 
-      {/* Cron Display Card */}
-      <Card>
-        <CardContent>
-          <div className="flex items-center gap-3">
-            <HugeiconsIcon
-              className="text-muted-foreground"
-              icon={CalendarIcon}
-              size={20}
-            />
-            <div>
-              <p className="font-medium text-muted-foreground text-xs uppercase">
-                Cron schedule
-              </p>
-              <Badge mono size="sm" variant="secondary-light">
-                {job.cron || "No schedule"}
-              </Badge>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+      <div className="flex flex-col gap-6">
+        <TargetNames kinds={[schedule.target.kind]}>
+          <NextRun schedule={schedule} />
+        </TargetNames>
+        <RunHealth
+          emptyHint="The first one starts at the next time of the schedule."
+          isError={isError}
+          numbers={runs ? numbersOfRuns(runs.data, runs.has_more) : undefined}
+          onRetry={refetch}
+          runs={runs?.data}
+        />
 
-      {/* Tabs */}
-      <Tabs className="w-full" onValueChange={setActiveTab} value={activeTab}>
-        <TabsList>
-          <TabsTrigger value="history">Run history</TabsTrigger>
-          <TabsTrigger value="settings">Settings</TabsTrigger>
-        </TabsList>
-
-        <TabsContent className="mt-6" value="history">
-          <DataGrid
-            emptyMessage={
-              <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-                <EmptyHeader>
-                  <EmptyMedia media="icon" size="lg">
-                    <HugeiconsIcon
-                      className="size-6 text-foreground"
-                      icon={ActivityIcon}
-                    />
-                  </EmptyMedia>
-                  <EmptyTitle>No runs found</EmptyTitle>
-                  <EmptyDescription>
-                    No runs yet. Runs will appear here each time the schedule
-                    fires.
-                  </EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            }
-            loading={tableData.isLoading}
-            recordCount={tableData.isHydrated ? (runs?.data.length ?? 0) : 0}
-            table={runsTable}
-            tableClassNames={{ base: "min-w-[1200px]" }}
-          >
-            <DataGridContainer>
-              <DataGridScrollArea>
-                <DataGridTable />
-              </DataGridScrollArea>
-              <DataGridPagination />
-            </DataGridContainer>
-          </DataGrid>
-        </TabsContent>
-
-        <TabsContent className="mt-6 space-y-6" value="settings">
-          {/* Configuration */}
+        <div className="grid items-start gap-6 lg:grid-cols-2">
           <Card>
             <CardHeader>
-              <CardTitle className="font-medium text-muted-foreground text-xs uppercase tracking-wider">
-                Configuration
-              </CardTitle>
+              <CardTitle level={2}>Configuration</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-2.5">
-              <ConfigRow
-                icon={GlobeIcon}
-                label="Endpoint"
-                value={job.endpoint_url || "-"}
-              />
-              <ConfigRow
-                icon={ClockIcon}
-                label="Schedule"
-                value={job.cron || "Manual"}
-              />
-              <ConfigRow
-                icon={RefreshIcon}
-                label="Retry"
-                value={`${job.max_attempts} attempts`}
-              />
-              <ConfigRow
-                icon={ClockIcon}
-                label="Timeout"
-                value={`${job.timeout_secs}s`}
-              />
+            <CardContent>
+              <DescriptionList orientation="horizontal" size="sm">
+                <DescriptionTerm>Starts</DescriptionTerm>
+                <DescriptionDetails>
+                  {RUN_KIND_LABELS[schedule.target.kind]}{" "}
+                  <RunTargetLink full run={schedule} />
+                </DescriptionDetails>
+                <DescriptionTerm>Cron</DescriptionTerm>
+                <DescriptionDetails className="font-mono">
+                  {schedule.cron}
+                </DescriptionDetails>
+                <DescriptionTerm>Timezone</DescriptionTerm>
+                <DescriptionDetails>
+                  {schedule.timezone || "That of the project"}
+                </DescriptionDetails>
+                <DescriptionTerm>Overlap</DescriptionTerm>
+                <DescriptionDetails>
+                  {OVERLAP_LABELS[schedule.overlap_policy]}
+                </DescriptionDetails>
+                <DescriptionTerm>Last refusal</DescriptionTerm>
+                <DescriptionDetails>
+                  <LastRefusal schedule={schedule} />
+                </DescriptionDetails>
+              </DescriptionList>
+              {schedule.payload === undefined ||
+              schedule.payload === null ? null : (
+                <pre className="mt-4 overflow-auto rounded-md border p-4 font-mono text-xs">
+                  {JSON.stringify(schedule.payload, null, 2)}
+                </pre>
+              )}
             </CardContent>
           </Card>
 
-          {/* Tags */}
-          {job.tags && Object.keys(job.tags).length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs uppercase tracking-wider">
-                  <HugeiconsIcon icon={TagIcon} size={12} />
-                  Tags
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="flex flex-wrap gap-1.5">
-                {Object.entries(job.tags).map(([key, val]) => (
-                  <Badge key={key} variant="secondary">
-                    {key}: {String(val)}
-                  </Badge>
-                ))}
-              </CardContent>
-            </Card>
-          )}
-        </TabsContent>
-      </Tabs>
+          <TargetSchedules
+            canCreate={canCreate && mayStart}
+            except={schedule.id}
+            target={schedule.target}
+            title="Other schedules of its target"
+          />
+        </div>
+
+        <div>
+          <h2 className="pb-3 text-section-title">Runs it started</h2>
+          <DurationScale runs={runs?.data ?? []}>
+            <ResourceGrid
+              columns={RUN_COLUMNS}
+              empty={{
+                icon: ActivityIcon,
+                title: "No runs found",
+                description: "This schedule has started no run yet.",
+              }}
+              label="Runs it started"
+              rows={runs?.data ?? []}
+            />
+          </DurationScale>
+        </div>
+      </div>
+
+      {dialog === "edit" ? (
+        <ScheduleFormDialog kinds={kinds} onClose={close} schedule={schedule} />
+      ) : null}
+      {dialog === "pause" ? (
+        <PauseScheduleDialog onClose={close} schedule={schedule} />
+      ) : null}
+      <ConfirmDelete
+        description={deleteScheduleText(schedule)}
+        onClose={close}
+        onConfirm={() =>
+          deleteSchedule.mutate(
+            { id },
+            { onSuccess: () => navigate({ to: "/app/schedules" }) }
+          )
+        }
+        open={dialog === "delete"}
+        title={`Delete ${schedule.name}?`}
+      />
     </Shell>
   );
 }

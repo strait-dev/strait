@@ -19,13 +19,6 @@ func runQueueWaitUntil(run *domain.JobRun, end time.Time) time.Duration {
 	return nonNegativeDuration(end.Sub(run.CreatedAt))
 }
 
-func runStartedQueueWait(run *domain.JobRun) time.Duration {
-	if run == nil || run.StartedAt == nil {
-		return 0
-	}
-	return runQueueWaitUntil(run, *run.StartedAt)
-}
-
 func runDequeueDurationUntil(run *domain.JobRun, end time.Time) time.Duration {
 	if run == nil {
 		return 0

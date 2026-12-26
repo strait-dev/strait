@@ -235,7 +235,7 @@ func TestKeyRotator_DecryptExactlyNonceSizeBytes(t *testing.T) {
 		err, errDecryptFailed)
 }
 
-func TestEncrypt_ProducesUniqueCiphertexts(t *testing.T) {
+func TestEncrypt_ProducesUniqueCiphertexts_CRY040_PROJ057(t *testing.T) {
 	t.Parallel()
 	enc := mustEncryptor(t, "0123456789abcdef0123456789abcdef")
 	plaintext := []byte("same-input")

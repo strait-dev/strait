@@ -1,5 +1,5 @@
 ---
-title: "Execution Modes"
+title: "Dispatch Modes"
 description: "Choose how Strait runs your jobs: call your HTTP endpoint or dispatch to a connected worker."
 icon: "play"
 ---
@@ -10,7 +10,7 @@ icon: "play"
 - [Scale worker fleets](/operations/worker-fleet-scaling)
 - [Troubleshoot worker disconnects](/guides/troubleshooting-private-worker)
 
-Strait supports two execution modes that control where and how your job code runs. The mode is set on the job definition via the `execution_mode` field.
+The dispatch mode of a job says how a run reaches your code: Strait calls your HTTP endpoint, or sends the run to a connected worker. It is the field `dispatch_mode` of the job.
 
 ## Comparison
 
@@ -26,11 +26,13 @@ Strait supports two execution modes that control where and how your job code run
 
 ## HTTP Mode
 
-HTTP is the default execution mode. Strait sends an HTTP POST to your job's `endpoint_url` with the run payload, headers (`X-Run-ID`, `X-Job-ID`, `X-Attempt`), and an SDK token. Your server processes the request and returns an HTTP response.
+HTTP is the default. Strait sends a signed HTTP POST to your job's `endpoint_url` with the run payload, headers that identify the run, and a run token. Your server processes the request and returns an HTTP response.
 
 - **2xx**: run succeeds.
-- **408, 429, 5xx**: transient failure, Strait retries.
-- **Other 4xx**: permanent failure, no retry.
+- **408, 425, 429, 5xx**: transient failure, Strait retries.
+- **3xx and other 4xx**: permanent failure, no retry.
+
+[What your endpoint receives](/concepts/jobs#what-your-endpoint-receives) lists the headers, the signature, and the response limits.
 
 ### When to use HTTP
 
@@ -48,20 +50,20 @@ HTTP is the default execution mode. Strait sends an HTTP POST to your job's `end
 }
 ```
 
-No `execution_mode` field is needed. HTTP is the default. See [Jobs](/concepts/jobs) for the main job fields and examples.
+No `dispatch_mode` field is needed. HTTP is the default. See [Jobs](/concepts/jobs) for the main job fields and examples.
 
 ---
 
 ## Worker Mode
 
-In worker mode, Strait dispatches runs to a long-lived worker process that connects to the API over gRPC. Workers register at startup, hold a streaming connection, and receive runs as Strait dequeues them.
+In worker mode, Strait dispatches runs to a long-lived worker process that connects to Strait over gRPC. Workers register at startup, hold a streaming connection, and receive runs as Strait dequeues them.
 
 When Strait dequeues a worker run:
 
-1. **Match a worker.** Strait selects a connected worker whose registered queues include the job's `queue_name`.
-2. **Stream the run.** The run payload and an SDK token are streamed to the worker over the gRPC channel.
-3. **Wait for the result.** The worker executes your handler and streams the result back; Strait records duration and the final state on the run.
-4. **Recover.** If a worker disconnects, Strait returns unfinished work to the queue.
+1. **Match a worker.** Strait selects a connected worker that runs the job and whose registered queues include the job's `queue_name`. Among those it takes the one with the most free slots.
+2. **Stream the run.** The run payload, a run token, and an `idempotency_key` are streamed to the worker over the gRPC channel. The key is the same on every assignment of the run.
+3. **Wait for the result.** The worker executes your handler and streams the result back; Strait records the duration and the final status of the run.
+4. **Recover.** If a worker disconnects, its unfinished runs are [tried again](/guides/private-workers#failure-behavior) as their job allows. When a worker reconnects with the same worker ID, new runs go to the new connection only. A run the old connection had not sent yet goes to a worker again, and a run it already sent can still be answered on the new connection when the worker reports it as it connects.
 
 ### When to use worker mode
 
@@ -75,7 +77,7 @@ When Strait dequeues a worker run:
 {
   "name": "Train Model",
   "slug": "train-model",
-  "execution_mode": "worker"
+  "dispatch_mode": "worker"
 }
 ```
 

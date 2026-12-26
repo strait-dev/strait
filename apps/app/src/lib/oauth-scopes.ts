@@ -1,10 +1,9 @@
 /**
  * Single source of truth for OAuth configuration across the app.
  *
- * Scopes must stay aligned with:
- * - OAuth server: SUPPORTED_SCOPES in src/auth.ts
- * - Go API: domain.ValidScopes in internal/domain/scopes.go
- * - oauthProvider config in src/lib/auth.server.ts
+ * The scopes are the permissions that the routes of the API ask for, in
+ * apps/strait/internal/domain/permissions.go. A test reads that file and fails
+ * when a permission is missing here or is gone there.
  */
 
 export const OIDC_KEY_ID = "oidc-rsa-1";
@@ -34,22 +33,51 @@ export const OAUTH_API_CORS_HEADERS = {
   "Access-Control-Max-Age": "86400",
 } as const;
 
+/**
+ * What another app may ask a person for. `*`, the keys, the roles and the audit
+ * log stay with people: the API gives them to no machine either.
+ */
 export const STRAIT_API_SCOPES = [
   "jobs:read",
   "jobs:write",
   "jobs:trigger",
-  "runs:read",
-  "runs:write",
+  "pipelines:read",
+  "pipelines:write",
+  "pipelines:trigger",
   "workflows:read",
   "workflows:write",
   "workflows:trigger",
+  "runs:read",
+  "runs:write",
+  "dead-letters:read",
+  "dead-letters:replay",
+  "dead-letters:purge",
+  "schedules:read",
+  "schedules:write",
+  "events:read",
+  "events:write",
+  "events:send",
+  "approvals:read",
+  "approvals:decide",
+  "environments:read",
+  "environments:write",
   "secrets:read",
   "secrets:write",
-  "stats:read",
+  "deployments:read",
+  "deployments:write",
   "webhooks:read",
   "webhooks:write",
+  "notifications:read",
+  "notifications:write",
+  "log-drains:read",
+  "log-drains:write",
+  "workers:read",
+  "workers:write",
+  "workers:connect",
+  "usage:read",
+  "usage:write",
+  "stats:read",
   "projects:read",
-  "projects:write",
   "projects:manage",
 ] as const;
 
@@ -79,10 +107,33 @@ export function parseAndFilterScopes(scopes: unknown): string[] {
   return raw.filter((s) => VALID_OAUTH_SCOPES.has(s));
 }
 
+export type ScopeLevel = "account" | "read" | "write" | "admin";
+
+/** What each scope gives, in the words that a person reads before they agree. */
 export const SCOPE_DESCRIPTIONS: Record<
   string,
-  { label: string; description: string; level: "read" | "write" | "admin" }
+  { label: string; description: string; level: ScopeLevel }
 > = {
+  openid: {
+    label: "Know which account is yours",
+    description: "Sign you in to the app with the id of your account",
+    level: "account",
+  },
+  profile: {
+    label: "View your name and picture",
+    description: "View the name and the picture of your account",
+    level: "account",
+  },
+  email: {
+    label: "View your email address",
+    description: "View your email address and whether it is verified",
+    level: "account",
+  },
+  offline_access: {
+    label: "Keep access while you are away",
+    description: "Renew its access without asking you again",
+    level: "account",
+  },
   "jobs:read": {
     label: "View jobs",
     description: "View your jobs and their configurations",
@@ -98,29 +149,104 @@ export const SCOPE_DESCRIPTIONS: Record<
     description: "Trigger job executions manually",
     level: "write",
   },
-  "runs:read": {
-    label: "View runs",
-    description: "View job run history and logs",
+  "pipelines:read": {
+    label: "View pipelines",
+    description: "View pipelines and their definitions",
     level: "read",
   },
-  "runs:write": {
-    label: "Modify runs",
-    description: "Cancel or retry runs",
+  "pipelines:write": {
+    label: "Modify pipelines",
+    description: "Create, update, and delete pipelines",
+    level: "write",
+  },
+  "pipelines:trigger": {
+    label: "Trigger pipelines",
+    description: "Trigger pipeline executions",
     level: "write",
   },
   "workflows:read": {
     label: "View workflows",
-    description: "View workflows and their definitions",
+    description: "View workflows and their versions",
     level: "read",
   },
   "workflows:write": {
     label: "Modify workflows",
-    description: "Create, update, and delete workflows",
+    description: "Register and change workflows",
     level: "write",
   },
   "workflows:trigger": {
     label: "Trigger workflows",
     description: "Trigger workflow executions",
+    level: "write",
+  },
+  "runs:read": {
+    label: "View runs",
+    description: "View run history, values, and logs",
+    level: "read",
+  },
+  "runs:write": {
+    label: "Modify runs",
+    description: "Cancel, pause, or replay runs",
+    level: "write",
+  },
+  "dead-letters:read": {
+    label: "View dead letters",
+    description: "View runs that used every attempt",
+    level: "read",
+  },
+  "dead-letters:replay": {
+    label: "Replay dead letters",
+    description: "View hidden dead letters and bring them back",
+    level: "write",
+  },
+  "dead-letters:purge": {
+    label: "Purge dead letters",
+    description: "Delete dead letters for good",
+    level: "admin",
+  },
+  "schedules:read": {
+    label: "View schedules",
+    description: "View schedules and their next runs",
+    level: "read",
+  },
+  "schedules:write": {
+    label: "Modify schedules",
+    description: "Create, pause, and delete schedules",
+    level: "write",
+  },
+  "events:read": {
+    label: "View events",
+    description: "View events, their sources, and event triggers",
+    level: "read",
+  },
+  "events:write": {
+    label: "Modify events",
+    description: "Change event sources and event triggers",
+    level: "write",
+  },
+  "events:send": {
+    label: "Send events",
+    description: "Send events that start runs or end waits",
+    level: "write",
+  },
+  "approvals:read": {
+    label: "View approvals",
+    description: "View approvals and who may answer them",
+    level: "read",
+  },
+  "approvals:decide": {
+    label: "Answer approvals",
+    description: "Approve or reject in your name",
+    level: "admin",
+  },
+  "environments:read": {
+    label: "View environments",
+    description: "View environments and their variables",
+    level: "read",
+  },
+  "environments:write": {
+    label: "Modify environments",
+    description: "Create, change, and archive environments",
     level: "write",
   },
   "secrets:read": {
@@ -133,10 +259,15 @@ export const SCOPE_DESCRIPTIONS: Record<
     description: "Create and update secrets",
     level: "admin",
   },
-  "stats:read": {
-    label: "View statistics",
-    description: "View usage and performance statistics",
+  "deployments:read": {
+    label: "View deployments",
+    description: "View deployments",
     level: "read",
+  },
+  "deployments:write": {
+    label: "Modify deployments",
+    description: "Create, promote, and roll back deployments",
+    level: "write",
   },
   "webhooks:read": {
     label: "View webhooks",
@@ -148,19 +279,64 @@ export const SCOPE_DESCRIPTIONS: Record<
     description: "Create, update, and delete webhook subscriptions",
     level: "write",
   },
+  "notifications:read": {
+    label: "View notifications",
+    description: "View notification channels and deliveries",
+    level: "read",
+  },
+  "notifications:write": {
+    label: "Modify notifications",
+    description: "Create, update, and delete notification channels",
+    level: "write",
+  },
+  "log-drains:read": {
+    label: "View log drains",
+    description: "View where the logs of the project are sent",
+    level: "read",
+  },
+  "log-drains:write": {
+    label: "Modify log drains",
+    description: "Send the logs of every run to another address",
+    level: "admin",
+  },
+  "workers:read": {
+    label: "View workers",
+    description: "View connected workers and their tasks",
+    level: "read",
+  },
+  "workers:write": {
+    label: "Modify workers",
+    description: "Disconnect workers",
+    level: "write",
+  },
+  "workers:connect": {
+    label: "Connect workers",
+    description: "Connect as a worker and receive runs with their payloads",
+    level: "admin",
+  },
+  "usage:read": {
+    label: "View usage",
+    description: "View usage, costs, and budgets",
+    level: "read",
+  },
+  "usage:write": {
+    label: "Modify budgets",
+    description: "Change budgets and release held runs",
+    level: "admin",
+  },
+  "stats:read": {
+    label: "View statistics",
+    description: "View usage and performance statistics",
+    level: "read",
+  },
   "projects:read": {
     label: "View projects",
     description: "View project details and settings",
     level: "read",
   },
-  "projects:write": {
-    label: "Modify projects",
-    description: "Update project settings",
-    level: "write",
-  },
   "projects:manage": {
     label: "Manage projects",
-    description: "Full project management including deletion",
+    description: "Full project management including settings and deletion",
     level: "admin",
   },
 };

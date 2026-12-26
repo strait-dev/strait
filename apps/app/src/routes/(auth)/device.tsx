@@ -1,41 +1,39 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
-import { EmptyMedia } from "@strait/ui/components/empty";
-import { Kbd } from "@strait/ui/components/kbd";
-import { Spinner } from "@strait/ui/components/spinner";
+import { EmptyMedia } from "@setluca/ui/components/empty";
+import { Kbd } from "@setluca/ui/components/kbd";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { z } from "zod";
 import AuthLayout from "@/components/(auth)/auth-layout";
+import CliSignInRequest from "@/components/(auth)/cli-sign-in-request";
 import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
 import { apiRequest } from "@/lib/api-client.server";
+import {
+  readCliSignInTarget,
+  requireShownProject,
+} from "@/lib/cli-sign-in.server";
 import { CheckCircleIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
 import { authMiddleware } from "@/middlewares/auth";
-import { requireActiveProjectAccess } from "@/middlewares/require-access";
 
 const deviceSearchSchema = z.object({
   code: z.string().optional().catch(undefined),
 });
 
-type ApproveResponse = {
-  status: string;
-};
+const fetchTarget = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(({ context }) => readCliSignInTarget(context));
 
 const approveDeviceCode = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .inputValidator(
-    z.object({
-      userCode: z.string().min(1),
-    })
+  .validator(
+    z.object({ projectId: z.string().min(1), userCode: z.string().min(1) })
   )
   .handler(async ({ context, data }) => {
-    const projectId = await requireActiveProjectAccess(context);
-    return await apiRequest<ApproveResponse>("/v1/cli/device-codes/approve", {
-      method: "POST",
+    const projectId = await requireShownProject(context, data.projectId);
+    return await apiRequest("POST", "/v2/device-codes/approve", {
       projectId,
       body: {
         project_id: projectId,
@@ -51,11 +49,14 @@ export const Route = createFileRoute("/(auth)/device")({
       throw redirect({
         to: "/login",
         search: {
-          redirect: `/device${search.code ? `?code=${search.code}` : ""}`,
+          redirect: search.code
+            ? `/device?code=${encodeURIComponent(search.code)}`
+            : "/device",
         },
       });
     }
   },
+  loader: () => fetchTarget(),
   head: () => ({ meta: seo({ title: "Device authorization" }) }),
   errorComponent: ErrorComponent,
   notFoundComponent: NotFound,
@@ -64,6 +65,7 @@ export const Route = createFileRoute("/(auth)/device")({
 
 function DeviceAuthPage() {
   const { code } = Route.useSearch();
+  const target = Route.useLoaderData();
   const [status, setStatus] = useState<
     "idle" | "approving" | "approved" | "error"
   >("idle");
@@ -76,27 +78,39 @@ function DeviceAuthPage() {
         title="Device authorization"
       >
         <p className="text-center text-muted-foreground text-sm">
-          No authorization code provided. Run <Kbd>strait login</Kbd> in your
-          terminal to get started.
+          This link has no code. Run <Kbd>strait login</Kbd> in your terminal to
+          get one.
         </p>
       </AuthLayout>
     );
   }
 
-  async function handleApprove() {
-    if (!code) {
-      return;
-    }
+  if (!target) {
+    return (
+      <AuthLayout
+        description="The CLI gets a key to one project, and you have none open."
+        title="Open a project first"
+      >
+        <p className="text-center text-muted-foreground text-sm">
+          Open the project in the dashboard, then load this page again.
+        </p>
+      </AuthLayout>
+    );
+  }
+
+  async function handleApprove(projectId: string, userCode: string) {
     setStatus("approving");
     setError(null);
 
     try {
-      await approveDeviceCode({ data: { userCode: code } });
+      await approveDeviceCode({ data: { projectId, userCode } });
       setStatus("approved");
     } catch (err) {
       setStatus("error");
       setError(
-        err instanceof Error ? err.message : "Failed to authorize device"
+        err instanceof Error
+          ? err.message
+          : "Unable to authorize device. Try again."
       );
     }
   }
@@ -112,9 +126,7 @@ function DeviceAuthPage() {
             <HugeiconsIcon className="size-6" icon={CheckCircleIcon} />
           </EmptyMedia>
           <p className="text-center text-muted-foreground text-sm">
-            The Strait CLI has been authorized successfully.
-            <br />
-            You can close this tab and return to your terminal.
+            The Strait CLI now has a key to this project.
           </p>
         </div>
       </AuthLayout>
@@ -122,57 +134,14 @@ function DeviceAuthPage() {
   }
 
   return (
-    <AuthLayout
-      description="A device is requesting access to your Strait account."
-      title="Authorize CLI"
-    >
-      <div className="flex flex-col items-center gap-4">
-        <div className="flex flex-col items-center gap-1">
-          <p className="text-muted-foreground text-sm">
-            Confirm this code matches your terminal:
-          </p>
-          <Kbd className="px-6 py-3 font-bold text-2xl" size="lg">
-            {code}
-          </Kbd>
-        </div>
-
-        {error ? (
-          <Alert className="w-full" variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-
-        <div className="flex w-full gap-3">
-          <Button
-            className="flex-1"
-            onClick={() => window.close()}
-            type="button"
-            variant="secondary-outline"
-          >
-            Deny
-          </Button>
-          <Button
-            className="flex-1"
-            disabled={status === "approving"}
-            onClick={handleApprove}
-            type="button"
-            variant="brand-solid"
-          >
-            {status === "approving" ? (
-              <>
-                <Spinner />
-                Authorizing...
-              </>
-            ) : (
-              "Authorize"
-            )}
-          </Button>
-        </div>
-
-        <p className="text-center text-muted-foreground text-xs">
-          This will create an API key for CLI access with standard permissions.
-        </p>
-      </div>
-    </AuthLayout>
+    <CliSignInRequest
+      approving={status === "approving"}
+      code={code}
+      error={error}
+      onApprove={() => handleApprove(target.projectId, code)}
+      onDeny={() => window.close()}
+      organizationName={target.organizationName}
+      projectName={target.projectName}
+    />
   );
 }

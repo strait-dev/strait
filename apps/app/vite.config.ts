@@ -5,36 +5,13 @@ import { devtools } from "@tanstack/devtools-vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { nitro } from "nitro/vite";
-import type { Plugin, Rollup } from "vite";
+import type { Plugin } from "vite";
 import { defineConfig } from "vite";
 import { ngrok } from "vite-plugin-ngrok";
 import { resolveSentryRelease } from "./scripts/sentry-release";
 
 const enableNgrok =
   process.env.ENABLE_NGROK === "1" && !process.env.DISABLE_NGROK;
-
-/**
- * Build target selector. Defaults to portable Node output. Cloudflare and
- * Vercel are explicit secondary targets for hosted deployments.
- */
-type DeployTarget = "cloudflare" | "node" | "vercel";
-
-function resolveDeployTarget(env: NodeJS.ProcessEnv): DeployTarget {
-  if (
-    env.STRAIT_APP_TARGET === "cloudflare" ||
-    env.BUILD_TARGET === "cloudflare"
-  ) {
-    return "cloudflare";
-  }
-  if (env.STRAIT_APP_TARGET === "vercel" || env.BUILD_TARGET === "vercel") {
-    return "vercel";
-  }
-  return "node";
-}
-
-const deployTarget = resolveDeployTarget(process.env);
-const isCloudflareBuild = deployTarget === "cloudflare";
-const nitroPreset = deployTarget === "vercel" ? "vercel" : "node-server";
 
 const emitSourcemapsForSentry = process.env.SENTRY_UPLOAD_SOURCEMAPS === "true";
 
@@ -47,6 +24,26 @@ function maybeResolveSentryRelease(env: NodeJS.ProcessEnv): string | undefined {
     return;
   }
 }
+
+/** Packages of every page that import nothing of the app. They change less often, so a browser keeps them for longer. */
+const FRAMEWORK =
+  /\/node_modules\/(react|react-dom|scheduler|use-sync-external-store|seroval|seroval-plugins|zod|sonner|cn|@tanstack\/(history|router-core|react-router|query-core|react-query|store|react-store))\//;
+
+/** What the sign-in pages share with the dashboard, mostly the controls of a form. */
+const SIGN_IN_SHARED =
+  /\/node_modules\/(@tanstack\/react-form\/|@setluca\/ui\/dist\/components\/(field|input|label|separator)\.js)|\/src\/(components\/common\/brand-logo|lib\/(form-errors|utm))\.tsx?/;
+
+/** The sidebar and the header, which are the lazy half of the layout of `/app`. */
+const SHELL = /\/src\/routes\/app\/layout\.tsx\?tsr-split=component/;
+
+/**
+ * Sentry traces the middlewares of the server functions. In the browser its
+ * wrapper does nothing, but it would bring the whole SDK into every page.
+ */
+const traceMiddlewareOnServerOnly = (plugin: Plugin): Plugin =>
+  plugin.name === "sentry-tanstack-middleware-auto-instrument"
+    ? { ...plugin, applyToEnvironment: ({ name }) => name !== "client" }
+    : plugin;
 
 /**
  * Vite plugin that serves OAuth well-known metadata by calling the Better Auth API
@@ -102,19 +99,7 @@ function wellKnownOAuthPlugin(): Plugin {
   };
 }
 
-export default defineConfig(async ({ command }) => {
-  // Import the Cloudflare plugin only for the cloudflare target. Importing it
-  // eagerly pulls in workerd/miniflare, which reference `registerHooks` from
-  // node:module; Bun does not implement that export, so an unconditional import
-  // crashes config loading for the node and vercel builds under Bun.
-  const cloudflarePlugins = isCloudflareBuild
-    ? [
-        (await import("@cloudflare/vite-plugin")).cloudflare({
-          viteEnvironment: { name: "ssr" },
-        }),
-      ]
-    : [];
-
+export default defineConfig(({ command }) => {
   return {
     resolve: {
       alias: {
@@ -129,6 +114,9 @@ export default defineConfig(async ({ command }) => {
             "../../node_modules/.bun/eventemitter3@5.0.4/node_modules/eventemitter3/index.mjs",
             import.meta.url
           )
+        ),
+        shiki: fileURLToPath(
+          new URL("./src/lib/no-highlighter.ts", import.meta.url)
         ),
         "react-is": fileURLToPath(
           new URL("./src/lib/react-is.ts", import.meta.url)
@@ -185,7 +173,6 @@ export default defineConfig(async ({ command }) => {
       tsconfigPaths: true,
     },
     plugins: [
-      ...cloudflarePlugins,
       wellKnownOAuthPlugin(),
       ...(command === "serve" ? [devtools()] : []),
       tailwindcss(),
@@ -195,7 +182,11 @@ export default defineConfig(async ({ command }) => {
         },
         srcDirectory: "src",
       }),
-      ...(isCloudflareBuild ? [] : [nitro({ preset: nitroPreset })]),
+      nitro({
+        preset: "node-server",
+        // The server does not compress by itself. It sends these copies.
+        compressPublicAssets: { brotli: true, gzip: true },
+      }),
       viteReact(),
       sentryTanstackStart({
         org: process.env.SENTRY_ORG,
@@ -211,7 +202,7 @@ export default defineConfig(async ({ command }) => {
               },
             }
           : {}),
-      }),
+      }).map(traceMiddlewareOnServerOnly),
       ...(enableNgrok ? [ngrok()] : []),
     ],
     optimizeDeps: {
@@ -226,7 +217,7 @@ export default defineConfig(async ({ command }) => {
       exclude: [
         // Keep the design-system package out of Vite's prebundle cache. Its
         // many subpath exports can otherwise be invalidated mid-reload in dev.
-        "@strait/ui",
+        "@setluca/ui",
         "@electric-sql/pglite",
         "drizzle-orm/pglite",
       ],
@@ -234,15 +225,6 @@ export default defineConfig(async ({ command }) => {
     build: {
       sourcemap: emitSourcemapsForSentry,
       rollupOptions: {
-        output: {
-          assetFileNames(assetInfo: Rollup.PreRenderedAsset) {
-            if (assetInfo.names.some((name) => name.endsWith(".css"))) {
-              return "assets/[name][extname]";
-            }
-
-            return "assets/[name]-[hash][extname]";
-          },
-        },
         // Externalize PGlite and test-only dependencies to prevent bundling
         // PGlite is a 20MB in-memory PostgreSQL used only for API tests
         external: [
@@ -250,6 +232,27 @@ export default defineConfig(async ({ command }) => {
           "drizzle-orm/pglite",
           "drizzle-orm/pglite/migrator",
         ],
+      },
+    },
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            output: {
+              // Without these groups each page starts with more than a hundred
+              // small files. Each group takes what its modules import as well,
+              // so the two files never import each other in a circle.
+              codeSplitting: {
+                groups: [
+                  { name: "framework", test: FRAMEWORK, priority: 4 },
+                  { name: "start", test: "/src/router.tsx", priority: 3 },
+                  { name: "forms", test: SIGN_IN_SHARED, priority: 2 },
+                  { name: "shell", test: SHELL, priority: 1 },
+                ],
+              },
+            },
+          },
+        },
       },
     },
     server: {

@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (
@@ -6,12 +7,13 @@ import (
 	"fmt"
 	"math"
 	"testing"
+	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // Store error injection tests.
@@ -32,10 +34,14 @@ func (f *failingHealthScoreStore) UpsertEndpointHealthScore(_ context.Context, _
 	return f.upsertErr
 }
 
+func (f *failingHealthScoreStore) ClaimEndpointHealthProbe(_ context.Context, _ string, _ time.Duration) (bool, error) {
+	return false, f.getErr
+}
+
 func (f *failingHealthScoreStore) AtomicRecordHealthResult(
 	_ context.Context,
 	_ string,
-	_, _, _, _ float64,
+	_, _, _, _, _ float64,
 	_, _, _ float64,
 	_ float64,
 ) (*domain.EndpointHealthScore, error) {
@@ -48,7 +54,7 @@ func (f *failingHealthScoreStore) AtomicRecordHealthResult(
 	return &domain.EndpointHealthScore{}, nil
 }
 
-func TestHealthScorer_RecordResult_GetError(t *testing.T) {
+func TestHealthScorer_RecordResult_GetError_INS045(t *testing.T) {
 	t.Parallel()
 	store := &failingHealthScoreStore{getErr: errors.New("db connection lost")}
 	hs := NewHealthScorer(store)
@@ -126,7 +132,7 @@ func TestHealthScorer_ExactBoundaryScores(t *testing.T) {
 
 // Multiple endpoint isolation test.
 
-func TestHealthScorer_MultipleEndpoints_Isolated(t *testing.T) {
+func TestHealthScorer_MultipleEndpoints_Isolated_INS044(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -277,7 +283,7 @@ func TestHealthScorer_ScoreMonotonicallyIncreases_OnSuccesses(t *testing.T) {
 
 // Latency edge cases.
 
-func TestHealthScorer_LatencyExceedsTimeout(t *testing.T) {
+func TestHealthScorer_LatencyExceedsTimeout_INS040(t *testing.T) {
 	t.Parallel()
 	store := newMockHealthScoreStore()
 	hs := NewHealthScorer(store)
@@ -330,7 +336,7 @@ func TestHealthScorer_ConcurrentMultiEndpoint(t *testing.T) {
 	hs := NewHealthScorer(store)
 	ctx := context.Background()
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	endpoints := []string{"https://a.com", "https://b.com", "https://c.com", "https://d.com"}
 
 	for _, ep := range endpoints {

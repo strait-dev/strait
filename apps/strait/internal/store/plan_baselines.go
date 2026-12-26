@@ -32,7 +32,7 @@ func (q *Queries) Explain(ctx context.Context, sql string) ([]byte, error) {
 
 	trimmed := strings.TrimSpace(sql)
 	if !isExplainableSelect(trimmed) {
-		return nil, fmt.Errorf("explain: only single SELECT statements are allowed")
+		return nil, errors.New("explain: only single SELECT statements are allowed")
 	}
 
 	var out []byte

@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestInitLogBridge_NoEndpoint(t *testing.T) {
@@ -39,6 +40,7 @@ func TestInitLogBridge_WithEndpoint(t *testing.T) {
 	_ = shutdown(ctx)
 }
 
+//nolint:paralleltest // replaces the process default logger
 func TestInitLogBridge_RedactsCredentialedEndpointInStartupLog(t *testing.T) {
 	ctx := context.Background()
 	var buf bytes.Buffer
@@ -79,7 +81,7 @@ func TestInitLogBridge_EmptyEnvironment(t *testing.T) {
 	_ = shutdown(ctx)
 }
 
-func TestTeeHandler_FansOut(t *testing.T) {
+func TestTeeHandler_FansOut_OBS029(t *testing.T) {
 	t.Parallel()
 
 	var buf1, buf2 bytes.Buffer
@@ -179,7 +181,7 @@ func TestNewTeeHandler_ConcurrentLogging(t *testing.T) {
 	tee := NewTeeHandler(h1, h2)
 	logger := slog.New(tee)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 100 {
 		wg.Go(func() {
 			logger.Info("concurrent log", "goroutine", i)

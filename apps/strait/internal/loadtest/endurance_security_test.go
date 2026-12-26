@@ -6,24 +6,27 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
-	var concWG conc.WaitGroup
+	t.Parallel()
+
+	concWG := tasks.New(t)
 	defer concWG.Wait()
-	var wg conc.WaitGroup
+	load := tick.Open(t.Context(), tick.NoLimit)
 	slots := make(chan struct{}, 1)
 	release := make(chan struct{})
 	started := make(chan struct{}, 1)
 
-	ok := startTrackedLoadtestTrigger(context.Background(), &wg, slots, func(context.Context) error {
+	ok := startTrackedLoadtestTrigger(context.Background(), load.Group(), slots, func(context.Context) error {
 		started <- struct{}{}
 		<-release
 		return nil
@@ -34,7 +37,7 @@ func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 
 	secondReturned := make(chan struct{})
 	concWG.Go(func() {
-		_ = startTrackedLoadtestTrigger(context.Background(), &wg, slots, func(context.Context) error {
+		_ = startTrackedLoadtestTrigger(context.Background(), load.Group(), slots, func(context.Context) error {
 			started <- struct{}{}
 			return nil
 		}, nil, nil)
@@ -47,18 +50,20 @@ func TestStartTrackedLoadtestTriggerBoundsAndDrains(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
+	// The second trigger joins the load once the first frees its slot, so the load
+	// closes only after that.
 	close(release)
-	wg.Wait()
-
 	select {
 	case <-secondReturned:
 	case <-time.After(time.Second):
 		require.Fail(t, "second trigger did not start after the first drained")
 	}
-	wg.Wait()
+	require.NoError(t, load.Close(t.Context()))
 }
 
 func TestSleepWithContextReturnsOnCancellation(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -84,7 +89,6 @@ func TestRecordLongRunOutcomeCountsOnlyCompletedTerminalStatus(t *testing.T) {
 	require.EqualValues(t, 2,
 
 		failed.Load())
-
 }
 
 func TestRecordLongRunOutcomeDoesNotCountAcceptedSubmissionAsCompleted(t *testing.T) {
@@ -99,7 +103,6 @@ func TestRecordLongRunOutcomeDoesNotCountAcceptedSubmissionAsCompleted(t *testin
 	require.EqualValues(t, 1,
 
 		failed.Load())
-
 }
 
 func TestEnduranceLongRunsUseTriggerAndWait(t *testing.T) {
@@ -111,12 +114,6 @@ func TestEnduranceLongRunsUseTriggerAndWait(t *testing.T) {
 		err)
 
 	source := string(data)
-	require.True(t, strings.Contains(source,
-		"h.TriggerAndWait(ctx, \"loadtest-project\", slowProcessJobID",
-	))
-	require.False(t, strings.Contains(source,
-		"h.TriggerJob(ctx, \"loadtest-project\", slowProcessJobID",
-	),
-	)
-
+	require.Contains(t, source, "h.TriggerAndWait(ctx, h.ProjectID, slowProcessJobID")
+	require.NotContains(t, source, "h.TriggerJob(ctx, h.ProjectID, slowProcessJobID")
 }

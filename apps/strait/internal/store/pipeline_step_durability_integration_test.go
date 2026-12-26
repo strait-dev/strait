@@ -1,0 +1,262 @@
+//go:build integration
+
+package store_test
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
+)
+
+func depsCompleted(t *testing.T, ctx context.Context, q *store.Queries, id string) int {
+	t.Helper()
+	sr, err := q.GetPipelineStepRun(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, sr)
+	return sr.DepsCompleted
+}
+
+// mustAddDependent adds a step run that waits for required dependencies.
+func mustAddDependent(t *testing.T, ctx context.Context, parent *domain.PipelineStepRun, ref string, required int) string {
+	t.Helper()
+	id := testutil.ID(ref + "-" + parent.ID)
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref, status, deps_completed, deps_required, created_at)
+		VALUES ($1, $2, $3, $4, 'waiting', 0, $5, NOW() - interval '5 minutes')`,
+		id, parent.PipelineRunID, parent.PipelineStepID, ref, required)
+	require.NoError(t, err)
+	return id
+}
+
+func stepRunStatus(t *testing.T, ctx context.Context, q *store.Queries, id string) domain.StepRunStatus {
+	t.Helper()
+	sr, err := q.GetPipelineStepRun(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, sr)
+	return sr.Status
+}
+
+func TestConform_PipelineStepDurability(t *testing.T) {
+	watchPipelines(t)
+	ctx := context.Background()
+	q := mustStore(t)
+
+	t.Run("DUR-005 a step is ended and counted for its dependents in one write, once", func(t *testing.T) {
+		mustClean(t, ctx)
+		_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-complete"), domain.StepRunning)
+		join := mustAddDependent(t, ctx, stepRun, "join", 2)
+		finishedAt := time.Now()
+		end := []store.StepResolution{{
+			PipelineRunID: wfRun.ID, StepRunID: stepRun.ID, StepRef: stepRun.StepRef,
+			From: domain.StepRunning, Status: domain.StepCompleted, FinishedAt: &finishedAt,
+			Dependents: []string{"join"},
+		}}
+
+		advances, err := q.ResolveStepRuns(ctx, end)
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{stepRun.ID}, advances[wfRun.ID].Resolved)
+		assert.Equal(t, domain.StepCompleted, stepRunStatus(t, ctx, q, stepRun.ID))
+		assert.Equal(t, 1, depsCompleted(t, ctx, q, join))
+
+		end[0].From = domain.StepCompleted
+		advances, err = q.ResolveStepRuns(ctx, end)
+		require.NoError(t, err)
+		assert.Empty(t, advances[wfRun.ID].Resolved, "the step was counted before")
+		assert.Equal(t, 1, depsCompleted(t, ctx, q, join))
+	})
+
+	t.Run("DUR-005 a step that no longer holds the expected status counts for nothing", func(t *testing.T) {
+		mustClean(t, ctx)
+		_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-conflict"), domain.StepPending)
+		join := mustAddDependent(t, ctx, stepRun, "join", 1)
+
+		advances, err := q.ResolveStepRuns(ctx, []store.StepResolution{{
+			PipelineRunID: wfRun.ID, StepRunID: stepRun.ID, StepRef: stepRun.StepRef,
+			From: domain.StepRunning, Status: domain.StepCompleted, Dependents: []string{"join"},
+		}})
+		require.NoError(t, err)
+
+		assert.Empty(t, advances[wfRun.ID].Resolved)
+		assert.Equal(t, domain.StepPending, stepRunStatus(t, ctx, q, stepRun.ID))
+		assert.Zero(t, depsCompleted(t, ctx, q, join))
+	})
+
+	t.Run("DUR-031 a step waiting with no wait row is found and waits for its start again", func(t *testing.T) {
+		mustClean(t, ctx)
+		_, _, lost := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-lost-wait"), domain.StepWaiting)
+		_, err := testDB.Pool.Exec(ctx,
+			`UPDATE pipeline_step_runs SET started_at = NOW() - interval '5 minutes' WHERE id = $1`, lost.ID)
+		require.NoError(t, err)
+		_, _, kept := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-kept-wait"), domain.StepWaiting)
+		_, err = testDB.Pool.Exec(ctx,
+			`UPDATE pipeline_step_runs SET started_at = NOW() - interval '5 minutes' WHERE id = $1`, kept.ID)
+		require.NoError(t, err)
+		_, err = testDB.Pool.Exec(ctx, `
+			INSERT INTO approvals (project_id, run_id, pipeline_step_run_id, approvers)
+			SELECT project_id, id, $2, '{}' FROM runs WHERE id = $1 AND kind = 'pipeline'`, kept.PipelineRunID, kept.ID)
+		require.NoError(t, err)
+
+		_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'running' WHERE kind = 'pipeline'`)
+		require.NoError(t, err)
+
+		found, err := q.ListWaitingStepRunsWithoutWait(ctx, 30*time.Second, 10)
+		require.NoError(t, err)
+		require.Len(t, found, 1)
+		assert.Equal(t, lost.ID, found[0].StepRunID)
+
+		reopened, err := q.ReopenWaitingStepRun(ctx, lost.ID)
+		require.NoError(t, err)
+		assert.True(t, reopened)
+		// The step keeps its status, a move the step table has, and loses its start time, so the
+		// engine starts it again as a step that waits for its start.
+		repaired, err := q.GetPipelineStepRun(ctx, lost.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.StepWaiting, repaired.Status)
+		assert.Nil(t, repaired.StartedAt)
+
+		reopened, err = q.ReopenWaitingStepRun(ctx, kept.ID)
+		require.NoError(t, err)
+		assert.False(t, reopened, "a step with its approval row is never reopened")
+		assert.Equal(t, domain.StepWaiting, stepRunStatus(t, ctx, q, kept.ID))
+	})
+
+	scheduled := func(t *testing.T) []string {
+		t.Helper()
+		_, err := q.ScheduleStepRepairs(ctx, 30*time.Second, 10)
+		require.NoError(t, err)
+		rows, err := testDB.Pool.Query(ctx,
+			`DELETE FROM timers WHERE kind = 'step_advance' RETURNING subject_id`)
+		require.NoError(t, err)
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		return ids
+	}
+
+	t.Run("DUR-005 an ended step that was never counted is scheduled for repair", func(t *testing.T) {
+		mustClean(t, ctx)
+		_, wfRun, done := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-uncounted"), domain.StepCompleted)
+		_, err := testDB.Pool.Exec(ctx,
+			`UPDATE pipeline_step_runs SET finished_at = NOW() - interval '5 minutes' WHERE id = $1`, done.ID)
+		require.NoError(t, err)
+		_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'running' WHERE id = $1`, wfRun.ID)
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{done.ID}, scheduled(t))
+
+		_, err = q.ResolveStepRuns(ctx, []store.StepResolution{{
+			PipelineRunID: wfRun.ID, StepRunID: done.ID, StepRef: done.StepRef,
+			From: domain.StepCompleted, Status: domain.StepCompleted,
+		}})
+		require.NoError(t, err)
+
+		assert.Empty(t, scheduled(t), "the step is counted now")
+	})
+
+	t.Run("DUR-005 a ready step of an idle run that never started is scheduled for repair", func(t *testing.T) {
+		mustClean(t, ctx)
+		_, wfRun, busy := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-unstarted"), domain.StepRunning)
+		ready := mustAddDependent(t, ctx, busy, "ready", 0)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'running' WHERE id = $1`, wfRun.ID)
+		require.NoError(t, err)
+
+		assert.Empty(t, scheduled(t), "the running step will advance the run")
+
+		_, err = testDB.Pool.Exec(ctx, `
+			UPDATE pipeline_step_runs SET status = 'completed', advanced = true, finished_at = NOW() - interval '5 minutes'
+			WHERE id = $1`, busy.ID)
+		require.NoError(t, err)
+
+		_, err = testDB.Pool.Exec(ctx,
+			`UPDATE pipeline_step_runs SET created_at = NOW() - interval '5 minutes' WHERE id = $1`, ready)
+		require.NoError(t, err)
+		assert.Equal(t, []string{ready}, scheduled(t))
+	})
+
+	t.Run("DUR-005 a running step whose job run is final is found", func(t *testing.T) {
+		mustClean(t, ctx)
+		_, _, stepRun := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-orphan"), domain.StepRunning)
+		job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(testutil.ID("project-durable-orphan"))})
+		run := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: new(domain.RunStateRunning)})
+		_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET pipeline_step_run_id = $1 WHERE id = $2`, stepRun.ID, run.ID)
+		require.NoError(t, err)
+		_, err = testDB.Pool.Exec(ctx, `UPDATE pipeline_step_runs SET job_run_id = $1 WHERE id = $2`, run.ID, stepRun.ID)
+		require.NoError(t, err)
+		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted,
+			map[string]any{"finished_at": time.Now().Add(-5 * time.Minute)}))
+
+		// The statement that ended the run gave the step its timer, which owns the step.
+		owned, err := q.ListOrphanedStepRuns(ctx)
+		require.NoError(t, err)
+		assert.Empty(t, owned, "a step with a step_advance timer is left to the timer")
+
+		// A step whose run ended outside that statement has no timer.
+		_, err = testDB.Pool.Exec(ctx, `DELETE FROM timers WHERE kind = 'step_advance' AND subject_id = $1`, stepRun.ID)
+		require.NoError(t, err)
+
+		orphans, err := q.ListOrphanedStepRuns(ctx)
+		require.NoError(t, err)
+		require.Len(t, orphans, 1)
+		assert.Equal(t, stepRun.ID, orphans[0].StepRunID)
+		assert.Equal(t, run.ID, orphans[0].JobRunID)
+	})
+
+	t.Run("PIPE-060 a bootstrap that fails part way leaves no run and no step runs", func(t *testing.T) {
+		mustClean(t, ctx)
+		wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: new(testutil.ID("project-bootstrap-rollback"))})
+		job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(testutil.ID("project-bootstrap-rollback"))})
+		step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{JobID: new(job.ID), StepRef: new("first")})
+		run := testutil.BuildPipelineRun(wf.ID, &testutil.PipelineRunOpts{ProjectID: new(testutil.ID("project-bootstrap-rollback"))})
+		good := testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: new("first")})
+		// The second step run takes the id of the first, so the statement fails with
+		// the run and the first step run already written.
+		bad := testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: new("second")})
+		bad.ID = good.ID
+
+		err := q.CreatePipelineRunBootstrap(ctx, run, []domain.PipelineStepRun{*good, *bad}, time.Now(), 0)
+
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "create pipeline run bootstrap")
+		var runs, stepRuns int
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM runs WHERE id = $1`, run.ID).Scan(&runs))
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM pipeline_step_runs WHERE pipeline_run_id = $1`, run.ID).Scan(&stepRuns))
+		assert.Zero(t, runs, "no partial run")
+		assert.Zero(t, stepRuns, "no partial step runs")
+	})
+
+	t.Run("PIPE-089 only one of two callers starts a step", func(t *testing.T) {
+		mustClean(t, ctx)
+		_, _, stepRun := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-start-once"), domain.StepWaiting)
+
+		results := make(chan error, 8)
+		var wg sync.WaitGroup
+		for i := range 8 {
+			wg.Go(func() {
+				results <- q.StartStepRuns(ctx, []string{stepRun.ID},
+					[]string{testutil.ID(fmt.Sprintf("job-run-%d", i))}, time.Now())
+			})
+		}
+		wg.Wait()
+		close(results)
+		winners := 0
+		for err := range results {
+			if err == nil {
+				winners++
+				continue
+			}
+			require.ErrorIs(t, err, store.ErrStepRunStarted)
+		}
+		assert.Equal(t, 1, winners)
+		assert.Equal(t, domain.StepRunning, stepRunStatus(t, ctx, q, stepRun.ID))
+	})
+}

@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 type prometheusRuleDoc struct {
@@ -27,11 +28,13 @@ type prometheusRuleDoc struct {
 	} `yaml:"groups"`
 }
 
-// TestPrometheusRules_MetricsExist guards against alert-rule / metric
+// TestPrometheusRules_MetricsExist_OBS044 guards against alert-rule / metric
 // drift: every metric name referenced in monitoring/prometheus-rules.yaml must
 // appear somewhere in the telemetry source tree. If a metric is renamed
 // or removed without updating the rules file, this test fails.
-func TestPrometheusRules_MetricsExist(t *testing.T) {
+func TestPrometheusRules_MetricsExist_OBS044(t *testing.T) {
+	t.Parallel()
+
 	doc := loadPrometheusRuleDoc(t)
 	registered := registeredMetricNames(t)
 
@@ -83,6 +86,8 @@ func TestPrometheusRules_MetricsExist(t *testing.T) {
 }
 
 func TestPrometheusRules_Shape(t *testing.T) {
+	t.Parallel()
+
 	doc := loadPrometheusRuleDoc(t)
 	alerts := map[string]struct{}{}
 	records := map[string]struct{}{}
@@ -119,9 +124,6 @@ func TestPrometheusRules_Shape(t *testing.T) {
 				if strings.TrimSpace(rule.Annotations["description"]) == "" {
 					assert.Failf(t, "alert is missing description annotation", "%s", rule.Alert)
 				}
-				if _, ok := rule.Annotations["runbook_url"]; ok {
-					assert.Failf(t, "alert has runbook_url annotation; runbooks are intentionally deferred", "%s", rule.Alert)
-				}
 			case rule.Record != "":
 				if _, exists := records[rule.Record]; exists {
 					assert.Failf(t, "duplicate recording rule name", "%q", rule.Record)
@@ -144,6 +146,8 @@ func TestPrometheusRules_Shape(t *testing.T) {
 }
 
 func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
+	t.Parallel()
+
 	doc := loadPrometheusRuleDoc(t)
 	want := map[string]struct{}{
 		"strait:http_request_rate5m":                  {},
@@ -152,18 +156,18 @@ func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
 		"strait:http_error_rate5m":                    {},
 		"strait:queue_depth":                          {},
 		"strait:pgque_consumer_lag_ticks":             {},
+		"strait:pgque_tick_lag_seconds":               {},
 		"strait:queue_oldest_queued_p95_seconds5m":    {},
 		"strait:queue_claim_p95_seconds5m":            {},
 		"strait:worker_dispatch_p95_seconds5m":        {},
 		"strait:worker_retry_rate5m":                  {},
-		"strait:workflow_step_p95_seconds5m":          {},
-		"strait:workflow_compensation_failure_rate5m": {},
+		"strait:pipeline_step_p95_seconds5m":          {},
+		"strait:pipeline_compensation_failure_rate5m": {},
 		"strait:scheduler_loop_p95_seconds5m":         {},
 		"strait:scheduler_skew_seconds":               {},
 		"strait:auth_failure_rate5m":                  {},
 		"strait:redis_command_p95_seconds5m":          {},
-		"strait:cdc_shared_dedupe_fallback_rate5m":    {},
-		"strait:billing_quota_block_rate5m":           {},
+		"strait:cachebus_p95_lag_ms5m":                {},
 		"strait:trigger_admission_direct_ratio5m":     {},
 		"strait:trigger_admission_fallback_rate5m":    {},
 		"strait:trigger_dependency_evaluated_ratio5m": {},
@@ -185,12 +189,16 @@ func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
 		}
 		assert.NotEmpty(t, expr)
 	}
+	assert.Contains(t, got["strait:cachebus_p95_lag_ms5m"], "1000 *",
+		"the lag metric is in seconds and the rule name and alert threshold are in milliseconds")
 }
 
-// TestPrometheusRules_Promtool runs `promtool check rules` when the
-// binary is available. Skips otherwise — CI is not required to install
+// TestPrometheusRules_Promtool runs `promtool check rules`, and the rule unit
+// tests of prometheus-rules.test.yaml, when the binary is available. Skips otherwise: CI is not required to install
 // it.
 func TestPrometheusRules_Promtool(t *testing.T) {
+	t.Parallel()
+
 	bin, err := exec.LookPath("promtool")
 	if err != nil {
 		t.Skip("promtool not installed; skipping syntactic rule check")
@@ -205,8 +213,11 @@ func TestPrometheusRules_Promtool(t *testing.T) {
 	_, err = tmp.Write(raw)
 	require.NoError(t, err)
 	_ = tmp.Close()
-	cmd := exec.Command(bin, "check", "rules", tmp.Name())
+	cmd := exec.CommandContext(context.Background(), bin, "check", "rules", tmp.Name())
 	out, err := cmd.CombinedOutput()
+	require.NoErrorf(t, err, "%s", out)
+
+	out, err = exec.CommandContext(t.Context(), bin, "test", "rules", filepath.Join(filepath.Dir(rulesPath), "prometheus-rules.test.yaml")).CombinedOutput()
 	require.NoErrorf(t, err, "%s", out)
 }
 
@@ -246,4 +257,24 @@ func moduleRoot(t *testing.T) string {
 	}
 	require.Failf(t, "could not locate apps/strait module root", "%s", wd)
 	return ""
+}
+
+// A load the server holds is refused in bursts of a second, which average to more than one refusal a
+// second over five minutes, so the alert on a full pool compares the refusals with the requests too.
+func TestPrometheusRules_PoolSheddingComparesRefusalsWithRequests_OBS108(t *testing.T) {
+	t.Parallel()
+
+	var found bool
+	for _, group := range loadPrometheusRuleDoc(t).Groups {
+		for _, rule := range group.Rules {
+			if rule.Alert != "StraitDatabasePoolShedding" {
+				continue
+			}
+			found = true
+			assert.Contains(t, rule.Expr, "> 1\n")
+			assert.Contains(t, rule.Expr, "0.01 * strait:http_request_rate5m")
+			assert.Equal(t, "5m", rule.For)
+		}
+	}
+	assert.True(t, found, "the alert is gone")
 }

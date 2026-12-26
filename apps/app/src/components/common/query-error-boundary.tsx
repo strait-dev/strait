@@ -15,7 +15,7 @@ type State = {
   error: Error | null;
 };
 
-// biome-ignore lint/style/useReactFunctionComponents: React error boundaries require class components — no hook equivalent exists
+// biome-ignore lint/style/useReactFunctionComponents: React error boundaries require class components; no hook equivalent exists
 class ErrorBoundaryInner extends Component<
   QueryErrorBoundaryProps & { onReset: () => void },
   State

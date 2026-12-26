@@ -4,32 +4,52 @@ package loadtest_test
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	workerv1 "strait/internal/api/grpc/proto/workerv1"
-	"strait/internal/loadtest"
-
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
+
+	straitcrypto "strait/internal/crypto"
+	"strait/internal/loadtest"
+	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
+	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
 // Minimal in-memory gRPC server for smoke tests.
+
+// streamResultWait bounds how long a stream waits for the results of the tasks
+// it sent before it closes.
+const streamResultWait = 5 * time.Second
+
+// awaitResults waits for want results on results, for the end of ctx, or for
+// streamResultWait, whichever comes first.
+func awaitResults(ctx context.Context, results <-chan struct{}, want int) {
+	timeout := time.NewTimer(streamResultWait)
+	defer timeout.Stop()
+	for range want {
+		select {
+		case <-results:
+		case <-ctx.Done():
+			return
+		case <-timeout.C:
+			return
+		}
+	}
+}
 
 // echoWorkerServer implements workerv1.WorkerServiceServer.
 // It accepts a connection, sends all remaining synthetic TaskAssignments in
@@ -38,13 +58,15 @@ import (
 // tasks quickly.
 type echoWorkerServer struct {
 	workerv1.UnimplementedWorkerServiceServer
+
 	totalDispatched atomic.Int64
 	totalResults    atomic.Int64
 	totalToDispatch int
+	t               testing.TB
 }
 
 func (s *echoWorkerServer) StreamTasks(stream workerv1.WorkerService_StreamTasksServer) error {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(s.t)
 	ctx := stream.Context()
 
 	// 1. Receive registration.
@@ -90,10 +112,13 @@ func (s *echoWorkerServer) StreamTasks(stream workerv1.WorkerService_StreamTasks
 	for {
 		n := s.totalDispatched.Add(1)
 		if int(n) > s.totalToDispatch {
-			// Quota exhausted; return nil to close the stream gracefully so workers exit.
+			// Quota exhausted. Closing the stream at once could cut off tasks
+			// still on their way to the worker, so the stream closes once each
+			// task sent on it has a result, or after a bound.
+			awaitResults(ctx, resultCount, localSent)
 			return nil
 		}
-		runID := fmt.Sprintf("run-%d", n)
+		runID := testutil.ID(fmt.Sprintf("run-%d", n))
 		if err := stream.Send(&workerv1.ServerMessage{
 			Payload: &workerv1.ServerMessage_TaskAssignment{
 				TaskAssignment: &workerv1.TaskAssignment{
@@ -122,9 +147,10 @@ func (s *echoWorkerServer) StreamTasks(stream workerv1.WorkerService_StreamTasks
 
 // startTestGRPCServer starts an in-process gRPC server and returns its address.
 func startTestGRPCServer(t *testing.T, srv *echoWorkerServer) string {
-	var concWG conc.WaitGroup
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	concWG := tasks.New(t)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	gs := grpc.NewServer()
@@ -146,10 +172,12 @@ func startTestGRPCServer(t *testing.T, srv *echoWorkerServer) string {
 // throughput exceeds 50 tasks/sec on any developer machine.
 //
 // Run with: go test -tags=loadtest -run TestWorkerScenario_SmokeTest -timeout 30s ./internal/loadtest/...
+//
+//nolint:paralleltest // it measures throughput, which tests running beside it would skew
 func TestWorkerScenario_SmokeTest(t *testing.T) {
 	const totalDispatches = 100
 
-	srvImpl := &echoWorkerServer{totalToDispatch: totalDispatches}
+	srvImpl := &echoWorkerServer{totalToDispatch: totalDispatches, t: t}
 	addr := startTestGRPCServer(t, srvImpl)
 
 	cfg := loadtest.DefaultWorkerConfig()
@@ -173,98 +201,121 @@ func TestWorkerScenario_SmokeTest(t *testing.T) {
 		result.Dispatched, result.Succeeded, result.Failed, result.Errors,
 		result.Duration, result.ThroughputRPS,
 	)
-	assert.GreaterOrEqual(t,
+	t.Run("LOAD-035 connected workers take and finish the dispatched tasks", func(t *testing.T) {
+		// At least half the tasks must have been processed. The server closes
+		// streams when the shared quota is hit, so workers exit cleanly; any
+		// shortfall means the stream closed before the worker processed its tasks.
+		assert.GreaterOrEqual(t, result.Dispatched, int64(totalDispatches/2))
 
-		result.Dispatched,
-
-		50)
-
-	// At least half the tasks must have been processed. The server closes
-	// streams when the shared quota is hit, so workers exit cleanly; any
-	// shortfall means the stream closed before the worker processed its tasks.
-
-	// Throughput must exceed 50 tasks/sec on any dev machine.
-	// Workers exit quickly (simulated work capped at SimWorkMaxMs = 20ms) and
-	// the scenario returns as soon as all wg goroutines finish.
-	const minRPS = 50.0
-	assert.GreaterOrEqual(t,
-
-		result.ThroughputRPS,
-
-		minRPS)
-
+		// Throughput must exceed 50 tasks/sec on any dev machine.
+		// Workers exit quickly (simulated work capped at SimWorkMaxMs = 20ms) and
+		// the scenario returns as soon as all wg goroutines finish.
+		const minRPS = 50.0
+		assert.GreaterOrEqual(t, result.ThroughputRPS, minRPS)
+	})
 }
 
 // HMAC verifier tests.
 
+// signedRunID is the run of the signed requests of these tests.
+const signedRunID = "run_01maexe7erevhrvak5za36jznt"
+
+// TestVerifyStraitDispatchSignature_CoversTheRun_LOAD006 checks that the signature is judged with the
+// run of the request, as the product signs it. An endpoint that left the run out refused every call, and
+// each run of the load tests failed with 401.
+func TestVerifyStraitDispatchSignature_CoversTheRun_LOAD006(t *testing.T) {
+	t.Parallel()
+
+	const secret = "test-secret-32-bytes-long-enough"
+	body := []byte(`{"scenario": "clean_exit"}`)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	for _, tc := range []struct {
+		name, header string
+		want         error
+	}{
+		{name: "the run of the call", header: signedRunID},
+		{name: "another run", header: "run_01maexfvz3eke92mq5fenf6t0q", want: straitcrypto.ErrBadSignature},
+		{name: "no run", want: straitcrypto.ErrBadSignature},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dispatch", strings.NewReader(string(body)))
+		req.Header.Set("X-Strait-Timestamp", ts)
+		req.Header.Set("X-Strait-Signature", straitcrypto.SignRequest([]byte(secret), ts, signedRunID, body))
+		req.Header.Set("X-Run-Id", tc.header)
+		assert.ErrorIs(t, loadtest.VerifyStraitDispatchSignature(secret, body, req), tc.want, tc.name)
+	}
+}
+
 // TestVerifyStraitDispatchSignature_Valid checks that a correctly signed request passes.
 func TestVerifyStraitDispatchSignature_Valid(t *testing.T) {
+	t.Parallel()
+
 	secret := "test-secret-32-bytes-long-enough"
 	body := []byte(`{"run_id":"abc","payload":"hello"}`)
 
-	ts, sig := loadtest.SignStraitDispatch(secret, body)
+	ts, sig := loadtest.SignStraitDispatch(secret, signedRunID, body)
 
-	req := httptest.NewRequest(http.MethodPost, "/dispatch", strings.NewReader(string(body)))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dispatch", strings.NewReader(string(body)))
 	req.Header.Set("X-Strait-Timestamp", ts)
 	req.Header.Set("X-Strait-Signature", sig)
+	req.Header.Set("X-Run-Id", signedRunID)
 	require.NoError(t, loadtest.
 		VerifyStraitDispatchSignature(secret,
 			body, req),
 	)
-
 }
 
 // TestVerifyStraitDispatchSignature_WrongSecret checks that a mismatched secret fails.
 func TestVerifyStraitDispatchSignature_WrongSecret(t *testing.T) {
-	body := []byte(`{"run_id":"abc"}`)
-	ts, sig := loadtest.SignStraitDispatch("correct-secret", body)
+	t.Parallel()
 
-	req := httptest.NewRequest(http.MethodPost, "/dispatch", strings.NewReader(string(body)))
+	body := []byte(`{"run_id":"abc"}`)
+	ts, sig := loadtest.SignStraitDispatch("correct-secret", signedRunID, body)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dispatch", strings.NewReader(string(body)))
 	req.Header.Set("X-Strait-Timestamp", ts)
 	req.Header.Set("X-Strait-Signature", sig)
+	req.Header.Set("X-Run-Id", signedRunID)
 	require.Error(t, loadtest.
 		VerifyStraitDispatchSignature("wrong-secret",
 			body,
 			req))
-
 }
 
 // TestVerifyStraitDispatchSignature_Replay checks that an old timestamp is rejected.
 func TestVerifyStraitDispatchSignature_Replay(t *testing.T) {
+	t.Parallel()
+
 	secret := "test-secret"
 	body := []byte(`{"run_id":"old"}`)
 
 	// Forge a signature with a timestamp 10 minutes in the past.
-	oldTS := fmt.Sprintf("%d", time.Now().Add(-10*time.Minute).Unix())
-	payload := append([]byte(oldTS+"."), body...)
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(payload)
-	sig := hex.EncodeToString(mac.Sum(nil))
-	req := httptest.NewRequest(http.MethodPost, "/dispatch", strings.NewReader(string(body)))
+	oldTS := strconv.FormatInt(time.Now().Add(-10*time.Minute).Unix(), 10)
+	sig := straitcrypto.SignRequest([]byte(secret), oldTS, signedRunID, body)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dispatch", strings.NewReader(string(body)))
 	req.Header.Set("X-Strait-Timestamp", oldTS)
-	req.Header.Set("X-Strait-Signature", "v1="+sig)
+	req.Header.Set("X-Strait-Signature", sig)
+	req.Header.Set("X-Run-Id", signedRunID)
 
 	err := loadtest.VerifyStraitDispatchSignature(secret, body, req)
-	require.Error(t, err)
-	assert.True(t, strings.Contains(err.
-		Error(),
-		"too old"))
-
+	require.ErrorIs(t, err, straitcrypto.ErrStale)
 }
 
 // TestVerifyStraitDispatchSignature_MissingHeader checks that a missing header is rejected.
 func TestVerifyStraitDispatchSignature_MissingHeader(t *testing.T) {
+	t.Parallel()
+
 	body := []byte(`{"run_id":"abc"}`)
-	req := httptest.NewRequest(http.MethodPost, "/dispatch", strings.NewReader(string(body)))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/dispatch", strings.NewReader(string(body)))
 
 	err := loadtest.VerifyStraitDispatchSignature("secret", body, req)
 	require.Error(t, err)
-
 }
 
-// TestVerifyStraitDispatchSignature_IntegrationReceiver verifies end-to-end signing
+// TestVerifyStraitDispatchSignature_IntegrationReceiver_SDK063 verifies end-to-end signing
 // by spinning up a real HTTP server with a HMAC-verifying handler.
-func TestVerifyStraitDispatchSignature_IntegrationReceiver(t *testing.T) {
+func TestVerifyStraitDispatchSignature_IntegrationReceiver_SDK063(t *testing.T) {
+	t.Parallel()
+
 	secret := "integration-test-secret"
 	var gotBody []byte
 	var handlerErr error
@@ -289,20 +340,21 @@ func TestVerifyStraitDispatchSignature_IntegrationReceiver(t *testing.T) {
 	defer ts.Close()
 
 	body := []byte(`{"run_id":"integration-run","job":"smoke-job"}`)
-	tsValue, sig := loadtest.SignStraitDispatch(secret, body)
+	tsValue, sig := loadtest.SignStraitDispatch(secret, signedRunID, body)
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/dispatch", strings.NewReader(string(body)))
 	require.NoError(t, err)
 
 	req.Header.Set("X-Strait-Timestamp", tsValue)
 	req.Header.Set("X-Strait-Signature", sig)
+	req.Header.Set("X-Run-Id", signedRunID)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 
 	defer resp.Body.Close()
-	assert.NoError(t, handlerErr)
+	require.NoError(t, handlerErr)
 	assert.Equal(t, http.StatusOK,
 
 		resp.
@@ -312,11 +364,12 @@ func TestVerifyStraitDispatchSignature_IntegrationReceiver(t *testing.T) {
 		body,
 	), string(gotBody))
 
-	// Now send with wrong secret — must get 401.
-	badTS, badSig := loadtest.SignStraitDispatch("wrong-secret", body)
+	// Now send with wrong secret; must get 401.
+	badTS, badSig := loadtest.SignStraitDispatch("wrong-secret", signedRunID, body)
 	req2, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/dispatch", strings.NewReader(string(body)))
 	req2.Header.Set("X-Strait-Timestamp", badTS)
 	req2.Header.Set("X-Strait-Signature", badSig)
+	req2.Header.Set("X-Run-Id", signedRunID)
 	resp2, err := http.DefaultClient.Do(req2)
 	require.NoError(t, err)
 
@@ -325,20 +378,21 @@ func TestVerifyStraitDispatchSignature_IntegrationReceiver(t *testing.T) {
 
 		resp2.
 			StatusCode)
-
 }
 
 // gRPC client connectivity tests.
 
 // TestGRPCClientConnect_Insecure verifies the gRPC client can dial the test server.
 func TestGRPCClientConnect_Insecure(t *testing.T) {
-	srvImpl := &echoWorkerServer{totalToDispatch: 0}
+	t.Parallel()
+
+	srvImpl := &echoWorkerServer{totalToDispatch: 0, t: t}
 	addr := startTestGRPCServer(t, srvImpl)
 
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	require.NoError(t, err)
 
-	defer conn.Close() //nolint:errcheck
+	defer conn.Close()
 
 	client := workerv1.NewWorkerServiceClient(conn)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -365,5 +419,4 @@ func TestGRPCClientConnect_Insecure(t *testing.T) {
 	msg, err := stream.Recv()
 	require.NoError(t, err)
 	assert.NotNil(t, msg.GetAck())
-
 }

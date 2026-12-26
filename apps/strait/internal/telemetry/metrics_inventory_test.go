@@ -1,10 +1,12 @@
 package telemetry
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,7 +15,9 @@ import (
 
 var metricNameRE = regexp.MustCompile(`^strait_[a-z0-9_]+$`)
 
-func TestMetricsPolicy_NamingConvention(t *testing.T) {
+func TestMetricsPolicy_NamingConvention_OBS021(t *testing.T) {
+	t.Parallel()
+
 	registered := registeredMetricNames(t)
 	for name := range registered {
 		assert.True(t,
@@ -22,6 +26,8 @@ func TestMetricsPolicy_NamingConvention(t *testing.T) {
 }
 
 func TestMetricsPolicy_HistogramSuffixes(t *testing.T) {
+	t.Parallel()
+
 	registered := registeredMetricTypes(t)
 	for name, typ := range registered {
 		if typ != "histogram" {
@@ -44,11 +50,19 @@ func registeredMetricNames(t *testing.T) map[string]struct{} {
 	return names
 }
 
+// registeredMetricTypes maps each metric the server registers to its kind. The tests share one read of the
+// source, and none may change the map.
 func registeredMetricTypes(t *testing.T) map[string]string {
 	t.Helper()
+	types, err := readMetricTypes()
+	require.NoError(t, err)
+	require.NotEmpty(t, types)
+	return types
+}
 
-	root := filepath.Join(repoRoot(t), "apps", "strait", "internal")
-	constructorRE := regexp.MustCompile(`(?s)(Int64Counter|Int64Histogram|Float64Histogram|Int64Gauge|Float64Gauge|Int64ObservableGauge|Int64ObservableCounter|Int64UpDownCounter)\(\s*"([^"]+)"`)
+var readMetricTypes = sync.OnceValues(func() (map[string]string, error) {
+	root := filepath.Join("..", "..", "internal")
+	constructorRE := regexp.MustCompile(`(?s)(Int64Counter|Int64Histogram|Float64Histogram|Int64Gauge|Float64Gauge|(?:Int64|Float64)Observable(?:Gauge|Counter|UpDownCounter)|Int64UpDownCounter)\(\s*"([^"]+)"`)
 	types := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -67,6 +81,9 @@ func registeredMetricTypes(t *testing.T) map[string]string {
 		if err != nil {
 			return err
 		}
+		if !bytes.Contains(raw, []byte("Int64")) && !bytes.Contains(raw, []byte("Float64")) {
+			return nil
+		}
 		for _, match := range constructorRE.FindAllStringSubmatch(string(raw), -1) {
 			name := normalizePrometheusMetricName(match[2])
 			if !strings.HasPrefix(name, "strait_") {
@@ -76,11 +93,8 @@ func registeredMetricTypes(t *testing.T) map[string]string {
 		}
 		return nil
 	})
-	require.NoError(t, err)
-	require.NotEmpty(t, types)
-
-	return types
-}
+	return types, err
+})
 
 func normalizePrometheusMetricName(name string) string {
 	return strings.ReplaceAll(name, ".", "_")

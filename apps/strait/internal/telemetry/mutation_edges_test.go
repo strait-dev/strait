@@ -11,7 +11,7 @@ import (
 	"github.com/getsentry/sentry-go"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 )
@@ -104,6 +104,7 @@ func (r *watchdogRows) Values() ([]any, error) {
 	return r.rows[r.idx-1], nil
 }
 
+func (r *watchdogRows) TypeMap() *pgtype.Map { return nil }
 func (r *watchdogRows) RawValues() [][]byte {
 	return nil
 }
@@ -159,37 +160,6 @@ func TestDBWatchdogUnitQueryAndScanFailures(t *testing.T) {
 	watchdog.sampleOnce(context.Background())
 	require.EqualValues(t, 2, watchdog.SampleCount())
 	require.Empty(t, watchdog.LastSamples())
-}
-
-func TestPoolSamplerDefaultsAndRun(t *testing.T) {
-	t.Parallel()
-
-	sampler, err := NewPoolSampler(nil, 0, nil)
-	require.NoError(t, err)
-	require.Equal(t, 15*time.Second, sampler.interval)
-	require.NotNil(t, sampler.logger)
-
-	cfg, err := pgxpool.ParseConfig("postgres://user:pass@127.0.0.1:1/db?sslmode=disable")
-	require.NoError(t, err)
-	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	sampler.pool = pool
-	sampler.interval = time.Millisecond
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		sampler.Run(ctx)
-	}()
-	time.Sleep(5 * time.Millisecond)
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		require.Fail(t, "pool sampler did not stop")
-	}
 }
 
 func TestTelemetryMutationHelpers(t *testing.T) {

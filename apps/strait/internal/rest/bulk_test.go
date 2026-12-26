@@ -1,0 +1,444 @@
+package rest
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+)
+
+func testEnabledJob(id string) *domain.Job {
+	return &domain.Job{
+		ID:          id,
+		ProjectID:   "proj-1",
+		Name:        "Test",
+		EndpointURL: "https://example.com",
+		Enabled:     true,
+		TimeoutSecs: 300,
+		MaxAttempts: 3,
+	}
+}
+
+func TestHandleBulkTrigger_Success(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return testEnabledJob(id), nil
+		},
+	}
+	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
+	srv := newTestServer(t, ms, mq, nil)
+
+	body := `{"items":[{},{},{}]}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", body))
+	require.Equal(t, http.StatusOK,
+
+		w.Code)
+
+	var resp BulkTriggerResponse
+	require.NoError(t, json.Unmarshal(w.Body.
+		Bytes(),
+		&resp))
+	require.Equal(t, 3, resp.Total)
+	require.Equal(t, 3, resp.Created)
+	require.Len(t,
+		resp.Results, 3,
+	)
+
+	var rawResp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.
+		Bytes(),
+		&rawResp))
+
+	rawResults, ok := rawResp["results"].([]any)
+	require.True(t, ok)
+	require.Len(t, rawResults, 3)
+
+	for idx, rawResult := range rawResults {
+		result, ok := rawResult.(map[string]any)
+		require.True(
+			t, ok)
+
+		if _, ok := result["run_token"]; ok {
+			require.Failf(t, "test failure",
+
+				"bulk trigger result %d must not expose SDK run_token", idx)
+		}
+	}
+	for _, r := range resp.Results {
+		assert.NotEmpty(t, r.ID)
+		assert.Equal(
+			t, domain.RunStateQueued, r.Status,
+		)
+	}
+}
+
+func TestHandleTriggerJob_WorkerModePropagatesExecutionModeAndQueue(t *testing.T) {
+	t.Parallel()
+
+	var captured *domain.JobRun
+	job := testEnabledJob("job-worker")
+	job.ExecutionMode = domain.ExecutionModeWorker
+	job.Queue = "priority"
+
+	ms := &APIStoreMock{
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			require.Equal(t, job.ID, id)
+
+			return job, nil
+		},
+		AreJobDependenciesSatisfiedFunc: func(_ context.Context, _ *domain.JobRun) (bool, error) {
+			return true, nil
+		},
+	}
+	mq := &mockQueue{
+		enqueueFn: func(_ context.Context, run *domain.JobRun) error {
+			cp := *run
+			captured = &cp
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, mq, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-worker/trigger", `{"payload":{"ok":true}}`))
+	require.Equal(t, http.StatusCreated,
+
+		w.Code)
+	require.NotNil(t, captured)
+	require.Equal(t, domain.ExecutionModeWorker,
+
+		captured.
+			ExecutionMode)
+	require.Equal(t, "priority", captured.
+		QueueName)
+}
+
+func TestHandleBulkTrigger_WorkerModePropagatesExecutionModeAndQueue(t *testing.T) {
+	t.Parallel()
+
+	var captured []*domain.JobRun
+	job := testEnabledJob("job-worker")
+	job.ExecutionMode = domain.ExecutionModeWorker
+	job.Queue = "priority"
+
+	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			require.Equal(t, job.ID, id)
+
+			return job, nil
+		},
+	}
+	mq := &mockQueue{
+		enqueueFn: func(_ context.Context, run *domain.JobRun) error {
+			cp := *run
+			captured = append(captured, &cp)
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, mq, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-worker/bulk-trigger", `{"items":[{"payload":{"n":1}},{"payload":{"n":2}}]}`))
+	require.Equal(t, http.StatusOK,
+
+		w.Code)
+	require.Len(t,
+		captured, 2)
+
+	for _, run := range captured {
+		require.Equal(t, domain.ExecutionModeWorker,
+
+			run.
+				ExecutionMode)
+		require.Equal(t, "priority", run.
+			QueueName,
+		)
+	}
+}
+
+func TestHandleBulkTrigger_WithPayloads(t *testing.T) {
+	t.Parallel()
+	received := make([]json.RawMessage, 0, 3)
+	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return testEnabledJob(id), nil
+		},
+	}
+	mq := &mockQueue{
+		enqueueFn: func(_ context.Context, run *domain.JobRun) error {
+			received = append(received, append(json.RawMessage(nil), run.Payload...))
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, mq, nil)
+
+	body := `{"items":[{"payload":{"key":"value1"}},{"payload":{"key":"value2"}},{"payload":{"key":"value3"}}]}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", body))
+	require.Equal(t, http.StatusOK,
+
+		w.Code)
+	require.Len(t,
+		received, 3)
+
+	expected := []string{"value1", "value2", "value3"}
+	for i, payload := range received {
+		var got map[string]string
+		require.NoError(t, json.Unmarshal(payload,
+			&got))
+		require.Equal(t, expected[i],
+			got["key"])
+	}
+}
+
+func TestHandleBulkTrigger_WithScheduledAt(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return testEnabledJob(id), nil
+		},
+	}
+	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
+	srv := newTestServer(t, ms, mq, nil)
+
+	future := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	body := fmt.Sprintf(`{"items":[{"scheduled_at":%q},{}]}`, future)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", body))
+	require.Equal(t, http.StatusOK,
+
+		w.Code)
+
+	var resp BulkTriggerResponse
+	require.NoError(t, json.Unmarshal(w.Body.
+		Bytes(),
+		&resp))
+	require.Len(t,
+		resp.Results, 2,
+	)
+	require.Equal(t, domain.RunStateScheduled, resp.
+		Results[0].Status)
+	require.Equal(t, domain.RunStateQueued, resp.
+		Results[1].Status)
+}
+
+func TestHandleBulkTrigger_RejectsOutOfRangeScheduledAtAndTTL_RUNS244(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "past scheduled_at",
+			body: fmt.Sprintf(`{"items":[{"scheduled_at":%q}]}`, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)),
+			want: "scheduled_at",
+		},
+		{
+			name: "far future scheduled_at",
+			body: fmt.Sprintf(`{"items":[{"scheduled_at":%q}]}`, time.Now().Add(31*24*time.Hour).UTC().Format(time.RFC3339)),
+			want: "30 days",
+		},
+		{
+			name: "negative ttl",
+			body: `{"items":[{"ttl_secs":-1}]}`,
+			want: "ttl_secs",
+		},
+		{
+			name: "too large ttl",
+			body: `{"items":[{"ttl_secs":2592001}]}`,
+			want: "ttl_secs",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ms := &APIStoreMock{
+				GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+					return testEnabledJob(id), nil
+				},
+			}
+			mq := &mockQueue{enqueueFn: func(context.Context, *domain.JobRun) error {
+				require.Fail(t,
+
+					"bulk trigger must not enqueue invalid item")
+				return nil
+			}}
+			srv := newTestServer(t, ms, mq, nil)
+
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", tc.body))
+			require.False(t, w.Code != http.
+				StatusBadRequest &&
+				w.Code != http.StatusUnprocessableEntity,
+			)
+			require.Contains(
+				t, w.Body.
+					String(), tc.want)
+		})
+	}
+}
+
+func TestHandleBulkTrigger_EmptyItems(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", `{"items":[]}`))
+	require.Equal(t, http.StatusUnprocessableEntity,
+
+		w.Code)
+}
+
+func TestHandleBulkTrigger_TooManyItems(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	items := make([]map[string]any, 501)
+	for i := range items {
+		items[i] = map[string]any{}
+	}
+	body, err := json.Marshal(map[string]any{"items": items})
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", string(body)))
+	require.Equal(t, http.StatusBadRequest,
+
+		w.Code)
+	require.Contains(
+		t, w.Body.
+			String(), "maximum 500 items",
+	)
+}
+
+func TestHandleBulkTrigger_JobNotFound(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{
+		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
+			return nil, store.ErrJobNotFound
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", `{"items":[{}]}`))
+	require.Equal(t, http.StatusNotFound,
+
+		w.Code)
+}
+
+func TestHandleBulkTrigger_JobDisabled(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			job := testEnabledJob(id)
+			job.Enabled = false
+			return job, nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", `{"items":[{}]}`))
+	require.Equal(t, http.StatusBadRequest,
+
+		w.Code)
+}
+
+func TestHandleBulkTrigger_InvalidBody(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil }}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", `{"items":[`))
+	require.Equal(t, http.StatusBadRequest,
+
+		w.Code)
+}
+
+func TestHandleBulkTrigger_EnqueueError(t *testing.T) {
+	t.Parallel()
+	call := 0
+	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetJobFunc:                      func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil },
+	}
+	mq := &mockQueue{
+		enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
+			call++
+			if call == 2 {
+				return errors.New("enqueue failed")
+			}
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, mq, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", `{"items":[{},{},{}]}`))
+	require.Equal(t, http.StatusInternalServerError,
+
+		w.Code)
+	require.NotContains(t, w.Body.
+		String(), "results")
+}
+
+func TestHandleBulkTrigger_SingleItem_RUNS240(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{
+		AreJobDependenciesSatisfiedFunc: dependenciesMet,
+		GetJobFunc:                      func(_ context.Context, id string) (*domain.Job, error) { return testEnabledJob(id), nil },
+	}
+	mq := &mockQueue{enqueueFn: func(_ context.Context, _ *domain.JobRun) error { return nil }}
+	srv := newTestServer(t, ms, mq, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/job-123/bulk-trigger", `{"items":[{}]}`))
+	require.Equal(t, http.StatusOK,
+
+		w.Code)
+
+	var resp BulkTriggerResponse
+	require.NoError(t, json.Unmarshal(w.Body.
+		Bytes(),
+		&resp))
+	require.False(t, resp.Total !=
+		1 || resp.
+		Created !=
+		1 || len(resp.Results) != 1)
+	require.Equal(t, domain.RunStateQueued, resp.
+		Results[0].Status)
+}
+
+func TestHandleBulkCancel_InvalidBody(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v2/runs/bulk-cancel", `{"run_ids":[`))
+	require.Equal(t, http.StatusBadRequest,
+
+		w.Code)
+}

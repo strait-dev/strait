@@ -6,9 +6,9 @@ branding:
 
 inputs:
   version:
-    description: "CLI version to install (e.g. v1.0.0, latest)"
+    description: "CLI release tag to install (e.g. v0.1.0, latest)"
     required: false
-    default: "latest"
+    default: "v0.1.0"
   server:
     description: "Strait server URL"
     required: true
@@ -41,12 +41,16 @@ runs:
       run: |
         VERSION="$INPUT_VERSION"
         if [ "$VERSION" = "latest" ]; then
-          VERSION=$(curl -fsSL "https://api.github.com/repos/leonardomso/strait/releases/latest" | grep '"tag_name"' | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/')
+          VERSION=$(curl -fsSL "https://api.github.com/repos/strait-dev/cli/releases/latest" | grep '"tag_name"' | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/')
           if [ -z "$VERSION" ]; then
             echo "::error::Failed to determine latest version"
             exit 1
           fi
         fi
+        case "$VERSION" in
+          v*) ;;
+          *) VERSION="v$VERSION" ;;
+        esac
         echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
     - name: Determine OS and architecture
@@ -76,9 +80,26 @@ runs:
         INSTALL_DIR="${HOME}/.strait/bin"
         mkdir -p "$INSTALL_DIR"
 
-        URL="https://github.com/leonardomso/strait/releases/download/${VERSION}/strait_${OS}_${ARCH}.tar.gz"
+        VERSION_NO_V="${VERSION#v}"
+        ASSET="strait_${VERSION_NO_V}_${OS}_${ARCH}.tar.gz"
+        BASE_URL="https://github.com/strait-dev/cli/releases/download/${VERSION}"
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "$TMP_DIR"' EXIT
+
         echo "Downloading strait ${VERSION} for ${OS}/${ARCH}..."
-        curl -fsSL "$URL" | tar xz -C "$INSTALL_DIR"
+        curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/${ASSET}"
+        curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt"
+        EXPECTED="$(awk -v asset="$ASSET" '$2 == asset { print $1; exit }' "${TMP_DIR}/checksums.txt")"
+        if [ -z "$EXPECTED" ]; then
+          echo "::error::No checksum found for ${ASSET} in ${VERSION}"
+          exit 1
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          printf '%s  %s\n' "$EXPECTED" "${TMP_DIR}/${ASSET}" | sha256sum -c -
+        else
+          printf '%s  %s\n' "$EXPECTED" "${TMP_DIR}/${ASSET}" | shasum -a 256 -c -
+        fi
+        tar xzf "${TMP_DIR}/${ASSET}" -C "$INSTALL_DIR"
 
         chmod +x "${INSTALL_DIR}/strait"
         echo "${INSTALL_DIR}" >> "$GITHUB_PATH"
@@ -107,6 +128,6 @@ runs:
         STRAIT_CI: "true"
         INPUT_COMMAND: ${{ inputs.command }}
       run: |
-        # INPUT_COMMAND is intentionally unquoted so the command string splits
-        # into separate CLI arguments (e.g. "jobs list").
-        strait $INPUT_COMMAND
+        # Split the command into arguments without evaluating shell operators.
+        read -r -a STRAIT_ARGS <<< "$INPUT_COMMAND"
+        strait "${STRAIT_ARGS[@]}"

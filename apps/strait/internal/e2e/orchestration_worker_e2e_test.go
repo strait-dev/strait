@@ -8,16 +8,17 @@ import (
 	"net/http"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-worker-routing-" + newID()
+	projectID := testutil.ID("proj-worker-routing-" + newID())
 	queueName := "priority"
 	runCount := 3
 
@@ -29,7 +30,7 @@ func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) 
 
 	runIDs := make(map[string]bool, runCount)
 	for i := range runCount {
-		w := doRequest(t, http.MethodPost, "/v1/jobs/"+jobID+"/trigger", fmt.Sprintf(`{"payload":{"n":%d}}`, i), projectID)
+		w := doRequest(t, http.MethodPost, "/v2/jobs/"+jobID+"/trigger", fmt.Sprintf(`{"payload":{"n":%d}}`, i), projectID)
 		require.Equal(t, http.
 			StatusCreated,
 			w.Code,
@@ -40,9 +41,9 @@ func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) 
 	}
 
 	rows, err := testEnv.DB.Pool.Query(ctx,
-		`SELECT jr.id, jr.execution_mode, jr.queue_name
-		 FROM job_runs jr
-		 WHERE jr.job_id = $1`,
+		`SELECT jr.id, jr.dispatch_mode, jr.queue_name
+		 FROM runs jr
+		 WHERE jr.definition_id = $1`,
 		jobID,
 	)
 	require.NoError(t, err)
@@ -84,10 +85,9 @@ func TestOrchestrationWorkerE2E_TriggerCreatesClaimableWorkerRuns(t *testing.T) 
 	for _, run := range claimed {
 		require.True(t, runIDs[run.ID])
 		require.Equal(t, domain.
-			StatusExecuting,
+			RunStateRunning,
 			run.
 				Status,
 		)
-
 	}
 }

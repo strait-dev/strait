@@ -10,20 +10,23 @@ test.describe("Authenticated app shell", () => {
 
     await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
 
-    await expect(page.getByText("Project", { exact: true })).toBeVisible();
     for (const item of [
       "Dashboard",
       "Jobs",
-      "Workflows",
+      "Pipelines",
       "Runs",
+      "Approvals",
       "Schedules",
-      "Dead letter",
-      "Logs",
+      "Dead letters",
       "Events",
+      "Waits",
+      "Event triggers",
       "Webhooks",
     ]) {
       await expect(
-        page.locator('[data-sidebar="menu-button"]', { hasText: item })
+        page
+          .locator('[data-slot="sidebar"]')
+          .getByRole("link", { exact: true, name: item })
       ).toBeVisible();
     }
 
@@ -40,7 +43,9 @@ test.describe("Authenticated app shell", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
 
-    await expect(page.getByText("Total runs (24h)")).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Runs over time" })
+    ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Get help" }).locator("svg")
     ).toBeVisible();
@@ -49,10 +54,10 @@ test.describe("Authenticated app shell", () => {
       waitUntil: "domcontentloaded",
     });
     await expect(page.getByRole("region", { name: "Jobs" })).toBeVisible();
-    await expect(page.getByText("No jobs found")).toBeVisible();
+    await expect(page.getByText("Nothing matches")).toBeVisible();
 
-    await page.goto("/app/workflows", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("region", { name: "Workflows" })).toBeVisible();
+    await page.goto("/app/pipelines", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("region", { name: "Pipelines" })).toBeVisible();
     routeCrashes.assertNoCrashes();
   });
 });

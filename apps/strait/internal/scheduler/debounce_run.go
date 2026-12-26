@@ -5,8 +5,6 @@ import (
 	"time"
 
 	"strait/internal/domain"
-
-	"github.com/google/uuid"
 )
 
 func newDebounceRun(d domain.DebouncePending, job *domain.Job, now time.Time) *domain.JobRun {
@@ -16,7 +14,7 @@ func newDebounceRun(d domain.DebouncePending, job *domain.Job, now time.Time) *d
 		JobID:          d.JobID,
 		ProjectID:      d.ProjectID,
 		Tags:           debounceRunTags(d),
-		Status:         domain.StatusQueued,
+		Status:         domain.RunStateQueued,
 		Attempt:        1,
 		Payload:        d.Payload,
 		TriggeredBy:    domain.TriggerDebounce,
@@ -55,5 +53,5 @@ func debounceRunID(pendingID string) string {
 	if pendingID != "" {
 		return pendingID
 	}
-	return uuid.Must(uuid.NewV7()).String()
+	return domain.NewIDString()
 }

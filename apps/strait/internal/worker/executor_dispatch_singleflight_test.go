@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestResolveJobForRun_SingleflightDedupes asserts that a burst of concurrent
@@ -45,9 +45,9 @@ func TestResolveJobForRun_SingleflightDedupes(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	run := &domain.JobRun{ID: "run-x", JobID: "job-x", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-x", JobID: "job-x", JobVersion: 1}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var ready sync.WaitGroup
 	ready.Add(goroutines)
 	start := make(chan struct{})
@@ -110,10 +110,11 @@ func TestResolveJobForRun_DifferentJobIDs_NotDeduped(t *testing.T) {
 
 	ctx := context.Background()
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range jobs {
 		wg.Go(func() {
 			run := &domain.JobRun{
+				ProjectID:  testProjectID,
 				ID:         "run-" + string(rune('a'+i)),
 				JobID:      "job-" + string(rune('a'+i)),
 				JobVersion: 1,
@@ -152,10 +153,10 @@ func TestResolveJobForRun_PropagatesError(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	run := &domain.JobRun{ID: "run-err", JobID: "job-err", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-err", JobID: "job-err", JobVersion: 1}
 
 	const goroutines = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	gotErrs := make([]error, goroutines)
 	for i := range goroutines {
 		wg.Go(func() {

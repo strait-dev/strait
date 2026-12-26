@@ -1,0 +1,155 @@
+---
+title: "Wait for an Event"
+description: "Make a pipeline wait until something happens outside of it, then go on."
+---
+
+This guide makes a pipeline wait for an outside system. Use it for a check by a third party, a callback, or work in another service. For the answer of a person, use an [approval](/guides/pipeline-approvals).
+
+## Step 1: Add a Wait Step
+
+Add a step with `step_type: "wait_for_event"`. Its `event_key` names the event it waits for. Use a template, so that each run has a key of its own: `{{user_id}}` is the field `user_id` of the payload that the pipeline was triggered with.
+
+```json
+{
+  "name": "KYC Onboarding",
+  "slug": "kyc-onboarding",
+  "steps": [
+    { "step_ref": "collect-data", "step_type": "job", "job_id": "job_01ma47ahe7fhfrztc0j3r8me8g" },
+    {
+      "step_ref": "aml-check",
+      "step_type": "wait_for_event",
+      "event_key": "aml:{{user_id}}",
+      "event_timeout_secs": 86400,
+      "depends_on": ["collect-data"]
+    },
+    {
+      "step_ref": "create-account",
+      "step_type": "job",
+      "job_id": "job_01ma47ahe9f5y8f1eydvgg26r8",
+      "depends_on": ["aml-check"]
+    }
+  ]
+}
+```
+
+## Step 2: Trigger the Pipeline
+
+```bash
+curl -X POST "http://localhost:8080/v2/pipelines/$STRAIT_PIPELINE_ID/trigger" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "payload": { "user_id": "user-456" } }'
+```
+
+The step `collect-data` runs. Then `aml-check` waits for the key `aml:user-456`.
+
+## Step 3: Send the Event
+
+When the other system is done, send the event. It may also arrive before the step waits: it counts from the moment the run was created.
+
+```bash
+curl -X POST http://localhost:8080/v2/events \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "key": "aml:user-456",
+    "payload": { "result": "clear", "risk_score": 0.05 }
+  }'
+```
+
+## Step 4: The Pipeline Goes On
+
+The step `aml-check` completes, and `create-account` starts. Later steps read the payload of the event with `{{parent_outputs.aml-check.result}}`.
+
+## When the Event Does Not Come
+
+After `event_timeout_secs` the step fails, and its `on_failure` policy applies:
+
+| Policy | Behavior |
+| --- | --- |
+| `fail_pipeline` (default) | The pipeline run fails. |
+| `skip_dependents` | The steps after it are skipped, and the other branches go on. |
+| `continue` | The steps after it run. |
+
+To stop waiting before that, find the wait and cancel it. The step then fails at once:
+
+```bash
+curl "http://localhost:8080/v2/waits?key=aml:user-456&status=waiting" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+
+curl -X POST "http://localhost:8080/v2/waits/$STRAIT_WAIT_ID/cancel" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+```
+
+## One Pipeline Wakes Another
+
+Set `event_emit_key` on a step to send an event when that step completes. No HTTP call is needed.
+
+**Pipeline A** works on a batch:
+
+```json
+{
+  "steps": [
+    {
+      "step_ref": "process-batch",
+      "step_type": "job",
+      "job_id": "job_01ma47ahe7fhfrztc0j3r8me8g",
+      "event_emit_key": "batch-done:{{batch_id}}"
+    }
+  ]
+}
+```
+
+**Pipeline B** waits for it:
+
+```json
+{
+  "steps": [
+    {
+      "step_ref": "wait-for-batch",
+      "step_type": "wait_for_event",
+      "event_key": "batch-done:{{batch_id}}"
+    },
+    {
+      "step_ref": "aggregate",
+      "step_type": "job",
+      "job_id": "job_01ma47ahe9f5y8f1eydvgg26r8",
+      "depends_on": ["wait-for-batch"]
+    }
+  ]
+}
+```
+
+The step wakes a wait only in its own [environment](/concepts/environments). A pipeline is in the environment of the jobs it can run, so both pipelines must run jobs of the same environment, or of none. A pipeline whose jobs are in several environments, or that runs no job, is in no environment: it wakes only waits in no environment, and only a step in no environment wakes its waits. A wait in another environment waits until it times out.
+
+## Wake Many Runs at Once
+
+Send `key_prefix` in place of `key` to reach every open wait below it:
+
+```bash
+curl -X POST http://localhost:8080/v2/events \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "key_prefix": "batch-42:", "payload": { "approved": true } }'
+```
+
+One request reaches at most 1,000 keys. [Send to Many Keys](/concepts/waits#send-to-many-keys) shows how to reach the rest.
+
+The runs that an event wakes count against the enqueue rate of the project like any other. When the project is over its rate, the event stays stored, and Strait tries again until the rate allows it.
+
+An event does not pass an approval step. Answer that with `POST /v2/approvals/{approval_id}/decide`.
+
+## Follow a Wait
+
+```bash
+curl -N "http://localhost:8080/v2/waits/$STRAIT_WAIT_ID/stream" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+```
+
+The stream closes when the wait is `received`, `timed_out` or `canceled`.
+
+## Related
+
+- [Waits](/concepts/waits): everything a wait can do.
+- [Event Sources](/concepts/event-sources): how events come in.
+- [Pipeline Approvals](/guides/pipeline-approvals): steps that wait for a person.

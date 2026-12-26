@@ -1,109 +1,109 @@
-import { Badge } from "@strait/ui/components/badge";
-import { IdCell } from "@strait/ui/components/id-cell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+import { Badge } from "@setluca/ui/components/badge";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { Link } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
 import { RelativeTime } from "@/components/common/relative-time";
-import type { DisplayStatus, JobRun } from "@/hooks/api/types";
+import { RunKindBadge, RunTargetLink } from "@/components/runs/run-target";
+import type { RunSummary } from "@/hooks/api/types";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
+import { formatDuration } from "@/lib/format";
 import { EyeIcon, RefreshIcon, XCircleIcon } from "@/lib/icons";
+import { shortRunId } from "@/lib/run-id";
+import { runEnded, shownStatus } from "@/lib/run-status";
+import { triggerLabel } from "@/lib/status";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
 
-/** Compute human-readable duration between two ISO timestamps. */
-function formatDuration(
-  startedAt: string | null,
-  finishedAt: string | null
-): string {
-  if (!(startedAt && finishedAt)) {
-    return "\u2014";
-  }
-  const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime();
-  if (ms < 1000) {
-    return `${ms}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-  const mins = Math.floor(ms / 60_000);
-  const secs = Math.round((ms % 60_000) / 1000);
-  return `${mins}m ${secs}s`;
-}
-
 type RunColumnActions = {
-  onView?: (run: JobRun) => void;
-  onRetry?: (run: JobRun) => void;
-  onCancel?: (run: JobRun) => void;
+  onView?: (run: RunSummary) => void;
+  onReplay?: (run: RunSummary) => void;
+  /** Whether the person may replay this run. */
+  canReplay?: (run: RunSummary) => boolean;
+  onCancel?: (run: RunSummary) => void;
 };
 
 export const createRunColumns = (
   actions: RunColumnActions = {}
-): ColumnDef<JobRun>[] => [
-  createSelectColumn<JobRun>(),
+): AppColumnDef<RunSummary>[] => [
+  createSelectColumn<RunSummary>(),
   {
     accessorKey: "id",
+    size: 130,
     header: "Run ID",
     cell: ({ row }) => (
       <Link
         className="font-mono text-xs hover:underline"
         params={{ id: row.original.id }}
+        title={row.original.id}
         to="/app/runs/$id"
       >
-        {row.original.id.slice(0, 8)}
+        {shortRunId(row.original.id)}
       </Link>
     ),
   },
   {
-    accessorKey: "job_id",
-    header: "Job",
-    cell: ({ row }) => <IdCell id={row.original.job_id} length={8} />,
+    accessorKey: "kind",
+    size: 100,
+    header: "Kind",
+    cell: ({ row }) => <RunKindBadge kind={row.original.kind} />,
+  },
+  {
+    id: "target",
+    size: 190,
+    header: "Target",
+    cell: ({ row }) => <RunTargetLink run={row.original} />,
   },
   {
     accessorKey: "status",
+    size: 120,
     header: "Status",
-    cell: ({ row }) => (
-      <StatusBadge status={row.original.status as DisplayStatus} />
-    ),
+    cell: ({ row }) => <StatusBadge status={shownStatus(row.original)} />,
   },
   {
     id: "duration",
+    size: 90,
     header: "Duration",
     cell: ({ row }) =>
-      formatDuration(
-        row.original.started_at ?? null,
-        row.original.finished_at ?? null
-      ),
+      row.original.started_at && row.original.finished_at
+        ? formatDuration(row.original.started_at, row.original.finished_at)
+        : "-",
   },
   {
     accessorKey: "attempt",
+    size: 80,
     header: "Attempt",
+    cell: ({ row }) => row.original.attempt ?? "-",
   },
   {
     accessorKey: "triggered_by",
+    size: 150,
     header: "Trigger",
     cell: ({ row }) => (
-      <Badge className="capitalize" variant="outline">
-        {row.original.triggered_by}
-      </Badge>
+      <Badge variant="outline">{triggerLabel(row.original.triggered_by)}</Badge>
     ),
   },
   {
     accessorKey: "created_at",
+    size: 120,
     header: "Started",
     cell: ({ row }) => <RelativeTime value={row.original.created_at} />,
   },
-  createActionsColumn<JobRun>([
+  createActionsColumn<RunSummary>([
     {
       label: "View",
       icon: EyeIcon,
       onClick: (row) => actions.onView?.(row.original),
     },
     {
-      label: "Retry",
-      hidden: !actions.onRetry,
+      label: "Replay",
+      hidden: !actions.onReplay,
       icon: RefreshIcon,
-      onClick: (row) => actions.onRetry?.(row.original),
+      isAvailable: (run) =>
+        runEnded(run.status) && (actions.canReplay?.(run) ?? true),
+      onClick: (row) => actions.onReplay?.(row.original),
     },
     {
       label: "Cancel",
+      hidden: !actions.onCancel,
+      isAvailable: (run) => !runEnded(run.status),
       icon: XCircleIcon,
       onClick: (row) => actions.onCancel?.(row.original),
     },

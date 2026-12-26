@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -18,6 +19,7 @@ import (
 // no OTEL SDK is registered, which is the state during plain `go test`.
 
 func TestMetrics_SingletonIsShared(t *testing.T) {
+	t.Parallel()
 	a, err := Metrics()
 	require.NoError(t, err)
 
@@ -28,17 +30,19 @@ func TestMetrics_SingletonIsShared(t *testing.T) {
 }
 
 func TestRecordPartitionStats_NilSafe(t *testing.T) {
+	t.Parallel()
 	var m *QueueMetrics
 	// Must not panic.
-	m.RecordPartitionStats(context.Background(), "job_runs_p2026_04", PartitionStats{LiveTuples: 10})
+	m.RecordPartitionStats(context.Background(), "runs", PartitionStats{LiveTuples: 10})
 }
 
 func TestRecordPartitionStats_HotRatioNoDivByZero(t *testing.T) {
+	t.Parallel()
 	m, err := Metrics()
 	require.NoError(t, err)
 
 	// TotalUpdates=0 must not panic, must not record a ratio.
-	m.RecordPartitionStats(context.Background(), "job_runs_p_empty", PartitionStats{
+	m.RecordPartitionStats(context.Background(), "run_slots", PartitionStats{
 		LiveTuples:   100,
 		TotalUpdates: 0,
 		HotUpdates:   0,
@@ -46,10 +50,11 @@ func TestRecordPartitionStats_HotRatioNoDivByZero(t *testing.T) {
 }
 
 func TestRecordPartitionStats_BasicRatio(t *testing.T) {
+	t.Parallel()
 	m, err := Metrics()
 	require.NoError(t, err)
 
-	m.RecordPartitionStats(context.Background(), "job_runs_p2026_04", PartitionStats{
+	m.RecordPartitionStats(context.Background(), "runs", PartitionStats{
 		LiveTuples:     500,
 		DeadTuples:     50,
 		TotalUpdates:   200,
@@ -66,10 +71,10 @@ func TestPartitionMetricLabelBoundsPartitionNames(t *testing.T) {
 		partition string
 		want      string
 	}{
-		{name: "root table", partition: "job_runs", want: "job_runs"},
-		{name: "monthly partition", partition: "job_runs_p2026_04", want: "job_runs_partition"},
+		{name: "runs", partition: "runs", want: "runs"},
+		{name: "attempts", partition: "run_attempts", want: "run_attempts"},
 		{name: "empty", partition: "", want: "unknown"},
-		{name: "tenant controlled", partition: "job_runs_project_a", want: "other"},
+		{name: "tenant controlled", partition: "runs_project_a", want: "other"},
 	}
 
 	for _, tt := range tests {
@@ -81,6 +86,7 @@ func TestPartitionMetricLabelBoundsPartitionNames(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // resets a package metrics singleton
 func TestResetMetricsForTest_AllowsReinit(t *testing.T) {
 	m1, err := Metrics()
 	require.NoError(t, err)
@@ -91,6 +97,7 @@ func TestResetMetricsForTest_AllowsReinit(t *testing.T) {
 	assert.NotSame(t, m1, m2)
 }
 
+//nolint:paralleltest // resets a package metrics singleton
 func TestQueueMetrics_AllFieldsInitialized(t *testing.T) {
 	ResetMetricsForTest()
 	defer ResetMetricsForTest()
@@ -109,6 +116,7 @@ func TestQueueMetrics_AllFieldsInitialized(t *testing.T) {
 }
 
 func TestQueueMetrics_NoBannedFieldNames(t *testing.T) {
+	t.Parallel()
 	banned := map[string]struct{}{
 		"ProjectID": {},
 		"JobID":     {},
@@ -126,6 +134,7 @@ func TestQueueMetrics_NoBannedFieldNames(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestPgQueBackgroundErrorIncrementsBoundedCounter(t *testing.T) {
 	reader := setupQueueMetricsReader(t)
 
@@ -140,6 +149,7 @@ func TestPgQueBackgroundErrorIncrementsBoundedCounter(t *testing.T) {
 		"other"))
 }
 
+//nolint:paralleltest // swaps the global meter provider
 func TestPgQueConsumerLagRecordsGauge(t *testing.T) {
 	reader := setupQueueMetricsReader(t)
 
@@ -222,10 +232,11 @@ func queueMetricAttrEq(set attribute.Set, key, want string) bool {
 }
 
 func TestRecordPartitionStats_AllGaugesExercised(t *testing.T) {
+	t.Parallel()
 	m, err := Metrics()
 	require.NoError(t, err)
 
-	m.RecordPartitionStats(context.Background(), "job_runs_p2026_04", PartitionStats{
+	m.RecordPartitionStats(context.Background(), "runs", PartitionStats{
 		LiveTuples:     1000,
 		DeadTuples:     100,
 		TotalUpdates:   500,
@@ -235,10 +246,11 @@ func TestRecordPartitionStats_AllGaugesExercised(t *testing.T) {
 }
 
 func TestRecordPartitionStats_ZeroLiveTuples(t *testing.T) {
+	t.Parallel()
 	m, err := Metrics()
 	require.NoError(t, err)
 
-	m.RecordPartitionStats(context.Background(), "job_runs_empty", PartitionStats{
+	m.RecordPartitionStats(context.Background(), "run_events", PartitionStats{
 		LiveTuples:     0,
 		DeadTuples:     0,
 		TotalUpdates:   0,
@@ -248,10 +260,11 @@ func TestRecordPartitionStats_ZeroLiveTuples(t *testing.T) {
 }
 
 func TestRecordPartitionStats_MaxValues(t *testing.T) {
+	t.Parallel()
 	m, err := Metrics()
 	require.NoError(t, err)
 
-	m.RecordPartitionStats(context.Background(), "job_runs_big", PartitionStats{
+	m.RecordPartitionStats(context.Background(), "run_attempts", PartitionStats{
 		LiveTuples:     1<<62 - 1,
 		DeadTuples:     1<<62 - 1,
 		TotalUpdates:   1<<62 - 1,
@@ -261,14 +274,15 @@ func TestRecordPartitionStats_MaxValues(t *testing.T) {
 }
 
 func TestPartitionMetricLabel_BoundsCardinality(t *testing.T) {
+	t.Parallel()
 	tests := map[string]string{
-		"job_runs":              "job_runs",
-		"job_runs_p2026_04":     "job_runs_partition",
-		"job_runs_p9999_12":     "job_runs_partition",
-		"":                      "unknown",
-		"customer_123_job_runs": "other",
-		"job_runs_p2026_13":     "other",
-		"job_runs_p2026_04_x":   "other",
+		"runs":              "runs",
+		"run_attempts":      "run_attempts",
+		"run_slots":         "run_slots",
+		"run_events":        "run_events",
+		"":                  "unknown",
+		"customer_123_runs": "other",
+		"runs_p2026_04":     "other",
 	}
 	for partition, want := range tests {
 		assert.Equal(t,
@@ -277,27 +291,23 @@ func TestPartitionMetricLabel_BoundsCardinality(t *testing.T) {
 }
 
 func TestPartitionMetricLabel_FuzzSeedsCollapseUnboundedNames(t *testing.T) {
-	for _, partition := range []string{
-		"job_runs_p2026_04",
-		"job_runs_p2027_05",
-		"job_runs_p2028_06",
+	t.Parallel()
+	for _, table := range []string{
+		"runs_p2026_04",
+		"runs_p2027_05",
 		"tenant_a_jobs",
 		"tenant_b_jobs",
 		"tenant_c_jobs",
 	} {
-		got := partitionMetricLabel(partition)
-		assert.False(t,
-			got != "job_runs_partition" &&
-				got !=
-					"other")
+		assert.Equal(t, "other", partitionMetricLabel(table))
 	}
 }
 
 // FuzzPartitionLabelCardinality ensures arbitrary partition label values
 // never cause the recorder to panic and always collapses to the bounded label set.
 func FuzzPartitionLabelCardinality(f *testing.F) {
-	f.Add("job_runs")
-	f.Add("job_runs_p2026_04")
+	f.Add("runs")
+	f.Add("run_attempts")
 	f.Add("")
 	f.Add("!!drop!!")
 	f.Fuzz(func(t *testing.T, label string) {
@@ -306,10 +316,12 @@ func FuzzPartitionLabelCardinality(f *testing.F) {
 		}
 		got := partitionMetricLabel(label)
 		allowed := map[string]bool{
-			"job_runs":           true,
-			"job_runs_partition": true,
-			"unknown":            true,
-			"other":              true,
+			"runs":         true,
+			"run_attempts": true,
+			"run_slots":    true,
+			"run_events":   true,
+			"unknown":      true,
+			"other":        true,
 		}
 		require.True(t,
 			allowed[got])
@@ -327,4 +339,51 @@ func FuzzPartitionLabelCardinality(f *testing.F) {
 			HotUpdates:   4,
 		})
 	})
+}
+
+func pgQueReturnedEventsSum(t *testing.T, reader *sdkmetric.ManualReader, reason string) int64 {
+	t.Helper()
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(context.Background(), &rm))
+	var total int64
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != "strait_queue_pgque_returned_events_total" {
+				continue
+			}
+			data, ok := m.Data.(metricdata.Sum[int64])
+			require.Truef(t, ok, "returned events data = %T, want Sum[int64]", m.Data)
+			for _, dp := range data.DataPoints {
+				if queueMetricAttrEq(dp.Attributes, "reason", reason) {
+					total += dp.Value
+				}
+			}
+		}
+	}
+	return total
+}
+
+// TestPgQueReturnedEventsAreCounted pins RUNS-185: events a claim leaves behind
+// are counted by why they went back, and only once the return was written. It is
+// serial because it installs a global meter provider.
+//
+//nolint:paralleltest // swaps the global meter provider
+func TestPgQueReturnedEventsAreCounted(t *testing.T) {
+	reader := setupQueueMetricsReader(t)
+	var execErr error
+	db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+		return pgconn.CommandTag{}, execErr
+	}}
+	q := NewPgQueQueue(db, NewPostgresRunWriter(db), PgQueConfig{})
+
+	q.nackReserved(context.Background(), 7, []int64{1, 2, 3}, pgQueReturnNotClaimable)
+	q.nackReserved(context.Background(), 7, []int64{4}, pgQueReturnInvalid)
+	q.nackReserved(context.Background(), 7, nil, pgQueReturnInvalid)
+	execErr = errors.New("connection lost")
+	q.nackReserved(context.Background(), 7, []int64{5, 6}, pgQueReturnNotClaimable)
+
+	assert.Equal(t, int64(3), pgQueReturnedEventsSum(t, reader, "not_claimable"))
+	assert.Equal(t, int64(1), pgQueReturnedEventsSum(t, reader, "invalid"))
+	assert.Equal(t, int64(1), pgQueBackgroundErrorSum(t, reader, "nack"), "a failed return is a background error")
 }

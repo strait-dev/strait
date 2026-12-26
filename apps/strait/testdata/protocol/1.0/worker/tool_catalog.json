@@ -1,0 +1,13 @@
+{
+  "toolCatalog": {
+    "tools": [
+      {
+        "name": "refund_order",
+        "description": "Refund an order.",
+        "inputSchemaJson": "eyJ0eXBlIjoib2JqZWN0IiwicHJvcGVydGllcyI6eyJvcmRlcl9pZCI6eyJ0eXBlIjoic3RyaW5nIn0sImNhcmQiOnsidHlwZSI6Im9iamVjdCIsInByb3BlcnRpZXMiOnsibnVtYmVyIjp7InR5cGUiOiJzdHJpbmcifX19fSwicmVxdWlyZWQiOlsib3JkZXJfaWQiXX0=",
+        "hiddenFields": ["/card/number"],
+        "timeoutMs": "30000"
+      }
+    ]
+  }
+}

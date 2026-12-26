@@ -10,11 +10,16 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func TestNewHealthSamplerDefaultsAndPreservesOptions(t *testing.T) {
+	t.Parallel()
 	sampler, err := NewHealthSampler(&healthSamplerFakeDB{}, 0, nil)
 	require.NoError(t, err)
 	require.Equal(t, 30*time.Second, sampler.interval)
@@ -28,6 +33,7 @@ func TestNewHealthSamplerDefaultsAndPreservesOptions(t *testing.T) {
 }
 
 func TestHealthSamplerSampleOnceRecoversPanicAndCountsIteration(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	db := &healthSamplerFakeDB{
@@ -46,7 +52,9 @@ func TestHealthSamplerSampleOnceRecoversPanicAndCountsIteration(t *testing.T) {
 	require.EqualValues(t, 1, sampler.Iterations())
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestHealthSamplerSamplePartitionsRecordsRowsAndHandlesErrors(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	ctx := context.Background()
@@ -102,7 +110,9 @@ func TestHealthSamplerSamplePartitionsRecordsRowsAndHandlesErrors(t *testing.T) 
 	})
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestHealthSamplerScalarSamplesHandleSuccessAndFailure(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	ctx := context.Background()
@@ -113,26 +123,18 @@ func TestHealthSamplerScalarSamplesHandleSuccessAndFailure(t *testing.T) {
 		assign func(dest ...any) error
 	}{
 		{
-			name:   "history live tuples",
-			sample: (*HealthSampler).sampleHistoryLiveTuples,
-			assign: func(dest ...any) error {
-				*dest[0].(*int64) = 12
-				return nil
-			},
-		},
-		{
-			name:   "stranded terminal",
-			sample: (*HealthSampler).sampleStrandedTerminal,
-			assign: func(dest ...any) error {
-				*dest[0].(*int64) = 4
-				return nil
-			},
-		},
-		{
 			name:   "oldest queued",
 			sample: (*HealthSampler).sampleOldestQueued,
 			assign: func(dest ...any) error {
 				*dest[0].(*float64) = 8.5
+				return nil
+			},
+		},
+		{
+			name:   "tick lag",
+			sample: (*HealthSampler).sampleTickLag,
+			assign: func(dest ...any) error {
+				*dest[0].(*float64) = 12.5
 				return nil
 			},
 		},
@@ -161,7 +163,9 @@ func TestHealthSamplerScalarSamplesHandleSuccessAndFailure(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestHealthSamplerQueueDepthByStatusHandlesRows(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	ctx := context.Background()
@@ -204,7 +208,41 @@ func TestHealthSamplerQueueDepthByStatusHandlesRows(t *testing.T) {
 	})
 }
 
+func TestHealthSamplerCountsSampleFailures(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	failures, err := provider.Meter("test").Int64Counter("strait_queue_health_sample_failures_total")
+	require.NoError(t, err)
+	db := &healthSamplerFakeDB{
+		queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
+			return nil, errors.New("query failed")
+		},
+	}
+	sampler := &HealthSampler{
+		db:      db,
+		metrics: &QueueMetrics{HealthSampleFailures: failures},
+		logger:  slog.New(slog.DiscardHandler),
+	}
+
+	sampler.sampleQueueDepthByStatus(ctx)
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(ctx, &rm))
+	require.Len(t, rm.ScopeMetrics, 1)
+	sum, ok := rm.ScopeMetrics[0].Metrics[0].Data.(metricdata.Sum[int64])
+	require.True(t, ok)
+	require.Len(t, sum.DataPoints, 1)
+	assert.EqualValues(t, 1, sum.DataPoints[0].Value)
+	attrs := sum.DataPoints[0].Attributes.ToSlice()
+	assert.Contains(t, attrs, attribute.String("sample", "queue_depth_by_status"))
+	assert.Contains(t, attrs, attribute.String("stage", "query"))
+}
+
 func TestHealthSamplerSkipsPgstatindexWhenExtensionUnavailable(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 
@@ -231,6 +269,7 @@ func TestHealthSamplerSkipsPgstatindexWhenExtensionUnavailable(t *testing.T) {
 }
 
 func TestHealthSamplerUsesCachedPgstatindexUnavailableState(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	db := &healthSamplerFakeDB{
@@ -251,6 +290,7 @@ func TestHealthSamplerUsesCachedPgstatindexUnavailableState(t *testing.T) {
 }
 
 func TestHealthSamplerCachesAvailablePgstatindex(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 
@@ -286,6 +326,7 @@ func TestHealthSamplerCachesAvailablePgstatindex(t *testing.T) {
 }
 
 func TestHealthSamplerPgstatindexProbeErrorIsNotCached(t *testing.T) {
+	t.Parallel()
 	metrics, err := Metrics()
 	require.NoError(t, err)
 	db := &healthSamplerFakeDB{
@@ -314,83 +355,6 @@ func TestHealthSamplerPgstatindexProbeErrorIsNotCached(t *testing.T) {
 	assert.Contains(t, db.queries[0], "to_regprocedure")
 	assert.Contains(t, db.queries[1], "to_regprocedure")
 	assert.Contains(t, db.queries[2], "FROM pgstatindex")
-}
-
-func TestHealthSamplerOutboxClaimHealthHandlesDepthAndScalarPaths(t *testing.T) {
-	metrics, err := Metrics()
-	require.NoError(t, err)
-	ctx := context.Background()
-
-	t.Run("depth query error", func(t *testing.T) {
-		db := &healthSamplerFakeDB{
-			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-				return nil, errors.New("depth failed")
-			},
-		}
-		sampler := &HealthSampler{db: db, metrics: metrics, logger: slog.New(slog.DiscardHandler)}
-
-		sampler.sampleOutboxClaimHealth(ctx)
-
-		require.Len(t, db.queries, 1)
-	})
-
-	t.Run("depth rows and scalar successes", func(t *testing.T) {
-		db := &healthSamplerFakeDB{
-			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-				return &healthSamplerRows{
-					rows: []healthSamplerRowScan{
-						func(dest ...any) error {
-							*dest[0].(*string) = "ready"
-							*dest[1].(*int64) = 2
-							return nil
-						},
-						func(...any) error {
-							return errors.New("scan failed")
-						},
-					},
-					err: errors.New("rows failed"),
-				}, nil
-			},
-			rows: []healthSamplerFakeRow{
-				{scan: func(dest ...any) error {
-					*dest[0].(*float64) = 1.5
-					return nil
-				}},
-				{scan: func(dest ...any) error {
-					*dest[0].(*int64) = 6
-					return nil
-				}},
-				{scan: func(dest ...any) error {
-					*dest[0].(*int64) = 10
-					*dest[1].(*int64) = 4
-					return nil
-				}},
-			},
-		}
-		sampler := &HealthSampler{db: db, metrics: metrics, logger: slog.New(slog.DiscardHandler)}
-
-		sampler.sampleOutboxClaimHealth(ctx)
-
-		require.Len(t, db.queries, 4)
-	})
-
-	t.Run("age expired and table stats errors", func(t *testing.T) {
-		db := &healthSamplerFakeDB{
-			queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
-				return &healthSamplerRows{}, nil
-			},
-			rows: []healthSamplerFakeRow{
-				{scan: func(...any) error { return errors.New("age failed") }},
-				{scan: func(...any) error { return errors.New("expired failed") }},
-				{scan: func(...any) error { return errors.New("table failed") }},
-			},
-		}
-		sampler := &HealthSampler{db: db, metrics: metrics, logger: slog.New(slog.DiscardHandler)}
-
-		sampler.sampleOutboxClaimHealth(ctx)
-
-		require.Len(t, db.queries, 4)
-	})
 }
 
 type healthSamplerFakeDB struct {
@@ -454,9 +418,11 @@ func (r *healthSamplerRows) Next() bool {
 	r.idx++
 	return true
 }
+
 func (r *healthSamplerRows) Scan(dest ...any) error {
 	return r.rows[r.idx-1](dest...)
 }
 func (r *healthSamplerRows) Values() ([]any, error) { return nil, nil }
+func (r *healthSamplerRows) TypeMap() *pgtype.Map   { return nil }
 func (r *healthSamplerRows) RawValues() [][]byte    { return nil }
 func (r *healthSamplerRows) Conn() *pgx.Conn        { return nil }

@@ -12,8 +12,6 @@ pre-commit:
   parallel: true
   follow: true
   commands:
-    react-doctor:
-      run: react_doctor_output=$(mktemp "${TMPDIR:-/tmp}/react-doctor-hook.XXXXXX"); if react-doctor --staged --blocking warning > "$react_doctor_output" 2>&1; then rm -f "$react_doctor_output"; else cat "$react_doctor_output" >&2; rm -f "$react_doctor_output"; printf "%s\n" "React Doctor found staged regressions." "Run react-doctor --staged --blocking warning to inspect." "Want them fixed? Ask your agent to run that command and resolve the findings." >&2; fi
     gitleaks:
       priority: 1
       run: |
@@ -21,7 +19,7 @@ pre-commit:
           gitleaks protect --staged --config=.gitleaks.toml --no-banner
         fi
       fail_text: "Secrets detected in staged files"
-      timeout: 30s
+      timeout: 120s
       skip:
         - merge
         - rebase
@@ -37,78 +35,31 @@ pre-commit:
         - merge
         - rebase
 
+# A secret is the one finding CI reports too late: by then it is public. Biome,
+# typecheck, manypkg, buf and zizmor run in the static checks of ci.yml.
 pre-push:
   follow: true
-  parallel: true
   jobs:
     - name: gitleaks
       skip:
         - run: test "${SKIP_RUN_ALL:-0}" = "1"
+      # The commits origin does not have yet. A range from master would scan the
+      # whole v2 branch again on every push.
       run: |
         if command -v gitleaks > /dev/null 2>&1; then
-          gitleaks detect --source=. --config=.gitleaks.toml --no-banner --log-opts="origin/master..HEAD"
+          gitleaks detect --source=. --config=.gitleaks.toml --no-banner --log-opts="HEAD --not --remotes=origin"
         fi
       fail_text: "Secrets detected in commits being pushed"
-      timeout: 60s
-
-    - name: manypkg_check
-      glob:
-        - "package.json"
-        - "**/package.json"
-        - "bun.lock"
-      skip:
-        - run: test "${SKIP_RUN_ALL:-0}" = "1"
-      run: bun run manypkg:check
-      fail_text: "manypkg check failed"
-      timeout: 30s
-
-    - name: biome
-      glob: "*.{ts,tsx,js,jsx,mjs,cjs,json,jsonc,css}"
-      skip:
-        - run: test "${SKIP_RUN_ALL:-0}" = "1"
-      run: bunx biome check .
-      fail_text: "biome check failed"
-      timeout: 60s
-
-    - name: typecheck
-      glob:
-        - "*.{ts,tsx,js,jsx,mjs,cjs}"
-        - "package.json"
-        - "bun.lock"
-        - "turbo.json"
-      skip:
-        - run: test "${SKIP_RUN_ALL:-0}" = "1"
-      run: bun run typecheck
-      fail_text: "typecheck failed"
-      timeout: 180s
-
-    - name: buf_lint
-      glob: "apps/strait/proto/**/*.proto"
-      skip:
-        - run: test "${SKIP_RUN_ALL:-0}" = "1"
-      run: |
-        if command -v buf > /dev/null 2>&1; then
-          cd apps/strait && buf lint
-        fi
-      fail_text: "buf lint failed (install buf: brew install bufbuild/buf/buf)"
-      timeout: 60s
-
-    - name: zizmor
-      glob:
-        - ".github/workflows/**"
-        - ".github/actions/**"
-      skip:
-        - run: test "${SKIP_RUN_ALL:-0}" = "1"
-      run: |
-        if command -v zizmor > /dev/null 2>&1; then
-          zizmor --offline .github/workflows .github/actions
-        fi
-      fail_text: "zizmor found GitHub Actions security issues (install: brew install zizmor)"
-      timeout: 30s
-
+      timeout: 120s
 
 commit-msg:
   commands:
     conventional_commits:
-      run: "grep -qE '^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert|style)(\\(.+\\))?!?: .{1,}$' {1} || (echo 'Commit message must follow Conventional Commits: type(scope): message' && exit 1)"
-      fail_text: "Commit message must follow Conventional Commits format: type(scope): message"
+      # The header is the first line, at most 100 characters, as commitlint
+      # (config-conventional) checks it in CI. perl counts characters, not
+      # bytes, whatever the locale: awk length() counts bytes in the C locale,
+      # so a header with accents or CJK text was measured longer than commitlint
+      # measures it. A character outside the BMP counts as two, as it does in
+      # the JavaScript string length commitlint uses.
+      run: "head -n 1 {1} | grep -qE '^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert|style)(\\(.+\\))?!?: .{1,}$' && perl -CS -e 'my $h = <STDIN>; chomp $h; my $n = length $h; $n += () = $h =~ /[\\x{10000}-\\x{10FFFF}]/g; exit($n <= 100 ? 0 : 1)' < {1} || (echo 'Commit message must follow Conventional Commits: type(scope): message, header at most 100 characters' && exit 1)"
+      fail_text: "Commit message must follow Conventional Commits format: type(scope): message, with a header of at most 100 characters"

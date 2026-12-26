@@ -1,61 +1,84 @@
 ---
 title: "Projects API"
-description: "Common API operations for listing, inspecting, and administering projects, including project-level audit settings."
+description: "Create, list, rename and delete projects, and read and change the settings of one."
 icon: "folder"
 ---
 
-Use the Projects API to list and inspect projects, and to manage project-level audit and quota settings.
+Use the Projects API to manage projects and their settings. [Projects](/concepts/projects) explains what a project holds.
 
 For request body fields generated from the runtime OpenAPI schema, see [Generated API Fields](/api-reference/generated-fields#projects-and-api-keys).
 
 ## Prerequisites
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
-export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
 
 ## List Projects
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/projects" \
-  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+export STRAIT_ORGANIZATION_ID=replace_with_your_organization_id
+
+curl -sS "$STRAIT_BASE_URL/v2/projects?organization_id=$STRAIT_ORGANIZATION_ID" \
+  -H "Authorization: Bearer $STRAIT_ORGANIZATION_KEY" | jq
 ```
 
-Expected result: a paginated list of projects accessible by the current API key.
+Expected result: a page of the projects of the organization. `organization_id` is needed. The call takes an organization key that is not bound to an environment, or the internal secret. A key of a project and a person get `403`: they read one project with `GET /v2/projects/{project_id}`.
 
 ## Get Project Settings
 
+The project comes from the caller, so the settings routes do not name one.
+
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/projects/$STRAIT_PROJECT_ID/settings" \
+curl -sS "$STRAIT_BASE_URL/v2/settings/general" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-Expected result: the project's current settings object.
+Expected result: the settings of the project. [Settings](/concepts/projects#settings) lists the fields.
+
+## Change Project Settings
+
+```bash
+curl -sS -X PATCH "$STRAIT_BASE_URL/v2/settings/general" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"timezone": "Europe/Paris", "retention_dead_letter_days": null}' | jq
+```
+
+Expected result: the new settings. A field you leave out stays. `null` sets a field back to its default.
 
 ## Common Operations
 
 | Operation | Method and path |
 |---|---|
-| List projects | `GET /v1/projects` |
-| Get project | `GET /v1/projects/{projectID}` |
-| Delete project | `DELETE /v1/projects/{projectID}` |
-| Get project settings | `GET /v1/projects/{projectID}/settings` |
-| Stream project activity | `GET /v1/projects/{projectID}/activity/stream` |
-| Update audit export row cap | `PUT /v1/projects/{id}/quotas/audit-export-cap` |
-| Get audit retention override | `GET /v1/projects/{id}/audit/retention` |
-| Update audit retention override | `PUT /v1/projects/{id}/audit/retention` |
-| Rotate audit signing key | `POST /v1/projects/{id}/audit/rotate-key` |
+| List projects | `GET /v2/projects` |
+| Get project | `GET /v2/projects/{project_id}` |
+| Create project | `POST /v2/projects` |
+| Rename project | `PATCH /v2/projects/{project_id}` |
+| Delete project | `DELETE /v2/projects/{project_id}` |
+| Get or change the settings | `GET` or `PATCH /v2/settings/general` |
+| Get or change who may approve | `GET` or `PATCH /v2/settings/approvals` |
+| Get or change the rules for pipelines | `GET` or `PATCH /v2/settings/pipelines` |
+| Get or change the review of webhook addresses | `GET` or `PATCH /v2/settings/url-review` |
+| See when the webhook secret was rotated | `GET /v2/settings/webhook-secret` |
+| Rotate the webhook secret | `POST /v2/settings/webhook-secret/rotate` |
+| Stream project activity | `GET /v2/activity/stream` |
+
+Creating a project needs a person who is an owner or an admin of the organization, or the internal secret of the installation. An API key cannot create one.
+
+Suspending a project, rotating its audit signing key and recording the members of an organization are for whoever runs the installation: see [Instance API](/api-reference/admin-ops).
 
 ## Failure Cases
 
 | Status | Meaning |
 |---|---|
-| `400` | Query or body is invalid. |
-| `401` | API key missing or invalid. |
-| `403` | API key does not have permission for the project, or the operation is admin-only. |
-| `404` | Project does not exist or is not accessible by this API key. |
+| `400` | A value is not allowed, such as a retention longer than the installation allows. |
+| `401` | Credentials are missing or invalid. |
+| `403` | The caller lacks the permission, or the project is suspended. |
+| `404` | The project does not exist, or the caller cannot open it. |
+| `409` | The slug is taken, or the project to delete still has runs that have not ended. |
+| `422` | The body has a field that the route does not know. `details` names it. |
 | `503` | The project activity stream is temporarily unavailable. |
 
 ## Next

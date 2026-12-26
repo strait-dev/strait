@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestDispatchSecretsUsesExecutorCacheAcrossContexts(t *testing.T) {
@@ -19,11 +19,11 @@ func TestDispatchSecretsUsesExecutorCacheAcrossContexts(t *testing.T) {
 	store := &mockExecutorStore{
 		listSecretsFn: func(_ context.Context, _, _ string) ([]domain.JobSecret, error) {
 			calls.Add(1)
-			return []domain.JobSecret{{SecretKey: "TOKEN", Value: "secret"}}, nil
+			return []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("secret"))}}, nil
 		},
 	}
-	exec := NewExecutor(ExecutorConfig{Store: store})
-	job := &domain.Job{ID: "job-1", EnvironmentID: "env-1"}
+	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
+	job := &domain.Job{ID: "job-1", ProjectID: "project-1", EnvironmentID: "env-1"}
 
 	first, err := exec.dispatchSecrets(context.Background(), job)
 	require.NoError(t, err)
@@ -33,10 +33,10 @@ func TestDispatchSecretsUsesExecutorCacheAcrossContexts(t *testing.T) {
 	require.Equal(t, int64(1), calls.Load())
 	require.Equal(t, first, second)
 
-	second[0].Value = "mutated"
+	second[0].Value = domain.NewSecretValue([]byte("mutated"))
 	third, err := exec.dispatchSecrets(context.Background(), job)
 	require.NoError(t, err)
-	require.Equal(t, "secret", third[0].Value)
+	require.Equal(t, "secret", string(third[0].Value.Reveal()))
 }
 
 func TestExecutorMetadataCacheSingleflightsConcurrentMisses(t *testing.T) {
@@ -47,13 +47,11 @@ func TestExecutorMetadataCacheSingleflightsConcurrentMisses(t *testing.T) {
 	var wg sync.WaitGroup
 	errCh := make(chan error, 32)
 	for range 32 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			got, err := cache.Load(context.Background(), "secrets:job-1:env-1", func(context.Context) ([]domain.JobSecret, error) {
 				calls.Add(1)
 				time.Sleep(10 * time.Millisecond)
-				return []domain.JobSecret{{SecretKey: "TOKEN", Value: "secret"}}, nil
+				return []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("secret"))}}, nil
 			})
 			if err != nil {
 				errCh <- err
@@ -62,7 +60,7 @@ func TestExecutorMetadataCacheSingleflightsConcurrentMisses(t *testing.T) {
 			if len(got) != 1 {
 				errCh <- context.Canceled
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errCh)
@@ -80,7 +78,7 @@ func TestExecutorMetadataCacheExpires(t *testing.T) {
 	var calls atomic.Int64
 	load := func(context.Context) ([]domain.JobSecret, error) {
 		calls.Add(1)
-		return []domain.JobSecret{{SecretKey: "TOKEN", Value: "secret"}}, nil
+		return []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("secret"))}}, nil
 	}
 
 	_, err := cache.Load(context.Background(), "secrets:job-1:env-1", load)
@@ -92,15 +90,38 @@ func TestExecutorMetadataCacheExpires(t *testing.T) {
 	require.Equal(t, int64(2), calls.Load())
 }
 
-func TestCloneWebhookSubscriptionsCopiesEventTypes(t *testing.T) {
+func TestExecutorMetadataCacheLoadOutlivesACallerThatGivesUp(t *testing.T) {
 	t.Parallel()
 
-	subs := []domain.WebhookSubscription{{
-		ID:         "sub-1",
-		EventTypes: []string{domain.WebhookEventRunCompleted},
-	}}
-	cloned := cloneWebhookSubscriptions(subs)
-	cloned[0].EventTypes[0] = domain.WebhookEventRunFailed
+	t.Run("DUR-430 a caller that gives up does not fail the dispatch that shares its load", func(t *testing.T) {
+		t.Parallel()
+		cache := newExecutorMetadataCache(time.Minute, cloneJobSecrets)
+		started := make(chan struct{})
+		ctx, giveUp := context.WithCancel(t.Context())
+		defer giveUp()
+		var wg sync.WaitGroup
+		var firstErr, secondErr error
+		var second []domain.JobSecret
+		wg.Go(func() {
+			_, firstErr = cache.Load(ctx, "secrets:job-1:env-1", func(ctx context.Context) ([]domain.JobSecret, error) {
+				close(started)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+		})
+		<-started
+		wg.Go(func() {
+			second, secondErr = cache.Load(t.Context(), "secrets:job-1:env-1", func(context.Context) ([]domain.JobSecret, error) {
+				return []domain.JobSecret{{SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("secret"))}}, nil
+			})
+		})
+		time.Sleep(50 * time.Millisecond) // the second caller waits on the first one's load
+		giveUp()
+		wg.Wait()
 
-	require.Equal(t, domain.WebhookEventRunCompleted, subs[0].EventTypes[0])
+		require.ErrorIs(t, firstErr, context.Canceled)
+		require.NoError(t, secondErr)
+		require.Len(t, second, 1)
+		require.Equal(t, "secret", string(second[0].Value.Reveal()))
+	})
 }

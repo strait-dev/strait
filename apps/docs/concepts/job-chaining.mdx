@@ -1,103 +1,81 @@
 ---
 title: "Job Chaining"
-description: "Trigger a follow-up job or workflow after a job completes or fails."
+description: "Run one job after another as a pipeline of two steps."
 ---
 
 ## Common Tasks
 
 - [Create a production job](/guides/production-job)
-- [Inspect chained runs](/guides/inspect-runs)
-- [Use workflows for multi-step work](/use-cases/multi-step-workflows)
+- [Inspect runs](/guides/inspect-runs)
+- [Use pipelines for multi-step work](/use-cases/multi-step-pipelines)
 
-Job chaining connects simple sequences without creating a full workflow.
+To run a job after another one finishes, define a [pipeline](/concepts/pipelines) with two steps. A job has no setting for what comes after it.
 
-Use it when one job should start another job after it finishes.
+## After a Success
 
-## When to Use Chaining
+The second step names the first in `depends_on`. It starts once, after the first step completes:
 
-Use chaining for short, linear flows:
-
-```text
-ingest-file -> normalize-file -> send-summary
+```json
+{
+  "name": "Payment result",
+  "slug": "payment-result",
+  "steps": [
+    { "step_ref": "charge", "job_id": "job_01ma47ahe7fhfrztc0j3r8me8g" },
+    {
+      "step_ref": "notify",
+      "job_id": "job_01ma47ahe9f5y8f1eydvgg26r8",
+      "depends_on": ["charge"],
+      "payload": {
+        "user_id": "{{parent_outputs.charge.user.id}}",
+        "amount": "{{parent_outputs.charge.payment.amount}}"
+      }
+    }
+  ]
+}
 ```
 
-Use [workflows](/concepts/workflows) when you need parallel steps, branching, approvals, waits, or a flow that several teams need to inspect.
+Trigger the pipeline instead of the first job. If `charge` returns `{"user":{"id":"user_abc123"},"payment":{"amount":49.99}}`, the payload of `notify` has `user_id` and `amount` from it, beside the pipeline's own payload and `parent_outputs`.
 
-If a chain grows beyond three or four steps, a workflow is usually easier to operate.
+## After a Failure
 
-## Success and Failure Triggers
+Let the first step fail without ending the pipeline, and give the second step a [condition](/concepts/pipelines#conditions):
 
-Configure the next action on the job:
+```json
+{
+  "steps": [
+    { "step_ref": "charge", "job_id": "job_01ma47ahe7fhfrztc0j3r8me8g", "on_failure": "continue" },
+    {
+      "step_ref": "alert",
+      "job_id": "job_01ma47ahebfxrranh84rrpp8sh",
+      "depends_on": ["charge"],
+      "condition": { "type": "step_status", "step_ref": "charge", "status": "failed" }
+    }
+  ]
+}
+```
 
-| Field | Runs when |
+`alert` runs only when `charge` fails. The pipeline run itself completes, because the failure was handled.
+
+## Loops
+
+A pipeline cannot start itself again, directly or through other pipelines. A definition that would close such a loop is refused when you save it. See [Sub-pipelines](/concepts/pipelines#loops-between-pipelines).
+
+## Job Dependencies
+
+A pipeline starts the second job for you. A dependency instead holds back a run that something else starts: while the job it depends on has not ended as required, a triggered run is created with the status `waiting`. Create one with `POST /v2/jobs/{job_id}/dependencies`. Its `condition` says which end of the other job's latest finished run releases the waiting run:
+
+| Condition | Released by a run that |
 | :--- | :--- |
-| `on_complete_trigger_job` | This job completes successfully. |
-| `on_complete_trigger_workflow` | This job completes successfully. |
-| `on_failure_trigger_job` | This job reaches a terminal failure state. |
-| `on_failure_trigger_workflow` | This job reaches a terminal failure state. |
+| `completed` (default) | completed |
+| `failed` | failed, timed out, expired or became a dead letter |
+| `any` | ended with any status, canceled included |
 
-A job can define both success and failure triggers.
+A canceled run therefore releases only `any` dependencies. This is the same whether it was canceled alone, in bulk, with its parent run or with its pipeline run. Runs that depend on `completed` or `failed` stay `waiting` until a later run of that job meets the condition.
 
-## Payload Mapping
-
-By default, the next job receives the completed job's result.
-
-Use `on_complete_payload_mapping` to pass only the fields the next job needs.
-
-```json
-{
-  "on_complete_trigger_job": "process-payment-result",
-  "on_complete_payload_mapping": {
-    "user_id": "user.id",
-    "amount": "payment.amount"
-  }
-}
-```
-
-If the first job returns:
-
-```json
-{
-  "user": { "id": "user_abc123" },
-  "payment": { "amount": 49.99 }
-}
-```
-
-The next job receives:
-
-```json
-{
-  "user_id": "user_abc123",
-  "amount": 49.99
-}
-```
-
-## Failure Payloads
-
-Failure triggers receive a payload with the failed run and error details.
-
-```json
-{
-  "source_job_id": "job_abc123",
-  "source_run_id": "run_def456",
-  "status": "failed",
-  "attempt": 3,
-  "error": "connection refused",
-  "error_class": "connection",
-  "original_input": {}
-}
-```
-
-Use failure chains for notifications, cleanup, or a recovery job that can safely retry a separate path.
-
-## Loop Protection
-
-Every run carries the depth of the chain that produced it, and Strait stops following the chain once that depth reaches 10.
-
-For example, if job A triggers job B and job B triggers job A, the runs climb one level per hop until the tenth, where the next downstream trigger is skipped. A misconfigured cycle cannot run forever.
+When the waiting run has an idempotency key, or a `dependency_key` in its metadata, only runs of the other job with the same key count.
 
 ## Related
 
 - [Jobs](/concepts/jobs)
-- [Workflows](/concepts/workflows)
+- [Pipelines](/concepts/pipelines)
 - [Handle Failed Runs](/guides/handle-failed-runs)

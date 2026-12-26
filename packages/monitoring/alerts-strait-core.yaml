@@ -13,7 +13,7 @@ groups:
           description: "More than 10% of dispatches are failing. Check target endpoints and network."
 
       - alert: StraitDispatchLatencyHigh
-        expr: histogram_quantile(0.95, rate(strait_dispatch_duration_bucket[5m])) > 5
+        expr: histogram_quantile(0.95, sum(rate(strait_worker_dispatch_duration_seconds_bucket[5m])) by (le)) > 5
         for: 10m
         labels:
           severity: warning
@@ -37,12 +37,12 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Dead letter queue has items"
-          description: "Failed jobs are in the DLQ. Investigate and replay or discard."
+          summary: "A job is past its DLQ alert threshold"
+          description: "The reaper log names each job. Investigate and replay or discard its dead letters."
 
       # Worker pool health
       - alert: StraitPoolTasksDropped
-        expr: rate(strait_pool_dropped_tasks_total[5m]) > 0
+        expr: rate(strait_worker_pool_dropped_total[5m]) > 0
         for: 5m
         labels:
           severity: critical
@@ -51,7 +51,7 @@ groups:
           description: "Pool is stopped or saturated. Check shutdown behavior and concurrency."
 
       - alert: StraitPoolSaturated
-        expr: strait_pool_waiting_tasks > 50
+        expr: strait_worker_pool_waiting > 50
         for: 10m
         labels:
           severity: warning
@@ -70,7 +70,7 @@ groups:
           description: "Webhook delivery failures are elevated. Check endpoint health and circuit breaker state."
 
       - alert: StraitWebhookCircuitOpen
-        expr: strait_webhook_circuit_breaker_state == 1
+        expr: strait_webhook_circuit_breaker_endpoints{state="open"} > 0
         for: 1m
         labels:
           severity: critical
@@ -78,15 +78,15 @@ groups:
           summary: "Webhook circuit breaker is open"
           description: "An endpoint's circuit breaker tripped. Deliveries are being short-circuited."
 
-      # Workflow health
-      - alert: StraitWorkflowStalledRuns
-        expr: rate(strait_workflow_stalled_runs_total[10m]) > 0
+      # Pipeline health
+      - alert: StraitPipelineStalledRuns
+        expr: rate(strait_pipeline_stalled_runs_total[10m]) > 0
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "Stalled workflow runs detected"
-          description: "The reaper found workflows stuck in an intermediate state."
+          summary: "Stalled pipeline runs detected"
+          description: "The reaper found pipelines stuck in an intermediate state."
 
       # DB pool health
       - alert: StraitDBPoolExhausted
@@ -127,6 +127,20 @@ groups:
         annotations:
           summary: "Event triggers are timing out"
           description: "Events are not being received before their timeout. Check event producers."
+
+      # Background tasks. The second part finds the first failure of a process, whose series starts at 1.
+      - alert: StraitBackgroundTaskFailed
+        expr: |
+          increase(strait_background_task_failures_total[15m]) > 0
+          or
+          (strait_background_task_failures_total > 0 unless strait_background_task_failures_total offset 15m)
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A background task failed and nothing handled it"
+          runbook_url: https://docs.strait.dev/operations/background-task-failures
+          description: "A background task panicked, lost an error or ignored its stop ({{ $labels.kind }}). The log of the process names the task."
 
       # Notification delivery
       - alert: StraitNotificationDeliveryFailures
@@ -169,7 +183,7 @@ groups:
 
       # PubSub
       - alert: StraitPubSubPublishFailures
-        expr: sum(rate(strait_pubsub_publish_errors_total[5m])) > 0
+        expr: sum(rate(strait_events_outbox_sink_errors_total{sink="realtime"}[5m])) > 0
         for: 5m
         labels:
           severity: warning

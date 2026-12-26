@@ -29,10 +29,30 @@ func InitProfiling(cfg ProfilingConfig) (shutdown func(), err error) {
 
 	EnableRuntimeProfiling(DefaultMutexProfileFraction, DefaultBlockProfileRate)
 
-	profiler, err := pyroscope.Start(pyroscope.Config{
+	profiler, err := pyroscope.Start(pyroscopeConfig(cfg))
+	if err != nil {
+		return nil, fmt.Errorf("start pyroscope profiler: %w", err)
+	}
+
+	return func() {
+		_ = profiler.Stop()
+	}, nil
+}
+
+// pyroscopeConfig maps the profiling settings onto the Pyroscope client. The
+// client's AuthToken field is deprecated and the client logs a warning on every
+// upload that uses it, so the token travels as the bearer Authorization header
+// the client documents for a custom setup. PYROSCOPE_AUTH_TOKEN keeps its
+// meaning: the same bearer token reaches the server.
+func pyroscopeConfig(cfg ProfilingConfig) pyroscope.Config {
+	var headers map[string]string
+	if cfg.AuthToken != "" {
+		headers = map[string]string{"Authorization": "Bearer " + cfg.AuthToken}
+	}
+	return pyroscope.Config{
 		ApplicationName: cfg.ServiceName,
 		ServerAddress:   cfg.Endpoint,
-		AuthToken:       cfg.AuthToken,
+		HTTPHeaders:     headers,
 		Tags:            map[string]string{"environment": cfg.Environment},
 		ProfileTypes: []pyroscope.ProfileType{
 			pyroscope.ProfileCPU,
@@ -46,14 +66,7 @@ func InitProfiling(cfg ProfilingConfig) (shutdown func(), err error) {
 			pyroscope.ProfileBlockCount,
 			pyroscope.ProfileBlockDuration,
 		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("start pyroscope profiler: %w", err)
 	}
-
-	return func() {
-		_ = profiler.Stop()
-	}, nil
 }
 
 // EnableRuntimeProfiling configures process-wide mutex and block profiling

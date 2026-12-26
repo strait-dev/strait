@@ -1,40 +1,35 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "../../fixtures";
+
+/** The number under a label. */
+const numberUnder = (page: Page, label: string) =>
+  page
+    .getByRole("term")
+    .filter({ hasText: label })
+    .locator("xpath=following-sibling::dd[1]");
 
 test.describe("Dashboard Metrics", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto("/app/dashboard");
   });
 
-  test("total runs card shows numeric value", async ({ page }) => {
-    const card = page.getByText("Total runs (24h)").locator("..");
-    await expect(card).toBeVisible();
-  });
-
-  test("success rate card shows percentage", async ({ page }) => {
-    const card = page.getByText("Success rate").locator("../..");
-    await expect(card).toBeVisible();
-    await expect(card).toContainText("%");
-  });
-
-  test("failed runs card shows numeric value", async ({ page }) => {
-    const card = page.getByText("Failed runs", { exact: true }).locator("..");
-    await expect(card).toBeVisible();
-  });
-
-  test("queued card shows numeric value", async ({ page }) => {
-    const card = page.getByText("Queued").locator("..");
-    await expect(card).toBeVisible();
-  });
-
-  test("metrics cards render in a grid layout", async ({ page }) => {
-    const cards = page.locator("[class*='grid'] > div").filter({
-      has: page.locator("text=/Total runs|Success rate|Failed runs|Queued/"),
+  for (const label of ["Failed runs", "Finished runs"]) {
+    test(`${label} shows a number`, async ({ page }) => {
+      await expect(numberUnder(page, label)).toHaveText(/^[\d,]+$/);
     });
-    await expect(cards.first()).toBeVisible();
+  }
+
+  test("p95 duration shows a duration or says that it is not known", async ({
+    page,
+  }) => {
+    await expect(numberUnder(page, "p95 duration")).toHaveText(/\d|n\/a/);
   });
 
-  test("empty state shows zero values gracefully", async ({ page }) => {
-    await expect(page.getByText("Total runs (24h)")).toBeVisible();
-    await expect(page.getByText("0.0%")).toBeVisible();
+  test("success rate is a formatted percentage, or says that nothing ran", async ({
+    page,
+  }) => {
+    await expect(numberUnder(page, "Success rate")).toHaveText(
+      /^(\d{1,2}\.\d%|100%|No runs)$/
+    );
   });
 });

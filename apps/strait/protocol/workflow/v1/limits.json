@@ -1,0 +1,157 @@
+{
+  "description": "Every limit of the protocol. The reason for each is in the protocol document.",
+  "limits": {
+    "inline_bytes": {
+      "value": 32768,
+      "what": "Start value of limits.inline_bytes: a larger result is uploaded. The save of 50 KB took 100 to 180 ms"
+    },
+    "inline_bytes_max": {
+      "value": 262144,
+      "what": "No result, input or output is taken inline above this"
+    },
+    "value_bytes": {
+      "value": 10485760,
+      "what": "The largest value at all"
+    },
+    "error_bytes": {
+      "value": 65536,
+      "what": "type, message and data of an error together"
+    },
+    "save_request_bytes": {
+      "value": 1048576,
+      "what": "The body of one save"
+    },
+    "save_request_steps": {
+      "value": 100,
+      "what": "The steps of one save"
+    },
+    "saves_in_flight": {
+      "value": 8,
+      "what": "The saves of one call without an answer"
+    },
+    "journal_page_bytes": {
+      "value": 1048576,
+      "what": "The rows of one page, as JSON. One row always fits"
+    },
+    "resolved_bytes": {
+      "value": 1048576,
+      "what": "The resolved rows of one answer"
+    },
+    "outcome_bytes": {
+      "value": 1048576,
+      "what": "The answer of serve()"
+    },
+    "call_bytes": {
+      "value": 4194304,
+      "what": "The body of a call. Vercel takes 4.5 MB"
+    },
+    "steps": {
+      "value": 1000,
+      "what": "Start value of limits.steps: the rows of one journal. A project can change it"
+    },
+    "steps_max": {
+      "value": 10000,
+      "what": "The most steps a project can set"
+    },
+    "branches": {
+      "value": 200,
+      "what": "Start value of limits.branches: the branches of one all, race or select. A project can change it"
+    },
+    "branches_max": {
+      "value": 1000,
+      "what": "The most branches a project can set"
+    },
+    "invoke_depth": {
+      "value": 10,
+      "what": "Workflows that start each other"
+    },
+    "name_characters": {
+      "value": 255,
+      "what": "A step name, a label, a slug"
+    },
+    "branch_path_bytes": {
+      "value": 2048,
+      "what": "A branch path"
+    },
+    "event_key_characters": {
+      "value": 512,
+      "what": "An event key"
+    },
+    "code_version_characters": {
+      "value": 128,
+      "what": "A code version"
+    },
+    "json_depth": {
+      "value": 100,
+      "what": "How deep a value nests"
+    },
+    "wait_ms": {
+      "value": 2592000000,
+      "what": "A sleep or a timeout: 30 days"
+    },
+    "budget_ms_http": {
+      "value": 20000,
+      "what": "Start value of the time budget over HTTP"
+    },
+    "budget_ms_worker": {
+      "value": 300000,
+      "what": "Start value of the time budget on a worker"
+    },
+    "timeout_ms_http": {
+      "value": 60000,
+      "what": "Start value of the call timeout over HTTP"
+    },
+    "timeout_ms_worker": {
+      "value": 900000,
+      "what": "Start value of the call timeout on a worker"
+    },
+    "cleanup_timeout_ms": {
+      "value": 300000,
+      "what": "Start value of the run timeout of a cleanup run. A project can change it"
+    },
+    "cleanup_timeout_ms_min": {
+      "value": 60000,
+      "what": "The shortest cleanup timeout a project can set"
+    },
+    "cleanup_timeout_ms_max": {
+      "value": 3600000,
+      "what": "The longest cleanup timeout a project can set"
+    },
+    "run_token_margin_ms": {
+      "value": 60000,
+      "what": "A run token works this long after the call timeout"
+    },
+    "signature_window_seconds": {
+      "value": 300,
+      "what": "The age of a signature, either way"
+    },
+    "rotation_overlap_seconds": {
+      "value": 86400,
+      "what": "Both signatures are sent after a rotation"
+    },
+    "duplicate_memory_seconds": {
+      "value": 600,
+      "what": "How long a handler remembers the claims it has seen"
+    },
+    "save_retry_first_ms": {
+      "value": 100,
+      "what": "The first delay of a save that is sent again. It doubles"
+    },
+    "save_retry_most_ms": {
+      "value": 5000,
+      "what": "The longest of these delays"
+    },
+    "save_answer_timeout_ms": {
+      "value": 10000,
+      "what": "How long a client waits for one answer"
+    },
+    "version_gone_worker_ms": {
+      "value": 60000,
+      "what": "No worker had the code version for this long"
+    },
+    "register_workflows": {
+      "value": 100,
+      "what": "The workflows of one registration"
+    }
+  }
+}

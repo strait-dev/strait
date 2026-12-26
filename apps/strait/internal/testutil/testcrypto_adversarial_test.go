@@ -11,9 +11,10 @@ import (
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // TestAllGenerators_NeverEmpty verifies no generator returns an empty string.
@@ -76,7 +77,7 @@ func TestAllHexGenerators_NoCollisionIn1000(t *testing.T) {
 // multiple goroutines simultaneously.
 func TestGenerateTestSecret_ConcurrentSafe(t *testing.T) {
 	t.Parallel()
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	results := make([]string, 100)
 	for i := range 100 {
 		wg.Go(func() {
@@ -98,7 +99,7 @@ func TestGenerateTestSecret_ConcurrentSafe(t *testing.T) {
 // safe under concurrent access.
 func TestGenerateTestUserCode_ConcurrentSafe(t *testing.T) {
 	t.Parallel()
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	results := make([]string, 100)
 	for i := range 100 {
 		wg.Go(func() {

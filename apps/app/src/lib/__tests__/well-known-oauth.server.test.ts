@@ -12,6 +12,8 @@ vi.mock("@/lib/auth.server", () => ({
   }),
 }));
 
+vi.stubEnv("OAUTH_APPS_ENABLED", "true");
+
 import {
   handleWellKnownOAuthRequest,
   isWellKnownOAuthRequest,
@@ -74,5 +76,19 @@ describe("well-known OAuth metadata", () => {
 
     expect(response?.status).toBe(204);
     expect(response?.headers.get("access-control-allow-origin")).toBe("*");
+  });
+
+  it("leaves every path to the app while apps are off", async () => {
+    vi.stubEnv("OAUTH_APPS_ENABLED", "");
+    for (const path of [
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/openid-configuration",
+      "/api/auth/.well-known/openid-configuration",
+    ]) {
+      const request = new Request(`https://app.strait.dev${path}`);
+      expect(isWellKnownOAuthRequest(request)).toBe(false);
+      expect(await handleWellKnownOAuthRequest(request)).toBeNull();
+    }
+    vi.stubEnv("OAUTH_APPS_ENABLED", "true");
   });
 });

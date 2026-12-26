@@ -8,32 +8,18 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@strait/ui/components/alert-dialog";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert-dialog";
+import { Button } from "@setluca/ui/components/button";
 import {
   DataGrid,
   DataGridContainer,
   DataGridScrollArea,
   DataGridSelectionBar,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@strait/ui/components/empty";
-import { InputWithStartIcon } from "@strait/ui/components/input-with-start-icon";
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+} from "@setluca/ui/components/data-grid";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { useState } from "react";
 import { z } from "zod/v4";
@@ -41,13 +27,16 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { PageHeading } from "@/components/common/page-heading";
+import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import {
   getResourceTableInitialState,
   RESOURCE_TABLE_CLASS_NAMES,
-  RESOURCE_TABLE_EMPTY_CLASS_NAME,
 } from "@/components/tables/resource-table";
+import { TableEmpty } from "@/components/tables/table-empty";
 import { createWebhookColumns } from "@/components/tables/webhooks-columns";
+import { ProjectWebhookSecret } from "@/components/webhooks/project-webhook-secret";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { PaginatedResponse, WebhookSubscription } from "@/hooks/api/types";
 import {
@@ -58,13 +47,7 @@ import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
-import {
-  EyeIcon,
-  PlusIcon,
-  SearchIcon,
-  TrashIcon,
-  WebhookIcon,
-} from "@/lib/icons";
+import { EyeIcon, PlusIcon, TrashIcon, WebhookIcon } from "@/lib/icons";
 import { webhookResourcePermissions } from "@/lib/resource-permissions";
 import { seo } from "@/lib/seo";
 import { WEBHOOK_STATUS_OPTIONS } from "@/lib/status";
@@ -146,10 +129,10 @@ function WebhooksPage() {
       return webhooks;
     }
     return webhooks.filter((webhook) => {
-      if (selectedStatuses.includes("Active") && webhook.active) {
+      if (selectedStatuses.includes("Active") && webhook.enabled) {
         return true;
       }
-      if (selectedStatuses.includes("Inactive") && !webhook.active) {
+      if (selectedStatuses.includes("Inactive") && !webhook.enabled) {
         return true;
       }
       return false;
@@ -161,7 +144,7 @@ function WebhooksPage() {
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
   const actionPermissions = webhookResourcePermissions(permissions);
 
-  const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
+  const [rowSelection, setRowSelection] = useState<Record<string, true>>({});
   const tableData = useHydratedTableData(filteredData);
   const table = useAppReactTable({
     data: tableData.data,
@@ -172,9 +155,6 @@ function WebhooksPage() {
         : undefined,
       disabled: !tableData.isHydrated,
     }),
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     manualPagination: true,
     enableRowSelection: true,
     initialState: getResourceTableInitialState(),
@@ -195,10 +175,6 @@ function WebhooksPage() {
     (id) => rowSelection[id]
   );
 
-  const active = filteredData.filter((webhook) => webhook.active).length;
-  const inactive = filteredData.length - active;
-  const summary = { active, inactive };
-
   function handleStatusFiltersChange(statuses: string[]) {
     navigate({
       search: (prev) => ({
@@ -214,63 +190,56 @@ function WebhooksPage() {
   }
 
   const emptyState = hasProject ? (
-    <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-      <EmptyHeader>
-        <EmptyMedia media="icon" size="lg">
-          <HugeiconsIcon
-            className="text-muted-foreground"
-            icon={WebhookIcon}
-            size={24}
-          />
-        </EmptyMedia>
-        <EmptyTitle>No webhooks yet</EmptyTitle>
-        <EmptyDescription>
-          Create a webhook to receive notifications about run events.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
+    <TableEmpty
+      description="Strait can call an address of yours when a run ends, an approval waits or a budget runs low."
+      docs={{ label: "What a webhook sends", path: "/concepts/webhooks" }}
+      icon={WebhookIcon}
+      onClearFilters={
+        search.query || selectedStatuses.length > 0
+          ? () =>
+              navigate({
+                search: (prev) => ({
+                  ...prev,
+                  query: undefined,
+                  status: undefined,
+                  cursor: undefined,
+                }),
+              })
+          : undefined
+      }
+      title="No webhooks yet"
+    />
   ) : (
     <NoProjectState user={session.user} />
   );
 
   return (
     <Shell>
-      <h1 className="sr-only">Webhooks</h1>
-      {filteredData.length > 0 && (
-        <div className="flex flex-wrap items-center gap-4 pb-3 text-sm">
-          <span className="text-muted-foreground">
-            {filteredData.length} subscription
-            {filteredData.length === 1 ? "" : "s"}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <StatusBadge dotOnly size="xs" status="active" />
-            <span className="tabular-nums">{summary.active}</span>
-            <span className="text-muted-foreground">active</span>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <StatusBadge dotOnly size="xs" status="inactive" />
-            <span className="tabular-nums">{summary.inactive}</span>
-            <span className="text-muted-foreground">inactive</span>
-          </span>
-        </div>
-      )}
-
-      <div className="flex items-center gap-3 pb-2.5">
-        <InputWithStartIcon
-          aria-label="Search"
-          containerClassName="w-full max-w-[500px]"
-          icon={<HugeiconsIcon icon={SearchIcon} size={16} />}
-          onChange={(e) =>
+      <PageHeading
+        actions={
+          actionPermissions.canCreate ? (
+            <Button
+              disabled={!hasProject}
+              render={<Link to="/app/webhooks/new" />}
+              variant="brand-solid"
+            >
+              <HugeiconsIcon className="size-4" icon={PlusIcon} />
+              Create webhook
+            </Button>
+          ) : null
+        }
+        description="Strait calls these addresses when something happens to your runs."
+        title="Webhooks"
+      />
+      <div className="flex items-center gap-3">
+        <SearchField
+          onQueryChange={(query) =>
             navigate({
-              search: (prev) => ({
-                ...prev,
-                query: e.target.value || undefined,
-                cursor: undefined,
-              }),
+              search: (prev) => ({ ...prev, query, cursor: undefined }),
             })
           }
           placeholder="Search webhooks"
-          value={search.query ?? ""}
+          query={search.query}
         />
 
         <FacetedStatusFilter
@@ -281,17 +250,6 @@ function WebhooksPage() {
           }))}
           values={selectedStatuses}
         />
-
-        {actionPermissions.canCreate && (
-          <Button
-            className="ml-auto"
-            disabled={!hasProject}
-            render={<Link to="/app/webhooks/new" />}
-          >
-            <HugeiconsIcon className="mr-1.5" icon={PlusIcon} size={14} />
-            Create webhook
-          </Button>
-        )}
       </div>
 
       <div>
@@ -358,6 +316,10 @@ function WebhooksPage() {
         </DataGrid>
       </div>
 
+      {hasProject ? (
+        <ProjectWebhookSecret canRotate={permissions.canWriteWebhooks} />
+      ) : null}
+
       <AlertDialog
         onOpenChange={(open) => {
           if (!open) {
@@ -376,9 +338,9 @@ function WebhooksPage() {
               ?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete the selected webhook
-              {deleteTarget && deleteTarget.length > 1 ? "s" : ""}. Deliveries
-              in progress will not be affected.
+              Strait stops calling{" "}
+              {deleteTarget?.length === 1 ? "this address" : "these addresses"}.
+              Deliveries on their way still arrive.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -393,6 +355,7 @@ function WebhooksPage() {
                 setDeleteTarget(null);
                 setRowSelection({});
               }}
+              variant="destructive"
             >
               Delete
             </AlertDialogAction>

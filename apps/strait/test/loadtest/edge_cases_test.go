@@ -1,4 +1,4 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
@@ -11,18 +11,20 @@ import (
 	"time"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/testutil"
 )
 
 func TestEdge_NotFoundResponses(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
 	notFoundPaths := []string{
-		"/v1/jobs/nonexistent-job-id/",
-		"/v1/runs/nonexistent-run-id/",
-		"/v1/workflows/nonexistent-wf-id/",
-		"/v1/environments/nonexistent-env-id/",
-		"/v1/job-groups/nonexistent-group-id/",
-		"/v1/roles/nonexistent-role-id",
+		"/v2/jobs/" + testutil.ID("nonexistent-job-id") + "/",
+		"/v2/runs/" + testutil.ID("nonexistent-run-id") + "/",
+		"/v2/pipelines/" + testutil.ID("nonexistent-wf-id") + "/",
+		"/v2/environments/" + testutil.ID("nonexistent-env-id") + "/",
+		"/v2/job-groups/" + testutil.ID("nonexistent-group-id") + "/",
+		"/v2/roles/" + testutil.ID("nonexistent-role-id"),
 	}
 
 	var counter atomic.Int64
@@ -30,9 +32,7 @@ func TestEdge_NotFoundResponses(t *testing.T) {
 		i := counter.Add(1) - 1
 		tgt.Method = "GET"
 		tgt.URL = baseURL + notFoundPaths[i%int64(len(notFoundPaths))]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -55,12 +55,12 @@ func TestEdge_UnauthenticatedRequests(t *testing.T) {
 	mustClean(t)
 
 	unauthPaths := []string{
-		"/v1/jobs/",
-		"/v1/runs/",
-		"/v1/workflows/",
-		"/v1/roles",
-		"/v1/stats",
-		"/v1/secrets/",
+		"/v2/jobs/",
+		"/v2/runs/",
+		"/v2/pipelines/",
+		"/v2/roles",
+		"/v2/stats",
+		"/v2/secrets/",
 	}
 
 	var counter atomic.Int64
@@ -90,7 +90,7 @@ func TestEdge_InvalidAuthToken(t *testing.T) {
 
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "GET"
-		tgt.URL = baseURL + "/v1/jobs/"
+		tgt.URL = baseURL + "/v2/jobs/"
 		tgt.Header = http.Header{
 			"X-Internal-Secret": []string{"wrong-secret-value"},
 		}
@@ -111,7 +111,7 @@ func TestEdge_InvalidAuthToken(t *testing.T) {
 func TestEdge_InvalidSDKToken(t *testing.T) {
 	mustClean(t)
 
-	tgt := newSDKTargeter("POST", "/sdk/v1/runs/fake-run/heartbeat", "invalid-jwt-token", nil)
+	tgt := newBearerTargeter("POST", "/v2/sdk/runs/fake-run/heartbeat", "invalid-jwt-token", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "invalid-sdk-token", tgt)
@@ -125,7 +125,7 @@ func TestEdge_InvalidSDKToken(t *testing.T) {
 }
 
 func TestEdge_ValidationErrors(t *testing.T) {
-	mustClean(t)
+	projectID := newProject(t)
 
 	type invalidReq struct {
 		method string
@@ -134,14 +134,15 @@ func TestEdge_ValidationErrors(t *testing.T) {
 	}
 
 	invalidRequests := []invalidReq{
-		{"POST", "/v1/jobs/", `{}`},
-		{"POST", "/v1/jobs/", `{"name":"no-slug"}`},
-		{"POST", "/v1/jobs/", `{"project_id":"p","name":"n","slug":"s"}`},
-		{"POST", "/v1/workflows/", `{}`},
-		{"POST", "/v1/roles", `{}`},
-		{"POST", "/v1/environments/", `{}`},
-		{"POST", "/v1/job-groups/", `{}`},
-		{"POST", "/v1/secrets/", `{}`},
+		{"POST", "/v2/jobs/", `{}`},
+		{"POST", "/v2/jobs/", `{"name":"no-slug"}`},
+		// No endpoint_url.
+		{"POST", "/v2/jobs/", fmt.Sprintf(`{"project_id":%q,"name":"n","slug":"s"}`, projectID)},
+		{"POST", "/v2/pipelines/", `{}`},
+		{"POST", "/v2/roles", `{}`},
+		{"POST", "/v2/environments/", `{}`},
+		{"POST", "/v2/job-groups/", `{}`},
+		{"POST", "/v2/secrets/", `{}`},
 	}
 
 	var counter atomic.Int64
@@ -150,10 +151,7 @@ func TestEdge_ValidationErrors(t *testing.T) {
 		req := invalidRequests[i%int64(len(invalidRequests))]
 		tgt.Method = req.method
 		tgt.URL = baseURL + req.path
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		tgt.Body = []byte(req.body)
 		return nil
 	}
@@ -174,7 +172,7 @@ func TestEdge_ValidationErrors(t *testing.T) {
 }
 
 func TestEdge_MalformedJSON(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
 	malformedBodies := []string{
 		`{invalid json`,
@@ -188,11 +186,8 @@ func TestEdge_MalformedJSON(t *testing.T) {
 	tgt := func(tgt *vegeta.Target) error {
 		i := counter.Add(1) - 1
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/jobs/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.URL = baseURL + "/v2/jobs/"
+		tgt.Header = internalHeader()
 		tgt.Body = []byte(malformedBodies[i%int64(len(malformedBodies))])
 		return nil
 	}
@@ -209,13 +204,12 @@ func TestEdge_MalformedJSON(t *testing.T) {
 }
 
 func TestEdge_LargePayload(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-edge-large-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	// 100KB payload
 	largeData := strings.Repeat("x", 100*1024)
-	tgt := newTargeter("POST", "/v1/jobs/"+jobID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/"+jobID+"/trigger", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"data":"%s"}}`, largeData)
 	})
 
@@ -231,14 +225,14 @@ func TestEdge_LargePayload(t *testing.T) {
 }
 
 func TestEdge_EmptyBody(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
 	emptyPaths := []string{
-		"/v1/jobs/",
-		"/v1/workflows/",
-		"/v1/roles",
-		"/v1/environments/",
-		"/v1/job-groups/",
+		"/v2/jobs/",
+		"/v2/pipelines/",
+		"/v2/roles",
+		"/v2/environments/",
+		"/v2/job-groups/",
 	}
 
 	var counter atomic.Int64
@@ -246,10 +240,7 @@ func TestEdge_EmptyBody(t *testing.T) {
 		i := counter.Add(1) - 1
 		tgt.Method = "POST"
 		tgt.URL = baseURL + emptyPaths[i%int64(len(emptyPaths))]
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		tgt.Body = []byte("")
 		return nil
 	}
@@ -266,16 +257,15 @@ func TestEdge_EmptyBody(t *testing.T) {
 }
 
 func TestEdge_DuplicateSlug(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-edge-dup-" + newID()
+	projectID := newProject(t)
 	slug := "dup-slug-" + newID()
 
-	httpDo(t, "POST", "/v1/jobs/", fmt.Sprintf(
-		`{"project_id":"%s","name":"original","slug":"%s","endpoint_url":"https://example.com/orig","max_attempts":1,"timeout_secs":30}`,
+	httpDo(t, "POST", "/v2/jobs/", fmt.Sprintf(
+		`{"project_id":%q,"name":"original","slug":%q,"endpoint_url":"https://example.com/orig","max_attempts":1,"timeout_secs":30}`,
 		projectID, slug,
 	), nil)
 
-	tgt := newTargeter("POST", "/v1/jobs/", func() []byte {
+	tgt := newTargeter("POST", "/v2/jobs/", func() []byte {
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","name":"duplicate","slug":"%s","endpoint_url":"https://example.com/dup","max_attempts":1,"timeout_secs":30}`,
 			projectID, slug,
@@ -294,16 +284,13 @@ func TestEdge_DuplicateSlug(t *testing.T) {
 }
 
 func TestEdge_ConcurrentDeleteSameResource(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-edge-cdel-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.URL = baseURL + "/v2/jobs/" + jobID + "/"
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -314,27 +301,23 @@ func TestEdge_ConcurrentDeleteSameResource(t *testing.T) {
 }
 
 func TestEdge_RapidCreateDelete(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-edge-rcd-" + newID()
+	projectID := newProject(t)
 
 	var counter atomic.Int64
 	tgt := func(tgt *vegeta.Target) error {
 		i := counter.Add(1) - 1
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		if i%2 == 0 {
 			slug := "rcd-" + newID()
 			tgt.Method = "POST"
-			tgt.URL = baseURL + "/v1/jobs/"
+			tgt.URL = baseURL + "/v2/jobs/"
 			tgt.Body = fmt.Appendf(nil,
 				`{"project_id":"%s","name":"rcd-%s","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":1,"timeout_secs":30}`,
 				projectID, slug, slug, slug,
 			)
 		} else {
 			tgt.Method = "GET"
-			tgt.URL = baseURL + "/v1/jobs/?project_id=" + projectID
+			tgt.URL = baseURL + "/v2/jobs/?project_id=" + projectID
 		}
 		return nil
 	}
@@ -351,14 +334,12 @@ func TestEdge_RapidCreateDelete(t *testing.T) {
 }
 
 func TestEdge_MethodNotAllowed(t *testing.T) {
-	mustClean(t)
+	newProject(t)
 
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "PUT"
-		tgt.URL = baseURL + "/v1/jobs/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.URL = baseURL + "/v2/jobs/"
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -374,8 +355,7 @@ func TestEdge_MethodNotAllowed(t *testing.T) {
 }
 
 func TestEdge_PaginationLimits(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-edge-page-" + newID()
+	projectID := newProject(t)
 	seedManyJobs(t, projectID, 50)
 
 	pageSizes := []string{"1", "10", "50", "100", "500"}
@@ -385,10 +365,8 @@ func TestEdge_PaginationLimits(t *testing.T) {
 		i := counter.Add(1) - 1
 		limit := pageSizes[i%int64(len(pageSizes))]
 		tgt.Method = "GET"
-		tgt.URL = baseURL + "/v1/jobs/?project_id=" + projectID + "&limit=" + limit
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.URL = baseURL + "/v2/jobs/?project_id=" + projectID + "&limit=" + limit
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -399,26 +377,22 @@ func TestEdge_PaginationLimits(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "pagination-limits", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestEdge_IdempotencyKey(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-edge-idem-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	idempotencyKey := "idem-" + newID()
 	tgt := func(tgt *vegeta.Target) error {
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/jobs/" + jobID + "/trigger"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-			"X-Idempotency-Key": []string{idempotencyKey},
-			"Idempotency-Key":   []string{idempotencyKey},
-		}
+		tgt.URL = baseURL + "/v2/jobs/" + jobID + "/trigger"
+		tgt.Header = internalHeader()
+		tgt.Header.Set("X-Idempotency-Key", idempotencyKey)
+		tgt.Header.Set("Idempotency-Key", idempotencyKey)
 		tgt.Body = []byte(`{"payload":{"idempotent":"test"}}`)
 		return nil
 	}

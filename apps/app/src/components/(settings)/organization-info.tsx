@@ -1,6 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Avatar, AvatarFallback } from "@strait/ui/components/avatar";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
@@ -8,12 +7,12 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { Textarea } from "@strait/ui/components/textarea";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/card";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { Textarea } from "@setluca/ui/components/textarea";
+import { toast } from "@setluca/ui/components/toast";
 import { useForm } from "@tanstack/react-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useTransition } from "react";
@@ -24,7 +23,7 @@ import {
 } from "@/hooks/auth/use-organization";
 import { queryKeys } from "@/hooks/query-keys";
 import { formatFieldErrors } from "@/lib/form-errors";
-import { PencilEditIcon, StoreIcon } from "@/lib/icons";
+import { PencilEditIcon } from "@/lib/icons";
 import { captureException } from "@/lib/sentry";
 
 const orgFormSchema = z.object({
@@ -111,11 +110,11 @@ const OrganizationInfo = ({
                 });
               }),
             {
-              loading: "Updating organization...",
-              success: "Organization updated successfully!",
+              loading: "Updating organization…",
+              success: "Organization updated",
               error: (err: unknown) => {
                 captureException(err);
-                return "Failed to update organization.";
+                return "Unable to update organization. Try again.";
               },
             }
           );
@@ -148,7 +147,7 @@ const OrganizationInfo = ({
         <CardContent className="py-8">
           <div className="flex items-center justify-center gap-2 text-muted-foreground text-sm">
             <Spinner />
-            Loading organization...
+            Loading organization…
           </div>
         </CardContent>
       </Card>
@@ -162,7 +161,7 @@ const OrganizationInfo = ({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Organization details</CardTitle>
+        <CardTitle level={2}>Organization details</CardTitle>
         <CardDescription>
           Update your organization's name and public information.
         </CardDescription>
@@ -176,21 +175,6 @@ const OrganizationInfo = ({
       >
         <CardContent className="pb-6">
           <div className="flex flex-col gap-6">
-            <div className="flex items-center gap-3">
-              <Avatar className="size-16">
-                <AvatarFallback className="text-lg">
-                  <HugeiconsIcon className="size-6" icon={StoreIcon} />
-                </AvatarFallback>
-              </Avatar>
-              <div className="flex flex-col gap-1">
-                <span className="font-medium text-sm">{organization.name}</span>
-                <span className="text-muted-foreground text-sm">
-                  Logo uploads are not available yet.
-                </span>
-              </div>
-            </div>
-
-            {/* Name & Slug */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <form.Field name="name">
                 {(field) => (

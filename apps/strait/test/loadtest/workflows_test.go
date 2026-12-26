@@ -1,77 +1,47 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
 
-	vegeta "github.com/tsenart/vegeta/v12/lib"
+	"github.com/stretchr/testify/require"
+
+	"strait/internal/workflowclient"
 )
 
-func TestWorkflows_CreateWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-create-" + newID()
-
-	tgt := newTargeter("POST", "/v1/workflows/", func() []byte {
-		slug := "wf-" + newID()
-		return fmt.Appendf(nil,
-			`{"project_id":"%s","name":"load-%s","slug":"%s","enabled":true}`,
-			projectID, slug, slug,
-		)
+// seedWorkflow registers a code-first workflow in the project and returns its id. The endpoint is never
+// called: the route group's load is the API's, and the runs it triggers stay queued.
+func seedWorkflow(t *testing.T, projectID string) string {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"protocol": workflowclient.Version, "code_version": "v1", "url": "https://example.com/workflow-" + newID(),
+		"signing_secret": "loadtest-workflow-signing-secret-0123456789",
+		"workflows":      []map[string]any{{"slug": "load-012", "timeout_ms": 20_000}},
+		"sdk":            map[string]any{"name": "loadtest", "version": "1"},
 	})
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "create-workflow", tgt)
-		assertLatencySLA(t, m)
-		assertSuccessRate(t, m, 0.99)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "create-workflow", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "create-workflow", tgt)
-		assertSuccessRate(t, m, 0.90)
-		assertNoServerErrors(t, m)
-	})
-}
-
-func TestWorkflows_ListWorkflows(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-list-" + newID()
-	for range 20 {
-		seedWorkflow(t, projectID)
+	require.NoError(t, err)
+	status, raw := send(t, http.MethodPost, "/v2/workflows/register", string(body), http.Header{"X-Project-Id": []string{projectID}})
+	require.Less(t, status, http.StatusMultipleChoices, string(raw))
+	var out struct {
+		Workflows []struct {
+			WorkflowID string `json:"workflow_id"`
+		} `json:"workflows"`
 	}
-
-	tgt := newTargeter("GET", "/v1/workflows/?project_id="+projectID, nil)
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "list-workflows", tgt)
-		assertLatencySLA(t, m)
-		assertSuccessRate(t, m, 0.99)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "list-workflows", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "list-workflows", tgt)
-		assertSuccessRate(t, m, 0.90)
-		assertNoServerErrors(t, m)
-	})
+	require.NoError(t, json.Unmarshal(raw, &out), string(raw))
+	require.Len(t, out.Workflows, 1, string(raw))
+	return out.Workflows[0].WorkflowID
 }
 
+// TestWorkflows_GetWorkflow is the workflows group of LOAD-012: reads of one registered workflow.
 func TestWorkflows_GetWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-get-" + newID()
-	wfID := seedWorkflow(t, projectID)
-
-	tgt := newTargeter("GET", "/v1/workflows/"+wfID+"/", nil)
+	projectID := newProject(t)
+	workflowID := seedWorkflow(t, projectID)
+	tgt := newTargeter(http.MethodGet, "/v2/workflows/"+workflowID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-workflow", tgt)
@@ -80,260 +50,28 @@ func TestWorkflows_GetWorkflow(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-workflow", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "get-workflow", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
 
-func TestWorkflows_UpdateWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-upd-" + newID()
-	wfID := seedWorkflow(t, projectID)
-
-	var counter atomic.Int64
-	tgt := newTargeter("PATCH", "/v1/workflows/"+wfID+"/", func() []byte {
-		n := counter.Add(1)
-		return fmt.Appendf(nil, `{"name":"updated-wf-%d"}`, n)
-	})
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "update-workflow", tgt)
-		assertLatencySLA(t, m)
-		assertSuccessRate(t, m, 0.99)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "update-workflow", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "update-workflow", tgt)
-		assertSuccessRate(t, m, 0.90)
-		assertNoServerErrors(t, m)
-	})
-}
-
-func TestWorkflows_DeleteWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-del-" + newID()
-
-	wfIDs := make([]string, 200)
-	for i := range 200 {
-		wfIDs[i] = seedWorkflow(t, projectID)
-	}
-
-	var idx atomic.Int64
-	tgt := func(tgt *vegeta.Target) error {
-		i := idx.Add(1) - 1
-		i %= int64(len(wfIDs))
-		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/workflows/" + wfIDs[i] + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
-		return nil
-	}
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "delete-workflow", tgt)
-		assertSuccessRate(t, m, 0.80)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "delete-workflow", tgt)
-		assertNoServerErrors(t, m)
-	})
-}
-
-func TestWorkflows_DryRun(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-dry-" + newID()
-	wfID := seedWorkflow(t, projectID)
-
-	tgt := newTargeter("POST", "/v1/workflows/"+wfID+"/dry-run", func() []byte {
-		return []byte(`{"payload":{"test":true}}`)
-	})
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "dry-run", tgt)
-		assertLatencySLA(t, m)
-		assertSuccessRate(t, m, 0.99)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "dry-run", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "dry-run", tgt)
-		assertSuccessRate(t, m, 0.90)
-		assertNoServerErrors(t, m)
-	})
-}
-
-func TestWorkflows_Graph(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-graph-" + newID()
-	wfID := seedWorkflow(t, projectID)
-
-	tgt := newTargeter("GET", "/v1/workflows/"+wfID+"/graph", nil)
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "workflow-graph", tgt)
-		assertLatencySLA(t, m)
-		assertSuccessRate(t, m, 0.99)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "workflow-graph", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "workflow-graph", tgt)
-		assertSuccessRate(t, m, 0.90)
-		assertNoServerErrors(t, m)
-	})
-}
-
-func TestWorkflows_CloneWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-clone-" + newID()
-	wfID := seedWorkflow(t, projectID)
-
-	tgt := newTargeter("POST", "/v1/workflows/"+wfID+"/clone", func() []byte {
-		slug := "clone-wf-" + newID()
-		return fmt.Appendf(nil, `{"slug":"%s","name":"clone-%s"}`, slug, slug)
-	})
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "clone-workflow", tgt)
-		assertLatencySLA(t, m)
-		assertSuccessRate(t, m, 0.99)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "clone-workflow", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "clone-workflow", tgt)
-		assertSuccessRate(t, m, 0.90)
-		assertNoServerErrors(t, m)
-	})
-}
-
-func TestWorkflows_ListVersions(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-ver-" + newID()
-	wfID := seedWorkflow(t, projectID)
-	for i := range 5 {
-		httpDo(t, "PATCH", "/v1/workflows/"+wfID+"/", fmt.Sprintf(`{"name":"wf-v%d"}`, i+2), nil)
-	}
-
-	tgt := newTargeter("GET", "/v1/workflows/"+wfID+"/versions", nil)
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "list-wf-versions", tgt)
-		assertLatencySLA(t, m)
-		assertSuccessRate(t, m, 0.99)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "list-wf-versions", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "list-wf-versions", tgt)
-		assertSuccessRate(t, m, 0.90)
-		assertNoServerErrors(t, m)
-	})
-}
-
+// TestWorkflows_TriggerWorkflow is the workflows group of LOAD-012: triggers of one registered workflow.
 func TestWorkflows_TriggerWorkflow(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-trig-" + newID()
-	wfID := seedWorkflow(t, projectID)
-
-	tgt := newTargeter("POST", "/v1/workflows/"+wfID+"/trigger", func() []byte {
-		return fmt.Appendf(nil, `{"payload":{"id":"%s"}}`, newID())
+	projectID := newProject(t)
+	workflowID := seedWorkflow(t, projectID)
+	var n atomic.Int64
+	tgt := newTargeter(http.MethodPost, "/v2/workflows/"+workflowID+"/trigger", func() []byte {
+		return fmt.Appendf(nil, `{"payload":{"i":%d}}`, n.Add(1))
 	})
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "trigger-workflow", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
+		assertLatencySLA(t, m)
+		assertSuccessRate(t, m, 0.99)
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "trigger-workflow", tgt)
-		assertSuccessRate(t, m, 0.90)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "trigger-workflow", tgt)
-		assertSuccessRate(t, m, 0.85)
-		assertNoServerErrors(t, m)
-	})
-}
-
-func TestWorkflows_ListWorkflowRuns(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-runs-" + newID()
-	wfID := seedWorkflow(t, projectID)
-	for range 10 {
-		httpDo(t, "POST", "/v1/workflows/"+wfID+"/trigger",
-			fmt.Sprintf(`{"payload":{"id":"%s"}}`, newID()), nil)
-	}
-
-	tgt := newTargeter("GET", "/v1/workflows/"+wfID+"/runs", nil)
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "list-wf-runs", tgt)
-		assertLatencySLA(t, m)
-		assertSuccessRate(t, m, 0.99)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "list-wf-runs", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "list-wf-runs", tgt)
-		assertSuccessRate(t, m, 0.90)
-		assertNoServerErrors(t, m)
-	})
-}
-
-func TestWorkflows_ListWorkflowRunsByProject(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-wf-runsp-" + newID()
-	for range 3 {
-		wfID := seedWorkflow(t, projectID)
-		for range 5 {
-			httpDo(t, "POST", "/v1/workflows/"+wfID+"/trigger",
-				fmt.Sprintf(`{"payload":{"id":"%s"}}`, newID()), nil)
-		}
-	}
-
-	tgt := newTargeter("GET", "/v1/workflow-runs/?project_id="+projectID, nil)
-
-	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "list-wf-runs-project", tgt)
-		assertLatencySLA(t, m)
-		assertSuccessRate(t, m, 0.99)
-	})
-	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "list-wf-runs-project", tgt)
-		assertSuccessRate(t, m, 0.95)
-		assertNoServerErrors(t, m)
-	})
-	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "list-wf-runs-project", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }

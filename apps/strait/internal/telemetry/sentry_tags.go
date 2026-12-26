@@ -1,17 +1,25 @@
 package telemetry
 
 import (
+	"context"
+	"errors"
 	"strconv"
 	"strings"
 
 	"github.com/getsentry/sentry-go"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
+
+	"strait/internal/domain"
 )
+
+// unknownTagValue stands for a required tag whose value nobody knows.
+const unknownTagValue = "unknown"
 
 // SentryTag is a documented, low-cardinality Sentry tag key.
 type SentryTag string
 
 const (
-	TagEdition        SentryTag = "edition"
 	TagSubsystem      SentryTag = "subsystem"
 	TagMode           SentryTag = "mode"
 	TagRegion         SentryTag = "region"
@@ -38,7 +46,7 @@ const (
 	TagSDKVersion     SentryTag = "sdk_version"
 	TagJobID          SentryTag = "job_id"
 	TagRunID          SentryTag = "run_id"
-	TagWorkflowID     SentryTag = "workflow_id"
+	TagPipelineID     SentryTag = "pipeline_id"
 	TagStepID         SentryTag = "step_id"
 	TagDeliveryID     SentryTag = "delivery_id"
 	TagTriggerID      SentryTag = "trigger_id"
@@ -54,7 +62,7 @@ const (
 	TagDrainID        SentryTag = "drain_id"
 	TagBatchID        SentryTag = "batch_id"
 	TagAttempt        SentryTag = "attempt"
-	TagErrorClass     SentryTag = "error_class"
+	TagFailureReason  SentryTag = "failure_reason"
 )
 
 const (
@@ -62,18 +70,18 @@ const (
 	SubsystemGRPC      = "grpc"
 	SubsystemWorker    = "worker"
 	SubsystemQueue     = "queue"
-	SubsystemWorkflow  = "workflow"
+	SubsystemPipeline  = "pipeline"
 	SubsystemScheduler = "scheduler"
-	SubsystemBilling   = "billing"
 	SubsystemWebhook   = "webhook"
-	SubsystemCDC       = "cdc"
+	SubsystemEvents    = "events"
 	SubsystemLogDrain  = "logdrain"
 	SubsystemUnknown   = "unknown"
 )
 
 const (
 	ModeAPI     = "api"
-	ModeWorker  = "worker"
+	ModeEngine  = "engine"
+	ModeGateway = "gateway"
 	ModeAll     = "all"
 	ModeUnknown = "unknown"
 )
@@ -81,7 +89,6 @@ const (
 // SentryRuntime is the low-cardinality process metadata common to every
 // capture path.
 type SentryRuntime struct {
-	Edition   string
 	Subsystem string
 	Mode      string
 	Region    string
@@ -89,7 +96,6 @@ type SentryRuntime struct {
 }
 
 var knownSentryTags = map[string]SentryTag{
-	string(TagEdition):        TagEdition,
 	string(TagSubsystem):      TagSubsystem,
 	string(TagMode):           TagMode,
 	string(TagRegion):         TagRegion,
@@ -116,7 +122,7 @@ var knownSentryTags = map[string]SentryTag{
 	string(TagSDKVersion):     TagSDKVersion,
 	string(TagJobID):          TagJobID,
 	string(TagRunID):          TagRunID,
-	string(TagWorkflowID):     TagWorkflowID,
+	string(TagPipelineID):     TagPipelineID,
 	string(TagStepID):         TagStepID,
 	string(TagDeliveryID):     TagDeliveryID,
 	string(TagTriggerID):      TagTriggerID,
@@ -132,10 +138,10 @@ var knownSentryTags = map[string]SentryTag{
 	string(TagDrainID):        TagDrainID,
 	string(TagBatchID):        TagBatchID,
 	string(TagAttempt):        TagAttempt,
-	string(TagErrorClass):     TagErrorClass,
+	string(TagFailureReason):  TagFailureReason,
 
 	// Backward-compatible aliases already emitted by older capture paths.
-	"workflow_run_id": TagWorkflowID,
+	"pipeline_run_id": TagPipelineID,
 	"step_run_id":     TagStepID,
 }
 
@@ -158,14 +164,73 @@ func SetSentryTag(scope *sentry.Scope, tag SentryTag, value string) {
 
 // ApplySentryRuntimeScope applies the required runtime tags to a scope.
 func ApplySentryRuntimeScope(scope *sentry.Scope, runtime SentryRuntime) {
-	for k, v := range RequiredSentryTags(
-		runtime.Edition,
-		runtime.Subsystem,
-		runtime.Mode,
-		runtime.Region,
-		runtime.Version,
-	) {
-		SetSentryTag(scope, k, v)
+	if scope == nil {
+		return
+	}
+	SetSentryTag(scope, TagSubsystem, NormalizeSubsystem(runtime.Subsystem))
+	SetSentryTag(scope, TagMode, NormalizeMode(runtime.Mode))
+	SetSentryTag(scope, TagRegion, strings.ToLower(defaultTag(runtime.Region, unknownTagValue)))
+	SetSentryTag(scope, TagVersion, defaultTag(runtime.Version, unknownTagValue))
+}
+
+// fillEventTags gives an event the required tags its capture site did not set: the
+// subsystem and the process, and the status class when the event has a status.
+func fillEventTags(event *sentry.Event, hint *sentry.EventHint, runtime SentryRuntime) {
+	if event.Tags == nil {
+		event.Tags = make(map[string]string, 4)
+	}
+	tags := event.Tags
+	tags[string(TagSubsystem)] = NormalizeSubsystem(firstNonEmpty(tags[string(TagSubsystem)], runtime.Subsystem))
+	tags[string(TagMode)] = NormalizeMode(knownTag(tags[string(TagMode)], runtime.Mode))
+	tags[string(TagRegion)] = strings.ToLower(knownTag(tags[string(TagRegion)], runtime.Region))
+	tags[string(TagVersion)] = knownTag(tags[string(TagVersion)], runtime.Version)
+	if tags[string(TagStatusClass)] == "" {
+		if class := eventStatusClass(event, hint); class != "" {
+			tags[string(TagStatusClass)] = class
+		}
+	}
+}
+
+// knownTag returns value, or fallback when a capture site did not know the value.
+func knownTag(value, fallback string) string {
+	if value = NormalizeSentryTagValue(value); value != "" && value != unknownTagValue {
+		return value
+	}
+	return defaultTag(fallback, unknownTagValue)
+}
+
+// eventStatusClass returns the status family of the error, or of the status_code tag.
+func eventStatusClass(event *sentry.Event, hint *sentry.EventHint) string {
+	if err := eventError(event, hint); err != nil {
+		var se statusError
+		if errors.As(err, &se) {
+			return NormalizeHTTPStatusClass(se.GetStatus())
+		}
+		if endpointErr, ok := errors.AsType[*domain.EndpointError](err); ok {
+			return NormalizeHTTPStatusClass(endpointErr.StatusCode)
+		}
+	}
+	code, err := strconv.Atoi(tagValue(event, string(TagStatusCode)))
+	if err != nil {
+		return ""
+	}
+	return NormalizeHTTPStatusClass(code)
+}
+
+// setSentrySpanTags tags a scope with the project and environment that SetSpanTenant put
+// on the span of ctx, for an error log whose call site names neither.
+func setSentrySpanTags(ctx context.Context, scope *sentry.Scope) {
+	span, ok := trace.SpanFromContext(ctx).(sdktrace.ReadOnlySpan)
+	if !ok {
+		return
+	}
+	for _, attr := range span.Attributes() {
+		switch attr.Key {
+		case TenantAttrProjectID:
+			SetSentryTag(scope, TagProjectID, attr.Value.AsString())
+		case TenantAttrEnvironmentID:
+			SetSentryTag(scope, TagEnvironmentID, attr.Value.AsString())
+		}
 	}
 }
 
@@ -190,15 +255,20 @@ func SentryTagStrings(tags map[SentryTag]string) map[string]string {
 	return out
 }
 
+// FillRequiredSentryTags writes the baseline tags every Sentry event should
+// carry into tags, which must be non-nil and sized for its other entries too.
+func FillRequiredSentryTags(tags map[SentryTag]string, subsystem, mode, region, version string) {
+	tags[TagSubsystem] = NormalizeSubsystem(subsystem)
+	tags[TagMode] = NormalizeMode(mode)
+	tags[TagRegion] = strings.ToLower(defaultTag(region, unknownTagValue))
+	tags[TagVersion] = defaultTag(version, unknownTagValue)
+}
+
 // RequiredSentryTags returns the baseline tags every Sentry event should carry.
-func RequiredSentryTags(edition, subsystem, mode, region, version string) map[SentryTag]string {
-	return map[SentryTag]string{
-		TagEdition:   strings.ToLower(defaultTag(edition, "unknown")),
-		TagSubsystem: NormalizeSubsystem(subsystem),
-		TagMode:      NormalizeMode(mode),
-		TagRegion:    strings.ToLower(defaultTag(region, "unknown")),
-		TagVersion:   defaultTag(version, "unknown"),
-	}
+func RequiredSentryTags(subsystem, mode, region, version string) map[SentryTag]string {
+	tags := make(map[SentryTag]string, 4)
+	FillRequiredSentryTags(tags, subsystem, mode, region, version)
+	return tags
 }
 
 func NormalizeSentryTagValue(value string) string {
@@ -209,8 +279,10 @@ func NormalizeMode(mode string) string {
 	switch strings.ToLower(NormalizeSentryTagValue(mode)) {
 	case ModeAPI:
 		return ModeAPI
-	case ModeWorker:
-		return ModeWorker
+	case ModeEngine:
+		return ModeEngine
+	case ModeGateway:
+		return ModeGateway
 	case ModeAll:
 		return ModeAll
 	default:
@@ -228,16 +300,14 @@ func NormalizeSubsystem(subsystem string) string {
 		return SubsystemWorker
 	case SubsystemQueue:
 		return SubsystemQueue
-	case SubsystemWorkflow:
-		return SubsystemWorkflow
+	case SubsystemPipeline:
+		return SubsystemPipeline
 	case SubsystemScheduler:
 		return SubsystemScheduler
-	case SubsystemBilling:
-		return SubsystemBilling
 	case SubsystemWebhook:
 		return SubsystemWebhook
-	case SubsystemCDC:
-		return SubsystemCDC
+	case SubsystemEvents:
+		return SubsystemEvents
 	case SubsystemLogDrain:
 		return SubsystemLogDrain
 	default:
@@ -252,6 +322,7 @@ func NormalizeHTTPStatusClass(status int) string {
 	return strconv.Itoa(status/100) + "xx"
 }
 
+//nolint:unparam // the fallback stays a parameter for callers that add a tag family
 func defaultTag(value, fallback string) string {
 	if value = NormalizeSentryTagValue(value); value != "" {
 		return value

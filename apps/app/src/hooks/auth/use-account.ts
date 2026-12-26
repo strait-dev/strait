@@ -55,7 +55,7 @@ const listSessionsServerFn = createServerFn({ method: "GET" })
   });
 
 const revokeSessionServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { sessionId: string }) =>
+  .validator((data: { sessionId: string }) =>
     z.object({ sessionId: z.string().min(1) }).parse(data)
   )
   .middleware([authMiddleware])

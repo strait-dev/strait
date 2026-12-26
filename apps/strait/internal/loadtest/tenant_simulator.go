@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
 )
 
 // TenantPlan represents the plan tier a tenant is on.
@@ -31,7 +31,7 @@ type TenantProfile struct {
 	BurstProb       float64    `json:"burst_probability"` // Chance of 10x burst per minute
 	HTTPPercent     float64    `json:"http_percent"`      // Fraction of HTTP-mode jobs
 	WorkerPercent   float64    `json:"worker_percent"`    // Fraction of worker-mode jobs
-	WorkflowPercent float64    `json:"workflow_percent"`  // Fraction of workflow triggers
+	PipelinePercent float64    `json:"pipeline_percent"`  // Fraction of pipeline triggers
 }
 
 // TenantSimulatorConfig configures the multi-tenant simulator.
@@ -96,18 +96,17 @@ func (ts *TenantSimulator) Run(ctx context.Context) (*TenantSimulatorResult, err
 	ctx, cancel := context.WithTimeout(ctx, ts.config.Duration)
 	defer cancel()
 
-	var wg conc.WaitGroup
-	var triggerWG conc.WaitGroup
 	triggerSlots := make(chan struct{}, max(len(ts.config.Tenants)*100, 1))
 
-	for _, tenant := range ts.config.Tenants {
-		wg.Go(func() {
-			ts.simulateTenant(ctx, tenant, &triggerWG, triggerSlots)
-		})
+	err := runLoad(ctx, func(ctx context.Context, g *tick.Group) error {
+		for _, tenant := range ts.config.Tenants {
+			g.Go("tenant", task(func() { ts.simulateTenant(ctx, tenant, g, triggerSlots) }))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("simulate tenants: %w", err)
 	}
-
-	wg.Wait()
-	triggerWG.Wait()
 
 	return ts.buildResult(), nil
 }
@@ -126,7 +125,7 @@ func (ts *TenantSimulator) TotalRuns() int64 {
 func (ts *TenantSimulator) simulateTenant(
 	ctx context.Context,
 	tenant TenantProfile,
-	triggerWG *conc.WaitGroup,
+	triggers *tick.Group,
 	triggerSlots chan struct{},
 ) {
 	stats := &tenantStats{}
@@ -146,7 +145,7 @@ func (ts *TenantSimulator) simulateTenant(
 		}
 
 		// Random burst: 5% chance of 10x per minute check
-		if tenant.BurstProb > 0 && rand.Float64() < tenant.BurstProb { //nolint:gosec // non-cryptographic use for load test simulation
+		if tenant.BurstProb > 0 && rand.Float64() < tenant.BurstProb {
 			effectiveRate *= 10
 		}
 
@@ -175,7 +174,7 @@ func (ts *TenantSimulator) simulateTenant(
 
 		// Trigger in background to preserve the timing loop while still
 		// tracking in-flight work for an accurate final result.
-		triggerWG.Go(func() {
+		triggers.Go("trigger", task(func() {
 			defer func() { <-triggerSlots }()
 			if err := ts.triggerFn(ctx, tenant, jobType); err != nil {
 				ts.totalErrs.Add(1)
@@ -184,19 +183,19 @@ func (ts *TenantSimulator) simulateTenant(
 			}
 			ts.totalRuns.Add(1)
 			stats.runs.Add(1)
-		})
+		}))
 	}
 }
 
 func (ts *TenantSimulator) pickJobType(tenant TenantProfile) string {
-	r := rand.Float64() //nolint:gosec // non-cryptographic use for load test simulation
+	r := rand.Float64()
 	if r < tenant.HTTPPercent {
 		return "http"
 	}
 	if r < tenant.HTTPPercent+tenant.WorkerPercent {
 		return "worker"
 	}
-	return "workflow"
+	return "pipeline"
 }
 
 // timeOfDayMultiplier returns a multiplier (0.2 - 1.0) based on a sinusoidal
@@ -285,7 +284,7 @@ func poissonInterval(lambda float64) time.Duration {
 		return time.Second
 	}
 	// Exponential distribution: -ln(U) / lambda
-	u := rand.Float64() //nolint:gosec // non-cryptographic use for Poisson interval generation
+	u := rand.Float64()
 	if u == 0 {
 		u = 1e-10
 	}
@@ -293,17 +292,18 @@ func poissonInterval(lambda float64) time.Duration {
 	return time.Duration(interval * float64(time.Second))
 }
 
-// GenerateTenants creates a set of tenant profiles with mixed plans.
+// GenerateTenants creates a set of tenant profiles with mixed plans. The ID of each is a label;
+// Harness.CreateTenantProjects gives every tenant a project of its own and sets its ID to it.
 func GenerateTenants(count int) []TenantProfile {
 	tenants := make([]TenantProfile, count)
 	for i := range tenants {
 		plan := PlanStarter
-		runsPerMin := 1.0 + rand.Float64()*5 //nolint:gosec // non-cryptographic use for load test simulation
+		runsPerMin := 1.0 + rand.Float64()*5
 
 		// 20% are pro tenants with higher traffic
-		if rand.Float64() < 0.2 { //nolint:gosec // non-cryptographic use for load test simulation
+		if rand.Float64() < 0.2 {
 			plan = PlanPro
-			runsPerMin = 5.0 + rand.Float64()*20 //nolint:gosec // non-cryptographic use for load test simulation
+			runsPerMin = 5.0 + rand.Float64()*20
 		}
 
 		tenants[i] = TenantProfile{
@@ -313,7 +313,7 @@ func GenerateTenants(count int) []TenantProfile {
 			BurstProb:       0.05, // 5% chance of burst
 			HTTPPercent:     0.6,  // 60% HTTP
 			WorkerPercent:   0.3,  // 30% worker
-			WorkflowPercent: 0.1,  // 10% workflow
+			PipelinePercent: 0.1,  // 10% pipeline
 		}
 	}
 	return tenants

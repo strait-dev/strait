@@ -12,14 +12,14 @@ export const Route = createFileRoute("/(auth)/signup")({
   validateSearch: authSearchSchema,
   beforeLoad: ({ context, search }) => {
     if (context.isAuthenticated) {
-      throw redirect({ to: search.redirect ?? "/app" });
+      throw redirect({ href: search.redirect ?? "/app" });
     }
   },
   head: () =>
     seoHead({
       title: "Sign up",
       description:
-        "Create a Strait account to orchestrate jobs, workflows, and scheduled runs.",
+        "Create a Strait account to orchestrate jobs, pipelines, and scheduled runs.",
       path: "/signup",
     }),
   errorComponent: ErrorComponent,

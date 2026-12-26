@@ -8,9 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
 )
 
 // Fuzz tests for run methods.
@@ -33,7 +34,7 @@ func FuzzCreateRunPayload(f *testing.F) {
 		q := mustStore(t)
 		mustClean(t, ctx)
 
-		job := mustCreateJob(t, ctx, q, "project-fuzz-payload")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-fuzz-payload"))
 		run := baseRun(job, newID())
 		run.Payload = payload
 		if err := q.CreateRun(ctx, run); err != nil {
@@ -44,7 +45,6 @@ func FuzzCreateRunPayload(f *testing.F) {
 		got, err := q.GetRun(ctx, run.ID)
 		require.NoError(t, err)
 		require.NotNil(t, got)
-
 	})
 }
 
@@ -61,7 +61,7 @@ func FuzzInsertEventMessage(f *testing.F) {
 		q := mustStore(t)
 		mustClean(t, ctx)
 
-		job := mustCreateJob(t, ctx, q, "project-fuzz-event")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-fuzz-event"))
 		run := mustCreateRun(t, ctx, q, job)
 
 		ev := &domain.RunEvent{
@@ -76,7 +76,6 @@ func FuzzInsertEventMessage(f *testing.F) {
 		events, err := q.ListEventsAsc(ctx, run.ID, 10, nil, "")
 		require.NoError(t, err)
 		require.NotEmpty(t, events)
-
 	})
 }
 
@@ -97,7 +96,7 @@ func FuzzBatchBufferPayload(f *testing.F) {
 		q := mustStore(t)
 		mustClean(t, ctx)
 
-		job := mustCreateJob(t, ctx, q, "project-fuzz-batch")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-fuzz-batch"))
 		item := &domain.BatchBufferItem{
 			JobID:       job.ID,
 			ProjectID:   job.ProjectID,
@@ -116,7 +115,6 @@ func FuzzBatchBufferPayload(f *testing.F) {
 			t,
 			count,
 			1)
-
 	})
 }
 
@@ -137,7 +135,7 @@ func FuzzJobMemoryValue(f *testing.F) {
 		q := mustStore(t)
 		mustClean(t, ctx)
 
-		job := mustCreateJob(t, ctx, q, "project-fuzz-memory")
+		job := mustCreateJob(t, ctx, q, testutil.ID("project-fuzz-memory"))
 		mem := &domain.JobMemory{
 			JobID:     job.ID,
 			ProjectID: job.ProjectID,
@@ -145,14 +143,13 @@ func FuzzJobMemoryValue(f *testing.F) {
 			Value:     json.RawMessage(value),
 			SizeBytes: len(value),
 		}
-		if err := q.UpsertJobMemoryWithQuota(ctx, mem, 4096, 10); err != nil {
+		if err := q.UpsertJobMemoryWithQuota(ctx, scopedProject(mem.ProjectID), mem, 4096, 10); err != nil {
 			return
 		}
 
-		got, err := q.GetJobMemory(ctx, job.ID, "fuzz-key")
+		got, err := q.GetJobMemory(ctx, scopedProject(job.ProjectID), job.ID, "fuzz-key")
 		require.NoError(t, err)
 		require.NotNil(t, got)
-
 	})
 }
 
@@ -179,18 +176,17 @@ func FuzzJobSlugLookup(f *testing.F) {
 		q := mustStore(t)
 		mustClean(t, ctx)
 
-		projectID := "project-fuzz-slug"
+		projectID := testutil.ID("project-fuzz-slug")
 		job := baseJob(newID(), projectID)
 		job.Slug = slug
 		if err := q.CreateJob(ctx, job); err != nil {
 			return
 		}
 
-		got, err := q.GetJobBySlug(ctx, projectID, slug)
+		got, err := q.GetJobBySlug(ctx, scopedProject(projectID), slug)
 		require.NoError(t, err)
 		require.Equal(t, slug,
 			got.
 				Slug)
-
 	})
 }

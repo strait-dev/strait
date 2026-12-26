@@ -1,10 +1,5 @@
 package store
 
-import (
-	"context"
-	"time"
-)
-
 // Run Analytics types.
 
 // RunTimelineBucket is a single time-series bucket for run status counts.
@@ -40,6 +35,7 @@ type RunSummary struct {
 	SuccessRate   float64 `json:"success_rate"`
 	AvgDurationMs float64 `json:"avg_duration_ms"`
 	P95DurationMs float64 `json:"p95_duration_ms"`
+	P99DurationMs float64 `json:"p99_duration_ms"`
 }
 
 // RunsByTrigger groups run stats by trigger type.
@@ -138,9 +134,9 @@ type TagCost struct {
 	RunCount  int    `json:"run_count"`
 }
 
-// Workflow Analytics types.
+// Pipeline Analytics types.
 
-// StepDuration shows duration stats per workflow step.
+// StepDuration shows duration stats per pipeline step.
 type StepDuration struct {
 	StepRef     string  `json:"step_ref"`
 	AvgMs       float64 `json:"avg_ms"`
@@ -149,16 +145,16 @@ type StepDuration struct {
 	FailureRate float64 `json:"failure_rate"`
 }
 
-// WorkflowCompletionBucket is a time-series bucket for workflow completion rates.
-type WorkflowCompletionBucket struct {
+// PipelineCompletionBucket is a time-series bucket for pipeline completion rates.
+type PipelineCompletionBucket struct {
 	Period    string `json:"period"`
 	Completed int    `json:"completed"`
 	Failed    int    `json:"failed"`
 	TimedOut  int    `json:"timed_out"`
 }
 
-// WorkflowSummary is an aggregate summary of workflow analytics.
-type WorkflowSummary struct {
+// PipelineSummary is an aggregate summary of pipeline analytics.
+type PipelineSummary struct {
 	Total         int     `json:"total"`
 	Completed     int     `json:"completed"`
 	Failed        int     `json:"failed"`
@@ -230,103 +226,4 @@ type CostByTrigger struct {
 	Cost     int64   `json:"cost"`
 	RunCount int     `json:"run_count"`
 	Pct      float64 `json:"pct"`
-}
-
-// Postgres fallback stubs.
-// These return empty results since ClickHouse is the primary data source for new analytics.
-
-func (q *Queries) GetRunTimeline(_ context.Context, _ string, _, _ time.Time, _ string) ([]RunTimelineBucket, error) {
-	return []RunTimelineBucket{}, nil
-}
-
-func (q *Queries) GetRunDurationDistribution(_ context.Context, _ string, _, _ time.Time) ([]RunDurationBucket, error) {
-	return []RunDurationBucket{}, nil
-}
-
-func (q *Queries) GetRunFailureReasons(_ context.Context, _ string, _, _ time.Time, _ int) ([]RunFailureReason, error) {
-	return []RunFailureReason{}, nil
-}
-
-func (q *Queries) GetRunSummary(_ context.Context, _ string, _, _ time.Time) (*RunSummary, error) {
-	return &RunSummary{}, nil
-}
-
-func (q *Queries) GetRunsByTrigger(_ context.Context, _ string, _, _ time.Time) ([]RunsByTrigger, error) {
-	return []RunsByTrigger{}, nil
-}
-
-func (q *Queries) GetJobHistory(_ context.Context, _, _ string, _, _ time.Time, _ string) ([]JobHistoryBucket, error) {
-	return []JobHistoryBucket{}, nil
-}
-
-func (q *Queries) GetJobComparison(_ context.Context, _ string, _ []string, _, _ time.Time) ([]JobComparison, error) {
-	return []JobComparison{}, nil
-}
-
-func (q *Queries) GetJobReliability(_ context.Context, _ string, _, _ time.Time, _ int) ([]JobReliability, error) {
-	return []JobReliability{}, nil
-}
-
-func (q *Queries) GetRunsByVersion(_ context.Context, _, _ string, _, _ time.Time) ([]RunsByVersion, error) {
-	return []RunsByVersion{}, nil
-}
-
-func (q *Queries) GetJobCostRanking(_ context.Context, _ string, _, _ time.Time, _ int) ([]JobCostRanking, error) {
-	return []JobCostRanking{}, nil
-}
-
-func (q *Queries) GetTopFailingJobs(_ context.Context, _ string, _, _ time.Time, _ int) ([]TopFailingJob, error) {
-	return []TopFailingJob{}, nil
-}
-
-func (q *Queries) GetTagSummary(_ context.Context, _ string, _, _ time.Time, _ int) ([]TagSummary, error) {
-	return []TagSummary{}, nil
-}
-
-func (q *Queries) GetTopFailingTags(_ context.Context, _ string, _, _ time.Time, _ int) ([]TopFailingTag, error) {
-	return []TopFailingTag{}, nil
-}
-
-func (q *Queries) GetTagCost(_ context.Context, _ string, _, _ time.Time, _ int) ([]TagCost, error) {
-	return []TagCost{}, nil
-}
-
-func (q *Queries) GetWorkflowStepDurations(_ context.Context, _, _ string, _, _ time.Time) ([]StepDuration, error) {
-	return []StepDuration{}, nil
-}
-
-func (q *Queries) GetWorkflowCompletionRates(_ context.Context, _ string, _, _ time.Time, _ string) ([]WorkflowCompletionBucket, error) {
-	return []WorkflowCompletionBucket{}, nil
-}
-
-func (q *Queries) GetWorkflowSummary(_ context.Context, _ string, _, _ time.Time) (*WorkflowSummary, error) {
-	return &WorkflowSummary{}, nil
-}
-
-func (q *Queries) GetWebhookDeliveryStats(_ context.Context, _ string, _, _ time.Time) ([]WebhookEndpointStats, error) {
-	return []WebhookEndpointStats{}, nil
-}
-
-func (q *Queries) GetWebhookEndpointHealth(_ context.Context, _ string, _, _ time.Time, _ string) ([]WebhookHealthBucket, error) {
-	return []WebhookHealthBucket{}, nil
-}
-
-func (q *Queries) GetTopFailingWebhooks(_ context.Context, _ string, _, _ time.Time, _ int) ([]TopFailingEndpoint, error) {
-	return []TopFailingEndpoint{}, nil
-}
-
-func (q *Queries) GetEventVolume(_ context.Context, _ string, _, _ time.Time, _ string) ([]EventVolumeBucket, error) {
-	return []EventVolumeBucket{}, nil
-}
-
-func (q *Queries) GetEventLatency(_ context.Context, _ string, _, _ time.Time) (*EventLatencyStats, error) {
-	return &EventLatencyStats{}, nil
-}
-
-func (q *Queries) GetCostForecast(_ context.Context, _ string, _, _ time.Time) (*CostForecast, error) {
-	return &CostForecast{}, nil
-}
-
-func (q *Queries) GetCostByTrigger(_ context.Context, _ string, _, _ time.Time) ([]CostByTrigger, error) {
-	return []CostByTrigger{}, nil
 }

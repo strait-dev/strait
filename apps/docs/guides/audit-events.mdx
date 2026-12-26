@@ -4,29 +4,31 @@ description: "Query and export audit logs to investigate incidents, meet complia
 icon: "scroll"
 ---
 
-Audit events record every change in your Strait project. Query them to investigate incidents, meet compliance requirements, or build activity feeds. In Strait Cloud, audit log access, export, and chain verification require Scale or above. Self-hosted deployments have no billing gate.
+Audit events record every change in your Strait project. Query them to investigate incidents, meet compliance requirements, or build activity feeds.
 
 ## What Gets Recorded
 
 Strait logs every change, organized by category:
 
 - **Job operations**: creation, updates, deletion, trigger events
-- **Run operations**: state transitions, retries, cancellations
-- **Workflow operations**: creation, updates, approval actions, step transitions
+- **Run operations**: changes of status, replays, cancellations
+- **Pipeline operations**: creation, updates, approval actions, step transitions
 - **Auth operations**: API key creation, rotation, revocation, OIDC token exchanges
-- **Settings changes**: project configuration, retention policy updates, quota changes
+- **Settings changes**: project configuration, retention policy updates, limit changes
 - **Webhook operations**: subscription creation, deletion, delivery replays, endpoint tests
-- **Worker operations**: worker connections, force-disconnect requests, and worker-mode task routing
+- **Worker operations**: worker connections and force-disconnect requests. Handing a run to a worker is not an audit event; the run's worker task records which worker received it.
+- **Support access**: a support grant that was made or revoked, and each [debug bundle](/concepts/debug-bundles#let-support-read-a-bundle) that support read with one.
+- **The instance**: each change made with the internal secret under `/v2/instance`, such as a suspension. Its actor is the internal secret, and its details have `"authenticated_with": "internal_secret"`.
 
 Each event includes the actor, timestamp, resource type, resource ID, and a description of the change.
 
 ## Querying Events
 
-List audit events with `GET /v1/audit-events`. Requires the `rbac.manage` permission and, in Strait Cloud, the Scale plan or above.
+List audit events with `GET /v2/audit-events`. It needs the permission `audit:read`.
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events?limit=25"
+curl -H "Authorization: Bearer $STRAIT_API_KEY" \
+  "http://localhost:8080/v2/audit-events?limit=25"
 ```
 
 ### Filtering
@@ -44,22 +46,22 @@ All filters combine with AND logic. Every filter is optional.
 **Find all actions by a specific user:**
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events?actor_id=user_abc123"
+curl -H "Authorization: Bearer $STRAIT_API_KEY" \
+  "http://localhost:8080/v2/audit-events?actor_id=user_abc123"
 ```
 
 **Find all job changes in a specific week:**
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events?resource_type=job&from=2026-06-01T00:00:00Z&to=2026-06-08T00:00:00Z"
+curl -H "Authorization: Bearer $STRAIT_API_KEY" \
+  "http://localhost:8080/v2/audit-events?resource_type=job&from=2026-06-01T00:00:00Z&to=2026-06-08T00:00:00Z"
 ```
 
 **Track the full history of a single run:**
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events?resource_type=run&resource_id=run_abc123&order=asc"
+curl -H "Authorization: Bearer $STRAIT_API_KEY" \
+  "http://localhost:8080/v2/audit-events?resource_type=run&resource_id=run_01ma47ahe7fhfrztc0j3r8me8g&order=asc"
 ```
 
 <Warning>
@@ -68,16 +70,16 @@ The maximum time window is 90 days. Use pagination with narrower windows for lon
 
 ### Pagination
 
-Results are cursor-based. The response includes `next_cursor` when more pages exist. Pass it as the `cursor` query parameter.
+Results are cursor-based. `has_more` says whether there is another page. Pass `next_cursor` as the `cursor` query parameter.
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events?limit=25&cursor=2026-06-15T10:30:00.000000000Z"
+curl -H "Authorization: Bearer $STRAIT_API_KEY" \
+  "http://localhost:8080/v2/audit-events?limit=25&cursor=$NEXT_CURSOR"
 ```
 
 ## Exporting
 
-Export audit events with `GET /v1/audit-events/export`. Both `from` and `to` are required (maximum 90-day window). The response is streamed. In Strait Cloud, export uses the same Scale+ audit log gate as audit queries.
+Export audit events with `GET /v2/audit-events/export`. Both `from` and `to` are required (maximum 90-day window). The response is streamed.
 
 | Format | Content-Type | Description |
 | :--- | :--- | :--- |
@@ -86,62 +88,73 @@ Export audit events with `GET /v1/audit-events/export`. Both `from` and `to` are
 | `csv` | `text/csv` | CSV with header row |
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
+curl -H "Authorization: Bearer $STRAIT_API_KEY" \
   -o audit-events.json \
-  "https://api.strait.dev/v1/audit-events/export?from=2026-06-01T00:00:00Z&to=2026-06-30T00:00:00Z&format=ndjson"
+  "http://localhost:8080/v2/audit-events/export?from=2026-06-01T00:00:00Z&to=2026-06-30T00:00:00Z&format=ndjson"
 ```
 
-Exports support the same `actor_id` and `resource_type` filters as the list endpoint. Large exports should use narrow time windows.
+Exports support the same `actor_id` and `resource_type` filters as the list endpoint. Events come out in chain order. Each one carries `seq`, `previous_hash`, `entry_hash`, and `signature`.
+
+### Capped exports
+
+One response holds at most the project's export row cap (`AUDIT_EXPORT_ROW_CAP_DEFAULT`, 1,000,000 by default). When there is more, the response ends with a marker:
+
+| Format | Last item |
+| :--- | :--- |
+| `json`, `ndjson` | `{"_capped": true, "exported": 1000000, "next": "1000000-1204511"}` |
+| `csv` | a row whose first three cells are `_capped`, the number exported, and the cursor |
+
+Request the same export again with `cursor=<next>` to continue it. The end of the export is fixed by the first request, so events recorded while you page through are left out. Each page counts toward the hourly export limit.
 
 ## Chain Verification
 
 Verify the audit log when you need evidence that history has not been changed:
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events/verify"
+curl -H "Authorization: Bearer $STRAIT_API_KEY" \
+  "http://localhost:8080/v2/audit-events/verify"
 ```
 
-For large audit logs, use incremental mode to check only events added since the last verification:
+Verification always checks the whole chain. Add `incremental=true` to also save a checkpoint of a valid result, which lets a later check find events removed from the end:
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "https://api.strait.dev/v1/audit-events/verify?incremental=true"
+curl -H "Authorization: Bearer $STRAIT_API_KEY" \
+  "http://localhost:8080/v2/audit-events/verify?incremental=true"
 ```
 
 <Tip>
-Run full verification periodically (e.g. weekly) and incremental checks more frequently.
+Run a check with `incremental=true` on a schedule, so there is always a recent checkpoint to compare against.
 </Tip>
 
 ## Key Rotation
 
-Rotate the audit signing key with `POST /v1/projects/{id}/audit/rotate-key`. Existing audit history remains verifiable after rotation.
+Whoever runs the instance rotates the audit signing key of a project with `POST /v2/instance/projects/{project_id}/rotate-audit-key` and the internal secret. Existing audit history remains verifiable after rotation.
 
 ## Retention
 
-Audit events are pruned automatically after 365 days by default (`AUDIT_RETENTION_DEFAULT_DAYS`). Per-project overrides are available:
+Audit events are kept for at least 365 days and are pruned from the oldest end after the retention window, 365 days by default (`AUDIT_RETENTION_DEFAULT_DAYS`). A project can keep them longer:
 
 ```bash
-curl -X PUT \
-  -H "Authorization: Bearer $TOKEN" \
+curl -X PATCH \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"days": 730}' \
-  "https://api.strait.dev/v1/projects/proj_abc123/audit/retention"
+  -d '{"retention_record_days": 730}' \
+  "http://localhost:8080/v2/settings/general"
 ```
 
-Set `days` to `0` to disable retention trimming entirely.
+Set `retention_record_forever` to `true` to keep them with no end date. Both are [project settings](/concepts/projects#settings).
 
 ## Related
 
 - [Audit Logging](/concepts/audit-logging): conceptual overview of signing, chaining, and reliability.
 - [Authentication](/guides/authentication): how actor identity is established.
 - [Authentication: API Key Rotation](/guides/authentication#api-key-rotation): rotating API keys (separate from audit key rotation).
-- [RBAC](/guides/rbac): permission model for audit access.
+- [Roles and Permissions](/guides/rbac): permission model for audit access.
 - [Security](/guides/security): broader security model.
 
 ## Related Concepts
 
 - [Log Drains](/concepts/log-drains): forward job execution logs to external platforms in real time, alongside the audit trail.
 - [ClickHouse Analytics](/concepts/clickhouse-analytics): optional analytics backend for run metrics, cost data, and event timelines that complements audit history.
-- [Notifications](/concepts/notifications): get alerted on Slack, Discord, email, or webhooks for the same events that show up in the audit log.
+- [Notifications](/concepts/notifications): get alerted on Slack, Discord, email, PagerDuty, or webhooks for the same events that show up in the audit log.
 - [SLOs and Anomaly Detection](/concepts/slos): track reliability signals and detect cost anomalies automatically.

@@ -12,7 +12,9 @@ icon: 'bug'
 
 ## When to use
 
-A job is failing intermittently and logs alone don't explain why. Enable debug mode to capture events, checkpoints, progress, outputs, and resource utilization. Once the run completes, retrieve the bundle and inspect what happened.
+A run failed and its logs alone don't explain why. Its debug bundle is everything Strait stored about it, in one answer: the run, its attempts, its steps, events, outputs and checkpoints. Every run has one, whether it is a run of a job, a pipeline or a workflow.
+
+Turn on debug mode to also store resource use while the run works.
 
 ## Enabling debug mode
 
@@ -21,58 +23,174 @@ Two ways to turn it on:
 **At trigger time**: set `debug_mode` on the request that starts the run.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs/{jobID}/trigger \
+curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"payload": {"order_id": "ord_123"}, "debug_mode": true}'
 ```
 
-**After the run starts**: call the debug endpoint on an existing run.
+**After the run starts**: change the run.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/runs/{runID}/debug \
+curl -X PATCH "http://localhost:8080/v2/runs/$STRAIT_RUN_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"debug_mode": true}'
 ```
 
-The second approach is useful when a run is already in progress and you want to start capturing data mid-execution.
+The second approach is useful when a run is already in progress. It also works for a run that has ended, but Strait cannot store afterwards what it did not store then: the bundle has a note, `capture_started_late`, with the time debug mode was turned on.
+
+Debug mode adds two things to what a run stores. Everything else is stored in any mode.
+
+| Stored only in debug mode | What it is |
+|---|---|
+| Resource samples | What your code reports to `/v2/sdk/runs/{run_id}/resource-snapshots`. Outside debug mode the report is accepted and not stored |
+| The start of each attempt | A `state_changed` event on the timeline. The `attempts` of the bundle have the start times in any mode |
+
+A trigger that creates its run later, a debounced or batched trigger, does not carry `debug_mode`; turn it on after the run exists. Turning debug mode off does not remove anything already captured: the bundle keeps every event, checkpoint, and resource snapshot recorded so far. Every change of it is written to the audit log with the actor and the run.
 
 ## What's collected
 
-| Data type | Description |
+| Part | What it holds | At most |
+|---|---|---|
+| `schema_version` | The version of the shape of the bundle | |
+| `run` | The run, of any kind | |
+| `attempts` | Each attempt with its outcome, HTTP status, worker, duration and kind of error | 1,000 |
+| `steps` | The steps a workflow run saved: name, counter, status, attempt, result and error | 10,000 |
+| `step_runs` | The step runs of a pipeline run | 10,000 |
+| `step_decisions` | What Strait decided about the steps of a pipeline run, such as a condition that skipped one | 10,000 |
+| `events` | The timeline: changes of status, logs and events your code sent | 10,000 |
+| `outputs` | The outputs of the run | 10,000 |
+| `checkpoints` | The checkpoints your code saved | 1,000 |
+| `resource_snapshots` | Resource use, from debug mode | 1,000 |
+
+Every part is a list in time order, and an empty list when the run has nothing of it.
+
+### When something is left out
+
+`truncated` names each part that does not hold everything, with how many rows are missing and why. An empty `truncated` means that the bundle is whole.
+
+| `reason` | What happened |
 |---|---|
-| Events | State changes and events emitted during the run |
-| Checkpoints | Snapshots of run state at each step boundary |
-| Outputs | Final and intermediate outputs from the run |
-| Resource snapshots | CPU, memory, and other resource metrics during execution |
+| `limit` | The run has more rows than a bundle takes. The newest are in it |
+| `timeline_full` | The run had more than 10,000 events. The rest was never stored, but the event that ended the run is there |
+| `size` | The bundle reached 256 MB. The small parts come first, so what is missing is at the end |
+
+A large value that Strait keeps in object storage is not in the bundle. It shows its size, its SHA-256 and its storage key. `GET /v2/runs/{run_id}/payload` and `GET /v2/runs/{run_id}/result` download the payload and the result of a run.
 
 ## Retrieving the bundle
 
-Once the run finishes, fetch the full bundle:
+Fetch the bundle at any time:
 
 ```bash
-curl https://api.strait.dev/v1/runs/{runID}/debug-bundle \
+curl "http://localhost:8080/v2/runs/$STRAIT_RUN_ID/debug-bundle" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
+A bundle of a run that has not ended has `in_progress` set to `true` and holds what is stored so far. All parts are read at one moment, `read_at`.
+
 ```json
 {
-  "run_id": "run_abc123",
+  "read_at": "2026-01-15T10:05:00Z",
+  "kind": "job",
+  "in_progress": false,
+  "run": {
+    "id": "run_01ma47ahe7fhfrztc0j3r8me8g",
+    "status": "failed",
+    "failure_reason": "job_error",
+    "error": "the job failed (hmac-sha256:5f1d...)",
+    "payload": {"order_id": "ord_123", "customer": {"email": "hmac-sha256:9b02..."}}
+  },
+  "attempts": [
+    {"attempt": 1, "outcome": "failed", "http_status": 500, "error": "the attempt failed (hmac-sha256:5f1d...)", "duration_ms": 2100, "started_at": "2026-01-15T10:00:01Z", "finished_at": "2026-01-15T10:00:03Z"}
+  ],
+  "steps": [],
+  "step_runs": [],
+  "step_decisions": [],
   "events": [
-    {"type": "state_change", "from": "queued", "to": "executing", "at": "2026-01-15T10:00:01Z"},
-    {"type": "tool_call", "name": "search", "duration_ms": 340, "at": "2026-01-15T10:00:02Z"}
+    {"type": "log", "message": "GET https://api.example.com/orders?token=hmac-sha256:77ac...", "data": {}, "created_at": "2026-01-15T10:00:02Z"},
+    {"type": "state_changed", "message": "run moved to failed", "data": {"from": "running", "to": "failed", "attempt": 1}, "created_at": "2026-01-15T10:00:03Z"}
   ],
   "checkpoints": [
-    {"step": 1, "state": "executing", "at": "2026-01-15T10:00:01Z"}
+    {"sequence": 1, "source": "sdk", "state": {"step": "fetched"}, "created_at": "2026-01-15T10:00:02Z"}
   ],
   "outputs": [
-    {"step": 2, "value": "Q4 revenue grew 12% year-over-year..."}
+    {"output_key": "summary", "value": "Q4 revenue grew 12% year-over-year...", "created_at": "2026-01-15T10:00:03Z"}
   ],
   "resource_snapshots": [
-    {"at": "2026-01-15T10:00:02Z", "cpu_percent": 42.1, "memory_mb": 256}
-  ]
+    {"cpu_percent": 42.1, "memory_mb": 256, "created_at": "2026-01-15T10:00:02Z"}
+  ],
+  "truncated": [],
+  "notes": []
 }
 ```
 
+The request needs the permission `runs:read`, for a run of every kind. A bundle that cannot be read whole is an error, never half a bundle. Strait sends its length, so a download that stopped early is shorter than its `Content-Length`.
+
+## What is hidden
+
+A bundle is made to be shared, so these values are always replaced by a hash, and no option turns
+that off:
+
+- Text in the format of a known secret, such as an API key, a token or a private key.
+- The secrets, environment variables and connection tokens of the project, wherever your code repeated
+  them. A value under 8 characters is found only where it is a whole value, and one under 4 characters
+  is not looked for.
+- User names, passwords, query values and fragments in URLs, and header values.
+- The error text of the run, its attempts and its steps. The bundle says what kind of failure it was;
+  `GET /v2/runs/{run_id}` has the text of the run.
+
+To hide more, list the fields in the project setting `hidden_fields`:
+
+```bash
+curl -X PATCH http://localhost:8080/v2/settings/general \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"hidden_fields": ["customer.email", "summary"]}'
+```
+
+Each entry is a path of object keys, separated by dots, in the payload, the result, the metadata, event
+data, checkpoints, outputs and the results of steps. A path goes through lists. An output is also found
+by its output key and the result of a step by the name of the step, so `summary` above hides a whole
+output and `summary.author` a field of it. The setting changes every bundle
+read from then on, also of older runs.
+
+Two equal values of one project have the same hash, so you can still see that they are equal.
+
+## Let support read a bundle
+
+Support staff cannot open the bundles of your project on their own. An admin of the project can let them, with a support grant:
+
+```bash
+curl -X POST http://localhost:8080/v2/support-grants \
+  -H "Authorization: Bearer $STRAIT_SESSION_TOKEN" \
+  -H "X-Project-Id: $STRAIT_PROJECT_ID" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "ticket 4121", "expires_in_secs": 86400}'
+```
+
+The answer holds a `key` that starts with `strait_support_` and is shown once. Give it to support. They send it
+as a bearer token to read a bundle, and it opens nothing else: every other route and every change refuses it.
+
+| Field | Meaning |
+|---|---|
+| `name` | What the grant is for, such as a ticket number |
+| `expires_in_secs` | From 3600 (1 hour) to 259200 (72 hours) |
+| `environment_id` | Limits the grant to the runs of one environment. Left out, it covers the project |
+| `values_allowed` | Shows support the values that the project itself sees. `false` when left out |
+
+Without `values_allowed`, support gets a hash in the place of every payload, result, output, checkpoint, log
+message, metadata and tag value, idempotency and concurrency key, and the path of every URL. Secrets and the
+fields in `hidden_fields` are hashes in both cases. Names that your code gives, such as the names of steps,
+outputs, tags and queues, stay readable.
+
+Only a signed-in person with the admin role can make a grant; an API key cannot. A project has at most 20 open
+grants, and one grant allows 30 reads a minute. `GET /v2/support-grants` lists them and `DELETE /v2/support-grants/{support_grant_id}` ends one at once.
+
+The [audit log](/guides/audit-events) has an entry for each grant, each revoke and each read by support:
+`support_grant.created`, `support_grant.revoked` and `support_grant.bundle_read`. A read that cannot be written
+to it is refused. Your own reads are not recorded.
+
 ## Performance note
 
-Debug mode adds overhead: extra database writes for every event, checkpoint, and resource sample. Use it when investigating a specific failure, not on every run in production.
+Debug mode adds a database write for each resource sample your code reports and one for the start of each attempt. Use it when investigating a specific failure, not on every run in production.

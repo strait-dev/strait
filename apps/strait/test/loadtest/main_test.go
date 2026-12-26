@@ -1,4 +1,4 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
@@ -10,25 +10,23 @@ import (
 	"log"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"strait/internal/api"
-	"strait/internal/config"
-	"strait/internal/domain"
-	"strait/internal/queue"
-	"strait/internal/store"
-	"strait/internal/testutil"
-
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/crypto"
+	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
+	"strait/internal/queue"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // Globals
@@ -37,13 +35,17 @@ var (
 	testEnv   *testutil.TestEnv
 	testStore *store.Queries
 	testQueue *queue.PgQueQueue
-	ts        *httptest.Server
+	load      *harness
 	baseURL   string
 	cfg       loadCfg
 )
 
+// testProject is the project of the running test. Every management request names
+// it in X-Project-Id, as the dashboard does. The tests do not run in parallel.
+var testProject string
+
 // httpClient is used for seeding data via HTTP.
-var httpClient = &http.Client{Timeout: 30 * time.Second}
+var httpClient = &http.Client{Timeout: 30 * time.Second, Transport: publicidtest.Transport{}}
 
 // Configuration (overridable via env vars)
 
@@ -97,34 +99,24 @@ func TestMain(m *testing.M) {
 	}
 
 	testStore = store.New(testEnv.DB.Pool)
-	testStore.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
+	testStore.SetSecretEncryptionKey(testEncryptionKey)
 	testQueue = queue.NewPgQueQueue(testEnv.DB.Pool, queue.NewPostgresRunWriter(testEnv.DB.Pool), queue.PgQueConfig{})
 	tickerCtx, cancelTicker := context.WithCancel(ctx)
 	go testQueue.RunTicker(tickerCtx)
 
-	srv := api.NewServer(api.ServerDeps{
-		Config: &config.Config{
-			InternalSecret:           "test-secret-value",
-			JWTSigningKey:            testJWTSigningKey,
-			SecretEncryptionKey:      "test-encryption-key-32bytes!!!!",
-			RateLimitRequests:        0, // disabled for load testing
-			RateLimitWindow:          time.Minute,
-			TriggerRateLimitRequests: 0,
-			TriggerRateLimitWindow:   time.Minute,
-			CORSAllowedOrigins:       []string{"*"},
-			CORSAllowCredentials:     false,
-		},
-		Store: testStore,
-		Queue: testQueue,
-	})
-
-	ts = httptest.NewServer(srv)
-	baseURL = ts.URL
+	load, err = newHarness(ctx)
+	if err != nil {
+		log.Fatalf("loadtest: setup harness: %v", err)
+	}
+	if err := load.start(); err != nil {
+		log.Fatalf("loadtest: start server: %v", err)
+	}
 
 	code := m.Run()
 
 	cancelTicker()
-	ts.Close()
+	load.close()
+	removeP0Binary()
 	testEnv.Cleanup(ctx)
 	os.Exit(code)
 }
@@ -161,7 +153,7 @@ func runBaseline(t *testing.T, name string, tgt vegeta.Targeter, opts ...attackO
 }
 
 // runStress runs a high-rate attack to discover throughput ceiling.
-// Workers become the bottleneck — measures max achievable throughput.
+// Workers become the bottleneck: measures max achievable throughput.
 func runStress(t *testing.T, name string, tgt vegeta.Targeter, opts ...attackOption) vegeta.Metrics {
 	t.Helper()
 	s := attackSettings{rate: cfg.StressRate, workers: cfg.StressWorkers, duration: cfg.StressDuration}
@@ -186,6 +178,33 @@ func runSpike(t *testing.T, name string, tgt vegeta.Targeter, opts ...attackOpti
 	return doAttack(t, name+"/spike", tgt, pacer, s.duration, s.workers)
 }
 
+// publicTarget is a target that names ids as the database holds them, with public ids. A target that is no request is
+// left for the attack to report.
+func publicTarget(target vegeta.Target) vegeta.Target {
+	req, err := target.Request()
+	if err != nil {
+		return target
+	}
+	req = publicidtest.Request(req)
+	target.URL, target.Header = req.URL.String(), req.Header
+	if req.Body != nil {
+		if body, err := io.ReadAll(req.Body); err == nil {
+			target.Body = body
+		}
+	}
+	return target
+}
+
+func publicTargeter(next vegeta.Targeter) vegeta.Targeter {
+	return func(target *vegeta.Target) error {
+		if err := next(target); err != nil {
+			return err
+		}
+		*target = publicTarget(*target)
+		return nil
+	}
+}
+
 // doAttack executes a Vegeta attack and collects metrics.
 func doAttack(t *testing.T, name string, tgt vegeta.Targeter, pacer vegeta.Pacer, dur time.Duration, workers uint64) vegeta.Metrics {
 	t.Helper()
@@ -196,12 +215,29 @@ func doAttack(t *testing.T, name string, tgt vegeta.Targeter, pacer vegeta.Pacer
 	)
 
 	var m vegeta.Metrics
-	for res := range atk.Attack(tgt, pacer, dur, name) {
+	logged := map[uint16]bool{}
+	for res := range atk.Attack(publicTargeter(tgt), pacer, dur, name) {
 		m.Add(res)
+		// A status code alone does not say why a request failed, so keep one
+		// request and body for each.
+		if (res.Code >= 400 || res.Code == 0) && !logged[res.Code] {
+			logged[res.Code] = true
+			t.Logf("  first %d:  %s %s: %s", res.Code, res.Method, strings.TrimPrefix(res.URL, baseURL), snippet(res.Body, res.Error))
+		}
 	}
 	m.Close()
 	logMetrics(t, name, m)
 	return m
+}
+
+// snippet is the response body, or the transport error when there is none, cut
+// short enough for a log line.
+func snippet(body []byte, fallback string) string {
+	text := strings.TrimSpace(string(body))
+	if text == "" {
+		text = fallback
+	}
+	return text[:min(len(text), 300)]
 }
 
 // Assertions
@@ -217,7 +253,6 @@ func assertLatencySLA(t *testing.T, m vegeta.Metrics) {
 		t, m.Latencies.
 			P99,
 		cfg.MaxP99)
-
 }
 
 // assertSuccessRate checks that the success ratio meets the minimum.
@@ -226,7 +261,6 @@ func assertSuccessRate(t *testing.T, m vegeta.Metrics, minRate float64) {
 	assert.GreaterOrEqual(t, m.Success,
 		minRate,
 	)
-
 }
 
 // assertStatusCodes checks that only the specified status codes appear.
@@ -238,17 +272,33 @@ func assertStatusCodes(t *testing.T, m vegeta.Metrics, allowed ...string) {
 	}
 	for code := range m.StatusCodes {
 		assert.True(t, allowedSet[code])
-
 	}
+}
+
+// servedPerSecond is the least a server shedding load still has to serve.
+const servedPerSecond = 5
+
+// assertAdmittedSuccessRate is assertSuccessRate for a load past what the server
+// can take, where database admission control sheds the excess with 429. The rate
+// is over the requests the server admitted, and it must have kept serving.
+func assertAdmittedSuccessRate(t *testing.T, m vegeta.Metrics, minRate float64) {
+	t.Helper()
+	served := 0
+	for code, n := range m.StatusCodes {
+		if strings.HasPrefix(code, "2") {
+			served += n
+		}
+	}
+	require.GreaterOrEqual(t, float64(served), servedPerSecond*m.Duration.Seconds(), "requests served")
+	admitted := int(m.Requests) - m.StatusCodes["429"]
+	assert.GreaterOrEqual(t, float64(served)/float64(admitted), minRate, "success of admitted requests")
 }
 
 // assertNoServerErrors checks that no 5xx responses were received.
 func assertNoServerErrors(t *testing.T, m vegeta.Metrics) {
 	t.Helper()
 	for code := range m.StatusCodes {
-		assert.False(t, len(code) >
-			0 && code[0] == '5')
-
+		assert.False(t, code != "" && code[0] == '5')
 	}
 }
 
@@ -284,15 +334,22 @@ func logMetrics(t *testing.T, name string, m vegeta.Metrics) {
 
 // Targeter factories
 
-// newTargeter creates a Vegeta targeter for authenticated API requests.
+// internalHeader authenticates a request with the management secret in the
+// project of the running test.
+func internalHeader() http.Header {
+	return http.Header{
+		"X-Internal-Secret": []string{internalSecret},
+		"X-Project-Id":      []string{testProject},
+		"Content-Type":      []string{"application/json"},
+	}
+}
+
+// newTargeter creates a Vegeta targeter for management API requests.
 func newTargeter(method, path string, bodyFn func() []byte) vegeta.Targeter {
 	return func(tgt *vegeta.Target) error {
 		tgt.Method = method
 		tgt.URL = baseURL + path
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.Header = internalHeader()
 		if bodyFn != nil {
 			tgt.Body = bodyFn()
 		}
@@ -300,25 +357,8 @@ func newTargeter(method, path string, bodyFn func() []byte) vegeta.Targeter {
 	}
 }
 
-// newProjectTargeter creates a targeter that sets X-Project-Id header for project-scoped endpoints.
-func newProjectTargeter(method, path, projectID string, bodyFn func() []byte) vegeta.Targeter {
-	return func(tgt *vegeta.Target) error {
-		tgt.Method = method
-		tgt.URL = baseURL + path
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"X-Project-Id":      []string{projectID},
-			"Content-Type":      []string{"application/json"},
-		}
-		if bodyFn != nil {
-			tgt.Body = bodyFn()
-		}
-		return nil
-	}
-}
-
-// newSDKTargeter creates a targeter with Bearer token auth for SDK endpoints.
-func newSDKTargeter(method, path, token string, bodyFn func() []byte) vegeta.Targeter {
+// newBearerTargeter creates a targeter authenticated with a run token or an API key.
+func newBearerTargeter(method, path, token string, bodyFn func() []byte) vegeta.Targeter {
 	return func(tgt *vegeta.Target) error {
 		tgt.Method = method
 		tgt.URL = baseURL + path
@@ -333,20 +373,13 @@ func newSDKTargeter(method, path, token string, bodyFn func() []byte) vegeta.Tar
 	}
 }
 
-// newAPIKeyTargeter creates a targeter authenticated with an API key.
-func newAPIKeyTargeter(method, path, apiKey string, bodyFn func() []byte) vegeta.Targeter {
-	return func(tgt *vegeta.Target) error {
-		tgt.Method = method
-		tgt.URL = baseURL + path
-		tgt.Header = http.Header{
-			"Authorization": []string{"Bearer " + apiKey},
-			"Content-Type":  []string{"application/json"},
-		}
-		if bodyFn != nil {
-			tgt.Body = bodyFn()
-		}
-		return nil
-	}
+// updateTargets is how many resources an update test writes to in turn.
+const updateTargets = 200
+
+// baselineRequests is how many requests a baseline attack sends. A test whose
+// request consumes its target, such as a delete, seeds this many.
+func baselineRequests() int {
+	return cfg.BaselineRate * int(cfg.BaselineDuration/time.Second)
 }
 
 // Data seeding (via HTTP to test server)
@@ -356,10 +389,10 @@ func seedJob(t *testing.T, projectID string) string {
 	t.Helper()
 	slug := "load-" + newID()
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-%s","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60}`,
+		`{"project_id":%q,"name":"load-%s","slug":%q,"endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60}`,
 		projectID, slug, slug, slug,
 	)
-	resp := httpDo(t, "POST", "/v1/jobs/", body, nil)
+	resp := httpDo(t, "POST", "/v2/jobs/", body, nil)
 	return resp["id"].(string)
 }
 
@@ -369,10 +402,10 @@ func seedJobWithTags(t *testing.T, projectID string, tags map[string]string) str
 	slug := "load-" + newID()
 	tagsJSON, _ := json.Marshal(tags)
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-%s","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60,"tags":%s}`,
+		`{"project_id":%q,"name":"load-%s","slug":%q,"endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60,"tags":%s}`,
 		projectID, slug, slug, slug, tagsJSON,
 	)
-	resp := httpDo(t, "POST", "/v1/jobs/", body, nil)
+	resp := httpDo(t, "POST", "/v2/jobs/", body, nil)
 	return resp["id"].(string)
 }
 
@@ -389,40 +422,31 @@ func seedManyJobs(t *testing.T, projectID string, n int) []string {
 	return ids
 }
 
-type loadtestRunTokenClaims struct {
-	Attempt int `json:"attempt,omitempty"`
-	jwt.RegisteredClaims
-}
-
-// seedRun triggers a job and returns run ID plus an internal test SDK token.
-func seedRun(t *testing.T, jobID string) (runID, runToken string) {
+// seedRun triggers a job and returns the run ID.
+func seedRun(t *testing.T, jobID string) string {
 	t.Helper()
 	body := `{"payload":{"load":"test"}}`
-	resp := httpDo(t, "POST", "/v1/jobs/"+jobID+"/trigger", body, nil)
+	resp := httpDo(t, "POST", "/v2/jobs/"+jobID+"/trigger", body, nil)
 	runID, ok := resp["id"].(string)
 	require.False(t, !ok ||
 		runID ==
 			"")
 
-	return runID, mintRunToken(t, runID)
+	return runID
 }
 
+// mintRunToken signs the token a dispatch would hand the current claim of a run.
 func mintRunToken(t *testing.T, runID string) string {
 	t.Helper()
 
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, loadtestRunTokenClaims{
-		Attempt: 1,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    domain.RunTokenIssuer,
-			Subject:   runID,
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
-	})
-	signed, err := token.SignedString([]byte(testJWTSigningKey))
-	require.NoError(t,
-
-		err)
+	run, err := testStore.GetRunTokenState(context.Background(), runID)
+	require.NoError(t, err)
+	signed, err := crypto.SignRunToken(testJWTSigningKey, crypto.RunTokenClaims{
+		Subject: runID,
+		Attempt: run.Attempt,
+		Claim:   run.ClaimGeneration,
+	}, time.Now().Add(time.Hour))
+	require.NoError(t, err)
 
 	return signed
 }
@@ -432,8 +456,7 @@ func seedManyRuns(t *testing.T, jobID string, n int) []string {
 	t.Helper()
 	ids := make([]string, n)
 	for i := range n {
-		id, _ := seedRun(t, jobID)
-		ids[i] = id
+		ids[i] = seedRun(t, jobID)
 		if i > 0 && i%100 == 0 {
 			t.Logf("seeded %d/%d runs", i, n)
 		}
@@ -442,32 +465,28 @@ func seedManyRuns(t *testing.T, jobID string, n int) []string {
 }
 
 // seedRunTerminal creates a run and transitions it to a terminal state.
-func seedRunTerminal(t *testing.T, jobID string, status domain.RunStatus) string {
+func seedRunTerminal(t *testing.T, jobID string, status domain.RunStateName) string {
 	t.Helper()
-	id, _ := seedRun(t, jobID)
+	id := seedRun(t, jobID)
 	ctx := context.Background()
 
-	err := testStore.UpdateRunStatus(ctx, id, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+	err := testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 		"started_at": time.Now().UTC(),
 	})
 	require.NoError(t,
 
 		err)
 
-	err = testStore.UpdateRunStatus(ctx, id, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-	require.NoError(t,
-
-		err)
-
 	switch status {
-	case domain.StatusCompleted:
-		err = testStore.UpdateRunStatus(ctx, id, domain.StatusExecuting, domain.StatusCompleted, map[string]any{
+	case domain.RunStateCompleted:
+		err = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
 			"finished_at": time.Now().UTC(),
 		})
-	case domain.StatusFailed:
-		err = testStore.UpdateRunStatus(ctx, id, domain.StatusExecuting, domain.StatusFailed, map[string]any{
-			"finished_at": time.Now().UTC(),
-			"error":       "load test failure",
+	case domain.RunStateFailed:
+		err = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateFailed, map[string]any{
+			"failure_reason": domain.FailureReasonJobError,
+			"finished_at":    time.Now().UTC(),
+			"error":          "load test failure",
 		})
 	default:
 		require.Failf(t, "test failure", "seedRunTerminal: unsupported terminal status %s", status)
@@ -479,15 +498,16 @@ func seedRunTerminal(t *testing.T, jobID string, status domain.RunStatus) string
 	return id
 }
 
-// seedWorkflow creates a workflow and returns its ID.
-func seedWorkflow(t *testing.T, projectID string) string {
+// seedPipeline creates a pipeline and returns its ID.
+func seedPipeline(t *testing.T, projectID string) string {
 	t.Helper()
 	slug := "wf-load-" + newID()
+	// A pipeline without a step cannot be triggered or dry run.
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-%s","slug":"%s","enabled":true}`,
-		projectID, slug, slug,
+		`{"project_id":%q,"name":"load-%s","slug":%q,"enabled":true,"steps":[{"job_id":%q,"step_ref":"only"}]}`,
+		projectID, slug, slug, seedJob(t, projectID),
 	)
-	resp := httpDo(t, "POST", "/v1/workflows/", body, nil)
+	resp := httpDo(t, "POST", "/v2/pipelines/", body, nil)
 	return resp["id"].(string)
 }
 
@@ -495,10 +515,10 @@ func seedSecret(t *testing.T, projectID string) string {
 	t.Helper()
 	secretKey := "secret-" + newID()
 	body := fmt.Sprintf(
-		`{"project_id":"%s","secret_key":"%s","value":"val-%s"}`,
+		`{"project_id":%q,"secret_key":%q,"value":"val-%s"}`,
 		projectID, secretKey, newID(),
 	)
-	resp := httpDo(t, "POST", "/v1/secrets/", body, nil)
+	resp := httpDo(t, "POST", "/v2/secrets/", body, nil)
 	secretID, ok := resp["id"].(string)
 	require.False(t, !ok ||
 		secretID ==
@@ -507,17 +527,17 @@ func seedSecret(t *testing.T, projectID string) string {
 	return secretID
 }
 
-func seedWorkflowRun(t *testing.T, projectID string) string {
+func seedPipelineRun(t *testing.T, projectID string) string {
 	t.Helper()
-	workflowID := seedWorkflow(t, projectID)
-	resp := httpDo(t, "POST", fmt.Sprintf("/v1/workflows/%s/trigger", workflowID), `{"payload":{}}`, nil)
+	pipelineID := seedPipeline(t, projectID)
+	resp := httpDo(t, "POST", fmt.Sprintf("/v2/pipelines/%s/trigger", pipelineID), `{"payload":{}}`, nil)
 	wfRunID, ok := resp["id"].(string)
 	if !ok || wfRunID == "" {
-		wfRunID, _ = resp["workflow_run_id"].(string)
+		wfRunID, _ = resp["pipeline_run_id"].(string)
 	}
-	require.NotEqual(t,
+	require.NotEmpty(t,
 
-		"", wfRunID,
+		wfRunID,
 	)
 
 	return wfRunID
@@ -530,7 +550,7 @@ func seedRole(t *testing.T) string {
 		`{"name":"load-role-%s","description":"load test role","permissions":["jobs:read","runs:read","stats:read"]}`,
 		newID(),
 	)
-	resp := httpDo(t, "POST", "/v1/roles", body, nil)
+	resp := httpDo(t, "POST", "/v2/roles", body, nil)
 	return resp["id"].(string)
 }
 
@@ -539,10 +559,10 @@ func seedAPIKey(t *testing.T, projectID string, scopes []string) (keyID, rawKey 
 	t.Helper()
 	scopesJSON, _ := json.Marshal(scopes)
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-key-%s","scopes":%s,"expires_in_days":30}`,
+		`{"project_id":%q,"name":"load-key-%s","scopes":%s,"expires_in_days":30}`,
 		projectID, newID(), scopesJSON,
 	)
-	resp := httpDo(t, "POST", "/v1/api-keys/", body, nil)
+	resp := httpDo(t, "POST", "/v2/api-keys/", body, nil)
 	return resp["id"].(string), resp["key"].(string)
 }
 
@@ -551,10 +571,10 @@ func seedEnvironment(t *testing.T, projectID string) string {
 	t.Helper()
 	slug := "env-" + newID()
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-env-%s","slug":"%s","variables":{"KEY":"value","DB_HOST":"localhost"}}`,
+		`{"project_id":%q,"name":"load-env-%s","slug":%q,"variables":{"KEY":"value","DB_HOST":"localhost"}}`,
 		projectID, slug, slug,
 	)
-	resp := httpDo(t, "POST", "/v1/environments/", body, nil)
+	resp := httpDo(t, "POST", "/v2/environments/", body, nil)
 	return resp["id"].(string)
 }
 
@@ -563,28 +583,29 @@ func seedJobGroup(t *testing.T, projectID string) string {
 	t.Helper()
 	slug := "grp-" + newID()
 	body := fmt.Sprintf(
-		`{"project_id":"%s","name":"load-group-%s","slug":"%s"}`,
+		`{"project_id":%q,"name":"load-group-%s","slug":%q}`,
 		projectID, slug, slug,
 	)
-	resp := httpDo(t, "POST", "/v1/job-groups/", body, nil)
+	resp := httpDo(t, "POST", "/v2/job-groups/", body, nil)
 	return resp["id"].(string)
 }
 
-// seedWebhookSubscription creates a webhook subscription and returns its ID.
+// seedWebhookSubscription creates a webhook subscription and returns its ID. It is off, because a project
+// may have only so many active ones.
 func seedWebhookSubscription(t *testing.T, projectID string) string {
 	t.Helper()
 	body := fmt.Sprintf(
-		`{"project_id":"%s","webhook_url":"https://example.com/webhook-%s","event_types":["run.completed","run.failed"],"secret":"whsec-%s"}`,
-		projectID, newID(), newID(),
+		`{"project_id":%q,"webhook_url":"https://example.com/webhook-%s","event_types":["run.completed","run.failed"],"enabled":false}`,
+		projectID, newID(),
 	)
-	resp := httpDo(t, "POST", "/v1/webhooks/subscriptions/", body, nil)
+	resp := httpDo(t, "POST", "/v2/webhook-subscriptions/", body, nil)
 	return resp["id"].(string)
 }
 
 // seedEventTrigger creates an event trigger in the store directly.
 func seedEventTrigger(t *testing.T, projectID string) (triggerID, eventKey string) {
 	t.Helper()
-	triggerID = "evt-" + newID()
+	triggerID = testutil.ID("evt-" + newID())
 	eventKey = "load:" + newID()
 	trigger := &domain.EventTrigger{
 		ID:          triggerID,
@@ -608,14 +629,41 @@ func seedEventTrigger(t *testing.T, projectID string) (triggerID, eventKey strin
 	return triggerID, eventKey
 }
 
-// seedMember creates a role and assigns a member, returning (roleID, userID).
+func testOrgID() string { return "org-" + testProject }
+
+// seedOrgMember adds a user to the organization of the running test's project,
+// which a user must belong to before taking a role in it.
+func seedOrgMember(t *testing.T) string {
+	t.Helper()
+	org, err := store.NewOrgScope(testOrgID(), testProject)
+	require.NoError(t, err)
+	userID := "user-" + newID()
+	require.NoError(t, testStore.AddOrgMember(context.Background(), org, userID, domain.OrgRoleMember, time.Now()))
+	return userID
+}
+
+func seedOrgMembers(t *testing.T, n int) []string {
+	t.Helper()
+	userIDs := make([]string, n)
+	for i := range userIDs {
+		userIDs[i] = seedOrgMember(t)
+	}
+	return userIDs
+}
+
+// seedMember assigns a new member a new role, returning (roleID, userID).
 func seedMember(t *testing.T) (roleID, userID string) {
 	t.Helper()
 	roleID = seedRole(t)
-	userID = "user-" + newID()
-	body := fmt.Sprintf(`{"user_id":"%s","role_id":"%s"}`, userID, roleID)
-	httpDo(t, "POST", "/v1/members", body, nil)
-	return roleID, userID
+	return roleID, assignMember(t, roleID)
+}
+
+func assignMember(t *testing.T, roleID string) string {
+	t.Helper()
+	userID := seedOrgMember(t)
+	body := fmt.Sprintf(`{"role_id":%q}`, roleID)
+	httpDo(t, "PUT", "/v2/members/"+userID, body, nil)
+	return userID
 }
 
 // HTTP helper
@@ -623,32 +671,13 @@ func seedMember(t *testing.T) (roleID, userID string) {
 // httpDo performs an authenticated HTTP request and returns the decoded JSON body.
 func httpDo(t *testing.T, method, path, body string, extraHeaders http.Header) map[string]any {
 	t.Helper()
-	var r io.Reader
-	if body != "" {
-		r = strings.NewReader(body)
+	status, respBody := send(t, method, path, body, extraHeaders)
+	// Seeding is a client like any other: it waits when the server sheds it.
+	for attempt := 1; status == http.StatusTooManyRequests && attempt < 10; attempt++ {
+		time.Sleep(time.Second)
+		status, respBody = send(t, method, path, body, extraHeaders)
 	}
-
-	req, err := http.NewRequest(method, baseURL+path, r)
-	require.NoError(t,
-
-		err)
-
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("Content-Type", "application/json")
-	maps.Copy(req.Header, extraHeaders)
-
-	resp, err := httpClient.Do(req)
-	require.NoError(t,
-
-		err)
-
-	defer resp.Body.Close()
-
-	respBody, _ := io.ReadAll(resp.Body)
-	require.False(t, resp.
-		StatusCode >=
-		400,
-	)
+	require.Less(t, status, 400, "%s %s: %s", method, path, snippet(respBody, http.StatusText(status)))
 
 	var result map[string]any
 	if len(respBody) > 0 {
@@ -659,20 +688,48 @@ func httpDo(t *testing.T, method, path, body string, extraHeaders http.Header) m
 	return result
 }
 
+func send(t *testing.T, method, path, body string, extraHeaders http.Header) (status int, respBody []byte) {
+	t.Helper()
+	var r io.Reader
+	if body != "" {
+		r = strings.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, baseURL+path, r)
+	require.NoError(t, err)
+	req.Header = internalHeader()
+	maps.Copy(req.Header, extraHeaders)
+
+	resp, err := httpClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	respBody, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, respBody
+}
+
 // Utilities
 
 func newID() string {
 	return uuid.Must(uuid.NewV7()).String()
 }
 
+// mustClean truncates the tables under a stopped server and starts a new one, so
+// no test sees the writes or the caches of the one before.
 func mustClean(t *testing.T) {
 	t.Helper()
-	require.NoError(t,
+	load.stop()
+	require.NoError(t, testEnv.DB.CleanTables(context.Background()))
+	require.NoError(t, load.start())
+}
 
-		testEnv.DB.
-			CleanTables(context.Background()),
-	)
-
+// newProject cleans the tables and creates the project the test works in.
+func newProject(t *testing.T) string {
+	t.Helper()
+	mustClean(t)
+	testProject = newID()
+	require.NoError(t, testStore.CreateProject(context.Background(),
+		&domain.Project{ID: testProject, OrgID: testOrgID(), Name: testProject}))
+	return testProject
 }
 
 func envInt(key string, fallback int) int {

@@ -9,40 +9,10 @@ import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query
 import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
 import { PostHogProvider } from "@/components/providers/posthog-provider";
+import { forgetSession } from "@/lib/auth-handler";
+import { queryRetryDelay, shouldRetryQuery } from "@/lib/query-retry";
 import { captureException, initializeSentry } from "@/lib/sentry";
 import { routeTree } from "./routeTree.gen";
-
-const MAX_QUERY_RETRIES = 3;
-const HTTP_STATUS_PATTERN = /failed \((\d{3})\):/;
-
-function getErrorStatus(error: unknown): number | undefined {
-  if (error && typeof error === "object" && "cause" in error) {
-    const cause = (error as { cause?: unknown }).cause;
-    if (
-      cause &&
-      typeof cause === "object" &&
-      "status" in cause &&
-      typeof (cause as { status?: unknown }).status === "number"
-    ) {
-      return (cause as { status: number }).status;
-    }
-  }
-
-  if (error instanceof Error) {
-    const match = HTTP_STATUS_PATTERN.exec(error.message);
-    if (match?.[1]) {
-      return Number.parseInt(match[1], 10);
-    }
-  }
-}
-
-function shouldRetryQuery(failureCount: number, error: unknown): boolean {
-  const status = getErrorStatus(error);
-  if (status && status >= 400 && status < 500) {
-    return false;
-  }
-  return failureCount < MAX_QUERY_RETRIES;
-}
 
 export const getRouter = () => {
   const queryClient: QueryClient = new QueryClient({
@@ -57,7 +27,10 @@ export const getRouter = () => {
       },
     }),
     mutationCache: new MutationCache({
+      // The active project and organization are part of the session.
+      onSuccess: forgetSession,
       onError: (error, _variables, _context, mutation) => {
+        forgetSession();
         captureException(error, {
           tags: {
             location: "mutation",
@@ -71,6 +44,7 @@ export const getRouter = () => {
     defaultOptions: {
       queries: {
         retry: shouldRetryQuery,
+        retryDelay: queryRetryDelay,
         staleTime: 5 * 60 * 1000,
       },
     },
@@ -84,6 +58,9 @@ export const getRouter = () => {
       session: null,
     },
     scrollRestoration: true,
+    // A link that is pointed at loads its page. The data goes through React Query, which decides how fresh it is.
+    defaultPreload: "intent",
+    defaultPreloadStaleTime: 0,
     defaultStructuralSharing: true,
     defaultNotFoundComponent: NotFound,
     defaultErrorComponent: ({ error }) => <ErrorComponent error={error} />,
@@ -93,6 +70,12 @@ export const getRouter = () => {
       </QueryClientProvider>
     ),
   });
+
+  const { invalidate } = router;
+  router.invalidate = (options) => {
+    forgetSession();
+    return invalidate(options);
+  };
 
   setupRouterSsrQueryIntegration({
     router,

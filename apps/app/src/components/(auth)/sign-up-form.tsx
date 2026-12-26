@@ -1,23 +1,23 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
-import { EmptyMedia } from "@strait/ui/components/empty";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
-import { PasswordInput } from "@strait/ui/components/password-input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+import { Button } from "@setluca/ui/components/button";
+import { EmptyMedia } from "@setluca/ui/components/empty";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
+import { PasswordInput } from "@setluca/ui/components/password-input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useForm } from "@tanstack/react-form";
 import { z } from "zod";
 import { getPostHog } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
-import { formatFieldErrors } from "@/lib/form-errors";
+import { formatFieldErrors, submitForm } from "@/lib/form-errors";
 import { MailIcon } from "@/lib/icons";
 import { captureSentryAuthError } from "@/lib/sentry";
 import { consumeUtmParams, utmToSetOnce } from "@/lib/utm";
 
 const signUpSchema = z.object({
   name: z.string().min(1, "Name is required"),
-  email: z.email("Invalid email address"),
+  email: z.email("Enter an email address, such as name@example.com"),
   password: z.string().min(8, "Password must be at least 8 characters"),
 });
 
@@ -47,9 +47,11 @@ const SignUpForm = ({ redirectTo, disabled }: SignUpFormProps) => {
           provider: "email",
         });
         toast.error(
-          result.error.message ?? "Failed to create account. Please try again."
+          result.error.message ?? "Unable to create account. Try again."
         );
-        throw new Error(result.error.message ?? "Failed to create account");
+        throw new Error(
+          result.error.message ?? "Unable to create account. Try again."
+        );
       }
 
       const utm = consumeUtmParams();
@@ -72,9 +74,7 @@ const SignUpForm = ({ redirectTo, disabled }: SignUpFormProps) => {
             <EmptyMedia media="icon" size="lg" variant="info">
               <HugeiconsIcon className="size-6" icon={MailIcon} />
             </EmptyMedia>
-            <p className="font-medium text-foreground text-sm">
-              Verify your email
-            </p>
+            <p className="text-section-title">Verify your email</p>
             <p className="text-muted-foreground text-sm">
               We sent a verification link to your email. Click the link to
               activate your account.
@@ -82,11 +82,8 @@ const SignUpForm = ({ redirectTo, disabled }: SignUpFormProps) => {
           </div>
         ) : (
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              form.handleSubmit().catch(() => undefined);
-            }}
+            noValidate
+            onSubmit={(event) => submitForm(event, form.handleSubmit)}
           >
             <div className="flex flex-col gap-4">
               <form.Field name="name">
@@ -193,16 +190,11 @@ const SignUpForm = ({ redirectTo, disabled }: SignUpFormProps) => {
                 )}
               </form.Field>
 
-              <form.Subscribe
-                selector={(state) => ({
-                  canSubmit: state.canSubmit,
-                  isSubmitting: state.isSubmitting,
-                })}
-              >
-                {({ canSubmit, isSubmitting }) => (
+              <form.Subscribe selector={(state) => state.isSubmitting}>
+                {(isSubmitting) => (
                   <Button
                     className="w-full"
-                    disabled={disabled || !canSubmit || isSubmitting}
+                    disabled={disabled || isSubmitting}
                     type="submit"
                     variant="brand-solid"
                   >

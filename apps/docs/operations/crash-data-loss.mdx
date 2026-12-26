@@ -1,0 +1,79 @@
+---
+title: "What a Crash Can Lose"
+description: "What survives when a Strait server is killed or PostgreSQL crashes, and the few records that do not."
+icon: "shield-alert"
+---
+
+Read this page when you plan for failures, after a server was killed or the database crashed, or when the alert `StraitAuditEventsLost` fires: see [a lost audit entry](#a-lost-audit-entry).
+
+Strait keeps its state in PostgreSQL and answers a call after the change is committed. A few records are written a moment later, to keep the answers and dispatch fast. A crash in that moment loses them. Nothing else depends on them.
+
+## Never lost
+
+With the [recommended PostgreSQL settings](/guides/deployment#postgresql-settings) (`fsync` and `synchronous_commit` on), these survive a killed server and a crashed database:
+
+- **Runs and pipeline runs.** A trigger that was answered is stored, and so is every state a run reached. A run that was executing on a killed server is taken over once its heartbeat is too old, and is called again if it has attempts left. Your code can see the same run twice, so make it [idempotent](/guides/idempotency).
+- **Events.** A state change and the event it causes commit together. Webhook and notification deliveries are made from that event, so they go out after the restart, at least once.
+- **Audit entries of triggers.** Who triggered a job, pipeline or workflow, single or in bulk, is stored with the run, in the same commit. The entry in the audit log is written from that a moment later, once, also after a restart. The same holds for a trigger that waits in a debounce or batch window. A trigger that was not stored leaves no entry.
+- **Audit entries of changes in a project.** Creating, changing or deleting a job, pipeline, secret, key, member or setting of a project commits together with its audit entry. So does the approval or rejection of a pipeline step, by a person or by the timeout of a cost gate, and the automatic rotation of an API key: without the entry, the step stays undecided and the old key stays in place. A person gets an error and can decide again, and Strait does its own part again by itself. When the entry of a key rotation cannot be stored for about 20 seconds, Strait revokes the new key, although your webhook may have received it. The old key works, and a later rotation delivers another new key. An entry that is stored stays stored.
+
+## A killed server
+
+A server that is killed (`SIGKILL`, out of memory, a lost host) can lose the audit entries it still holds in memory. They are written in groups, normally within a fraction of a second after the answer. They are the entries for:
+
+- a dispatched event of an event source
+- a rejected run token
+- a request with the internal secret that wrote outside any other audit entry, or that named no project
+- a worker that connected or disconnected while the database was away
+
+A change made by a request that acts in no project, for example on an organization, commits just before its audit entry. A kill between the two loses the entry.
+
+The event or the change itself is stored; only the audit entry about it is missing. While the database is slow or away, more entries wait. A server that holds many makes each request wait for its entry to be stored, for up to five seconds.
+
+A server that is stopped normally (`SIGTERM`) writes what it holds before it exits. Give it the [time to drain](/guides/deployment#shutdown) instead of killing it.
+
+While the database is away, as in a restart or a [failover](/operations/database-failover), a server keeps these entries in memory and writes them, in order, once the database is back. The time of such an entry is the time it was written. If the server is stopped while the database is still away, it waits a few seconds for the database. It then logs each entry it could not write in full, as `audit event deadletter write ALSO failed, event lost`, or as `audit event write failed, event lost` for a worker that connected or disconnected. It counts each one in `strait_audit_events_dropped_total`, on which the alert [`StraitAuditEventsLost`](#a-lost-audit-entry) fires.
+
+Copies of audit events [forwarded to a SIEM](/concepts/audit-logging#forwarding-to-siem) are best effort and can be lost with the server too. The audit log keeps the originals.
+
+### A lost audit entry
+
+`StraitAuditEventsLost` fires when a process gave up an audit entry. The entry is in no table, and nothing brings it back on its own.
+
+1. Search the logs of the process for `event lost`. The line has the whole entry: the action, the resource, the project, the actor and the details. Save it before the log expires.
+2. Read `primary_error` in that line for the reason, and look at the database at that time. See [Database Saturation](/operations/database-saturation) and [Database Failover](/operations/database-failover).
+3. If the process was stopped while the database was away, search the logs of the other processes that stopped then. A process counts its last losses just before it exits, so monitoring may not see them.
+
+An entry that was lost because the server was killed is not counted and not logged. [After a crash](#after-a-crash) says how to look for it.
+
+## A crashed database
+
+A crash of PostgreSQL or of its host can lose what was committed without waiting for the disk. That is the last few hundred milliseconds of two records:
+
+| Record | What its loss means |
+|---|---|
+| The heartbeat of an executing run | Nothing. The next heartbeat replaces it. |
+| The note that the HTTP call of a run is going out | That run is not charged its compute cost: the cost is missing from its [usage](/api-reference/usage) and does not count toward a [cost budget](/concepts/cost-budgets). The run itself continues as usual. |
+
+A restart of Strait alone loses neither, because the database has them.
+
+## A promoted standby
+
+When a standby takes over from a failed primary, everything the standby had not received is lost, including runs whose trigger was answered. [Synchronous replication](/guides/deployment#run-a-standby) prevents it.
+
+## A lost or restored database
+
+If the disk of PostgreSQL is lost, you lose everything since the last backup or replica. Strait cannot rebuild it from anywhere else. See [Backup and Restore](/guides/self-host-backup-restore).
+
+## After a crash
+
+1. Check [readiness](/operations/health-readiness) on every process.
+2. Look for runs that were taken over: they fail with the reason `crash`, and are retried while attempts remain.
+3. [Verify the audit chain](/concepts/audit-logging#integrity). It verifies after a crash. A lost entry was never added, so it leaves no gap in the chain, and verification cannot show it.
+4. Wait until the entries of the last triggers are written. They are written from the stored events, so they can come a moment after the restart. A run created by a schedule, or by another run, has no entry of a trigger.
+
+## Next
+
+- [Incident Response](/operations/incident-response)
+- [Audit Logging](/concepts/audit-logging)
+- [Deployment](/guides/deployment)

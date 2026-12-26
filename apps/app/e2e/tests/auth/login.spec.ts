@@ -19,7 +19,9 @@ test.describe("Login", () => {
     await waitForClientRouter(page);
     await fillAndSubmitSignInForm(page, email, password);
     await expect(page).toHaveURL(/\/app/, { timeout: 30_000 });
-    await expect(page.getByText("Project", { exact: true })).toBeVisible({
+    await expect(
+      page.getByRole("link", { name: "Runs", exact: true })
+    ).toBeVisible({
       timeout: 30_000,
     });
     routeCrashes.assertNoCrashes();
@@ -36,17 +38,20 @@ test.describe("Login", () => {
     await expect(page).toHaveURL(/login/);
   });
 
-  test("empty form stays on login page", async ({ page }) => {
+  test("an empty form says what to fill in and moves the focus there", async ({
+    page,
+  }) => {
     await page.goto("/login");
     await waitForClientRouter(page);
-    await expect(
-      page.getByRole("button", { name: "Sign in", exact: true })
-    ).toBeDisabled();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByText(/^Enter an email address/)).toBeVisible();
+    await expect(page.locator("#email")).toBeFocused();
     await expect(page).toHaveURL(/login/);
   });
 
   test("valid email and password keep sign in enabled", async ({ page }) => {
     await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await waitForClientRouter(page);
     await page.locator("#email").fill("e2e-owner@example.com");
     await page.locator("#password").fill("dogfood-local-password");
 

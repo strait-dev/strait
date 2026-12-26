@@ -28,10 +28,12 @@ groups:
           summary: "Audit async drainer queue is saturated"
           description: |
             The audit async drain channel has been above 90% of its buffer
-            capacity for five minutes. Emit throughput is outpacing the
-            sequential drainer — expect dropped or deadlettered events if
-            the trend continues. Investigate DB write latency and SIEM
-            forwarder backpressure.
+            capacity for five minutes. The database is away, or emit
+            throughput is outpacing the sequential drainer. Requests that
+            emit an event wait for it to be written, and on a full queue
+            for room. A server that is killed, or stopped while the
+            database is away, loses what is queued. Investigate the
+            database and its write latency first.
 
       - alert: AuditSIEMForwardFailing
         expr: increase(strait_audit_siem_circuit_open_total[5m]) > 0

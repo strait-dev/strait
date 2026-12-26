@@ -104,17 +104,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (queue) (strait_queue_depth)",
-            "legendFormat": "{{queue}} depth",
-            "datasource": {
-              "type": "prometheus",
-              "uid": "${datasource}"
-            }
-          },
-          {
-            "refId": "B",
-            "expr": "sum by (queue) (strait_queue_concurrency_utilization)",
-            "legendFormat": "{{queue}} utilization",
+            "expr": "max by (status) (strait_queue_depth)",
+            "legendFormat": "{{status}} depth",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -144,8 +135,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "histogram_quantile(0.95, sum by (le, route) (rate(strait_http_request_duration_seconds_bucket[$interval])))",
-            "legendFormat": "p95 {{route}}",
+            "expr": "histogram_quantile(0.95, sum by (le) (rate(strait_http_request_duration_seconds_bucket[$interval])))",
+            "legendFormat": "p95",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -193,7 +184,7 @@
           },
           {
             "refId": "C",
-            "expr": "sum(rate(strait_pubsub_publish_errors_total[$interval]))",
+            "expr": "sum(rate(strait_events_outbox_sink_errors_total{sink=\"realtime\"}[$interval]))",
             "legendFormat": "pubsub errors",
             "datasource": {
               "type": "prometheus",

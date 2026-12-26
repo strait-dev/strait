@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package scheduler
 
 import (
@@ -8,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/queue"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/queue"
+	"strait/internal/store"
 )
 
 type mockDebounceStore struct {
@@ -27,7 +28,7 @@ type mockDebounceStore struct {
 	restored          []string
 	jobs              map[string]*domain.Job
 	runs              map[string]*domain.JobRun
-	quota             *store.ProjectQuota
+	quota             *store.RunLimits
 	queuedRuns        int
 	activeRuns        int
 	runsSince         int
@@ -35,11 +36,7 @@ type mockDebounceStore struct {
 	dailyCostTimezone string
 	tryAdvisoryLockFn func(ctx context.Context, lockID int64) (bool, error)
 	txCalls           int
-	txLockIDs         []int64
-}
-
-type nonTransactionalDebounceStore struct {
-	store.DebounceStore
+	txLockIDs         []store.AdmissionLockKey
 }
 
 type debounceReschedule struct {
@@ -48,7 +45,7 @@ type debounceReschedule struct {
 	nextFireAt time.Time
 }
 
-func (m *mockDebounceStore) ListDueDebouncePending(_ context.Context) ([]domain.DebouncePending, error) {
+func (m *mockDebounceStore) ListDueDebouncePending(context.Context, store.HeldDebounces) ([]domain.DebouncePending, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.duePending, nil
@@ -90,7 +87,8 @@ func (m *mockDebounceStore) CompleteDebouncePending(_ context.Context, id string
 	return false, nil
 }
 
-func (m *mockDebounceStore) RescheduleDebouncePending(_ context.Context, id string, oldFireAt, nextFireAt time.Time) (bool, error) {
+func (m *mockDebounceStore) RescheduleDebouncePending(_ context.Context, id string, oldFireAt time.Time, delay time.Duration) (bool, error) {
+	nextFireAt := time.Now().UTC().Add(delay)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.duePending {
@@ -110,7 +108,8 @@ func (m *mockDebounceStore) RescheduleDebouncePending(_ context.Context, id stri
 func (m *mockDebounceStore) InsertDebouncePendingIfAbsent(_ context.Context, d *domain.DebouncePending) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, existing := range m.duePending {
+	for i := range m.duePending {
+		existing := m.duePending[i]
 		if existing.JobID == d.JobID && existing.DebounceKey == d.DebounceKey {
 			return false, nil
 		}
@@ -120,7 +119,7 @@ func (m *mockDebounceStore) InsertDebouncePendingIfAbsent(_ context.Context, d *
 	return true, nil
 }
 
-func (m *mockDebounceStore) GetJob(_ context.Context, id string) (*domain.Job, error) {
+func (m *mockDebounceStore) GetJobScoped(_ context.Context, _ store.TenantScope, id string) (*domain.Job, error) {
 	if m.jobs != nil {
 		if job, ok := m.jobs[id]; ok {
 			return job, nil
@@ -129,7 +128,7 @@ func (m *mockDebounceStore) GetJob(_ context.Context, id string) (*domain.Job, e
 	return nil, nil
 }
 
-func (m *mockDebounceStore) GetRun(_ context.Context, id string) (*domain.JobRun, error) {
+func (m *mockDebounceStore) GetRunScoped(_ context.Context, _ store.TenantScope, id string) (*domain.JobRun, error) {
 	if m.runs != nil {
 		if run, ok := m.runs[id]; ok {
 			return run, nil
@@ -138,7 +137,7 @@ func (m *mockDebounceStore) GetRun(_ context.Context, id string) (*domain.JobRun
 	return nil, store.ErrRunNotFound
 }
 
-func (m *mockDebounceStore) GetProjectQuota(context.Context, string) (*store.ProjectQuota, error) {
+func (m *mockDebounceStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.RunLimits, error) {
 	return m.quota, nil
 }
 
@@ -150,11 +149,11 @@ func (m *mockDebounceStore) CountProjectActiveRuns(context.Context, string) (int
 	return m.activeRuns, nil
 }
 
-func (m *mockDebounceStore) CountRunsForJobSince(context.Context, string, time.Time) (int, error) {
+func (m *mockDebounceStore) CountRunsForJobSince(context.Context, string, time.Duration) (int, error) {
 	return m.runsSince, nil
 }
 
-func (m *mockDebounceStore) SumProjectDailyCostMicrousd(_ context.Context, _ string, timezone string) (int64, error) {
+func (m *mockDebounceStore) SumProjectDailyCostMicrousd(_ context.Context, _, timezone string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.dailyCostTimezone = timezone
@@ -176,6 +175,14 @@ func (m *mockDebounceStore) ReleaseAdvisoryLock(_ context.Context, _ int64) erro
 	return nil
 }
 
+func (m *mockDebounceStore) ClaimDueDebouncePendingInTx(ctx context.Context, _ store.DBTX, id string) (*domain.DebouncePending, bool, error) {
+	return m.ClaimDueDebouncePending(ctx, id)
+}
+
+func (m *mockDebounceStore) CompleteDebouncePendingInTx(ctx context.Context, _ store.DBTX, id string, fireAt time.Time) (bool, error) {
+	return m.CompleteDebouncePending(ctx, id, fireAt)
+}
+
 func (m *mockDebounceStore) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
 	m.mu.Lock()
 	m.txCalls++
@@ -188,13 +195,9 @@ type mockDebounceTx struct {
 }
 
 func (m *mockDebounceTx) Exec(_ context.Context, _ string, arguments ...any) (pgconn.CommandTag, error) {
-	if len(arguments) > 0 {
-		if lockID, ok := arguments[0].(int64); ok {
-			m.store.mu.Lock()
-			m.store.txLockIDs = append(m.store.txLockIDs, lockID)
-			m.store.mu.Unlock()
-		}
-	}
+	m.store.mu.Lock()
+	m.store.txLockIDs = append(m.store.txLockIDs, admissionKeysOf(arguments)...)
+	m.store.mu.Unlock()
 	return pgconn.NewCommandTag("SELECT 1"), nil
 }
 
@@ -206,7 +209,7 @@ func (m *mockDebounceTx) QueryRow(context.Context, string, ...any) pgx.Row {
 	return nil
 }
 
-func TestDebouncePoller_FiresDuePending(t *testing.T) {
+func TestDebouncePoller_FiresDuePending_RUNS043(t *testing.T) {
 	t.Parallel()
 
 	ds := &mockDebounceStore{
@@ -261,48 +264,7 @@ func TestDebouncePoller_FiresDuePending(t *testing.T) {
 	require.Equal(t, []string{"dp-1"}, ds.completed)
 	require.Empty(t, ds.restored)
 	require.Equal(t, 1, ds.txCalls)
-	require.Equal(t, []int64{cronAdmissionLockID("proj-1")}, ds.txLockIDs)
-}
-
-func TestDebouncePoller_FiresDuePendingWithoutTransactionalStore(t *testing.T) {
-	t.Parallel()
-
-	ds := &mockDebounceStore{
-		duePending: []domain.DebouncePending{
-			{
-				ID:          "dp-1",
-				JobID:       "job-1",
-				ProjectID:   "proj-1",
-				DebounceKey: "key-1",
-				Payload:     json.RawMessage(`{"action":"sync"}`),
-				FireAt:      time.Now().Add(-time.Second),
-			},
-		},
-		jobs: map[string]*domain.Job{
-			"job-1": {
-				ID:          "job-1",
-				ProjectID:   "proj-1",
-				Enabled:     true,
-				TimeoutSecs: 60,
-			},
-		},
-	}
-
-	var enqueued []*domain.JobRun
-	q := &mockQueue{
-		enqueueFn: func(_ context.Context, run *domain.JobRun) error {
-			enqueued = append(enqueued, run)
-			return nil
-		},
-	}
-	poller := NewDebouncePoller(nonTransactionalDebounceStore{DebounceStore: ds}, q, time.Second)
-	poller.poll(context.Background())
-
-	require.Len(t, enqueued, 1)
-	require.Equal(t, "dp-1", enqueued[0].ID)
-	require.Equal(t, []string{"dp-1"}, ds.completed)
-	require.Equal(t, 0, ds.txCalls)
-	require.Empty(t, ds.txLockIDs)
+	require.Equal(t, []store.AdmissionLockKey{store.ProjectAdmissionLockKey("proj-1")}, ds.txLockIDs)
 }
 
 func TestDebouncePoller_SkipsDisabledJob(t *testing.T) {
@@ -313,7 +275,7 @@ func TestDebouncePoller_SkipsDisabledJob(t *testing.T) {
 			{ID: "dp-1", JobID: "job-1", ProjectID: "proj-1", FireAt: time.Now().Add(-time.Second)},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: false},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: false},
 		},
 	}
 
@@ -339,7 +301,7 @@ func TestDebouncePoller_SkipsPausedJob(t *testing.T) {
 			{ID: "dp-1", JobID: "job-1", ProjectID: "proj-1", FireAt: time.Now().Add(-time.Second)},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, Paused: true},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, Paused: true},
 		},
 	}
 
@@ -357,7 +319,7 @@ func TestDebouncePoller_SkipsPausedJob(t *testing.T) {
 	require.Len(t, ds.completed, 1)
 }
 
-func TestDebouncePoller_UsesPendingIDAsIdempotencyKey(t *testing.T) {
+func TestDebouncePoller_UsesPendingIDAsIdempotencyKey_RUNS044(t *testing.T) {
 	t.Parallel()
 
 	ds := &mockDebounceStore{
@@ -365,7 +327,7 @@ func TestDebouncePoller_UsesPendingIDAsIdempotencyKey(t *testing.T) {
 			{ID: "dp-1", JobID: "job-1", ProjectID: "proj-1", FireAt: time.Now().Add(-time.Second)},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
 	}
 
@@ -389,7 +351,7 @@ func TestDebouncePoller_DeletesPendingWhenRunAlreadyExists(t *testing.T) {
 			{ID: "dp-1", JobID: "job-1", ProjectID: "proj-1", FireAt: time.Now().Add(-time.Second)},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
 		runs: map[string]*domain.JobRun{
 			"dp-1": {ID: "dp-1", JobID: "job-1", ProjectID: "proj-1"},
@@ -406,7 +368,7 @@ func TestDebouncePoller_DeletesPendingWhenRunAlreadyExists(t *testing.T) {
 	require.Empty(t, ds.restored)
 }
 
-func TestDebouncePoller_ReschedulesPendingWhenFireTimeProjectQuotaExceeded(t *testing.T) {
+func TestDebouncePoller_ReschedulesPendingWhenFireTimeProjectQuotaExceeded_RUNS047(t *testing.T) {
 	t.Parallel()
 
 	originalFireAt := time.Now().Add(-time.Second)
@@ -417,7 +379,7 @@ func TestDebouncePoller_ReschedulesPendingWhenFireTimeProjectQuotaExceeded(t *te
 		jobs: map[string]*domain.Job{
 			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
-		quota:      &store.ProjectQuota{MaxQueuedRuns: 1},
+		quota:      &store.RunLimits{MaxQueuedRuns: 1},
 		queuedRuns: 1,
 	}
 
@@ -450,7 +412,7 @@ func TestDebouncePoller_ReschedulesPendingWhenFireTimeActiveQuotaExceeded(t *tes
 		jobs: map[string]*domain.Job{
 			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
-		quota:      &store.ProjectQuota{MaxExecutingRuns: 1},
+		quota:      &store.RunLimits{MaxExecutingRuns: 1},
 		activeRuns: 1,
 	}
 
@@ -481,7 +443,7 @@ func TestDebouncePoller_ReschedulesPendingWhenFireTimeDailyCostQuotaExceeded(t *
 		jobs: map[string]*domain.Job{
 			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60},
 		},
-		quota:     &store.ProjectQuota{MaxDailyCostMicrousd: 100},
+		quota:     &store.RunLimits{MaxDailyCostMicrousd: 100},
 		dailyCost: 100,
 	}
 

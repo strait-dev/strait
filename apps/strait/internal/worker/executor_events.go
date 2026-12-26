@@ -14,12 +14,12 @@ func newCompletedRunEvent(
 		Type:       EventCompleted,
 		Run:        run,
 		Job:        job,
-		FromStatus: domain.StatusExecuting,
+		FromStatus: domain.RunStateRunning,
 		ToStatus:   transition.to,
 		ExecTrace:  execTrace,
 		ExecDur:    transition.execDur,
 		Attempt:    run.Attempt,
-		QueueWait:  runStartedQueueWait(run),
+		QueueWait:  run.QueueWait,
 	}
 }
 
@@ -27,18 +27,18 @@ func newTerminalRunEvent(
 	eventType RunEventType,
 	run *domain.JobRun,
 	job *domain.Job,
-	to domain.RunStatus,
+	to domain.RunStateName,
 	execTrace *domain.ExecutionTrace,
 ) RunLifecycleEvent {
 	return RunLifecycleEvent{
 		Type:       eventType,
 		Run:        run,
 		Job:        job,
-		FromStatus: domain.StatusExecuting,
+		FromStatus: domain.RunStateRunning,
 		ToStatus:   to,
 		ExecTrace:  execTrace,
 		Attempt:    run.Attempt,
-		QueueWait:  runStartedQueueWait(run),
+		QueueWait:  run.QueueWait,
 	}
 }
 
@@ -47,11 +47,11 @@ func newRetriedRunEvent(run *domain.JobRun, job *domain.Job, execTrace *domain.E
 		Type:       EventRetried,
 		Run:        run,
 		Job:        job,
-		FromStatus: domain.StatusExecuting,
-		ToStatus:   domain.StatusQueued,
+		FromStatus: domain.RunStateRunning,
+		ToStatus:   domain.RunStateQueued,
 		ExecTrace:  execTrace,
 		Attempt:    run.Attempt + 1,
-		QueueWait:  runStartedQueueWait(run),
+		QueueWait:  run.QueueWait,
 	}
 }
 
@@ -62,6 +62,6 @@ func newSystemFailedRunEvent(run *domain.JobRun, transition systemFailureTransit
 		FromStatus: transition.from,
 		ToStatus:   transition.to,
 		Attempt:    run.Attempt,
-		QueueWait:  runStartedQueueWait(run),
+		QueueWait:  run.QueueWait,
 	}
 }

@@ -1,15 +1,16 @@
 package errors
 
 import (
-	"fmt"
+	"errors"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
-var errSentinel = fmt.Errorf("sentinel")
+var errSentinel = errors.New("sentinel")
 
 type myErr struct{ Code int }
 
@@ -107,7 +108,7 @@ func TestWrapf_NilError(t *testing.T) {
 
 func TestIn_ConcurrentUsage(t *testing.T) {
 	t.Parallel()
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 50 {
 		wg.Go(func() {
 			_ = In("worker").With("id", "x").Wrap(errSentinel)

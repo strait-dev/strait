@@ -10,15 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
+
+	"strait/internal/testutil/tasks"
 )
 
 // NewExporter edge cases
 
-func TestNewExporter_ZeroBatchSize(t *testing.T) {
+func TestNewExporter_ZeroBatchSize_EVT228(t *testing.T) {
 	t.Parallel()
 
 	e := NewExporter(&Client{}, ExporterConfig{Enabled: true, BatchSize: 0}, nil)
@@ -101,12 +102,10 @@ func TestExporter_FlushFailure_IncrementsMetrics(t *testing.T) {
 
 	client := newFailingClient(t)
 	e := &Exporter{
-		client:  client,
-		config:  ExporterConfig{BatchSize: 100},
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: client,
+		config: ExporterConfig{BatchSize: 100},
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
 		metrics: &ExporterMetrics{
 			FlushFailures:  flushCounter,
 			DroppedRecords: dropCounter,
@@ -134,12 +133,10 @@ func TestExporter_FlushFailure_NilMetricCounters(t *testing.T) {
 	// ExporterMetrics with nil counters should not panic.
 	client := newFailingClient(t)
 	e := &Exporter{
-		client:  client,
-		config:  ExporterConfig{BatchSize: 100},
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: client,
+		config: ExporterConfig{BatchSize: 100},
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
 		metrics: &ExporterMetrics{
 			FlushFailures:  nil,
 			DroppedRecords: nil,
@@ -172,7 +169,7 @@ func TestExporter_RejectsSingleRecordAboveByteCap(t *testing.T) {
 	})
 	require.False(t, ok)
 	require.Equal(t, 0, e.PendingCount())
-	require.Equal(t, 0, e.pendingBytes)
+	require.Equal(t, 0, e.queue.bytes)
 }
 
 func TestExporter_EnqueueDropsOldestByByteCap(t *testing.T) {
@@ -185,17 +182,15 @@ func TestExporter_EnqueueDropsOldestByByteCap(t *testing.T) {
 	}, slog.Default())
 
 	for _, id := range []string{"old", "middle", "new"} {
-		require.True(t, e.Enqueue(RunEventRecord{EventID: id, RunID: "run-1",
+		require.True(t, e.Enqueue(RunEventRecord{
+			EventID: id, RunID: "run-1",
 			ProjectID: "proj-1",
-			Message:   strings.Repeat("x", 180), CreatedAt: time.Now()}))
+			Message:   strings.Repeat("x", 180), CreatedAt: time.Now(),
+		}))
 	}
-	require.LessOrEqual(t, e.
-		pendingBytes,
-		e.config.
-			MaxBufferBytes,
-	)
+	require.LessOrEqual(t, e.queue.bytes, e.config.MaxBufferBytes)
 
-	for _, rec := range e.pending {
+	for _, rec := range e.PendingSnapshot() {
 		event, ok := rec.(RunEventRecord)
 		require.True(t, ok)
 		require.NotEqual(t, "old",
@@ -213,25 +208,22 @@ func TestExporter_FlushFailureRequeueHonorsByteCap(t *testing.T) {
 		config: ExporterConfig{BatchSize: 100, MaxBufferBytes: 420},
 		logger: slog.Default(),
 		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
 	}
-	e.pending = []any{
-		RunEventRecord{EventID: "first", ProjectID: "proj-1", Message: strings.Repeat("a", 120), CreatedAt: time.Now()},
-		RunEventRecord{EventID: "second", ProjectID: "proj-1", Message: strings.Repeat("b", 120), CreatedAt: time.Now()},
-		RunEventRecord{EventID: "third", ProjectID: "proj-1", Message: strings.Repeat("c", 120), CreatedAt: time.Now()},
+	// Queued past the cap, as a batch that more records arrived behind.
+	for _, record := range []RunEventRecord{
+		{EventID: "first", ProjectID: "proj-1", Message: strings.Repeat("a", 120), CreatedAt: time.Now()},
+		{EventID: "second", ProjectID: "proj-1", Message: strings.Repeat("b", 120), CreatedAt: time.Now()},
+		{EventID: "third", ProjectID: "proj-1", Message: strings.Repeat("c", 120), CreatedAt: time.Now()},
+	} {
+		e.queue.pushBack(queuedRecord{record: record, size: estimateRecordBytes(record)})
 	}
-	e.pendingBytes = estimateRecordsBytes(e.pending)
 
 	e.flush(context.Background())
-	require.LessOrEqual(t, e.
-		pendingBytes,
-		e.config.
-			MaxBufferBytes,
-	)
+	require.LessOrEqual(t, e.queue.bytes, e.config.MaxBufferBytes)
 	require.NotEqual(t, 0, e.
 		PendingCount())
 
-	for _, rec := range e.pending {
+	for _, rec := range e.PendingSnapshot() {
 		event := rec.(RunEventRecord)
 		require.NotEqual(t, "third",
 
@@ -240,7 +232,7 @@ func TestExporter_FlushFailureRequeueHonorsByteCap(t *testing.T) {
 	}
 }
 
-func TestSanitizeRunEventRecord_DropsRawMessageAndMetadata(t *testing.T) {
+func TestSanitizeRunEventRecord_DropsRawMessageAndMetadata_EVT222(t *testing.T) {
 	t.Parallel()
 
 	rec := sanitizeRunEventRecord(RunEventRecord{
@@ -316,23 +308,21 @@ func TestExporter_InsertBatch_AllRecordTypes_FailingClient(t *testing.T) {
 
 	client := newFailingClient(t)
 	e := &Exporter{
-		client:  client,
-		config:  ExporterConfig{BatchSize: 100},
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: client,
+		config: ExporterConfig{BatchSize: 100},
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
 	}
 
 	now := time.Now()
 	batch := []any{
 		RunEventRecord{EventID: "e1", RunID: "r1", ProjectID: "p1", CreatedAt: now},
 		RunAnalyticsRecord{RunID: "r1", ProjectID: "p1", CreatedAt: now},
-		WorkflowApprovalEventRecord{ApprovalID: "a1", ProjectID: "p1", RequestedAt: now},
+		PipelineApprovalEventRecord{ApprovalID: "a1", ProjectID: "p1", RequestedAt: now},
 		JobMetadataRecord{JobID: "j1", ProjectID: "p1", Slug: "slug"},
 		WebhookDeliveryEventRecord{DeliveryID: "d1", ProjectID: "p1", CreatedAt: now},
-		WorkflowRunAnalyticsRecord{WorkflowRunID: "wr1", ProjectID: "p1", CreatedAt: now},
-		WorkflowStepAnalyticsRecord{StepRunID: "sr1", ProjectID: "p1", CreatedAt: now},
+		PipelineRunAnalyticsRecord{PipelineRunID: "wr1", ProjectID: "p1", CreatedAt: now},
+		PipelineStepAnalyticsRecord{StepRunID: "sr1", ProjectID: "p1", CreatedAt: now},
 		EventTriggerEventRecord{TriggerID: "t1", ProjectID: "p1", CreatedAt: now},
 	}
 
@@ -343,8 +333,8 @@ func TestExporter_InsertBatch_AllRecordTypes_FailingClient(t *testing.T) {
 	errMsg := err.Error()
 	expectedTables := []string{
 		"run_events", "run_analytics",
-		"workflow_approval_events", "job_metadata", "webhook_delivery_events",
-		"workflow_run_analytics", "workflow_step_analytics", "event_trigger_events",
+		"pipeline_approval_events", "job_metadata", "webhook_delivery_events",
+		"pipeline_run_analytics", "pipeline_step_analytics", "event_trigger_events",
 	}
 	for _, table := range expectedTables {
 		assert.True(t, contains(
@@ -362,11 +352,11 @@ func TestExporter_InsertBatch_AllRecordTypes_NilDBClient(t *testing.T) {
 	now := time.Now()
 
 	batch := []any{
-		WorkflowApprovalEventRecord{ApprovalID: "a1", WorkflowRunID: "wr1", StepRunID: "sr1", ProjectID: "p1", Status: "approved", RequestedAt: now},
+		PipelineApprovalEventRecord{ApprovalID: "a1", PipelineRunID: "wr1", StepRunID: "sr1", ProjectID: "p1", Status: "approved", RequestedAt: now},
 		JobMetadataRecord{JobID: "j1", ProjectID: "p1", Slug: "my-job"},
 		EventTriggerEventRecord{TriggerID: "t1", EventKey: "key", ProjectID: "p1", CreatedAt: now},
-		WorkflowRunAnalyticsRecord{WorkflowRunID: "wr1", WorkflowID: "wf1", ProjectID: "p1", CreatedAt: now},
-		WorkflowStepAnalyticsRecord{StepRunID: "sr1", WorkflowRunID: "wr1", WorkflowID: "wf1", ProjectID: "p1", CreatedAt: now},
+		PipelineRunAnalyticsRecord{PipelineRunID: "wr1", PipelineID: "wf1", ProjectID: "p1", CreatedAt: now},
+		PipelineStepAnalyticsRecord{StepRunID: "sr1", PipelineRunID: "wr1", PipelineID: "wf1", ProjectID: "p1", CreatedAt: now},
 		WebhookDeliveryEventRecord{DeliveryID: "d1", RunID: "r1", JobID: "j1", ProjectID: "p1", CreatedAt: now},
 	}
 
@@ -429,10 +419,8 @@ func TestExporter_Backpressure_DropsOldestKeepsNewest(t *testing.T) {
 
 	// The oldest 5 should have been dropped (values 0-4).
 	// The remaining should be 5-14.
-	e.mu.Lock()
-	first := e.pending[0]
-	last := e.pending[9]
-	e.mu.Unlock()
+	first := e.PendingAt(0)
+	last := e.PendingAt(9)
 	assert.Equal(t, 5, first.(int))
 	assert.Equal(t, 14, last.(int))
 }
@@ -444,25 +432,16 @@ func TestExporter_FlushRequeue_OverflowTruncates(t *testing.T) {
 
 	client := newFailingClient(t)
 	e := &Exporter{
-		client:  client,
-		config:  ExporterConfig{BatchSize: 2}, // maxBuffer = 20
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: client,
+		config: ExporterConfig{BatchSize: 2}, // the buffer then holds 20
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
 	}
 
-	// Fill buffer to near max.
-	for i := range 19 {
-		e.mu.Lock()
-		e.pending = append(e.pending, i)
-		e.mu.Unlock()
+	// Fill the buffer to its cap, then flush it (will fail and try to requeue).
+	for i := range 20 {
+		e.Enqueue(i)
 	}
-
-	// Add one more record and flush it (will fail and try to requeue).
-	e.mu.Lock()
-	e.pending = append(e.pending, 19)
-	e.mu.Unlock()
 
 	e.flush(context.Background())
 	assert.LessOrEqual(t, e.
@@ -485,7 +464,7 @@ func TestExporter_ConcurrentEnqueueAndFlush(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	e.Start(ctx)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var enqueued atomic.Int64
 
 	// Spawn writers.
@@ -560,11 +539,7 @@ func TestExporter_ContextCancel_FlushesBeforeExit(t *testing.T) {
 	cancel()
 
 	// Wait for done.
-	select {
-	case <-e.done:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "exporter did not finish after context cancel")
-	}
+	waitForLoop(t, e)
 	assert.Equal(t, 0, e.PendingCount())
 
 	// Final flush should have drained.
@@ -592,9 +567,8 @@ func TestTestExporter_PendingLen(t *testing.T) {
 	e := NewTestExporter()
 	assert.Equal(t, 0, e.PendingLen())
 
-	e.mu.Lock()
-	e.pending = append(e.pending, "a", "b")
-	e.mu.Unlock()
+	e.Enqueue("a")
+	e.Enqueue("b")
 	assert.Equal(t, 2, e.PendingLen())
 }
 
@@ -607,9 +581,8 @@ func TestTestExporter_PendingAt(t *testing.T) {
 
 	// Out of bounds.
 
-	e.mu.Lock()
-	e.pending = append(e.pending, "first", "second")
-	e.mu.Unlock()
+	e.Enqueue("first")
+	e.Enqueue("second")
 	assert.Equal(t, "first",
 
 		e.PendingAt(0))
@@ -656,12 +629,10 @@ func TestExporter_InsertBatch_OnlyRunEvents_NoOtherTableErrors(t *testing.T) {
 	t.Parallel()
 	client := newFailingClient(t)
 	e := &Exporter{
-		client:  client,
-		config:  ExporterConfig{BatchSize: 100},
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: client,
+		config: ExporterConfig{BatchSize: 100},
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
 	}
 
 	batch := []any{
@@ -679,9 +650,9 @@ func TestExporter_InsertBatch_OnlyRunEvents_NoOtherTableErrors(t *testing.T) {
 
 	absentTables := []string{
 		"run_analytics", "compute_usage",
-		"workflow_approval_events", "job_metadata", "webhook_delivery_events",
-		"workflow_run_analytics", "workflow_step_analytics", "event_trigger_events",
-		"billing_events",
+		"pipeline_approval_events", "job_metadata", "webhook_delivery_events",
+		"pipeline_run_analytics", "pipeline_step_analytics", "event_trigger_events",
+		"usage_events",
 	}
 	for _, table := range absentTables {
 		assert.False(t, contains(
@@ -694,12 +665,10 @@ func TestExporter_InsertBatch_OnlyAnalytics_NoOtherTableErrors(t *testing.T) {
 	t.Parallel()
 	client := newFailingClient(t)
 	e := &Exporter{
-		client:  client,
-		config:  ExporterConfig{BatchSize: 100},
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: client,
+		config: ExporterConfig{BatchSize: 100},
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
 	}
 
 	batch := []any{
@@ -718,20 +687,18 @@ func TestExporter_InsertBatch_OnlyAnalytics_NoOtherTableErrors(t *testing.T) {
 	))
 }
 
-func TestExporter_InsertBatch_OnlyBillingEvents_NoOtherTableErrors(t *testing.T) {
+func TestExporter_InsertBatch_OnlyUsageEvents_NoOtherTableErrors(t *testing.T) {
 	t.Parallel()
 	client := newFailingClient(t)
 	e := &Exporter{
-		client:  client,
-		config:  ExporterConfig{BatchSize: 100},
-		logger:  slog.Default(),
-		pending: make([]any, 0),
-		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		client: client,
+		config: ExporterConfig{BatchSize: 100},
+		logger: slog.Default(),
+		stopCh: make(chan struct{}),
 	}
 
 	batch := []any{
-		BillingEventRecord{Timestamp: time.Now(), OrgID: "org-1", EventType: "charge"},
+		UsageEventRecord{Timestamp: time.Now(), OrgID: "org-1", EventType: "charge"},
 	}
 	err := e.insertBatch(context.Background(), batch)
 	require.Error(t, err)
@@ -739,7 +706,7 @@ func TestExporter_InsertBatch_OnlyBillingEvents_NoOtherTableErrors(t *testing.T)
 	errMsg := err.Error()
 	assert.True(t, contains(
 		errMsg,
-		"billing_events",
+		"usage_events",
 	))
 	assert.False(t, contains(
 		errMsg, "run_events",

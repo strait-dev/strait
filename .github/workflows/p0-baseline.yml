@@ -1,0 +1,50 @@
+name: P0 Baseline
+
+# Latency and throughput baseline of the engine (LOAD-001, LOAD-002,
+# LOAD-009, LOAD-010, LOAD-025, DUR-008), run by hand. The capacity job of
+# loadtest.yml runs the quick tier for the ci:load label and the release pull
+# request. Recorded numbers and hardware live in the v2 plan
+# (research/10-baseline.md).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: "Baseline tier"
+        required: false
+        default: "full"
+        type: choice
+        options:
+          - quick
+          - full
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    name: "p0 baseline"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-go
+
+      - name: Run P0 baseline tests
+        working-directory: apps/strait
+        env:
+          LOADTEST_TIER: ${{ inputs.tier }}
+        run: ../../.github/scripts/p0-baseline.sh
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: p0-baseline
+          if-no-files-found: ignore
+          path: |
+            apps/strait/p0-baseline.log
+            apps/strait/p0-results/

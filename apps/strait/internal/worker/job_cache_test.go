@@ -9,13 +9,13 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	straitcache "strait/internal/cache"
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 func newTestJobCache(t *testing.T, ttl time.Duration) executorJobCache {
@@ -73,11 +73,10 @@ func TestJobCache_ExpiresAfterTTL(t *testing.T) {
 			"job-ttl",
 			job))
 
-	time.Sleep(3 * time.Second)
-
-	_, err := jobCache.Get(ctx, "job-ttl")
-	require.Error(t,
-		err)
+	require.Eventually(t, func() bool {
+		_, err := jobCache.Get(ctx, "job-ttl")
+		return err != nil
+	}, 10*time.Second, 20*time.Millisecond, "the entry never expired")
 }
 
 func TestJobCache_OverwriteUpdatesValue(t *testing.T) {
@@ -109,7 +108,7 @@ func TestJobCache_ConcurrentAccess(t *testing.T) {
 	ctx := t.Context()
 
 	const goroutines = 50
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for i := range goroutines {
 		wg.Go(func() {
@@ -197,7 +196,8 @@ func TestWorkerJobCache_UsesUpdatedAtVersionForRedisCAS(t *testing.T) {
 		t, cache.Set(t.Context(), "job-versioned",
 
 			&domain.
-				Job{ID: "job-versioned", Version: 3,
+				Job{
+				ID: "job-versioned", Version: 3,
 				Name: "cached", UpdatedAt: updatedAt,
 			}))
 
@@ -374,10 +374,10 @@ func TestWorkerJobVersionKeyString(t *testing.T) {
 	)
 }
 
-func TestWorkerWorkflowStepsKeyString(t *testing.T) {
+func TestWorkerPipelineStepsKeyString(t *testing.T) {
 	t.Parallel()
 
-	got := workerWorkflowStepsKeyString(workflowStepsVersionKey{WorkflowID: "wf-1", Version: 7})
+	got := workerPipelineStepsKeyString(pipelineStepsVersionKey{PipelineID: "wf-1", Version: 7})
 	require.Equal(t,
 		"wf-1\x007", got,
 	)
@@ -398,16 +398,16 @@ func BenchmarkWorkerVersionedCacheKeyString(b *testing.B) {
 		}
 	})
 
-	b.Run("workflow_steps", func(b *testing.B) {
-		key := workflowStepsVersionKey{WorkflowID: "workflow-steps-cache-key", Version: 1_234_567}
+	b.Run("pipeline_steps", func(b *testing.B) {
+		key := pipelineStepsVersionKey{PipelineID: "pipeline-steps-cache-key", Version: 1_234_567}
 
 		b.ReportAllocs()
 		b.ResetTimer()
 
 		for range b.N {
-			out := workerWorkflowStepsKeyString(key)
+			out := workerPipelineStepsKeyString(key)
 			if out == "" {
-				b.Fatal("workerWorkflowStepsKeyString() returned empty key")
+				b.Fatal("workerPipelineStepsKeyString() returned empty key")
 			}
 		}
 	})
@@ -485,7 +485,7 @@ func TestJobCache_NilCacheDisablesLookup(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	job, err := e.resolveJobForRun(ctx, run)
 	require.NoError(
@@ -503,6 +503,7 @@ func TestWorkerCache_ConstructedFromExecutorConfig(t *testing.T) {
 	t.Parallel()
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:      testRunTokenKey,
 		Pool:               NewPool(1),
 		Queue:              &mockExecQueue{},
 		Store:              &mockExecutorStore{},
@@ -549,6 +550,7 @@ func TestWorkerStrongCacheConstructorRegistersRuntimeNamespace(t *testing.T) {
 	registry := straitcache.NewRegistry(straitcache.RegistryConfig{Origin: "worker-test"})
 
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey: testRunTokenKey,
 		Pool:          NewPool(1),
 		Queue:         &mockExecQueue{},
 		Store:         &mockExecutorStore{},
@@ -594,13 +596,14 @@ func TestResolveJobForRun_CachesPinnedVersion(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:   testRunTokenKey,
 		Pool:            NewPool(1),
 		Queue:           &mockExecQueue{},
 		Store:           store,
 		JobCacheTTL:     5 * time.Minute,
 		VersionCacheTTL: 30 * time.Minute,
 	})
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	for range 2 {
 		job, err := exec.resolveJobForRun(t.Context(), run)
@@ -617,21 +620,21 @@ func TestResolveExecutionPolicy_WarmPathUsesCachedRunVersionAndSteps(t *testing.
 	t.Parallel()
 
 	var stepRunCalls atomic.Int64
-	var workflowRunCalls atomic.Int64
+	var pipelineRunCalls atomic.Int64
 	var listStepsCalls atomic.Int64
 	store := &mockExecutorStore{
-		getWorkflowStepRunFn: func(_ context.Context, id string) (*domain.WorkflowStepRun, error) {
+		getPipelineStepRunFn: func(_ context.Context, id string) (*domain.PipelineStepRun, error) {
 			stepRunCalls.Add(1)
-			return &domain.WorkflowStepRun{ID: id, WorkflowRunID: "wfr-1", StepRef: "step-a"}, nil
+			return &domain.PipelineStepRun{ID: id, PipelineRunID: "wfr-1", StepRef: "step-a"}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			workflowRunCalls.Add(1)
-			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", WorkflowVersion: 4}, nil
+		getPipelineRunFn: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+			pipelineRunCalls.Add(1)
+			return &domain.PipelineRun{ID: id, PipelineID: "wf-1", PipelineVersion: 4}, nil
 		},
-		listStepsByWorkflowVerFn: func(_ context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
+		listStepsByPipelineVerFn: func(_ context.Context, pipelineID string, version int) ([]domain.PipelineStep, error) {
 			listStepsCalls.Add(1)
-			return []domain.WorkflowStep{{
-				WorkflowID:            workflowID,
+			return []domain.PipelineStep{{
+				PipelineID:            pipelineID,
 				StepRef:               "step-a",
 				RetryMaxAttempts:      8,
 				TimeoutSecsOverride:   42,
@@ -640,13 +643,14 @@ func TestResolveExecutionPolicy_WarmPathUsesCachedRunVersionAndSteps(t *testing.
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:      testRunTokenKey,
 		Pool:               NewPool(1),
 		Queue:              &mockExecQueue{},
 		Store:              store,
 		VersionCacheTTL:    30 * time.Minute,
 		RunVersionCacheTTL: 10 * time.Minute,
 	})
-	run := &domain.JobRun{ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	for range 2 {
@@ -655,25 +659,25 @@ func TestResolveExecutionPolicy_WarmPathUsesCachedRunVersionAndSteps(t *testing.
 			t, err)
 		require.Equal(t, 8, got.maxAttempts)
 		require.Equal(t, 42, got.timeoutSecs)
-		require.Equal(t, 4, got.retryInitialSecs)
+		require.Equal(t, 4, got.retry.InitialDelaySecs)
 	}
 	require.EqualValues(t, 2, stepRunCalls.
 		Load())
-	require.EqualValues(t, 1, workflowRunCalls.
+	require.EqualValues(t, 1, pipelineRunCalls.
 		Load())
 	require.EqualValues(t, 1, listStepsCalls.
 		Load())
 }
 
-func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
+func TestPipelineStepsVersionCache_ReturnsClones(t *testing.T) {
 	t.Parallel()
 
 	var listStepsCalls atomic.Int64
 	store := &mockExecutorStore{
-		listStepsByWorkflowVerFn: func(_ context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
+		listStepsByPipelineVerFn: func(_ context.Context, pipelineID string, version int) ([]domain.PipelineStep, error) {
 			listStepsCalls.Add(1)
-			return []domain.WorkflowStep{{
-				WorkflowID:         workflowID,
+			return []domain.PipelineStep{{
+				PipelineID:         pipelineID,
 				StepRef:            "step-a",
 				DependsOn:          []string{"root"},
 				Condition:          json.RawMessage(`{"ok":true}`),
@@ -684,13 +688,14 @@ func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:   testRunTokenKey,
 		Pool:            NewPool(1),
 		Queue:           &mockExecQueue{},
 		Store:           store,
 		VersionCacheTTL: 30 * time.Minute,
 	})
 
-	first, err := exec.getWorkflowStepsForVersion(t.Context(), "wf-1", 3)
+	first, err := exec.getPipelineStepsForVersion(t.Context(), testScope(), "wf-1", 3)
 	require.NoError(
 		t, err)
 
@@ -700,7 +705,7 @@ func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
 	first[0].ApprovalApprovers[0] = "mutated"
 	first[0].StageNotifications[0] = '{'
 
-	second, err := exec.getWorkflowStepsForVersion(t.Context(), "wf-1", 3)
+	second, err := exec.getPipelineStepsForVersion(t.Context(), testScope(), "wf-1", 3)
 	require.NoError(
 		t, err)
 	require.EqualValues(t, 1, listStepsCalls.
@@ -725,12 +730,13 @@ func TestJobHealthCache_BucketHitAvoidsStore(t *testing.T) {
 
 	var healthCalls atomic.Int64
 	store := &mockExecutorStore{
-		getJobHealthStatsFn: func(_ context.Context, jobID string, _ time.Time) (*orcstore.JobHealthStats, error) {
+		getJobHealthStatsFn: func(_ context.Context, _ string, _ time.Time) (*orcstore.JobHealthStats, error) {
 			healthCalls.Add(1)
 			return &orcstore.JobHealthStats{TotalRuns: 10, HealthScore: 99}, nil
 		},
 	}
 	exec := NewExecutor(ExecutorConfig{
+		JWTSigningKey:     testRunTokenKey,
 		Pool:              NewPool(1),
 		Queue:             &mockExecQueue{},
 		Store:             store,
@@ -738,12 +744,12 @@ func TestJobHealthCache_BucketHitAvoidsStore(t *testing.T) {
 	})
 	now := time.Unix(1_700_000_000, 0)
 
-	first, err := exec.getJobHealthStats(t.Context(), "job-1", now)
+	first, err := exec.getJobHealthStats(t.Context(), testProjectID, "job-1", now)
 	require.NoError(
 		t, err)
 
 	first.TotalRuns = 999
-	second, err := exec.getJobHealthStats(t.Context(), "job-1", now.Add(10*time.Second))
+	second, err := exec.getJobHealthStats(t.Context(), testProjectID, "job-1", now.Add(10*time.Second))
 	require.NoError(
 		t, err)
 	require.EqualValues(t, 1, healthCalls.Load())
@@ -767,7 +773,7 @@ func TestJobCache_ResolveJobForRun_CacheHit(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	// First call: cache miss, hits DB.
 	job, err := e.resolveJobForRun(ctx, run)
@@ -802,17 +808,17 @@ func TestJobCache_ResolveJobForRun_CacheExpiry(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	// First call: populates cache.
 	_, _ = e.resolveJobForRun(ctx, run)
 	require.EqualValues(t, 1, dbCalls.Load())
 
-	time.Sleep(3 * time.Second)
-
 	// After TTL: cache miss, hits DB again.
-	_, _ = e.resolveJobForRun(ctx, run)
-	require.EqualValues(t, 2, dbCalls.Load())
+	require.Eventually(t, func() bool {
+		_, _ = e.resolveJobForRun(ctx, run)
+		return dbCalls.Load() == 2
+	}, 10*time.Second, 20*time.Millisecond, "the entry never expired")
 }
 
 func TestResolveJob_CacheHit(t *testing.T) {
@@ -827,15 +833,16 @@ func TestResolveJob_CacheHit(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  5 * time.Minute,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
+		JobCacheTTL:   5 * time.Minute,
 	})
 	t.Cleanup(exec.CloseCache)
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	job1, err := exec.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -855,11 +862,12 @@ func TestDeepSecResolveJob_ClonesCachedJobBeforeEnvironmentOverrideMutation(t *t
 	t.Parallel()
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        &mockExecutorStore{},
-		PollInterval: time.Hour,
-		JobCacheTTL:  5 * time.Minute,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         &mockExecutorStore{},
+		PollInterval:  time.Hour,
+		JobCacheTTL:   5 * time.Minute,
 	})
 	t.Cleanup(exec.CloseCache)
 
@@ -871,7 +879,7 @@ func TestDeepSecResolveJob_ClonesCachedJobBeforeEnvironmentOverrideMutation(t *t
 
 				cached))
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	resolved, err := exec.resolveJobForRun(context.Background(), run)
 	require.NoError(
@@ -889,54 +897,6 @@ func TestDeepSecResolveJob_ClonesCachedJobBeforeEnvironmentOverrideMutation(t *t
 	)
 }
 
-func TestDeepSecResolveJob_RefreshesLatestPolicyCacheHit(t *testing.T) {
-	t.Parallel()
-
-	var getJobCalls atomic.Int32
-	store := &mockExecutorStore{
-		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
-			getJobCalls.Add(1)
-			return &domain.Job{
-				ID:            "job-1",
-				ProjectID:     "proj-1",
-				Version:       2,
-				VersionID:     "v2",
-				VersionPolicy: domain.VersionPolicyLatest,
-				EndpointURL:   "https://fresh.example/run",
-			}, nil
-		},
-	}
-	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  5 * time.Minute,
-	})
-	t.Cleanup(exec.CloseCache)
-	require.NoError(
-		t, exec.jobCache.
-			Set(context.Background(),
-				"job-1",
-
-				&domain.Job{ID: "job-1", ProjectID: "proj-1", Version: 1, VersionPolicy: domain.VersionPolicyLatest,
-
-					EndpointURL: "https://stale.example/run",
-				}))
-
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
-	resolved, err := exec.resolveJobForRun(context.Background(), run)
-	require.NoError(
-		t, err)
-	require.EqualValues(t, 1, getJobCalls.Load())
-	require.False(t,
-		resolved.Version !=
-			2 || resolved.
-			EndpointURL !=
-			"https://fresh.example/run",
-	)
-}
-
 func TestResolveJob_CacheExpiry(t *testing.T) {
 	t.Parallel()
 
@@ -949,20 +909,22 @@ func TestResolveJob_CacheExpiry(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  1 * time.Second,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
+		JobCacheTTL:   1 * time.Second,
 	})
 	t.Cleanup(exec.CloseCache)
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	_, _ = exec.resolveJobForRun(context.Background(), run)
-	time.Sleep(3 * time.Second)
-	_, _ = exec.resolveJobForRun(context.Background(), run)
-	assert.EqualValues(t, 2, getJobCalls.Load())
+	assert.Eventually(t, func() bool {
+		_, _ = exec.resolveJobForRun(context.Background(), run)
+		return getJobCalls.Load() == 2
+	}, 10*time.Second, 20*time.Millisecond, "the entry never expired")
 }
 
 func TestResolveJob_CacheDisabledWhenTTLZero(t *testing.T) {
@@ -977,16 +939,101 @@ func TestResolveJob_CacheDisabledWhenTTLZero(t *testing.T) {
 	}
 
 	exec := NewExecutor(ExecutorConfig{
-		Pool:         NewPool(10),
-		Queue:        &mockExecQueue{},
-		Store:        store,
-		PollInterval: time.Hour,
-		JobCacheTTL:  0,
+		JWTSigningKey: testRunTokenKey,
+		Pool:          NewPool(10),
+		Queue:         &mockExecQueue{},
+		Store:         store,
+		PollInterval:  time.Hour,
+		JobCacheTTL:   0,
 	})
 
-	run := &domain.JobRun{ID: "run-1", JobID: "job-1", JobVersion: 1}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", JobVersion: 1}
 
 	_, _ = exec.resolveJobForRun(context.Background(), run)
 	_, _ = exec.resolveJobForRun(context.Background(), run)
 	assert.EqualValues(t, 2, getJobCalls.Load())
+}
+
+// commandCounter counts the commands a client sends.
+type commandCounter struct{ sent atomic.Int64 }
+
+func (*commandCounter) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (c *commandCounter) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		c.sent.Add(1)
+		return next(ctx, cmd)
+	}
+}
+
+func (c *commandCounter) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		c.sent.Add(int64(len(cmds)))
+		return next(ctx, cmds)
+	}
+}
+
+// The runs of a job that come within a second of each other ask Redis for the job once. A change reaches the
+// process over the bus at once, and one whose message was lost does within jobCacheLocalTTL.
+func TestWorkerJobCache_AsksRedisOnceASecond(t *testing.T) {
+	t.Parallel()
+
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), DisableIdentity: true})
+	t.Cleanup(func() { _ = rdb.Close() })
+	counter := &commandCounter{}
+	rdb.AddHook(counter)
+	registry := straitcache.NewRegistry(straitcache.RegistryConfig{Origin: "node-b"})
+	cache := newTierJobCache(time.Minute, workerCacheDeps{Redis: rdb, Registry: registry})
+	other := newTierJobCache(time.Minute, workerCacheDeps{Redis: rdb})
+	change := func(name string, version int64) {
+		require.NoError(t, other.Set(t.Context(), "job-hot", &domain.Job{ID: "job-hot", Name: name, CacheVersion: version}))
+	}
+	name := func() string {
+		job, err := cache.Get(t.Context(), "job-hot")
+		if err != nil {
+			return err.Error()
+		}
+		return job.Name
+	}
+
+	change("first", 1)
+	require.Equal(t, "first", name())
+	before := counter.sent.Load()
+	for range 100 {
+		require.Equal(t, "first", name())
+	}
+	assert.LessOrEqual(t, counter.sent.Load()-before, int64(1), "at most the read of an entry that expired in between")
+
+	change("second", 2)
+	publishTestWorkerInvalidate(t, registry, workerJobCacheNamespace, "job-hot")
+	assert.NotEqual(t, "first", name(), "a change that was told to the process is used at once")
+
+	require.NoError(t, rdb.FlushAll(t.Context()).Err())
+	change("third", 3)
+	require.Equal(t, "third", name())
+	change("fourth", 4)
+	assert.Eventually(t, func() bool { return name() == "fourth" }, jobCacheLocalTTL+4*time.Second, 20*time.Millisecond,
+		"a change whose message was lost is used once the entry is a second old")
+}
+
+// BenchmarkWorkerJobCacheGet is what a run pays for its job on a hot job.
+func BenchmarkWorkerJobCacheGet(b *testing.B) {
+	mr := miniredis.RunT(b)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), DisableIdentity: true})
+	b.Cleanup(func() { _ = rdb.Close() })
+	counter := &commandCounter{}
+	rdb.AddHook(counter)
+	cache := newTierJobCache(time.Minute, workerCacheDeps{Redis: rdb})
+	job := testJob("https://example.com/hook", 1, 3)
+	job.CacheVersion, job.EndpointSigningSecret = 1, signingTestSealedSecret()
+	require.NoError(b, cache.Set(b.Context(), job.ID, job))
+	counter.sent.Store(0)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := cache.Get(b.Context(), job.ID); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(counter.sent.Load())/float64(b.N), "redis/op")
 }

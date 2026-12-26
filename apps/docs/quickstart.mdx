@@ -1,43 +1,27 @@
 ---
 title: "Quick Start"
-description: "Create one Cloud job, trigger one run, and inspect the result."
+description: "Create one job, trigger one run, and inspect the result on your own Strait instance."
 icon: "rocket"
 og:image: "/images/og.png"
 ---
 
-This guide gets you to one completed run. The default path uses Strait Cloud. Community users can run the same API commands after exporting a local `STRAIT_BASE_URL`, `STRAIT_API_KEY`, and `STRAIT_PROJECT_ID`.
+This guide gets you to one completed run on your own Strait instance. It uses the API, so you export `STRAIT_BASE_URL` and `STRAIT_API_KEY` first.
 
 ## Prerequisites
 
-For Cloud:
-
-- A Strait Cloud account at [app.strait.dev](https://app.strait.dev)
-- A project ID
-- An API key for that project
+- A running Strait instance. Complete [Local Setup](/choose-your-path#local-setup) first, or follow [Self-Hosting](/guides/self-hosting).
+- An API key of a project. If you do not have one yet, complete [Set Up a Project](/guides/project-setup).
 - `curl`
 - `jq`
 
-For community local setup, complete [Community Local Setup](/choose-your-path#community-local-setup) first.
-
-If you do not have a Cloud project and API key yet, complete [Set Up a Cloud Project](/guides/cloud-project-setup).
-
 ## 1. Export Connection Settings
-
-Cloud:
-
-```bash
-export STRAIT_BASE_URL=https://api.strait.dev
-export STRAIT_API_KEY=strait_replace_with_your_key
-export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
-```
-
-Community local:
 
 ```bash
 export STRAIT_BASE_URL=http://localhost:8080
-export STRAIT_API_KEY=my-dev-secret-change-in-production-min-32-chars
-export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
+export STRAIT_API_KEY=strait_replace_with_your_key
 ```
+
+The key names the project, so no request has to.
 
 Check that the API is reachable:
 
@@ -49,12 +33,9 @@ Expected response:
 
 ```json
 {
-  "status": "ok",
-  "edition": "cloud"
+  "status": "ok"
 }
 ```
-
-A community instance returns its own edition value.
 
 ## 2. Create A Job
 
@@ -63,17 +44,16 @@ This job posts to `https://httpbin.org/post`, which returns a successful respons
 The production HTTP job fixture lives at `apps/docs/examples/requests/create-http-job.json`.
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
-  -d "{
-    \"project_id\": \"$STRAIT_PROJECT_ID\",
-    \"name\": \"Hello World\",
-    \"slug\": \"hello-world\",
-    \"endpoint_url\": \"https://httpbin.org/post\",
-    \"timeout_secs\": 60,
-    \"max_attempts\": 3
-  }" | tee /tmp/strait-job.json | jq
+  -d '{
+    "name": "Hello World",
+    "slug": "hello-world",
+    "endpoint_url": "https://httpbin.org/post",
+    "timeout_secs": 60,
+    "max_attempts": 3
+  }' | tee /tmp/strait-job.json | jq
 ```
 
 Save the job ID:
@@ -85,7 +65,7 @@ export STRAIT_JOB_ID=$(jq -r '.id' /tmp/strait-job.json)
 ## 3. Trigger A Run
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/hello-world/trigger" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -104,7 +84,7 @@ Save the run ID:
 export STRAIT_RUN_ID=$(jq -r '.id' /tmp/strait-run.json)
 ```
 
-The initial status is usually `queued` or `executing`.
+The initial status is usually `queued` or `running`.
 
 ## 4. Inspect The Run
 
@@ -112,7 +92,7 @@ Give the worker a few seconds, then read the run:
 
 ```bash
 sleep 3
-curl -sS "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID" \
+curl -sS "$STRAIT_BASE_URL/v2/runs/$STRAIT_RUN_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
@@ -120,14 +100,15 @@ Expected fields:
 
 ```json
 {
-  "id": "run_abc123",
-  "job_id": "job_abc123",
+  "id": "run_01ma47ahe7fhfrztc0j3r8me8g",
+  "kind": "job",
+  "target": { "kind": "job", "id": "job_01ma47ahe9f5y8f1eydvgg26r8" },
   "status": "completed",
   "attempt": 1
 }
 ```
 
-If the run is still `queued` or `executing`, repeat the same `GET /v1/runs/{runID}` command.
+If the run is still `queued` or `running`, repeat the same `GET /v2/runs/{run_id}` command.
 
 For events, logs, outputs, checkpoints, and live streams, read [Inspect Runs and Logs](/guides/inspect-runs).
 
@@ -136,19 +117,23 @@ For events, logs, outputs, checkpoints, and live streams, read [Inspect Runs and
 Replay creates a new run from the same work after you fix an endpoint or dependency problem. You can also replay a successful quickstart run to verify the route.
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/replay" \
-  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+curl -sS -X POST "$STRAIT_BASE_URL/v2/runs/$STRAIT_RUN_ID/replay" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "from": "start" }' | jq
 ```
+
+The answer is a new run. Its `replay_of_run_id` is the id of the first one, which does not change.
 
 ## Common Problems
 
 | Problem | Fix |
 |---|---|
 | `401 Unauthorized` | Use the project API key as `STRAIT_API_KEY`. Do not use the dashboard password. |
-| `403 Forbidden` | Confirm `STRAIT_PROJECT_ID` belongs to the API key's project. |
-| `400 endpoint_url failed validation` | Use a public HTTPS endpoint for Cloud. Cloud rejects private IP ranges and metadata endpoints. |
-| Run stays `queued` on community | Start Strait with API, scheduler, and worker enabled. Local `make dev` starts the full stack. |
-| Run moves to `dead_letter` | Read the run error, fix the endpoint, then replay. |
+| `403 Forbidden` | The key lacks a permission. It needs `jobs:write`, `jobs:trigger`, `runs:read` and `runs:write` for this page. |
+| `400 endpoint_url failed validation` | Strait refuses private IP ranges and metadata endpoints by default. Use a public HTTPS endpoint, a [private worker](/guides/private-workers), or set `ALLOW_PRIVATE_ENDPOINTS` on a trusted network. Metadata and link-local addresses are refused either way. |
+| Run stays `queued` | Check that Strait runs in `all` mode, or that an `engine` runs next to the `api`. |
+| Run ends as `dead_letter` | Read the run error, fix the endpoint, then replay. |
 
 ## Next
 

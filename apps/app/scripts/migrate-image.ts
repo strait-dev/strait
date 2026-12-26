@@ -10,13 +10,16 @@ import {
   twoFactor,
 } from "better-auth/plugins";
 import { Pool } from "pg";
+import { runDataMigrations } from "./data-migrations";
 
 const dryRun = process.argv.includes("--dry");
 
+const pool = new Pool({
+  connectionString: process.env.AUTH_DATABASE_URL ?? "",
+});
+
 const auth = betterAuth({
-  database: new Pool({
-    connectionString: process.env.AUTH_DATABASE_URL ?? "",
-  }),
+  database: pool,
   baseURL: process.env.BETTER_AUTH_URL,
   secret: process.env.BETTER_AUTH_SECRET,
   emailAndPassword: {
@@ -71,9 +74,6 @@ const auth = betterAuth({
     oauthProvider({
       loginPage: "/login",
       consentPage: "/oauth/consent",
-      validAudiences: process.env.OIDC_AUDIENCE
-        ? [process.env.OIDC_AUDIENCE]
-        : undefined,
       allowDynamicClientRegistration: true,
       // allowUnauthenticatedClientRegistration is intentionally omitted (default: false).
       accessTokenExpiresIn: 900,
@@ -107,9 +107,9 @@ async function migrate() {
     auth.options
   );
 
-  if (toBeCreated.length === 0 && toBeAdded.length === 0) {
+  const upToDate = toBeCreated.length === 0 && toBeAdded.length === 0;
+  if (upToDate) {
     console.log("No pending migrations. Database schema is up to date.");
-    process.exit(0);
   }
 
   if (toBeCreated.length > 0) {
@@ -134,13 +134,17 @@ async function migrate() {
   }
 
   if (dryRun) {
+    await runDataMigrations(pool, { dryRun });
     console.log("Dry run complete. No changes applied.");
     process.exit(0);
   }
 
-  console.log("Applying migrations...");
-  await runMigrations();
-  console.log("Migrations applied successfully.");
+  if (!upToDate) {
+    console.log("Applying migrations...");
+    await runMigrations();
+    console.log("Migrations applied successfully.");
+  }
+  await runDataMigrations(pool, { dryRun });
   process.exit(0);
 }
 

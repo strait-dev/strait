@@ -3,7 +3,7 @@ groups:
     interval: 30s
     rules:
       - alert: StraitHighForbiddenRate
-        expr: sum(rate(http_server_requests_total{status="403"}[10m])) > 5
+        expr: sum(rate(strait_http_request_duration_seconds_count{status="403"}[10m])) > 5
         for: 10m
         labels:
           severity: warning
@@ -21,7 +21,7 @@ groups:
           description: "Cache churn may increase DB pressure. Inspect RBAC mutation volume and invalidation behavior."
 
       - alert: StraitAuditEventInsertErrors
-        expr: sum(rate(strait_audit_event_insert_errors_total[10m])) > 0
+        expr: sum(rate(strait_audit_events_dropped_total[10m])) > 0
         for: 5m
         labels:
           severity: critical

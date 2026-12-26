@@ -1,221 +1,132 @@
-import { Button } from "@strait/ui/components/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@strait/ui/components/card";
-import type { ChartConfig } from "@strait/ui/components/chart";
-import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
-import { AreaChart, BarChart, LineChart } from "@strait/ui/components/charts";
-import { Shell } from "@strait/ui/components/shell";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
+import type { ReactNode } from "react";
 import { z } from "zod";
+import { CostCards } from "@/components/charts/cost-cards";
+import { DurationCards } from "@/components/charts/duration-cards";
+import { ReliabilityCards } from "@/components/charts/reliability-cards";
+import { RunsOverviewCard } from "@/components/charts/runs-overview";
+import { TriggersCard } from "@/components/charts/triggers-card";
+import AnalyticsNotice from "@/components/common/analytics-notice";
 import ErrorComponent from "@/components/common/error-component";
+import { PageHeading } from "@/components/common/page-heading";
+import { PeriodPicker } from "@/components/common/period-picker";
 import {
-  costTrendsQueryOptions,
-  performanceQueryOptions,
-  topCostsQueryOptions,
+  costsQueryOptions,
+  durationsQueryOptions,
+  failureReasonsQueryOptions,
+  jobReliabilityQueryOptions,
+  runsByTriggerQueryOptions,
+  runsOverviewQueryOptions,
+  slowestJobsQueryOptions,
 } from "@/hooks/api/use-analytics";
+import { PERIOD_KEYS, PERIODS, type Period } from "@/lib/charts";
 import { seo } from "@/lib/seo";
 
-type AnalyticsWindow = "7d" | "30d" | "90d";
-
-const WINDOWS: { value: AnalyticsWindow; label: string }[] = [
-  { value: "7d", label: "7 days" },
-  { value: "30d", label: "30 days" },
-  { value: "90d", label: "90 days" },
-];
-
-const COST_TRENDS_CONFIG = {
-  amount_cents: { label: "Cost", color: "chart-3" },
-} satisfies ChartConfig;
-
-const TOP_COSTS_CONFIG = {
-  amount_cents: { label: "Cost", color: "chart-4" },
-} satisfies ChartConfig;
-
-const RUN_VOLUME_CONFIG = {
-  run_count: { label: "Runs", color: "chart-1" },
-} satisfies ChartConfig;
-
-const SUCCESS_RATE_CONFIG = {
-  success_rate: { label: "Success rate", color: "chart-1" },
-} satisfies ChartConfig;
-
-const formatDollars = (value: number) => `$${(value / 100).toFixed(2)}`;
-const formatDollarsAxis = (value: number) => `$${(value / 100).toFixed(0)}`;
-const formatPercent = (value: number) => `${value.toFixed(1)}%`;
+const DEFAULT_PERIOD: Period = "30d";
+const PERIOD_OPTIONS = PERIOD_KEYS.map((value) => ({
+  value,
+  label: PERIODS[value].label,
+}));
 
 const analyticsSearchSchema = z.object({
-  window: z.enum(["7d", "30d", "90d"]).optional().catch(undefined),
+  window: z
+    .enum(PERIOD_KEYS as [Period, ...Period[]])
+    .optional()
+    .catch(undefined),
 });
 
 export const Route = createFileRoute("/app/analytics")({
   validateSearch: zodValidator(analyticsSearchSchema),
-  loaderDeps: ({ search }) => ({ window: search.window ?? "30d" }),
-  loader: async ({ context, deps }) => {
-    await Promise.allSettled([
-      context.queryClient.ensureQueryData(costTrendsQueryOptions(deps.window)),
-      context.queryClient.ensureQueryData(topCostsQueryOptions(deps.window)),
-      context.queryClient.ensureQueryData(performanceQueryOptions(deps.window)),
+  loaderDeps: ({ search }) => ({ period: search.window ?? DEFAULT_PERIOD }),
+  loader: async ({ cause, context: { queryClient }, deps: { period } }) => {
+    const answers = Promise.allSettled([
+      queryClient.ensureQueryData(runsOverviewQueryOptions(period)),
+      queryClient.ensureQueryData(jobReliabilityQueryOptions(period)),
+      queryClient.ensureQueryData(failureReasonsQueryOptions(period)),
+      queryClient.ensureQueryData(durationsQueryOptions(period)),
+      queryClient.ensureQueryData(slowestJobsQueryOptions(period)),
+      queryClient.ensureQueryData(runsByTriggerQueryOptions(period)),
+      queryClient.ensureQueryData(costsQueryOptions(period)),
     ]);
+    // On a change of period the page moves at once and dims the old numbers.
+    if (cause !== "stay") {
+      await answers;
+    }
   },
   head: () => ({ meta: seo({ title: "Analytics" }) }),
   errorComponent: ErrorComponent,
   component: AnalyticsPage,
 });
 
+function Section({ children, title }: { children: ReactNode; title: string }) {
+  return (
+    <section aria-label={title} className="grid gap-3">
+      <h2 className="text-title">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
 function AnalyticsPage() {
   const navigate = Route.useNavigate();
-  const search = Route.useSearch();
-  const selectedWindow = search.window ?? "30d";
-
-  const { data: costTrends } = useQuery(costTrendsQueryOptions(selectedWindow));
-  const { data: topCosts } = useQuery(topCostsQueryOptions(selectedWindow));
-  const { data: performance } = useQuery(
-    performanceQueryOptions(selectedWindow)
-  );
-
-  const costData = costTrends ?? [];
-  const topCostData = topCosts ?? [];
-  const perfData = performance ?? [];
+  const period = Route.useSearch().window ?? DEFAULT_PERIOD;
+  const overview = useQuery(runsOverviewQueryOptions(period));
+  // Without a run every chart below would be empty, which the overview says once.
+  const hasRuns = overview.data?.buckets.some(({ total }) => total > 0) ?? true;
 
   return (
     <Shell>
-      <div className="flex flex-col gap-3 pt-4 pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-balance font-normal text-xl tracking-tight">
-            Analytics
-          </h1>
-          <p className="text-muted-foreground text-sm">
-            Overview of cost, performance, and orchestration-run volume.
-          </p>
+      <PageHeading
+        actions={
+          <PeriodPicker
+            onChange={(next) =>
+              navigate({
+                replace: true,
+                resetScroll: false,
+                search: (prev) => ({
+                  ...prev,
+                  window: next === DEFAULT_PERIOD ? undefined : next,
+                }),
+              })
+            }
+            options={PERIOD_OPTIONS}
+            value={period}
+          />
+        }
+        description="How reliable, how fast and how expensive the runs of this project are."
+        title="Analytics"
+      />
+
+      {/* What stops this read stops them all, and one notice says it. */}
+      {overview.isError && !overview.data ? (
+        <AnalyticsNotice
+          error={overview.error}
+          onRetry={() => overview.refetch()}
+        />
+      ) : (
+        <div className="grid gap-8">
+          <RunsOverviewCard period={period} />
+          {hasRuns ? (
+            <>
+              <Section title="Reliability">
+                <ReliabilityCards period={period} />
+              </Section>
+              <Section title="Speed">
+                <DurationCards period={period} />
+              </Section>
+              <Section title="Volume and cost">
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                  <TriggersCard period={period} />
+                  <CostCards period={period} />
+                </div>
+              </Section>
+            </>
+          ) : null}
         </div>
-        <div className="flex items-center gap-1">
-          {WINDOWS.map((w) => (
-            <Button
-              key={w.value}
-              onClick={() =>
-                navigate({
-                  search: (prev) => ({
-                    ...prev,
-                    window: w.value === "30d" ? undefined : w.value,
-                  }),
-                })
-              }
-              variant={selectedWindow === w.value ? "default" : "outline"}
-            >
-              {w.label}
-            </Button>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Cost trends */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="font-medium text-sm">Cost trends</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {costData.length > 0 ? (
-              <div className="h-[240px]">
-                <AreaChart
-                  config={COST_TRENDS_CONFIG}
-                  containerHeight={240}
-                  data={costData}
-                  dataKey="date"
-                  legend={false}
-                  valueFormatter={formatDollars}
-                  yAxisProps={{ tickFormatter: formatDollarsAxis }}
-                />
-              </div>
-            ) : (
-              <ChartEmptyState message="No cost data available for this time window." />
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Top cost contributors */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="font-medium text-sm">
-              Top cost contributors
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {topCostData.length > 0 ? (
-              <div className="h-[240px]">
-                <BarChart
-                  config={TOP_COSTS_CONFIG}
-                  containerHeight={240}
-                  data={topCostData}
-                  dataKey="name"
-                  layout="vertical"
-                  legend={false}
-                  valueFormatter={formatDollars}
-                  xAxisProps={{ tickFormatter: formatDollarsAxis }}
-                  yAxisProps={{ width: 120 }}
-                />
-              </div>
-            ) : (
-              <ChartEmptyState message="No project cost data available for this time window." />
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Run volume */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="font-medium text-sm">Run volume</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {costData.length > 0 ? (
-              <div className="h-[240px]">
-                <BarChart
-                  config={RUN_VOLUME_CONFIG}
-                  containerHeight={240}
-                  data={costData}
-                  dataKey="date"
-                  legend={false}
-                />
-              </div>
-            ) : (
-              <ChartEmptyState message="No run volume data available for this time window." />
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Performance */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="font-medium text-sm">Success rate</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {perfData.length > 0 ? (
-              <div className="h-[240px]">
-                <LineChart
-                  config={SUCCESS_RATE_CONFIG}
-                  containerHeight={240}
-                  data={perfData}
-                  dataKey="date"
-                  legend={false}
-                  valueFormatter={formatPercent}
-                  yAxisProps={{
-                    domain: [0, 100],
-                    tickFormatter: (value: number) => `${value}%`,
-                  }}
-                />
-              </div>
-            ) : (
-              <ChartEmptyState message="No performance data available for this time window." />
-            )}
-          </CardContent>
-        </Card>
-      </div>
+      )}
     </Shell>
   );
 }

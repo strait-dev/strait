@@ -4,23 +4,27 @@ import (
 	"context"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
+	"strait/internal/domain"
 )
 
-type workerDispatchMode string
-type workerDispatchOutcome string
-type workerRetryReason string
-type dispatchMode string
-type dispatchOutcome string
-type snoozeSkippedReason string
-type responseStatusClass string
+type (
+	workerDispatchMode    string
+	workerDispatchOutcome string
+	workerRetryReason     string
+	dispatchMode          string
+	dispatchOutcome       string
+	snoozeSkippedReason   string
+	responseStatusClass   string
+)
 
 const (
 	workerDispatchModeGRPC       workerDispatchMode    = "grpc"
+	workerDispatchModeHTTP       workerDispatchMode    = "http"
 	workerDispatchOutcomeSuccess workerDispatchOutcome = "success"
 	workerDispatchOutcomeError   workerDispatchOutcome = "error"
 	workerDispatchOutcomeTimeout workerDispatchOutcome = "timeout"
+	// workerDispatchOutcomeNone is a dispatch that is not counted: its run was canceled, so it neither worked nor failed.
+	workerDispatchOutcomeNone workerDispatchOutcome = ""
 
 	workerRetryReasonDispatcherUnconfigured workerRetryReason = "dispatcher_unconfigured"
 	workerRetryReasonTimeout                workerRetryReason = "timeout"
@@ -44,34 +48,38 @@ const (
 // already moved past the expected from-status (reason="conflict"). The
 // from label is the status the snooze was attempting to transition out of.
 func recordSnoozeSkipped(ctx context.Context, from string, reason snoozeSkippedReason) {
-	workerMetrics.Load().snoozeSkipped.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("from", from),
-		attribute.String("reason", string(reason)),
-	))
+	workerMetrics.Load().snoozeSkipped.Add(ctx, 1, workerOptions.snoozeFor(from, string(reason)).add...)
 }
 
+// recordWorkerDispatch records one attempt of a job run, from its dispatch until its outcome is settled. The fallback
+// call belongs to the attempt. StraitWorkerDispatchErrorRateHigh reads it.
 func recordWorkerDispatch(ctx context.Context, mode workerDispatchMode, outcome workerDispatchOutcome, started time.Time) {
-	if started.IsZero() {
+	if started.IsZero() || outcome == workerDispatchOutcomeNone {
 		return
 	}
-	workerMetrics.Load().dispatchDuration.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(
-		attribute.String("mode", string(mode)),
-		attribute.String("outcome", string(outcome)),
-	))
+	workerMetrics.Load().dispatchDuration.Record(ctx, time.Since(started).Seconds(),
+		workerOptions.dispatchFor(string(mode), string(outcome)).record...)
 }
 
 func recordWorkerRetry(ctx context.Context, reason workerRetryReason) {
-	workerMetrics.Load().retries.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("mode", string(workerDispatchModeGRPC)),
-		attribute.String("reason", string(reason)),
-	))
+	workerMetrics.Load().retries.Add(ctx, 1, workerOptions.retryFor(string(reason)).add...)
+}
+
+// recordLateWorkerResult counts a worker result that arrived after its run had
+// ended, by the state it ended in.
+func recordLateWorkerResult(ctx context.Context, state domain.RunStateName) {
+	workerMetrics.Load().lateResults.Add(ctx, 1, workerOptions.lateFor(string(state)).add...)
+}
+
+func recordCanceledBeforeSend(ctx context.Context, mode string, call sendCall) {
+	workerMetrics.Load().canceledBeforeSend.Add(ctx, 1, workerOptions.canceledFor(mode, string(call)).add...)
 }
 
 func recordWorkerPool(ctx context.Context, mode dispatchMode, active, idle int64) {
-	attrs := metric.WithAttributes(attribute.String("mode", string(mode)))
+	opts := workerOptions.poolFor(string(mode)).record
 	m := workerMetrics.Load()
-	m.poolActive.Record(ctx, active, attrs)
-	m.poolIdle.Record(ctx, idle, attrs)
+	m.poolActive.Record(ctx, active, opts...)
+	m.poolIdle.Record(ctx, idle, opts...)
 }
 
 func recordHeartbeatLag(ctx context.Context, lag time.Duration) {
@@ -82,21 +90,28 @@ func recordHeartbeatLag(ctx context.Context, lag time.Duration) {
 }
 
 func recordDispatchAttempt(ctx context.Context, mode dispatchMode, outcome dispatchOutcome) {
-	workerMetrics.Load().dispatchAttempts.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("mode", string(mode)),
-		attribute.String("outcome", string(outcome)),
-	))
+	recordDispatchAttemptWithReason(ctx, mode, outcome, domain.FailureReasonNone)
+}
+
+// recordDispatchAttemptWithReason counts one attempt. reason is one of the
+// bounded failure reasons (never a URL or message); a success has none.
+func recordDispatchAttemptWithReason(ctx context.Context, mode dispatchMode, outcome dispatchOutcome, reason domain.FailureReason) {
+	label := string(reason)
+	if reason == domain.FailureReasonNone {
+		label = "none"
+	}
+	workerMetrics.Load().dispatchAttempts.Add(ctx, 1,
+		workerOptions.attemptFor(string(mode), string(outcome), label).add...)
 }
 
 func recordDispatchPayloadBytes(ctx context.Context, mode dispatchMode, size int) {
-	workerMetrics.Load().payloadBytes.Record(ctx, int64(size), metric.WithAttributes(attribute.String("mode", string(mode))))
+	workerMetrics.Load().payloadBytes.Record(ctx, int64(size),
+		workerOptions.payloadFor(string(mode)).record...)
 }
 
 func recordDispatchResponseStatus(ctx context.Context, mode dispatchMode, statusCode int) {
-	workerMetrics.Load().responseStatus.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("mode", string(mode)),
-		attribute.String("status_class", string(statusClass(statusCode))),
-	))
+	workerMetrics.Load().responseStatus.Add(ctx, 1,
+		workerOptions.responseFor(string(mode), string(statusClass(statusCode))).add...)
 }
 
 func statusClass(statusCode int) responseStatusClass {

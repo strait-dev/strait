@@ -1,11 +1,16 @@
 import { ApiHelper, expect, test } from "../../fixtures";
-import { selectTab } from "../../support/navigation";
+import { clickUntilVisible } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
 
 let api: ApiHelper;
 let data: TestDataFactory;
 let scheduleId: string;
 let scheduleName: string;
+
+import {
+  expectNotFoundOnLoad,
+  expectNotFoundOnNavigation,
+} from "../../support/not-found";
 
 test.describe("Schedule detail page", () => {
   test.describe.configure({ timeout: 120_000 });
@@ -15,13 +20,7 @@ test.describe("Schedule detail page", () => {
     api = new ApiHelper();
     data = new TestDataFactory(api);
 
-    const schedule = await api.createSchedule({
-      name: data.name("schedule-detail"),
-      endpoint_url: api.fakeEndpoint("/success"),
-      cron: "*/10 * * * *",
-      timeout_secs: 10,
-    });
-    data.cleanup.add(() => api.deleteSchedule(schedule.id));
+    const { schedule } = await data.schedule("schedule-detail", "*/10 * * * *");
     scheduleId = schedule.id;
     scheduleName = schedule.name;
   });
@@ -30,7 +29,9 @@ test.describe("Schedule detail page", () => {
     await data?.cleanup.run();
   });
 
-  test("renders schedule configuration and run history", async ({ page }) => {
+  test("renders its configuration and the runs it started", async ({
+    page,
+  }) => {
     await page.goto(`/app/schedules/${scheduleId}`, {
       waitUntil: "domcontentloaded",
     });
@@ -39,55 +40,48 @@ test.describe("Schedule detail page", () => {
       page.getByRole("heading", { name: scheduleName })
     ).toBeVisible();
     await expect(page.getByText("*/10 * * * *")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Trigger" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
-
-    await selectTab(page, "Settings");
-    await expect(page.getByText("Configuration")).toBeVisible();
-    await expect(page.getByText(api.fakeEndpoint("/success"))).toBeVisible();
-    await expect(page.getByText("10s")).toBeVisible();
+    await expect(page.getByText("That of the project")).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Runs it started" })
+    ).toBeVisible();
   });
 
-  test("reflects triggered, paused, and resumed schedule state", async ({
-    page,
-  }) => {
-    const before = await api.listRuns({ job_id: scheduleId, limit: 10 });
-
+  test("pauses with a reason and resumes", async ({ page }) => {
     await page.goto(`/app/schedules/${scheduleId}`, {
       waitUntil: "domcontentloaded",
     });
-    await expect(page.getByRole("button", { name: "Trigger" })).toBeVisible();
-    const run = await api.triggerJob(scheduleId, { source: "schedule-e2e" });
 
-    await expect(async () => {
-      const after = await api.listRuns({ job_id: scheduleId, limit: 10 });
-      expect(after.data.length).toBeGreaterThan(before.data.length);
-    }).toPass({ timeout: 30_000 });
-    await api.cancelRun(run.id).catch(() => undefined);
+    const dialog = page.getByRole("dialog");
+    await clickUntilVisible(
+      page.getByRole("button", { name: "Pause" }),
+      dialog
+    );
+    await dialog.getByLabel("Reason").fill("Moving hosts");
+    await dialog.getByRole("button", { name: "Pause schedule" }).click();
+    await expect(page.getByText("Paused: Moving hosts")).toBeVisible();
 
-    await api.updateJob(scheduleId, { enabled: false });
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await expect
-      .poll(async () => (await api.getJob(scheduleId)).enabled)
-      .toBe(false);
-    await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
-
-    await api.updateJob(scheduleId, { enabled: true });
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await expect
-      .poll(async () => (await api.getJob(scheduleId)).enabled)
-      .toBe(true);
+    await page.getByRole("button", { name: "Resume" }).click();
     await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+    expect((await api.getSchedule(scheduleId)).paused_at).toBeNull();
   });
 
-  test("shows not-found state for invalid schedule IDs", async ({ page }) => {
-    await page.goto("/app/schedules/not-a-real-schedule", {
-      waitUntil: "domcontentloaded",
-    });
+  test("REST-264 shows not-found state for invalid schedule IDs", async ({
+    page,
+  }) => {
+    await expectNotFoundOnLoad(
+      page,
+      "/app/schedules/not-a-real-schedule",
+      "Schedule not found"
+    );
+  });
 
-    await expect(page.locator("main")).toBeVisible();
-    await expect(
-      page.getByText(/not found|couldn't find|error/i)
-    ).toBeVisible();
+  test("REST-264 shows not-found state on a client navigation", async ({
+    page,
+  }) => {
+    await expectNotFoundOnNavigation(page, {
+      from: "/app/schedules",
+      path: "/app/schedules/not-a-real-schedule",
+      title: "Schedule not found",
+    });
   });
 });

@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,7 +20,9 @@ func (failingReader) Read([]byte) (int, error) {
 	return 0, errors.New("random failed")
 }
 
-func TestExitCodeWritesDefaultOpenAPIPath(t *testing.T) {
+func TestExitCodeWritesDefaultOpenAPIPath_REST140(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	var gotPath string
@@ -34,7 +40,8 @@ func TestExitCodeWritesDefaultOpenAPIPath(t *testing.T) {
 			gotBody = append([]byte(nil), body...)
 			return nil
 		},
-		func(jwtSigningKey string) (int, []byte) {
+		func(path, jwtSigningKey string) (int, []byte) {
+			require.Equal(t, publicSpecPath, path)
 			require.Equal(t, "abababababababababababababababababababababababababababababababab", jwtSigningKey)
 			return http.StatusOK, []byte(`{"openapi":"3.1.0"}`)
 		},
@@ -46,10 +53,13 @@ func TestExitCodeWritesDefaultOpenAPIPath(t *testing.T) {
 	require.Equal(t, fs.FileMode(0o600), gotMode)
 	require.JSONEq(t, `{"openapi":"3.1.0"}`, string(gotBody))
 	require.Contains(t, stdout.String(), "wrote OpenAPI spec to docs/openapi.json")
-	require.Contains(t, stdout.String(), "19 bytes")
+	require.Contains(t, string(gotBody), "{\n  \"openapi\": \"3.1.0\"\n}\n")
+	require.Contains(t, stdout.String(), "25 bytes")
 }
 
 func TestExitCodeUsesExplicitOutputPath(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	var gotPath string
@@ -63,7 +73,7 @@ func TestExitCodeUsesExplicitOutputPath(t *testing.T) {
 			gotPath = path
 			return nil
 		},
-		func(string) (int, []byte) {
+		func(string, string) (int, []byte) {
 			return http.StatusOK, []byte(`{}`)
 		},
 	)
@@ -75,6 +85,8 @@ func TestExitCodeUsesExplicitOutputPath(t *testing.T) {
 }
 
 func TestExitCodeReportsRandomFailure(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -87,7 +99,7 @@ func TestExitCodeReportsRandomFailure(t *testing.T) {
 			require.FailNow(t, "write should not run after random failure")
 			return nil
 		},
-		func(string) (int, []byte) {
+		func(string, string) (int, []byte) {
 			require.FailNow(t, "fetch should not run after random failure")
 			return 0, nil
 		},
@@ -99,6 +111,8 @@ func TestExitCodeReportsRandomFailure(t *testing.T) {
 }
 
 func TestExitCodeReportsOpenAPIFetchFailure(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -111,7 +125,7 @@ func TestExitCodeReportsOpenAPIFetchFailure(t *testing.T) {
 			require.FailNow(t, "write should not run after fetch failure")
 			return nil
 		},
-		func(string) (int, []byte) {
+		func(string, string) (int, []byte) {
 			return http.StatusTeapot, []byte("route failed")
 		},
 	)
@@ -123,6 +137,8 @@ func TestExitCodeReportsOpenAPIFetchFailure(t *testing.T) {
 }
 
 func TestExitCodeReportsWriteFailure(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -134,7 +150,7 @@ func TestExitCodeReportsWriteFailure(t *testing.T) {
 		func(string, []byte, fs.FileMode) error {
 			return errors.New("disk full")
 		},
-		func(string) (int, []byte) {
+		func(string, string) (int, []byte) {
 			return http.StatusOK, []byte(`{"ok":true}`)
 		},
 	)
@@ -142,4 +158,58 @@ func TestExitCodeReportsWriteFailure(t *testing.T) {
 	require.Equal(t, 1, code)
 	require.Empty(t, stdout.String())
 	require.Contains(t, stderr.String(), "failed to write out.json: disk full")
+}
+
+func TestExitCodeReportsFormatFailure(t *testing.T) {
+	t.Parallel()
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	code := exitCode(
+		nil,
+		&stdout,
+		&stderr,
+		bytes.NewReader(bytes.Repeat([]byte{0x04}, 32)),
+		func(string, []byte, fs.FileMode) error {
+			require.FailNow(t, "write should not run after format failure")
+			return nil
+		},
+		func(string, string) (int, []byte) {
+			return http.StatusOK, []byte(`not json`)
+		},
+	)
+
+	require.Equal(t, 1, code)
+	require.Empty(t, stdout.String())
+	require.Contains(t, stderr.String(), "failed to format OpenAPI spec")
+}
+
+// docsDir holds the OpenAPI files of apps/docs, which "bun run generate:openapi" writes there.
+const docsDir = "../../../docs/api-reference"
+
+// TestREST574_CommittedOpenAPISpecsMatchServer keeps the committed files from drifting
+// away from the routes and types the server registers.
+func TestREST574_CommittedOpenAPISpecsMatchServer(t *testing.T) {
+	t.Parallel()
+	for file, path := range map[string]string{"openapi.json": publicSpecPath, "instance-openapi.json": instanceSpecPath} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+			jwtKey := make([]byte, 32)
+			_, err := rand.Read(jwtKey)
+			require.NoError(t, err)
+
+			status, body := fetchOpenAPISpec(path, hex.EncodeToString(jwtKey))
+			require.Equal(t, http.StatusOK, status)
+			want, err := formatSpec(body)
+			require.NoError(t, err)
+
+			got, err := os.ReadFile(filepath.Join(docsDir, file))
+			require.NoError(t, err)
+			if !bytes.Equal(want, got) {
+				require.FailNow(t, "apps/docs/api-reference/"+file+" is out of date",
+					"regenerate it with: cd apps/docs && bun run generate:openapi")
+			}
+		})
+	}
 }

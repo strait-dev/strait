@@ -1,4 +1,5 @@
 import { expect, test } from "../../fixtures";
+import { chooseRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Dogfood runs journey", () => {
@@ -18,7 +19,7 @@ test.describe("Dogfood runs journey", () => {
 
       await page.getByLabel("Search").fill(completed.run.id);
       await expect(
-        page.getByRole("link", { name: completed.run.id.slice(0, 8) }).first()
+        page.getByRole("link", { name: completed.run.id.slice(-8) }).first()
       ).toBeVisible({ timeout: 15_000 });
       await expect(
         page.getByText(/completed|succeeded/i).first()
@@ -27,30 +28,30 @@ test.describe("Dogfood runs journey", () => {
       await page.getByLabel("Search").fill(failed.run.id);
       const failedRow = page
         .getByRole("row", {
-          name: new RegExp(failed.run.id.slice(0, 8)),
+          name: new RegExp(failed.run.id.slice(-8)),
         })
         .first();
       await expect(failedRow).toBeVisible({ timeout: 15_000 });
       await expect(page.getByText(/failed|dead letter/i).first()).toBeVisible();
 
-      await failedRow.getByRole("button", { name: "Retry" }).click();
+      await chooseRowAction(failedRow, "Replay");
       await expect
         .poll(async () => (await api.getRun(failed.run.id)).status, {
           timeout: 15_000,
         })
-        .toMatch(
-          /queued|dequeued|executing|waiting|completed|failed|dead_letter/
-        );
+        .toMatch(/queued|running|waiting|completed|failed|dead_letter/);
 
       await page
-        .getByRole("link", { name: failed.run.id.slice(0, 8) })
+        .getByRole("link", { name: failed.run.id.slice(-8) })
         .first()
         .click();
       await expect(page).toHaveURL(new RegExp(`/app/runs/${failed.run.id}`));
+      await expect(page.getByText(failed.run.id, { exact: true })).toBeVisible({
+        timeout: 15_000,
+      });
       await expect(
-        page.getByRole("heading", { name: failed.run.id })
-      ).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByText("What happened")).toBeVisible();
+        page.getByRole("region", { name: "What happened" })
+      ).toBeVisible();
       await expect(page.getByRole("tab", { name: /Payload/ })).toBeVisible();
       await expect(page.getByRole("tab", { name: /Response/ })).toBeVisible();
     } finally {
@@ -74,15 +75,13 @@ test.describe("Dogfood runs journey", () => {
     try {
       await expect(async () => {
         const current = await api.getRun(run.id);
-        expect(["queued", "dequeued", "executing", "waiting"]).toContain(
-          current.status
-        );
+        expect(["queued", "running", "waiting"]).toContain(current.status);
       }).toPass({ timeout: 30_000 });
 
       await page.goto(`/app/runs/${run.id}`, {
         waitUntil: "domcontentloaded",
       });
-      await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+      await expect(page.getByText(run.id, { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.getByRole("button", { name: "Cancel run" }).click();
 

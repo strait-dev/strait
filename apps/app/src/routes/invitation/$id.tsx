@@ -1,12 +1,13 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
-import { EmptyMedia } from "@strait/ui/components/empty";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
+import { EmptyMedia } from "@setluca/ui/components/empty";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import z from "zod/v4";
 import AuthLayout from "@/components/(auth)/auth-layout";
 import {
@@ -96,10 +97,11 @@ export const Route = createFileRoute("/invitation/$id")({
 
 function RouteComponent() {
   const loaderData = Route.useLoaderData();
-  const { error } = Route.useSearch();
+  const { error: linkError } = Route.useSearch();
 
   const { invitation, session } = loaderData;
   const navigate = Route.useNavigate();
+  const queryClient = useQueryClient();
   const [isAccepting, setIsAccepting] = useState(false);
   const [acceptingError, setAcceptingError] = useState<string | null>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -126,7 +128,7 @@ function RouteComponent() {
         },
         {
           onSuccess: () => {
-            toast.success("Invitation accepted successfully!");
+            toast.success("Invitation accepted");
             navigate({
               to: "/app",
               search: {
@@ -138,8 +140,7 @@ function RouteComponent() {
           onError: (ctx: { error: Error & { message?: string } }) => {
             captureException(ctx.error);
             setAcceptingError(
-              ctx.error.message ||
-                "Error accepting invitation. Please try again."
+              ctx.error.message || "Unable to accept the invitation. Try again."
             );
           },
         }
@@ -149,7 +150,7 @@ function RouteComponent() {
       setAcceptingError(
         err instanceof Error
           ? err.message
-          : "Error accepting invitation. Please try again."
+          : "Unable to accept the invitation. Try again."
       );
     }
     setIsAccepting(false);
@@ -168,13 +169,13 @@ function RouteComponent() {
           },
           onError: (ctx: { error: Error & { message?: string } }) => {
             captureException(ctx.error);
-            toast.error("Error rejecting invitation");
+            toast.error("Unable to reject the invitation. Try again.");
           },
         }
       );
     } catch (err) {
       captureException(err);
-      toast.error("Error rejecting invitation");
+      toast.error("Unable to reject the invitation. Try again.");
     }
   };
 
@@ -198,7 +199,7 @@ function RouteComponent() {
               operation: "google-oauth",
               provider: "google",
             });
-            toast.error("Failed to sign in with Google. Please try again.");
+            toast.error("Unable to sign in with Google. Try again.");
           },
         }
       );
@@ -208,15 +209,16 @@ function RouteComponent() {
         operation: "google-oauth",
         provider: "google",
       });
-      toast.error("Failed to sign in with Google. Please try again.");
+      toast.error("Unable to sign in with Google. Try again.");
     }
   };
 
-  useEffect(() => {
-    if (error) {
-      toast.error(error);
-    }
-  }, [error]);
+  const error = acceptingError ?? linkError;
+  const errorAlert = error ? (
+    <Alert variant="destructive">
+      <AlertDescription>{error}</AlertDescription>
+    </Alert>
+  ) : null;
 
   // If user is not authenticated, show the Google sign-in option
   if (!session?.user) {
@@ -231,12 +233,12 @@ function RouteComponent() {
               />
             </EmptyMedia>
             <div>
-              <h2 className="text-balance font-normal text-lg">
+              <h2 className="type-section text-balance">
                 You have been invited to join{" "}
                 {invitation.organization?.name || "an organization"}
               </h2>
               <p className="text-muted-foreground text-sm">
-                Invited by:{" "}
+                Invited by{" "}
                 {invitation.inviter?.name || invitation.inviter?.email}
               </p>
             </div>
@@ -245,6 +247,7 @@ function RouteComponent() {
           <p className="text-center text-muted-foreground text-sm">
             Sign in with Google to accept this invitation.
           </p>
+          {errorAlert}
 
           <Button
             disabled={isGooglePending}
@@ -254,7 +257,7 @@ function RouteComponent() {
             {isGooglePending ? (
               <>
                 <Spinner className="shrink-0" />
-                <span>Signing in...</span>
+                <span>Signing in…</span>
               </>
             ) : (
               <>
@@ -284,38 +287,34 @@ function RouteComponent() {
             />
           </EmptyMedia>
           <div>
-            <h2 className="text-balance font-normal text-lg">
+            <h2 className="type-section text-balance">
               You have been invited to join{" "}
               {invitation.organization?.name || "an organization"}
             </h2>
             <p className="text-muted-foreground text-sm">
-              Invited by:{" "}
-              {invitation.inviter?.name || invitation.inviter?.email}
+              Invited by {invitation.inviter?.name || invitation.inviter?.email}
             </p>
             {invitation.role ? (
               <p className="text-muted-foreground text-sm">
-                Role: {invitation.role}
+                Your role: {invitation.role}
               </p>
             ) : null}
           </div>
         </div>
 
-        {acceptingError ? (
-          <Alert variant="destructive">
-            <AlertDescription>{acceptingError}</AlertDescription>
-          </Alert>
-        ) : null}
+        {errorAlert}
 
         <div className="flex flex-col gap-3">
           <Button
             disabled={isAccepting}
             onClick={handleAcceptInvitation}
             type="button"
+            variant="brand-solid"
           >
             {isAccepting ? (
               <>
                 <Spinner />
-                Accepting invitation...
+                Accepting invitation…
               </>
             ) : (
               "Accept invitation"
@@ -342,20 +341,22 @@ function RouteComponent() {
                 try {
                   await authClient.signOut({
                     fetchOptions: {
-                      onSuccess: () => {
-                        navigate({ to: "/login" });
+                      onSuccess: async () => {
+                        await navigate({ to: "/login" });
+                        // The next person on this browser must not see cached results.
+                        queryClient.clear();
                       },
                       onError: (ctx: {
                         error: Error & { message?: string };
                       }) => {
                         captureException(ctx.error);
-                        toast.error("Error signing out. Please try again.");
+                        toast.error("Unable to sign out. Try again.");
                       },
                     },
                   });
                 } catch (err) {
                   captureException(err);
-                  toast.error("Error signing out. Please try again.");
+                  toast.error("Unable to sign out. Try again.");
                 }
                 setIsSigningOut(false);
               }}
@@ -364,7 +365,7 @@ function RouteComponent() {
             >
               {isSigningOut ? <Spinner size="xs" /> : null}
               {isSigningOut
-                ? "Signing out..."
+                ? "Signing out…"
                 : "Sign out and use another account"}
             </Button>
           </p>

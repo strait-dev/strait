@@ -1,0 +1,46 @@
+{
+  "scenario": "d-schedules",
+  "binary": "master",
+  "round": 2,
+  "vcpu": 4,
+  "duration_secs": -9223372036.854776,
+  "accepted": 0,
+  "requests": 0,
+  "codes": null,
+  "triggers_per_sec": 0,
+  "runs_completed": 0,
+  "runs_not_completed": 10000,
+  "completed_per_sec": 0,
+  "error_rate": 0,
+  "rate_429": 0,
+  "latencies": {
+    "due_to_start": {
+      "n": 0,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "p99_ms": 0,
+      "max_ms": 0
+    }
+  },
+  "values": {
+    "create_secs": 1.460858579,
+    "never_started": 10000,
+    "schedules": 10000,
+    "stalled": 1
+  },
+  "statements_per_run": 4.1969,
+  "commits_per_run": 1.0878,
+  "wal_bytes_per_run": 592.1624,
+  "server_cpu_ms_per_run": 0.20099999999999998,
+  "postgres_cpu_ms_per_run": 0.3196753,
+  "server_cpu_pct_of_one_core": 1.540818086222228,
+  "postgres_cpu_pct_of_one_core": 2.4505546465597843,
+  "harness_cpu_pct_of_one_core": 0.4982745054947504,
+  "peak_connections": 52,
+  "avg_connections": 49.66153846153846,
+  "server_rss_mb": 213.1796875,
+  "duplicate_calls": 0,
+  "notes": [
+    "the scheduler stopped starting runs with 10000 of 10000 schedules still unstarted for 1m0s"
+  ]
+}

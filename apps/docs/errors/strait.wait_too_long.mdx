@@ -22,7 +22,7 @@ A sleep is longer than 30 days.
 ```ts
 import { defineWorkflow } from "@strait/ts";
 
-export const renew = defineWorkflow({ name: "renew" }, async (input: { userId: string }, step) => {
+export const renew = defineWorkflow({ slug: "renew" }, async (input: { userId: string }, step) => {
   await step.sleep("wait-1", "30d");
   await step.sleep("wait-2", "30d");
   return step.run("remind", () => ({ reminded: input.userId }));

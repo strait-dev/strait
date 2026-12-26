@@ -1,19 +1,21 @@
 import { createQueryKeyStore } from "@lukemorales/query-key-factory";
-import type { ListParams } from "@/hooks/api/types";
+import type { ListParams, RunFilter } from "@/hooks/api/types";
 
 type ListJobsSearch = ListParams & { status?: string; search?: string };
-type ListRunsSearch = ListParams & {
-  status?: string;
-  job_id?: string;
-  search?: string;
+type ListRunsSearch = ListParams & RunFilter;
+type ListSchedulesSearch = ListParams & {
+  target_id?: string;
+  kind?: string;
 };
-type ListSchedulesSearch = ListParams & { status?: string };
-type ListWorkflowsSearch = ListParams & { search?: string };
+type ListPipelinesSearch = ListParams & { search?: string };
+type ListWorkflowsSearch = ListParams & { archived?: boolean };
 type ListWebhooksSearch = ListParams;
-type ListEventsSearch = ListParams & {
-  status?: string;
-  workflow_run_id?: string;
-  source_type?: string;
+type ListWaitsSearch = ListParams & { status?: string; run_id?: string };
+type ListApprovalsSearch = ListParams & { status?: string; waiting?: boolean };
+type AuditSearch = ListParams & {
+  days: number;
+  person?: string;
+  resource?: string;
 };
 type ListDlqSearch = ListParams & { search?: string };
 
@@ -61,22 +63,12 @@ export const queryKeys = createQueryKeyStore({
     list: null,
   },
 
-  subscription: {
-    current: null,
-    state: null,
-  },
-
-  billing: {
-    orgUsage: null,
-    spendingLimit: null,
-    anomalyAlerts: null,
+  usage: {
+    limits: null,
     projectCosts: null,
-    usageForecast: null,
-    usageHistory: null,
-    downgradePreview: (targetTier: string) => [targetTier],
     projectBudget: (projectId: string) => [projectId],
+    anomalyAlerts: null,
     anomalyConfig: null,
-    emailPreferences: null,
   },
 
   projects: {
@@ -101,28 +93,87 @@ export const queryKeys = createQueryKeyStore({
     list: (search?: ListRunsSearch) => [{ search }],
     detail: (id: string) => [id],
     events: (runId: string) => [runId],
+    steps: (runId: string) => [runId],
   },
 
   schedules: {
     list: (search?: ListSchedulesSearch) => [{ search }],
+    detail: (id: string) => [id],
+  },
+
+  pipelines: {
+    list: (search?: ListPipelinesSearch) => [{ search }],
+    detail: (id: string) => [id],
+    steps: (pipelineId: string) => [pipelineId],
   },
 
   workflows: {
     list: (search?: ListWorkflowsSearch) => [{ search }],
     detail: (id: string) => [id],
-    steps: (workflowId: string) => [workflowId],
-    runs: (workflowId: string) => [workflowId],
+    versions: (workflowId: string) => [workflowId],
+  },
+
+  deployments: {
+    list: (search?: ListParams) => [{ search }],
   },
 
   webhooks: {
     list: (search?: ListWebhooksSearch) => [{ search }],
     detail: (id: string) => [id],
     deliveries: (webhookId: string) => [webhookId],
+    projectSecret: null,
   },
 
   events: {
-    list: (search?: ListEventsSearch) => [{ search }],
+    list: (search?: ListParams) => [{ search }],
     detail: (id: string) => [id],
+    storage: null,
+  },
+
+  eventSources: {
+    list: null,
+  },
+
+  eventTriggers: {
+    list: null,
+  },
+
+  waits: {
+    list: (search?: ListWaitsSearch) => [{ search }],
+  },
+
+  logDrains: {
+    list: null,
+  },
+
+  workers: {
+    list: (search?: ListParams) => [{ search }],
+    detail: (id: string) => [id],
+    tasks: (workerId: string, search?: ListParams) => [workerId, { search }],
+  },
+
+  environments: {
+    list: null,
+    detail: (id: string) => [id],
+  },
+
+  secrets: {
+    list: (environmentId: string) => [environmentId],
+  },
+
+  notificationChannels: {
+    list: null,
+    deliveries: (search?: ListParams) => [{ search }],
+  },
+
+  auditLog: {
+    list: (search: AuditSearch) => [{ search }],
+  },
+
+  approvals: {
+    list: (search?: ListApprovalsSearch) => [{ search }],
+    detail: (id: string) => [id],
+    roles: null,
   },
 
   dlq: {

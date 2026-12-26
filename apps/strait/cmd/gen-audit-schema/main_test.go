@@ -18,6 +18,8 @@ func (failingAuditSchemaWriter) Write([]byte) (int, error) {
 }
 
 func TestRunWritesAuditSchema(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 
@@ -37,6 +39,8 @@ func TestRunWritesAuditSchema(t *testing.T) {
 }
 
 func TestRunReturnsEncodeError(t *testing.T) {
+	t.Parallel()
+
 	var stderr bytes.Buffer
 
 	err := run(failingAuditSchemaWriter{}, &stderr)
@@ -45,6 +49,8 @@ func TestRunReturnsEncodeError(t *testing.T) {
 }
 
 func TestExitCodeReflectsRunResult(t *testing.T) {
+	t.Parallel()
+
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	require.Zero(t, exitCode(&stdout, &stderr))

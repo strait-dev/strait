@@ -29,7 +29,7 @@ import { defineWorkflow } from "@strait/ts";
 declare const chargeCard: (orderId: string) => Promise<{ id: string }>;
 declare const reserveStock: (orderId: string) => Promise<{ ok: boolean }>;
 
-export const order = defineWorkflow({ name: "order" }, async (input: { orderId: string }, step) => {
+export const order = defineWorkflow({ slug: "order" }, async (input: { orderId: string }, step) => {
   // Not Promise.all over step.run: each branch gets its own step.
   return step.all("charge-and-reserve", {
     charge: (s) => s.run("charge", () => chargeCard(input.orderId)),

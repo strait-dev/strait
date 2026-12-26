@@ -3,7 +3,7 @@ title: "rate_limited"
 description: "Too many requests. The client retried with backoff and stopped at its bound."
 ---
 
-**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. The client retries 429 always, and 503 for reads and calls with an idempotency key, up to `retry.attempts` (default 3).
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. The client retries 429 always, and 500, 502, 503 and 504 for reads and calls with an idempotency key, up to `retry.maxRetries` times (default 3).
 
 ## What it means
 
@@ -15,5 +15,5 @@ Too many requests. The client retried with backoff and stopped at its bound.
 
 ## What to do
 
-- Send fewer requests, or raise `retry.attempts`.
-- The client waits for `Retry-After` when it is at most `retry.maxDelayMs`. `retryAfterMs` on the error says how long the server asked for.
+- Send fewer requests, or raise `retry.maxRetries`.
+- The client waits for `Retry-After` when it is at most `retry.maxDelay`. `retryAfterMs` on the error says how long the server asked for.

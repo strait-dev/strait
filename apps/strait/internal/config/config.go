@@ -6,119 +6,201 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"slices"
+	"regexp"
 	"strings"
 	"time"
-
-	"strait/internal/domain"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cristalhq/aconfig"
+
+	"strait/internal/domain"
 )
 
+// minAuditAsyncBuffer is the smallest accepted AUDIT_ASYNC_BUFFER_SIZE.
+const minAuditAsyncBuffer = 256
+
+// Config is the settings of the process, one field per variable.
+//
+// A number or a duration must be above zero, or the start is refused. A field whose zero means
+// something, such as off or no limit, says so with min:"0", and its row in the docs says what.
+// min:"none" is for a field with a check of its own.
 type Config struct {
-	DatabaseURL               string        `env:"DATABASE_URL"`
-	RedisURL                  string        `env:"REDIS_URL"`
-	RedisSentinelMaster       string        `env:"REDIS_SENTINEL_MASTER"`
-	RedisSentinelAddrs        []string      `env:"REDIS_SENTINEL_ADDRS"`
-	RedisPoolSize             int           `env:"REDIS_POOL_SIZE" default:"30"`
-	RedisMinIdleConns         int           `env:"REDIS_MIN_IDLE_CONNS" default:"5"`
-	RedisReadTimeout          time.Duration `env:"REDIS_READ_TIMEOUT" default:"3s"`
-	RedisWriteTimeout         time.Duration `env:"REDIS_WRITE_TIMEOUT" default:"3s"`
-	RedisConnMaxLifetime      time.Duration `env:"REDIS_CONN_MAX_LIFETIME" default:"30m"`
-	Mode                      string        `env:"MODE" default:"all"`
-	Port                      int           `env:"PORT" default:"8080"`
-	WorkerConcurrency         int           `env:"WORKER_CONCURRENCY" default:"25"`
-	InternalSecret            string        `env:"INTERNAL_SECRET"`
-	JWTSigningKey             string        `env:"JWT_SIGNING_KEY"`
-	SecretEncryptionKey       string        `env:"SECRET_ENCRYPTION_KEY"`
-	EncryptionKey             string        `env:"ENCRYPTION_KEY"`
-	EncryptionKeyOld          []string      `env:"ENCRYPTION_KEY_OLD"`
+	// BlobConfig holds the object storage settings; see blob.go.
+	BlobConfig
+
+	DatabaseURL string `env:"DATABASE_URL" secret:"true"`
+	// DatabaseDirectURL reaches PostgreSQL without a transaction-mode pooler, for
+	// migrations and the sessions that listen for wakes: the outbox relay's, the
+	// executors', the timer leader's, the due run leader's, and the one each process
+	// listens on for new job dependencies. Empty means DatabaseURL is direct.
+	DatabaseDirectURL string `env:"DATABASE_DIRECT_URL" secret:"true"`
+	// DatabasePlatformURL connects as a role whose sessions have
+	// app.platform_scope on, for work that spans projects. Empty means the server
+	// connects directly with DatabaseURL's role and sets it as it connects.
+	DatabasePlatformURL string `env:"DATABASE_PLATFORM_URL" secret:"true"`
+	// DatabasePurgeURL connects as the strait_purge role, the only one that may
+	// delete a purged project's Record. Empty means the Record is kept.
+	DatabasePurgeURL string `env:"DATABASE_PURGE_URL" secret:"true"`
+	// DatabaseAllowInsecureLocal permits sslmode=disable outside development, only
+	// for database hosts on this machine or on a compose network.
+	DatabaseAllowInsecureLocal bool          `env:"DATABASE_ALLOW_INSECURE_LOCAL" default:"false"`
+	RedisURL                   string        `env:"REDIS_URL" secret:"true"`
+	RedisSentinelMaster        string        `env:"REDIS_SENTINEL_MASTER"`
+	RedisSentinelAddrs         []string      `env:"REDIS_SENTINEL_ADDRS"`
+	RedisPoolSize              int           `env:"REDIS_POOL_SIZE" default:"30"`
+	RedisMinIdleConns          int           `env:"REDIS_MIN_IDLE_CONNS" default:"5" min:"0"`
+	RedisReadTimeout           time.Duration `env:"REDIS_READ_TIMEOUT" default:"3s"`
+	RedisWriteTimeout          time.Duration `env:"REDIS_WRITE_TIMEOUT" default:"3s"`
+	RedisConnMaxLifetime       time.Duration `env:"REDIS_CONN_MAX_LIFETIME" default:"30m" min:"0"`
+	RedisCallTimeout           time.Duration `env:"REDIS_CALL_TIMEOUT" default:"50ms"`
+	RedisGuardedCallTimeout    time.Duration `env:"REDIS_GUARDED_CALL_TIMEOUT" default:"500ms"`
+	RedisBreakerFailures       int           `env:"REDIS_BREAKER_FAILURES" default:"5"`
+	RedisBreakerCooldown       time.Duration `env:"REDIS_BREAKER_COOLDOWN" default:"1s"`
+	Mode                       string        `env:"MODE" default:"all"`
+	Port                       int           `env:"PORT" default:"8080" min:"none"`
+	OpsBindAddr                string        `env:"OPS_BIND_ADDR" default:"0.0.0.0"`
+	OpsPort                    int           `env:"OPS_PORT" default:"8081" min:"none"`
+	// WorkerConcurrency is how many runs an executor may have going when it starts, and what it goes
+	// back to when idle. The default is AdaptiveConcurrencyMax: the limit grows one step every three
+	// seconds, so a lower start makes the first burst wait for it.
+	WorkerConcurrency         int           `env:"WORKER_CONCURRENCY" default:"300"`
+	InternalSecret            string        `env:"INTERNAL_SECRET" secret:"true"`
+	JWTSigningKey             string        `env:"JWT_SIGNING_KEY" secret:"true"`
+	SecretEncryptionKey       string        `env:"SECRET_ENCRYPTION_KEY" secret:"true"`
+	EncryptionKey             string        `env:"ENCRYPTION_KEY" secret:"true"`
+	EncryptionKeyOld          []string      `env:"ENCRYPTION_KEY_OLD" secret:"true"`
+	KeyProvider               string        `env:"KEY_PROVIDER" default:"local" secret:"false"`
+	KMSRequired               bool          `env:"KMS_REQUIRED" default:"false"`
+	KMSKeyID                  string        `env:"KMS_KEY_ID" secret:"false"`
 	OIDCEnabled               bool          `env:"OIDC_ENABLED" default:"false"`
 	OIDCIssuer                string        `env:"OIDC_ISSUER"`
 	OIDCAudience              string        `env:"OIDC_AUDIENCE"`
-	OIDCPublicKeyPEM          string        `env:"OIDC_PUBLIC_KEY_PEM"`
+	OIDCPublicKeyPEM          string        `env:"OIDC_PUBLIC_KEY_PEM" secret:"false"`
+	OIDCJWKSURL               string        `env:"OIDC_JWKS_URL"`
+	SessionPublicKeyPEM       string        `env:"SESSION_PUBLIC_KEY_PEM" secret:"false"`
+	SessionJWKSURL            string        `env:"SESSION_JWKS_URL"`
+	SessionIssuer             string        `env:"SESSION_ISSUER"`
+	SessionAudience           string        `env:"SESSION_AUDIENCE"`
 	LogLevel                  string        `env:"LOG_LEVEL" default:"info"`
 	LogFormat                 string        `env:"LOG_FORMAT" default:"json"`
 	DeploymentEnvironment     string        `env:"STRAIT_ENV" default:"production"`
-	HeartbeatInterval         time.Duration `env:"HEARTBEAT_INTERVAL" default:"10s"`
+	HeartbeatInterval         time.Duration `env:"HEARTBEAT_INTERVAL" default:"5s"`
 	ReaperInterval            time.Duration `env:"REAPER_INTERVAL" default:"30s"`
-	StaleThreshold            time.Duration `env:"STALE_THRESHOLD" default:"1m"`
+	StaleThreshold            time.Duration `env:"STALE_THRESHOLD" default:"20s"`
 	PollerInterval            time.Duration `env:"POLLER_INTERVAL" default:"1s"`
 	RunRetentionShort         time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
 	RunRetentionLong          time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
-	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
-	WorkflowRunRetentionDays  int           `env:"WORKFLOW_RUN_RETENTION_DAYS" default:"30"`
-	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
-	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
+	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT" secret:"true"`
+	OTELTracesSampleRate      float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1" min:"0"`
+	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS" min:"0"`
+	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365" min:"0"`
 	AuditAsyncBufferSize      int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
-	AuditSIEMEndpoint         string        `env:"AUDIT_SIEM_ENDPOINT"`
-	AuditSIEMAuthToken        string        `env:"AUDIT_SIEM_AUTH_TOKEN"`
-	AuditSIEMBatchSize        int           `env:"AUDIT_SIEM_BATCH_SIZE" default:"100"`
-	AuditSIEMFlushInterval    time.Duration `env:"AUDIT_SIEM_FLUSH_INTERVAL" default:"10s"`
-	AuditDLQReclaimBatch      int           `env:"AUDIT_DLQ_RECLAIM_BATCH" default:"200"`
+	// OperatorAlertWebhookURL receives alerts meant for whoever runs the server,
+	// such as a project delete. Empty sends none; the log and the Record stay.
+	OperatorAlertWebhookURL string        `env:"OPERATOR_ALERT_WEBHOOK_URL" secret:"true"`
+	AuditSIEMEndpoint       string        `env:"AUDIT_SIEM_ENDPOINT" secret:"true"`
+	AuditSIEMAuthToken      string        `env:"AUDIT_SIEM_AUTH_TOKEN" secret:"true"`
+	AuditSIEMBatchSize      int           `env:"AUDIT_SIEM_BATCH_SIZE" default:"100"`
+	AuditSIEMFlushInterval  time.Duration `env:"AUDIT_SIEM_FLUSH_INTERVAL" default:"10s"`
+	AuditDLQReclaimBatch    int           `env:"AUDIT_DLQ_RECLAIM_BATCH" default:"200"`
 	// AuditDLQMaxAgeDays bounds how long a deadletter row may live before the
-	// DLQ retention reaper drops it. 0 disables the sweep — useful for
+	// DLQ retention reaper drops it. 0 disables the sweep, useful for
 	// installations where operators want to retain forever and rely on
 	// manual triage. Default is 30 days.
-	AuditDLQMaxAgeDays int `env:"AUDIT_DLQ_MAX_AGE_DAYS" default:"30"`
+	AuditDLQMaxAgeDays int `env:"AUDIT_DLQ_MAX_AGE_DAYS" default:"30" min:"0"`
 	// AuditDLQMaxReclaimAttempts caps how many times the reclaimer will retry
 	// a single DLQ row's chain insert. After this many failures the row is
 	// skipped (it stays in the DLQ for operator triage) and the
 	// strait_audit_reclaimer_abandoned_total metric is bumped. 0 disables
 	// the cap entirely (legacy behavior). Default is 10.
-	AuditDLQMaxReclaimAttempts int   `env:"AUDIT_DLQ_MAX_RECLAIM_ATTEMPTS" default:"10"`
+	AuditDLQMaxReclaimAttempts int   `env:"AUDIT_DLQ_MAX_RECLAIM_ATTEMPTS" default:"10" min:"0"`
 	AuditExportRowCapDefault   int64 `env:"AUDIT_EXPORT_ROW_CAP_DEFAULT" default:"1000000"`
 
-	// Database connection pool tuning
-	DBMaxConns          int32         `env:"DB_MAX_CONNS" default:"50"`
-	DBMinConns          int32         `env:"DB_MIN_CONNS" default:"10"`
+	// Database connection pool tuning. DBMaxConns is the budget of one process,
+	// split into one pool per path; a per-path size of 0 takes that path's share.
+	DBMaxConns           int32 `env:"DB_MAX_CONNS" default:"50" min:"1"`
+	DBMinConns           int32 `env:"DB_MIN_CONNS" default:"10" min:"0"`
+	DBAPIMaxConns        int32 `env:"DB_API_MAX_CONNS" default:"0" min:"0"`
+	DBTriggerMaxConns    int32 `env:"DB_TRIGGER_MAX_CONNS" default:"0" min:"0"`
+	DBDispatchMaxConns   int32 `env:"DB_DISPATCH_MAX_CONNS" default:"0" min:"0"`
+	DBTimerMaxConns      int32 `env:"DB_TIMER_MAX_CONNS" default:"0" min:"0"`
+	DBBackgroundMaxConns int32 `env:"DB_BACKGROUND_MAX_CONNS" default:"0" min:"0"`
+	DBAnalyticsMaxConns  int32 `env:"DB_ANALYTICS_MAX_CONNS" default:"0" min:"0"`
+	DBLockMaxConns       int32 `env:"DB_LOCK_MAX_CONNS" default:"0" min:"0"`
+
 	DBMaxConnLifetime   time.Duration `env:"DB_MAX_CONN_LIFETIME" default:"30m"`
 	DBMaxConnIdleTime   time.Duration `env:"DB_MAX_CONN_IDLE_TIME" default:"5m"`
 	DBHealthCheckPeriod time.Duration `env:"DB_HEALTH_CHECK_PERIOD" default:"30s"`
-	DBStatementTimeout  time.Duration `env:"DB_STATEMENT_TIMEOUT" default:"30s"`
+	// HealthSampleInterval and HealthCheckTimeout pace the background sampler
+	// whose verdict the health endpoints answer from.
+	HealthSampleInterval time.Duration `env:"HEALTH_SAMPLE_INTERVAL" default:"2s"`
+	HealthCheckTimeout   time.Duration `env:"HEALTH_CHECK_TIMEOUT" default:"2s"`
+	DBStatementTimeout   time.Duration `env:"DB_STATEMENT_TIMEOUT" default:"30s"`
 
 	// MVCC horizon guardrails. These prevent stray long transactions
 	// from pinning pg_xmin and blocking autovacuum on hot queue tables.
 	DBIdleInTransactionTimeout         time.Duration `env:"DB_IDLE_IN_TRANSACTION_TIMEOUT" default:"30s"`
 	DBLockTimeout                      time.Duration `env:"DB_LOCK_TIMEOUT" default:"5s"`
-	DBTransactionTimeout               time.Duration `env:"DB_TRANSACTION_TIMEOUT" default:"60s"`
+	DBTransactionTimeout               time.Duration `env:"DB_TRANSACTION_TIMEOUT" default:"60s" min:"0"`
 	DBLongTxnAlertThreshold            time.Duration `env:"DB_LONG_TXN_ALERT_THRESHOLD" default:"60s"`
 	DBWatchdogInterval                 time.Duration `env:"DB_WATCHDOG_INTERVAL" default:"15s"`
 	DBWatchdogEnabled                  bool          `env:"DB_WATCHDOG_ENABLED" default:"true"`
 	DBBackpressureDisabled             bool          `env:"DB_BACKPRESSURE_DISABLED" default:"false"`
 	DBBackpressureSampleInterval       time.Duration `env:"DB_BACKPRESSURE_SAMPLE_INTERVAL" default:"100ms"`
-	DBBackpressureAcquireWaitThreshold time.Duration `env:"DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD" default:"50ms"`
-	DBBackpressureOccupancyThreshold   float64       `env:"DB_BACKPRESSURE_OCCUPANCY_THRESHOLD" default:"0.90"`
+	DBBackpressureAcquireWaitThreshold time.Duration `env:"DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD" default:"50ms" min:"0"`
+	DBBackpressureOccupancyThreshold   float64       `env:"DB_BACKPRESSURE_OCCUPANCY_THRESHOLD" default:"0.90" min:"none"`
+	// DBBackpressureReadOccupancyThreshold is the share of the pool that reads
+	// may occupy. DBBackpressureOccupancyThreshold is the share for writes.
+	DBBackpressureReadOccupancyThreshold float64 `env:"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD" default:"0.85" min:"none"`
+	// DBBackpressureMaxWait is how long a request waits for a slot before it is
+	// shed: long enough for a burst of a few hundred requests to drain. A line
+	// that would not drain in that time is refused at once, so an overload does
+	// not wait. Zero sheds a request that finds the pool full without waiting. The
+	// analytics pool has a longer wait of its own, which zero turns off too.
+	DBBackpressureMaxWait time.Duration `env:"DB_BACKPRESSURE_MAX_WAIT" default:"1s" min:"none"`
 
+	// QueuePgQueTickInterval is how often the ready-event log closes a batch.
+	QueuePgQueTickInterval time.Duration `env:"QUEUE_PGQUE_TICK_INTERVAL" default:"50ms"`
+	// QueuePgQueTickIdleInterval is the longest the background ticker waits between two calls that
+	// made no tick. A call that made one goes back to QueuePgQueTickInterval.
+	QueuePgQueTickIdleInterval time.Duration `env:"QUEUE_PGQUE_TICK_IDLE_INTERVAL" default:"1s"`
+	// QueueWakePollGap is the least time between two polls that a wake causes. It is what a run
+	// that arrives among others waits for its poll; the gap doubles up to QueueWakePollGapMax
+	// while polls claim many runs.
+	QueueWakePollGap              time.Duration `env:"QUEUE_WAKE_POLL_GAP" default:"40ms" min:"0"`
+	QueueWakePollGapMax           time.Duration `env:"QUEUE_WAKE_POLL_GAP_MAX" default:"40ms" min:"0"`
 	QueuePgQueMaintenanceInterval time.Duration `env:"QUEUE_PGQUE_MAINTENANCE_INTERVAL" default:"30s"`
 	QueuePgQueRotationPeriod      time.Duration `env:"QUEUE_PGQUE_ROTATION_PERIOD" default:"5m"`
 
 	// DLQ caps and overflow policy.
-	DLQMaxPerProject  int    `env:"DLQ_MAX_PER_PROJECT" default:"10000"`
-	DLQMaxPerJob      int    `env:"DLQ_MAX_PER_JOB" default:"1000"`
+	DLQMaxPerProject  int    `env:"DLQ_MAX_PER_PROJECT" default:"10000" min:"0"`
+	DLQMaxPerJob      int    `env:"DLQ_MAX_PER_JOB" default:"1000" min:"0"`
 	DLQOverflowPolicy string `env:"DLQ_OVERFLOW_POLICY" default:"drop_oldest"`
 
-	RateLimitRequests int           `env:"RATE_LIMIT_REQUESTS" default:"100"`
+	// RateLimitRequests is the per-IP flood guard for requests that have not signed in. It stays on by default because nothing else limits that traffic.
+	// The per-key default below is off until an operator sets it: a project with no
+	// configured limit is not throttled by a built-in number (REST-107). The supported
+	// way to cap every project is `default.rest_requests_per_minute` in USAGE_LIMITS.
+	RateLimitRequests int           `env:"RATE_LIMIT_REQUESTS" default:"100" min:"0"`
 	RateLimitWindow   time.Duration `env:"RATE_LIMIT_WINDOW" default:"1m"`
 
-	DefaultAPIKeyRateLimit      int `env:"DEFAULT_API_KEY_RATE_LIMIT" default:"1000"`
-	DefaultAPIKeyRateWindowSecs int `env:"DEFAULT_API_KEY_RATE_WINDOW_SECS" default:"60"`
+	DefaultAPIKeyRateLimit      int `env:"DEFAULT_API_KEY_RATE_LIMIT" default:"0" secret:"false" min:"0"`
+	DefaultAPIKeyRateWindowSecs int `env:"DEFAULT_API_KEY_RATE_WINDOW_SECS" default:"60" secret:"false"`
 
-	TriggerRateLimitRequests int           `env:"TRIGGER_RATE_LIMIT_REQUESTS" default:"10"`
+	// TriggerRateLimitRequests is off until an operator sets it, for the same reason.
+	TriggerRateLimitRequests int           `env:"TRIGGER_RATE_LIMIT_REQUESTS" default:"0" min:"0"`
 	TriggerRateLimitWindow   time.Duration `env:"TRIGGER_RATE_LIMIT_WINDOW" default:"1m"`
+
+	// RouteRateLimitMultiplier scales the fixed per-route limits, such as the 30 job creations
+	// a minute per address. A test backend that serves a whole suite from one address sets it so
+	// the suite's own setup calls are not refused. Load refuses a value below 1, and a value above 1
+	// unless STRAIT_ENV is development, dev, or test, so a deployment cannot loosen its limits with it.
+	RouteRateLimitMultiplier int `env:"ROUTE_RATE_LIMIT_MULTIPLIER" default:"1"`
 
 	RequestTimeout      time.Duration `env:"REQUEST_TIMEOUT" default:"30s"`
 	MaxRequestBodySize  int64         `env:"MAX_REQUEST_BODY_SIZE" default:"1048576"`
 	MaxBulkTriggerItems int           `env:"MAX_BULK_TRIGGER_ITEMS" default:"500"`
-
-	// Sequin CDC settings
-	SequinBaseURL       string `env:"SEQUIN_BASE_URL"`
-	SequinConsumerName  string `env:"SEQUIN_CONSUMER_NAME"`
-	SequinDatabaseName  string `env:"SEQUIN_DATABASE_NAME" default:"strait-db"`
-	SequinAPIToken      string `env:"SEQUIN_API_TOKEN"`
-	SequinWebhookSecret string `env:"SEQUIN_WEBHOOK_SECRET"`
-	SequinBatchSize     int    `env:"SEQUIN_BATCH_SIZE" default:"200"`
-	SequinWaitTimeMs    int    `env:"SEQUIN_WAIT_TIME_MS" default:"5000"`
 
 	// CORS settings
 	CORSAllowedOrigins   []string `env:"CORS_ALLOWED_ORIGINS"`
@@ -134,12 +216,17 @@ type Config struct {
 	WorkerPartitions       []string `env:"WORKER_PARTITIONS"`
 	WorkerPartitionWeights string   `env:"WORKER_PARTITION_WEIGHTS"`
 	AdaptiveConcurrencyMin int      `env:"ADAPTIVE_CONCURRENCY_MIN" default:"5"`
-	AdaptiveConcurrencyMax int      `env:"ADAPTIVE_CONCURRENCY_MAX" default:"100"`
+	AdaptiveConcurrencyMax int      `env:"ADAPTIVE_CONCURRENCY_MAX" default:"300"`
 	DBPgBouncerMode        bool     `env:"DB_PGBOUNCER_MODE" default:"false"`
 	DBPgBouncerPrepared    bool     `env:"DB_PGBOUNCER_PREPARED_STATEMENTS" default:"false"`
 	DBTraceStatements      bool     `env:"DB_TRACE_STATEMENTS" default:"false"`
 
 	WorkerDrainTimeout time.Duration `env:"WORKER_DRAIN_TIMEOUT" default:"30s"`
+
+	// WorkerCompletionWindow is how long a run completion waits for others
+	// before they are written as one batch. It applies only while another batch
+	// is being written; zero writes each completion alone.
+	WorkerCompletionWindow time.Duration `env:"WORKER_COMPLETION_WINDOW" default:"5ms" min:"none"`
 
 	// WorkerEventChannelSize configures the buffered capacity of the executor's
 	// internal run-lifecycle event channel. Increasing this value trades memory
@@ -156,7 +243,7 @@ type Config struct {
 	// per-project backpressure token buckets to populate the
 	// strait.queue.backpressure_tokens_available gauge. Set to 0 to disable
 	// the sampler; the gauge will simply report no points.
-	BackpressureSamplerInterval time.Duration `env:"BACKPRESSURE_SAMPLER_INTERVAL" default:"15s"`
+	BackpressureSamplerInterval time.Duration `env:"BACKPRESSURE_SAMPLER_INTERVAL" default:"15s" min:"0"`
 
 	// BackpressureEnabled gates the per-project enqueue token bucket. Keep this
 	// enabled in production unless an upstream limiter is enforcing equivalent
@@ -165,81 +252,82 @@ type Config struct {
 
 	// BackpressureDefaultMaxTokens controls the initial burst capacity for
 	// projects without an explicit project_rate_limits row.
-	BackpressureDefaultMaxTokens int `env:"BACKPRESSURE_DEFAULT_MAX_TOKENS" default:"1000"`
+	BackpressureDefaultMaxTokens int `env:"BACKPRESSURE_DEFAULT_MAX_TOKENS" default:"1000" secret:"false" min:"0"`
 
 	// BackpressureDefaultRefillPerSec controls the steady-state accepted enqueue
 	// rate per project for projects without an explicit project_rate_limits row.
-	BackpressureDefaultRefillPerSec int `env:"BACKPRESSURE_DEFAULT_REFILL_PER_SEC" default:"500"`
+	BackpressureDefaultRefillPerSec int `env:"BACKPRESSURE_DEFAULT_REFILL_PER_SEC" default:"500" min:"0"`
 
 	// BackpressureLocalLeaseSize controls how many DB-backed project tokens a
 	// process reserves at once before serving single-run admissions from memory.
 	// Set to 1 for strict per-trigger DB accounting.
-	BackpressureLocalLeaseSize int `env:"BACKPRESSURE_LOCAL_LEASE_SIZE" default:"32"`
-
-	// BackpressureSamplerN bounds the number of project rate-limit rows
-	// the sampler reads per tick. Larger values give better gauge
-	// coverage on high-tenant deployments at the cost of one extra
-	// indexed scan per interval. Defaults to 100 if unset or non-positive.
-	BackpressureSamplerN int `env:"BACKPRESSURE_SAMPLER_N" default:"100"`
+	BackpressureLocalLeaseSize int `env:"BACKPRESSURE_LOCAL_LEASE_SIZE" default:"32" min:"1"`
 
 	// RBAC permission cache
 	PermissionCacheTTL time.Duration `env:"PERMISSION_CACHE_TTL" default:"5m"`
 
 	// ProjectQuotaCacheTTL bounds how long a cached project quota row may be
-	// reused before refetching. Quotas change rarely (admin updates, billing
-	// plan transitions) so a short TTL is a safe trade-off against fresh
-	// reads on every trigger/SDK call. Set to 0 to disable caching.
-	ProjectQuotaCacheTTL time.Duration `env:"PROJECT_QUOTA_CACHE_TTL" default:"60s"`
+	// reused before refetching. Quotas change rarely (admin updates) so a short TTL is a safe trade-off against fresh
+	// reads on every trigger/SDK call. 0 keeps the default.
+	ProjectQuotaCacheTTL time.Duration `env:"PROJECT_QUOTA_CACHE_TTL" default:"60s" min:"0"`
+
+	// UsageLimits is the per-project usage limit config as JSON: an instance-wide
+	// "default" set and a "projects" map keyed by project id. Empty means no limits.
+	// See internal/usage for the keys. A bad value fails start.
+	UsageLimits string `env:"USAGE_LIMITS"`
+	// UsageEnforcement is enforce (refuse past a limit), warn (allow and report), or
+	// disabled (skip the check; meters are still recorded).
+	UsageEnforcement string `env:"USAGE_ENFORCEMENT" default:"enforce"`
 
 	// Worker/Executor timeouts
-	WebhookTimeout             time.Duration `env:"WEBHOOK_TIMEOUT" default:"10s"`
+	WebhookTimeout             time.Duration `env:"WEBHOOK_TIMEOUT" default:"10s" min:"0"`
 	WebhookIdleConnTimeout     time.Duration `env:"WEBHOOK_IDLE_CONN_TIMEOUT" default:"1m"`
 	ExecutorHTTPTimeout        time.Duration `env:"EXECUTOR_HTTP_TIMEOUT" default:"5m"`
 	ExecutorIdleConnTimeout    time.Duration `env:"EXECUTOR_IDLE_CONN_TIMEOUT" default:"1m30s"`
 	ExecutionTraceMode         string        `env:"EXECUTION_TRACE_MODE" default:"off"`
 	AdaptiveTimeoutEnabled     bool          `env:"ADAPTIVE_TIMEOUT_ENABLED" default:"false"`
-	WebhookDispatchTimeout     time.Duration `env:"WEBHOOK_DISPATCH_TIMEOUT" default:"15s"`
 	WebhookMaxPayloadBytes     int64         `env:"WEBHOOK_MAX_PAYLOAD_BYTES" default:"1048576"`
 	WebhookConcurrency         int           `env:"WEBHOOK_CONCURRENCY" default:"50"`
+	WebhookHostConcurrency     int           `env:"WEBHOOK_HOST_CONCURRENCY" default:"10"`
 	WebhookMaxIdleConns        int           `env:"WEBHOOK_MAX_IDLE_CONNS" default:"100"`
-	WebhookMaxIdleConnsPerHost int           `env:"WEBHOOK_MAX_IDLE_CONNS_PER_HOST" default:"50"`
+	WebhookMaxIdleConnsPerHost int           `env:"WEBHOOK_MAX_IDLE_CONNS_PER_HOST" default:"50" min:"0"`
 	WebhookBatchEnabled        bool          `env:"WEBHOOK_BATCH_ENABLED" default:"false"`
 	WebhookMaxBatchSize        int           `env:"WEBHOOK_MAX_BATCH_SIZE" default:"50"`
+
+	// OutboxRelayBatchSize is how many events one pass of the outbox relay
+	// publishes. A pass keeps their rows, with the results a webhook carries, in
+	// memory and in one transaction.
+	OutboxRelayBatchSize int `env:"OUTBOX_RELAY_BATCH_SIZE" default:"500" min:"none"`
 
 	// Worker settings
 	WebhookMaxAttempts       int `env:"WEBHOOK_MAX_ATTEMPTS" default:"3"`
 	DefaultJobMaxAttempts    int `env:"DEFAULT_JOB_MAX_ATTEMPTS" default:"3"`
 	DefaultJobTimeoutSecs    int `env:"DEFAULT_JOB_TIMEOUT_SECS" default:"300"`
-	DefaultJobMaxConcurrency int `env:"DEFAULT_JOB_MAX_CONCURRENCY" default:"0"`
-	WorkerQueueSize          int `env:"WORKER_QUEUE_SIZE" default:"0"`
-	MaxDequeueBatchSize      int `env:"MAX_DEQUEUE_BATCH_SIZE" default:"50"`
+	DefaultJobMaxConcurrency int `env:"DEFAULT_JOB_MAX_CONCURRENCY" default:"0" min:"0"`
+	WorkerQueueSize          int `env:"WORKER_QUEUE_SIZE" default:"1024" min:"0"`
+	MaxDequeueBatchSize      int `env:"MAX_DEQUEUE_BATCH_SIZE" default:"100" min:"0"`
 
 	// Scheduler settings
-	WorkflowRetention        time.Duration `env:"WORKFLOW_RETENTION" default:"720h"`
-	EventTriggerRetention    time.Duration `env:"EVENT_TRIGGER_RETENTION"`
+	PipelineRetention        time.Duration `env:"PIPELINE_RETENTION" default:"720h" min:"0"`
+	EventTriggerRetention    time.Duration `env:"EVENT_TRIGGER_RETENTION" min:"0"`
 	IndexMaintenanceInterval time.Duration `env:"INDEX_MAINTENANCE_INTERVAL" default:"24h"`
 	ReaperDeleteBatchSize    int           `env:"REAPER_DELETE_BATCH_SIZE" default:"5000"`
 	TerminalArchiveEnabled   bool          `env:"TERMINAL_ARCHIVE_ENABLED" default:"true"`
 	PartitionReclaimEnabled  bool          `env:"PARTITION_RECLAIM_ENABLED" default:"false"`
 	PartitionReclaimInterval time.Duration `env:"PARTITION_RECLAIM_INTERVAL" default:"24h"`
 	PartitionReclaimSafety   int           `env:"PARTITION_RECLAIM_SAFETY_MONTHS" default:"2"`
-	StalledWorkflowThreshold time.Duration `env:"WF_STALL_THRESHOLD" default:"15m"`
-	StalledWorkflowAction    string        `env:"WF_STALL_ACTION" default:"reconcile"`
-	WfMaxStepCap             int           `env:"WF_MAX_STEP_CAP" default:"100"`
-	WfStepConcurrencyLimit   int           `env:"WF_STEP_CONCURRENCY_LIMIT" default:"0"`
-	DependencyStatusCacheTTL time.Duration `env:"DEPENDENCY_STATUS_CACHE_TTL" default:"5s"`
+	StalledPipelineThreshold time.Duration `env:"WF_STALL_THRESHOLD" default:"15m"`
+	StalledPipelineAction    string        `env:"WF_STALL_ACTION" default:"reconcile"`
 
-	// Workflow settings
-	MaxWorkflowNestingDepth int `env:"MAX_WORKFLOW_NESTING_DEPTH" default:"10"`
-
-	CDCBatchSize  int `env:"CDC_BATCH_SIZE" default:"200"`
-	CDCWaitTimeMs int `env:"CDC_WAIT_TIME_MS" default:"5000"`
+	// Pipeline settings
+	MaxPipelineNestingDepth int `env:"MAX_PIPELINE_NESTING_DEPTH" default:"10"`
 
 	// SSE settings
 	SSEKeepaliveInterval  time.Duration `env:"SSE_KEEPALIVE_INTERVAL" default:"15s"`
 	SSEMaxConns           int64         `env:"SSE_MAX_CONNS" default:"5000"`
 	SSEMaxConnsPerProject int64         `env:"SSE_MAX_CONNS_PER_PROJECT" default:"100"`
 	SSEMaxConnDuration    time.Duration `env:"SSE_MAX_CONN_DURATION" default:"30m"`
+	SSEWriteTimeout       time.Duration `env:"SSE_WRITE_TIMEOUT" default:"10s"`
 
 	// Idempotency settings. IdempotencyFailOpen=false (the default) makes
 	// the middleware return 503 when the idempotency store is unavailable,
@@ -249,109 +337,66 @@ type Config struct {
 	IdempotencyCleanupTimeout time.Duration `env:"IDEMPOTENCY_CLEANUP_TIMEOUT" default:"5s"`
 
 	// Log drain settings
-	LogDrainWorkerInterval     time.Duration `env:"LOG_DRAIN_WORKER_INTERVAL" default:"1m"`
-	MemoryPressureThresholdPct float64       `env:"MEMORY_PRESSURE_THRESHOLD_PCT" default:"0"`
-	JobCacheTTL                time.Duration `env:"JOB_CACHE_TTL" default:"5m"`
-	VersionCacheTTL            time.Duration `env:"VERSION_CACHE_TTL" default:"30m"`
-	RunVersionCacheTTL         time.Duration `env:"RUN_VERSION_CACHE_TTL" default:"10m"`
-	APIKeyCacheTTL             time.Duration `env:"API_KEY_CACHE_TTL" default:"60s"`
-	JobHealthCacheTTL          time.Duration `env:"JOB_HEALTH_CACHE_TTL" default:"5m"`
-	EndpointGuardCacheTTL      time.Duration `env:"ENDPOINT_GUARD_CACHE_TTL" default:"1s"`
+	LogDrainWorkerInterval time.Duration `env:"LOG_DRAIN_WORKER_INTERVAL" default:"1s"`
+	// LogDrainAllowedPrivateHosts lists the private destinations a log drain may
+	// reach, as host names, IP addresses, or CIDR ranges. Empty refuses every
+	// private and loopback drain endpoint. It applies to log drains only; the
+	// SSRF guard of webhooks, job dispatch, and notifications is not affected.
+	LogDrainAllowedPrivateHosts []string      `env:"LOG_DRAIN_ALLOWED_PRIVATE_HOSTS"`
+	MemoryPressureThresholdPct  float64       `env:"MEMORY_PRESSURE_THRESHOLD_PCT" default:"0" min:"0"`
+	JobCacheTTL                 time.Duration `env:"JOB_CACHE_TTL" default:"5m" min:"0"`
+	VersionCacheTTL             time.Duration `env:"VERSION_CACHE_TTL" default:"30m" min:"0"`
+	RunVersionCacheTTL          time.Duration `env:"RUN_VERSION_CACHE_TTL" default:"10m" min:"0"`
+	APIKeyCacheTTL              time.Duration `env:"API_KEY_CACHE_TTL" default:"60s" secret:"false" min:"0"`
+	JobHealthCacheTTL           time.Duration `env:"JOB_HEALTH_CACHE_TTL" default:"5m" min:"0"`
+	EndpointGuardCacheTTL       time.Duration `env:"ENDPOINT_GUARD_CACHE_TTL" default:"1s" min:"0"`
 
-	EndpointHealthSuccessSampleInterval  time.Duration `env:"ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL" default:"1s"`
-	EndpointCircuitSuccessSampleInterval time.Duration `env:"ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL" default:"1s"`
+	EndpointHealthSuccessSampleInterval  time.Duration `env:"ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL" default:"1s" min:"0"`
+	EndpointCircuitSuccessSampleInterval time.Duration `env:"ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL" default:"1s" min:"0"`
 
-	// JobHealthStatsCacheTTL is kept as a compatibility alias for the job
-	// health stats cache added before the generalized worker cache tiers. The
-	// executor uses JobHealthCacheTTL.
-	JobHealthStatsCacheTTL time.Duration `env:"JOB_HEALTH_STATS_CACHE_TTL" default:"5m"`
-	JobDepsCacheTTL        time.Duration `env:"JOB_DEPS_CACHE_TTL" default:"5m"`
-	StatusReadModelTTL     time.Duration `env:"CACHE_STATUS_READMODEL_TTL" default:"5m"`
-	SharedDedupeTTL        time.Duration `env:"CACHE_SHARED_DEDUPE_TTL" default:"10m"`
-	DefaultRunTTLSecs      int           `env:"DEFAULT_RUN_TTL_SECS" default:"0"`
-	MaxResultSize          int64         `env:"MAX_RESULT_SIZE" default:"1048576"`
+	JobDepsCacheTTL        time.Duration `env:"JOB_DEPS_CACHE_TTL" default:"5m" min:"0"`
+	DefaultRunTTLSecs      int           `env:"DEFAULT_RUN_TTL_SECS" default:"0" min:"0"`
+	MaxResultSize          int64         `env:"MAX_RESULT_SIZE" default:"1048576" min:"0"`
 	MigrationMode          string        `env:"MIGRATION_MODE" default:"auto"`
-	MigrationLockTimeout   time.Duration `env:"MIGRATION_LOCK_TIMEOUT" default:"30s"`
-	MaxSnoozeCount         int           `env:"MAX_SNOOZE_COUNT" default:"50"`
+	MigrationLockTimeout   time.Duration `env:"MIGRATION_LOCK_TIMEOUT" default:"30s" min:"0"`
+	MaxSnoozeCount         int           `env:"MAX_SNOOZE_COUNT" default:"50" min:"0"`
 	DebouncePollerInterval time.Duration `env:"DEBOUNCE_POLLER_INTERVAL" default:"1s"`
-	BatchFlushInterval     time.Duration `env:"BATCH_FLUSH_INTERVAL" default:"1s"`
-	WebhookRequireTLS      bool          `env:"WEBHOOK_REQUIRE_TLS" default:"false"`
-	EndpointRequireTLS     bool          `env:"ENDPOINT_REQUIRE_TLS" default:"false"`
-	AllowPrivateEndpoints  bool          `env:"ALLOW_PRIVATE_ENDPOINTS" default:"false"`
-	DefaultRegion          string        `env:"DEFAULT_REGION" default:"iad"`
-	ExternalAPIURL         string        `env:"EXTERNAL_API_URL"`
+	// CronFireWorkers is how many schedule fire transactions the schedule leader
+	// runs at once. Each owns the projects of one shard, and holds one
+	// background pool connection while it fires, so the scheduler lowers the
+	// count to half of that pool at start. Zero fires one at a time. The default
+	// is the most the default DB_MAX_CONNS allows, so a default start never lowers it.
+	CronFireWorkers       int           `env:"CRON_FIRE_WORKERS" default:"3" min:"none"`
+	BatchFlushInterval    time.Duration `env:"BATCH_FLUSH_INTERVAL" default:"1s"`
+	WebhookRequireTLS     bool          `env:"WEBHOOK_REQUIRE_TLS" default:"false"`
+	EndpointRequireTLS    bool          `env:"ENDPOINT_REQUIRE_TLS" default:"false"`
+	AllowPrivateEndpoints bool          `env:"ALLOW_PRIVATE_ENDPOINTS" default:"false"`
+	DefaultRegion         string        `env:"DEFAULT_REGION" default:"iad"`
+	ExternalAPIURL        string        `env:"EXTERNAL_API_URL"`
 
 	// ClickHouse (optional analytics)
 	ClickHouseEnabled       bool          `env:"CLICKHOUSE_ENABLED" default:"false"`
-	ClickHouseURL           string        `env:"CLICKHOUSE_URL"`
+	ClickHouseURL           string        `env:"CLICKHOUSE_URL" secret:"true"`
 	ClickHouseDatabase      string        `env:"CLICKHOUSE_DATABASE" default:"strait"`
 	ClickHouseBatchSize     int           `env:"CLICKHOUSE_BATCH_SIZE" default:"1000"`
 	ClickHouseFlushInterval time.Duration `env:"CLICKHOUSE_FLUSH_INTERVAL" default:"5s"`
 	ClickHouseExportEnabled bool          `env:"CLICKHOUSE_EXPORT_ENABLED" default:"false"`
 
 	// OTel metrics push
-	OTLPMetricEndpoint string `env:"OTLP_METRIC_ENDPOINT"`
+	OTLPMetricEndpoint string `env:"OTLP_METRIC_ENDPOINT" secret:"true"`
 	OTLPMetricEnabled  bool   `env:"OTLP_METRIC_ENABLED" default:"false"`
 
-	// Stripe billing integration
-	StripeSecretKey                      string `env:"STRIPE_SECRET_KEY"`
-	StripeWebhookSecret                  string `env:"STRIPE_WEBHOOK_SECRET"`
-	StripeStarterMonthlyPriceID          string `env:"STRIPE_STARTER_MONTHLY_PRICE_ID"`
-	StripeStarterYearlyPriceID           string `env:"STRIPE_STARTER_YEARLY_PRICE_ID"`
-	StripeProMonthlyPriceID              string `env:"STRIPE_PRO_MONTHLY_PRICE_ID"`
-	StripeProYearlyPriceID               string `env:"STRIPE_PRO_YEARLY_PRICE_ID"`
-	StripeScaleMonthlyPriceID            string `env:"STRIPE_SCALE_MONTHLY_PRICE_ID"`
-	StripeScaleYearlyPriceID             string `env:"STRIPE_SCALE_YEARLY_PRICE_ID"`
-	StripeBusinessMonthlyPriceID         string `env:"STRIPE_BUSINESS_MONTHLY_PRICE_ID"`
-	StripeBusinessYearlyPriceID          string `env:"STRIPE_BUSINESS_YEARLY_PRICE_ID"`
-	StripeEnterpriseStarterYearlyPriceID string `env:"STRIPE_ENTERPRISE_STARTER_YEARLY_PRICE_ID"`
-	StripeEnterpriseGrowthYearlyPriceID  string `env:"STRIPE_ENTERPRISE_GROWTH_YEARLY_PRICE_ID"`
-	StripeEnterpriseLargeYearlyPriceID   string `env:"STRIPE_ENTERPRISE_LARGE_YEARLY_PRICE_ID"`
-	StripeMeterID                        string `env:"STRIPE_METER_ID"`
-	BillingEnforcementEnabled            bool   `env:"BILLING_ENFORCEMENT_ENABLED" default:"false"`
-	// BillingEntitlementsAuthoritative governs whether the Enforcer reads
-	// the persisted entitlements snapshot on the hot path (true, default)
-	// or always recomputes from the catalog + addons pipeline (false).
-	// Operators can flip this to false as an escape hatch if a bad
-	// migration/backfill writes corrupt snapshots.
-	BillingEntitlementsAuthoritative bool `env:"BILLING_ENTITLEMENTS_AUTHORITATIVE" default:"true"`
-
-	// Orchestration-only tier price IDs (new billing model).
-	// Set these to the Stripe Price IDs for each plan's flat monthly subscription.
-	StripeStarterPriceID    string `env:"STRIPE_STARTER_PRICE_ID"`
-	StripeProPriceID        string `env:"STRIPE_PRO_PRICE_ID"`
-	StripeScalePriceID      string `env:"STRIPE_SCALE_PRICE_ID"`
-	StripeEnterprisePriceID string `env:"STRIPE_ENTERPRISE_PRICE_ID"`
-	// Overage meter price IDs — one per paid tier, used for metered billing.
-	StripeStarterOveragePriceID string `env:"STRIPE_STARTER_OVERAGE_PRICE_ID"`
-	StripeProOveragePriceID     string `env:"STRIPE_PRO_OVERAGE_PRICE_ID"`
-	StripeScaleOveragePriceID   string `env:"STRIPE_SCALE_OVERAGE_PRICE_ID"`
-	// Prometheus uptime source for the SLA credit calculator. When
-	// PrometheusQueryURL is unset the SLACalculator falls back to a
-	// 100% StaticUptimeSource (no breaches), which keeps community /
-	// dev deployments quiet. The default query is service-level
-	// (Strait's `up` metric) — swap it in operators' env when a
-	// per-tenant aggregation is plumbed in.
-	PrometheusQueryURL    string `env:"PROMETHEUS_QUERY_URL"`
-	PrometheusUptimeQuery string `env:"PROMETHEUS_UPTIME_QUERY" default:"avg_over_time(up{job=\"strait\"}[30d]) * 100"`
-
-	// Transactional email integration
-	AppInternalURL            string        `env:"APP_INTERNAL_URL"`
-	TransactionalEmailTimeout time.Duration `env:"TRANSACTIONAL_EMAIL_TIMEOUT" default:"5s"`
-	ResendAPIKey              string        `env:"RESEND_API_KEY"`
-	ResendFromEmail           string        `env:"RESEND_FROM_EMAIL" default:"noreply@strait.dev"`
-
-	// PostHog product analytics (server-side revenue events)
-	PostHogAPIKey string `env:"POSTHOG_API_KEY"`
-	PostHogHost   string `env:"POSTHOG_HOST" default:"https://us.i.posthog.com"`
+	// Email notification channel sender
+	ResendAPIKey    string `env:"RESEND_API_KEY" secret:"true"`
+	ResendFromEmail string `env:"RESEND_FROM_EMAIL"`
 
 	// Sentry error tracking
-	SentryDSN                     string  `env:"SENTRY_DSN"`
+	SentryDSN                     string  `env:"SENTRY_DSN" secret:"true"`
 	SentryEnvironment             string  `env:"SENTRY_ENVIRONMENT" default:"development"`
-	SentryTracesSampleRate        float64 `env:"SENTRY_TRACES_SAMPLE_RATE" default:"0.1"`
+	SentryTracesSampleRate        float64 `env:"SENTRY_TRACES_SAMPLE_RATE" default:"0.1" min:"0"`
 	SentryRelease                 string  `env:"SENTRY_RELEASE"`
 	SentryDebug                   bool    `env:"SENTRY_DEBUG" default:"false"`
-	SentryMaxBreadcrumbs          int     `env:"SENTRY_MAX_BREADCRUMBS" default:"100"`
+	SentryMaxBreadcrumbs          int     `env:"SENTRY_MAX_BREADCRUMBS" default:"100" min:"none"`
 	SentryMaxSpans                int     `env:"SENTRY_MAX_SPANS" default:"1000"`
 	SentryMaxErrorDepth           int     `env:"SENTRY_MAX_ERROR_DEPTH" default:"100"`
 	SentryStrictTraceContinuation bool    `env:"SENTRY_STRICT_TRACE_CONTINUATION" default:"false"`
@@ -359,32 +404,34 @@ type Config struct {
 	SentrySchedulerCheckInPrefix  string  `env:"SENTRY_SCHEDULER_CHECKIN_PREFIX" default:"strait-scheduler"`
 
 	// Pyroscope continuous profiling
-	PyroscopeEndpoint  string `env:"PYROSCOPE_ENDPOINT"`
-	PyroscopeAuthToken string `env:"PYROSCOPE_AUTH_TOKEN"`
+	PyroscopeEndpoint  string `env:"PYROSCOPE_ENDPOINT" secret:"true"`
+	PyroscopeAuthToken string `env:"PYROSCOPE_AUTH_TOKEN" secret:"true"`
 
 	// Debug tools
 	ProfilingEnabled            bool     `env:"STRAIT_PROFILING_ENABLED" default:"false"`
 	ProfilingAPIEnabled         bool     `env:"STRAIT_PROFILING_API_ENABLED" default:"true"`
 	ProfilingManagementEnabled  bool     `env:"STRAIT_PROFILING_MANAGEMENT_ENABLED" default:"false"`
 	ProfilingManagementBindAddr string   `env:"STRAIT_PROFILING_MANAGEMENT_BIND_ADDR" default:"127.0.0.1"`
-	ProfilingManagementPort     int      `env:"STRAIT_PROFILING_MANAGEMENT_PORT" default:"18080"`
-	ProfilingMutexFraction      int      `env:"STRAIT_PROFILING_MUTEX_FRACTION" default:"100"`
-	ProfilingBlockRate          int      `env:"STRAIT_PROFILING_BLOCK_RATE" default:"100000"`
-	ProfilingSecret             string   `env:"STRAIT_PROFILING_SECRET"`
+	ProfilingManagementPort     int      `env:"STRAIT_PROFILING_MANAGEMENT_PORT" default:"18080" min:"none"`
+	ProfilingMutexFraction      int      `env:"STRAIT_PROFILING_MUTEX_FRACTION" default:"100" min:"0"`
+	ProfilingBlockRate          int      `env:"STRAIT_PROFILING_BLOCK_RATE" default:"100000" min:"0"`
+	ProfilingSecret             string   `env:"STRAIT_PROFILING_SECRET" secret:"true"`
 	ProfilingAllowedCIDRs       []string `env:"STRAIT_PROFILING_ALLOWED_CIDRS"`
 	DebugStatsviz               bool     `env:"DEBUG_STATSVIZ" default:"false"`
 
-	// Edition is determined at compile time via build tags (community vs cloud).
-	// This field exists for config logging but is ignored by domain.ParseEdition.
-	Edition string `env:"STRAIT_EDITION" default:"community"`
+	// ConfigStrict turns an unknown STRAIT_ environment variable from a startup
+	// warning into a startup error.
+	ConfigStrict bool `env:"STRAIT_CONFIG_STRICT" default:"false"`
 
 	// gRPC server settings.
-	GRPCEnabled              bool          `env:"GRPC_ENABLED" default:"true"`
+	GRPCEnabled bool `env:"GRPC_ENABLED" default:"true"`
+	// GatewayID names a gateway in the database. Each process adds a random end to it. Empty uses the hostname.
+	GatewayID                string        `env:"GATEWAY_ID"`
 	GRPCBindAddr             string        `env:"GRPC_BIND_ADDR" default:"127.0.0.1"`
-	GRPCPort                 int           `env:"GRPC_PORT" default:"50051"`
+	GRPCPort                 int           `env:"GRPC_PORT" default:"50051" min:"none"`
 	GRPCAllowPlaintext       bool          `env:"GRPC_ALLOW_PLAINTEXT" default:"false"`
 	GRPCTLSCertPath          string        `env:"GRPC_TLS_CERT_PATH"`
-	GRPCTLSKeyPath           string        `env:"GRPC_TLS_KEY_PATH"`
+	GRPCTLSKeyPath           string        `env:"GRPC_TLS_KEY_PATH" secret:"false"`
 	GRPCKeepaliveTime        time.Duration `env:"GRPC_KEEPALIVE_TIME" default:"30s"`
 	GRPCKeepaliveTimeout     time.Duration `env:"GRPC_KEEPALIVE_TIMEOUT" default:"10s"`
 	GRPCPubsubStartupTimeout time.Duration `env:"GRPC_PUBSUB_STARTUP_TIMEOUT" default:"30s"`
@@ -392,12 +439,16 @@ type Config struct {
 	// gRPC Worker connection management.
 	WorkerHeartbeatTimeout        time.Duration `env:"WORKER_HEARTBEAT_TIMEOUT" default:"30s"`
 	WorkerDBSyncInterval          time.Duration `env:"WORKER_DB_SYNC_INTERVAL" default:"15s"`
-	WorkerDisconnectSweepInterval time.Duration `env:"WORKER_DISCONNECT_SWEEP_INTERVAL" default:"30s"`
+	WorkerDisconnectSweepInterval time.Duration `env:"WORKER_DISCONNECT_SWEEP_INTERVAL" default:"10s"`
 	WorkerDisconnectAckTimeout    time.Duration `env:"WORKER_DISCONNECT_ACK_TIMEOUT" default:"5s"`
 }
 
-// Load reads configuration from environment variables.
-func Load() (*Config, error) {
+const day = 24 * time.Hour
+
+// LoadForMode reads configuration from environment variables, with MODE replaced by
+// modeOverride unless that is empty.
+// The checks that depend on the mode see the one the process runs in.
+func LoadForMode(modeOverride string) (*Config, error) {
 	var cfg Config
 
 	loader := aconfig.LoaderFor(&cfg, aconfig.Config{
@@ -408,20 +459,20 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 
-	// Post-load: parse ENCRYPTION_KEY_OLD with whitespace trimming.
-	cfg.EncryptionKeyOld = parseCSVEnv("ENCRYPTION_KEY_OLD")
+	if err := checkLegacyEnvNames(slog.Default(), os.LookupEnv); err != nil {
+		return nil, err
+	}
 
-	// CDC fallback to Sequin settings when CDC-specific vars are not set.
-	if os.Getenv("CDC_BATCH_SIZE") == "" && os.Getenv("SEQUIN_BATCH_SIZE") != "" {
-		cfg.CDCBatchSize = cfg.SequinBatchSize
+	if modeOverride != "" {
+		cfg.Mode = modeOverride
 	}
-	if os.Getenv("CDC_WAIT_TIME_MS") == "" && os.Getenv("SEQUIN_WAIT_TIME_MS") != "" {
-		cfg.CDCWaitTimeMs = cfg.SequinWaitTimeMs
-	}
+
+	// Post-load: parse comma-separated lists with whitespace trimming.
+	cfg.EncryptionKeyOld = parseCSVEnv("ENCRYPTION_KEY_OLD")
 
 	// Legacy: support EVENT_TRIGGER_RETENTION_DAYS as days -> duration.
 	if cfg.EventTriggerRetention == 0 && cfg.EventTriggerRetentionDays > 0 {
-		cfg.EventTriggerRetention = time.Duration(cfg.EventTriggerRetentionDays) * 24 * time.Hour
+		cfg.EventTriggerRetention = time.Duration(cfg.EventTriggerRetentionDays) * day
 	}
 
 	// Encryption key mirroring.
@@ -430,6 +481,11 @@ func Load() (*Config, error) {
 	}
 	if cfg.SecretEncryptionKey == "" {
 		cfg.SecretEncryptionKey = cfg.EncryptionKey
+	}
+
+	warnRemovedEnvVars(slog.Default(), os.LookupEnv)
+	if err := checkUnknownStraitEnv(slog.Default(), os.Environ(), cfg.ConfigStrict); err != nil {
+		return nil, err
 	}
 
 	if err := validateLoaded(&cfg); err != nil {
@@ -451,24 +507,35 @@ func Load() (*Config, error) {
 }
 
 // validateLoaded runs the post-load validation gauntlet on a populated
-// Config: required fields, enumerated values, URL parsing, edition gating,
-// CORS policy, and audit subsystem invariants. It mutates cfg in two
-// well-defined cases to match the pre-refactor behavior of Load. Returns a
-// *domain.ConfigError pinpointing the offending field, or nil on success.
+// Config: required fields, enumerated values, URL parsing,
+// CORS policy, and audit subsystem invariants. It mutates cfg in a few
+// well-defined cases (the pre-refactor behavior of the load, and the blank CORS
+// origins it drops). Returns a *domain.ConfigError pinpointing the offending
+// field, or nil on success.
 func validateLoaded(cfg *Config) error {
 	validators := []func(*Config) error{
 		validateRequiredConfig,
+		validatePortConfig,
+		validateModeConfig,
 		validateProfilingConfig,
+		validateProfilingSecretRequired,
 		validateAuthConfig,
+		validateSignInConfig,
 		validateRedisConfig,
 		validateMigrationConfig,
+		validateDatabaseURLShape,
 		validateDatabaseConfig,
-		validateSequinConfig,
 		validateClickHouseConfig,
+		validateClickHouseURLShape,
 		validateEncryptionConfig,
+		validateKeyProviderConfig,
 		validateCORSConfig,
+		validateRouteRateLimitConfig,
 		validateAuditConfig,
-		validateWorkerStreamConfig,
+		validateOperatorAlertConfig,
+		validateEmailConfig,
+		validateUsageConfig,
+		validateBlobConfig,
 	}
 	for _, validate := range validators {
 		if err := validate(cfg); err != nil {
@@ -478,15 +545,20 @@ func validateLoaded(cfg *Config) error {
 	return nil
 }
 
+const internalSecretVar = "INTERNAL_SECRET"
+
 func validateRequiredConfig(cfg *Config) error {
 	if cfg.DatabaseURL == "" {
-		return &domain.ConfigError{Field: "DATABASE_URL", Message: "is required"}
+		return &domain.ConfigError{Field: databaseURLVar, Message: "is required"}
 	}
 	if cfg.InternalSecret == "" {
-		return &domain.ConfigError{Field: "INTERNAL_SECRET", Message: "is required"}
+		return &domain.ConfigError{Field: internalSecretVar, Message: "is required"}
 	}
 	if len(cfg.InternalSecret) < 16 {
-		return &domain.ConfigError{Field: "INTERNAL_SECRET", Message: "must be at least 16 characters"}
+		return &domain.ConfigError{Field: internalSecretVar, Message: "must be at least 16 characters"}
+	}
+	if !IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment) && isDevelopmentPlaceholderSecret(cfg.InternalSecret) {
+		return &domain.ConfigError{Field: internalSecretVar, Message: "must not use the development placeholder outside development or test"}
 	}
 	return nil
 }
@@ -495,18 +567,19 @@ func validateAuthConfig(cfg *Config) error {
 	if len(cfg.JWTSigningKey) < 32 {
 		return &domain.ConfigError{Field: "JWT_SIGNING_KEY", Message: "must be at least 32 characters"}
 	}
-	if cfg.OIDCEnabled {
-		if cfg.OIDCIssuer == "" {
-			return &domain.ConfigError{Field: "OIDC_ISSUER", Message: "is required when OIDC is enabled"}
-		}
-		if cfg.OIDCAudience == "" {
-			return &domain.ConfigError{Field: "OIDC_AUDIENCE", Message: "is required when OIDC is enabled"}
-		}
-		if cfg.OIDCPublicKeyPEM == "" {
-			return &domain.ConfigError{Field: "OIDC_PUBLIC_KEY_PEM", Message: "is required when OIDC is enabled"}
-		}
+	if !IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment) && isDevelopmentPlaceholderSecret(cfg.JWTSigningKey) {
+		return &domain.ConfigError{Field: "JWT_SIGNING_KEY", Message: "must not use the development placeholder outside development or test"}
 	}
 	return nil
+}
+
+func isDevelopmentPlaceholderSecret(secret string) bool {
+	switch secret {
+	case "local-dev-internal-secret-change-me", "local-dev-jwt-signing-key-change-me-32chars":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateRedisConfig(cfg *Config) error {
@@ -531,83 +604,6 @@ func validateMigrationConfig(cfg *Config) error {
 	}
 }
 
-func validateDatabaseConfig(cfg *Config) error {
-	return ValidateDatabaseSSLMode(cfg.DatabaseURL, cfg.DeploymentEnvironment)
-}
-
-// insecureSSLModes are libpq sslmode values that permit (or silently fall back
-// to) an unencrypted connection. "prefer" — the effective default when sslmode
-// is unset — downgrades to plaintext when the server does not advertise TLS.
-var insecureSSLModes = map[string]bool{
-	"disable": true,
-	"allow":   true,
-	"prefer":  true,
-}
-
-// databaseSSLMode extracts the (lowercased) sslmode from a postgres URL or a
-// keyword/value DSN. It returns "" when sslmode is not specified at all.
-func databaseSSLMode(databaseURL string) string {
-	if u, err := url.Parse(databaseURL); err == nil && u.Scheme != "" {
-		return strings.ToLower(strings.TrimSpace(u.Query().Get("sslmode")))
-	}
-	for _, field := range strings.Fields(databaseURL) {
-		if k, v, ok := strings.Cut(field, "="); ok && strings.EqualFold(strings.TrimSpace(k), "sslmode") {
-			return strings.ToLower(strings.TrimSpace(v))
-		}
-	}
-	return ""
-}
-
-// ValidateDatabaseSSLMode rejects database URLs that would permit an
-// unencrypted connection outside development. An unset sslmode is rejected as
-// well: libpq treats it as "prefer", which silently uses a plaintext
-// connection when the server does not advertise TLS.
-func ValidateDatabaseSSLMode(databaseURL, environment string) error {
-	if IsRelaxedDeploymentEnvironment(environment) {
-		if databaseSSLMode(databaseURL) == "disable" {
-			slog.Warn("DATABASE_URL has sslmode=disable; connections are not encrypted")
-		}
-		return nil
-	}
-	sslMode := databaseSSLMode(databaseURL)
-	if sslMode == "" {
-		return &domain.ConfigError{Field: "DATABASE_URL", Message: "sslmode must be set to require, verify-ca, or verify-full in non-development environments (an unset sslmode defaults to 'prefer' and can use an unencrypted connection)"}
-	}
-	if insecureSSLModes[sslMode] {
-		return &domain.ConfigError{Field: "DATABASE_URL", Message: "sslmode=" + sslMode + " is not allowed in non-development environments; use require, verify-ca, or verify-full"}
-	}
-	return nil
-}
-
-func validateSequinConfig(cfg *Config) error {
-	if cfg.SequinBaseURL == "" {
-		return &domain.ConfigError{Field: "SEQUIN_BASE_URL", Message: "is required"}
-	}
-	if u, err := url.Parse(cfg.SequinBaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return &domain.ConfigError{Field: "SEQUIN_BASE_URL", Message: "must be a valid HTTP(S) URL"}
-	}
-	if cfg.SequinConsumerName == "" {
-		return &domain.ConfigError{Field: "SEQUIN_CONSUMER_NAME", Message: "is required"}
-	}
-	if cfg.SequinAPIToken == "" {
-		return &domain.ConfigError{Field: "SEQUIN_API_TOKEN", Message: "is required"}
-	}
-	if cfg.SequinBatchSize <= 0 {
-		return &domain.ConfigError{Field: "SEQUIN_BATCH_SIZE", Message: "must be > 0"}
-	}
-	if cfg.SequinWaitTimeMs <= 0 {
-		return &domain.ConfigError{Field: "SEQUIN_WAIT_TIME_MS", Message: "must be > 0"}
-	}
-	// Gate on the deployment environment (STRAIT_ENV), not SENTRY_ENVIRONMENT.
-	// SENTRY_ENVIRONMENT is an observability label, not a security boundary, so
-	// keying CDC webhook authentication on it let an operator silently disable
-	// signature verification in production by setting SENTRY_ENVIRONMENT=development.
-	if cfg.SequinWebhookSecret == "" && !IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment) {
-		return &domain.ConfigError{Field: "SEQUIN_WEBHOOK_SECRET", Message: "is required in non-development environments"}
-	}
-	return nil
-}
-
 func validateClickHouseConfig(cfg *Config) error {
 	if cfg.ClickHouseEnabled && cfg.ClickHouseURL == "" {
 		return &domain.ConfigError{Field: "CLICKHOUSE_URL", Message: "is required when CLICKHOUSE_ENABLED=true"}
@@ -615,14 +611,30 @@ func validateClickHouseConfig(cfg *Config) error {
 	return nil
 }
 
+// validateEncryptionConfig requires the key. Every HTTP job signs its calls with
+// a secret sealed under it, and dispatch refuses an unsigned call, so a server
+// without the key would accept jobs it can never run.
 func validateEncryptionConfig(cfg *Config) error {
-	if cfg.EncryptionKey == "" && cfg.SecretEncryptionKey == "" {
-		slog.Warn("neither ENCRYPTION_KEY nor SECRET_ENCRYPTION_KEY is set; secret encryption will be unavailable")
+	if cfg.EncryptionKey == "" {
+		return &domain.ConfigError{Field: "ENCRYPTION_KEY", Message: "is required: generate one with openssl rand -base64 32"}
 	}
 	return nil
 }
 
+// dropBlankEntries trims each entry of a comma-separated setting and drops the ones that are
+// empty, so a stray comma never becomes an empty rule.
+func dropBlankEntries(entries []string) []string {
+	kept := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if trimmed := strings.TrimSpace(entry); trimmed != "" {
+			kept = append(kept, trimmed)
+		}
+	}
+	return kept
+}
+
 func validateCORSConfig(cfg *Config) error {
+	cfg.CORSAllowedOrigins = dropBlankEntries(cfg.CORSAllowedOrigins)
 	for _, origin := range cfg.CORSAllowedOrigins {
 		if origin == "*" && cfg.CORSAllowCredentials {
 			return &domain.ConfigError{
@@ -640,6 +652,9 @@ func validateCORSConfig(cfg *Config) error {
 			slog.Warn("CORS_ALLOWED_ORIGINS is set to wildcard (*); consider restricting to specific origins in production")
 		}
 	}
+	if len(cfg.CORSAllowedOrigins) == 0 && !IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment) {
+		slog.Info("CORS_ALLOWED_ORIGINS is empty; cross-origin browser access is denied")
+	}
 	return nil
 }
 
@@ -652,21 +667,48 @@ func IsRelaxedDeploymentEnvironment(environment string) bool {
 	}
 }
 
+// maxRouteRateLimitMultiplier bounds the multiplier so a per-route limit cannot overflow.
+const maxRouteRateLimitMultiplier = 1000
+
+func validateRouteRateLimitConfig(cfg *Config) error {
+	multiplier := cfg.RouteRateLimitMultiplier
+	switch {
+	case multiplier < 1 || multiplier > maxRouteRateLimitMultiplier:
+		return &domain.ConfigError{
+			Field:   "ROUTE_RATE_LIMIT_MULTIPLIER",
+			Message: fmt.Sprintf("must be between 1 and %d", maxRouteRateLimitMultiplier),
+		}
+	case multiplier > 1 && !IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment):
+		return &domain.ConfigError{
+			Field:   "ROUTE_RATE_LIMIT_MULTIPLIER",
+			Message: "must be 1 unless STRAIT_ENV is development, dev, or test",
+		}
+	}
+	return nil
+}
+
+//nolint:cyclop,gocognit,gocyclo,maintidx // one check per setting, the first failure is reported
 func validateAuditConfig(cfg *Config) error {
 	if cfg.AuditRetentionDefaultDays < 0 {
-		return &domain.ConfigError{Field: "AUDIT_RETENTION_DEFAULT_DAYS", Message: "must be >= 0"}
+		return &domain.ConfigError{Field: envAuditRetentionDays, Message: mustBeNonNegative}
+	}
+	if cfg.AuditRetentionDefaultDays > 0 && cfg.AuditRetentionDefaultDays < domain.MinRecordRetentionDays {
+		return &domain.ConfigError{
+			Field:   envAuditRetentionDays,
+			Message: fmt.Sprintf("must be 0 (disabled) or >= %d", domain.MinRecordRetentionDays),
+		}
 	}
 	if cfg.AuditRetentionDefaultDays > domain.MaxAuditRetentionDays {
 		return &domain.ConfigError{
-			Field:   "AUDIT_RETENTION_DEFAULT_DAYS",
+			Field:   envAuditRetentionDays,
 			Message: fmt.Sprintf("must be <= %d", domain.MaxAuditRetentionDays),
 		}
 	}
-	if cfg.AuditAsyncBufferSize < 256 {
+	if cfg.AuditAsyncBufferSize < minAuditAsyncBuffer {
 		return &domain.ConfigError{Field: "AUDIT_ASYNC_BUFFER_SIZE", Message: "must be >= 256"}
 	}
 	if cfg.AuditDLQReclaimBatch <= 0 {
-		return &domain.ConfigError{Field: "AUDIT_DLQ_RECLAIM_BATCH", Message: "must be > 0"}
+		return &domain.ConfigError{Field: "AUDIT_DLQ_RECLAIM_BATCH", Message: mustBePositive}
 	}
 	if cfg.AuditDLQMaxAgeDays < 0 {
 		return &domain.ConfigError{Field: "AUDIT_DLQ_MAX_AGE_DAYS", Message: "must be >= 0 (0 disables retention sweep)"}
@@ -696,34 +738,86 @@ func validateAuditConfig(cfg *Config) error {
 		if u.User != nil {
 			return &domain.ConfigError{
 				Field:   "AUDIT_SIEM_ENDPOINT",
-				Message: "must not contain userinfo (user:password@host) — use AUDIT_SIEM_AUTH_TOKEN for credentials",
+				Message: "must not contain userinfo (user:password@host); use AUDIT_SIEM_AUTH_TOKEN for credentials",
 			}
 		}
 	}
 	return nil
 }
 
-func validateWorkerStreamConfig(cfg *Config) error {
-	if cfg.WorkerDBSyncInterval <= cfg.HeartbeatInterval {
-		return &domain.ConfigError{
-			Field:   "WORKER_DB_SYNC_INTERVAL",
-			Message: fmt.Sprintf("must be > HEARTBEAT_INTERVAL (%v), got %v", cfg.HeartbeatInterval, cfg.WorkerDBSyncInterval),
-		}
+// validateOperatorAlertConfig keeps the alert, and the secret such a URL
+// carries, off plaintext connections outside development.
+func validateOperatorAlertConfig(cfg *Config) error {
+	if cfg.OperatorAlertWebhookURL == "" {
+		return nil
 	}
-	if cfg.WorkerDBSyncInterval >= cfg.StaleThreshold {
-		return &domain.ConfigError{
-			Field:   "WORKER_DB_SYNC_INTERVAL",
-			Message: fmt.Sprintf("must be < STALE_THRESHOLD (%v), got %v", cfg.StaleThreshold, cfg.WorkerDBSyncInterval),
-		}
+	refuse := func(why string) error {
+		return &domain.ConfigError{Field: "OPERATOR_ALERT_WEBHOOK_URL", Message: why}
 	}
-	if cfg.WorkerDisconnectAckTimeout <= 0 {
-		return &domain.ConfigError{Field: "WORKER_DISCONNECT_ACK_TIMEOUT", Message: "must be > 0"}
+	u, err := url.Parse(cfg.OperatorAlertWebhookURL)
+	switch {
+	case err != nil || u.Host == "":
+		return refuse("must be an absolute URL")
+	case u.User != nil:
+		return refuse("must not contain userinfo (user:password@host)")
+	case u.Scheme == schemeHTTPS:
+		return nil
+	case u.Scheme == schemeHTTP && IsRelaxedDeploymentEnvironment(cfg.DeploymentEnvironment):
+		return nil
+	default:
+		return refuse("must use https")
 	}
-	if cfg.GRPCPubsubStartupTimeout <= 0 {
-		return &domain.ConfigError{Field: "GRPC_PUBSUB_STARTUP_TIMEOUT", Message: "must be > 0"}
-	}
+}
 
+// validateEmailConfig refuses a Resend key with no from address. There is no
+// default sender: a default would send as a domain the operator does not own.
+func validateEmailConfig(cfg *Config) error {
+	from := strings.Trim(cfg.ResendFromEmail, asciiSpace)
+	if cfg.ResendAPIKey != "" && from == "" {
+		return &domain.ConfigError{Field: "RESEND_FROM_EMAIL", Message: "is required when RESEND_API_KEY is set"}
+	}
+	if from != "" && !isFromAddress(from) {
+		return &domain.ConfigError{
+			Field:   "RESEND_FROM_EMAIL",
+			Message: "must be an address like noreply@example.com or Name <noreply@example.com>",
+		}
+	}
 	return nil
+}
+
+// The form of RESEND_FROM_EMAIL: a bare addr-spec, alone or in angle brackets
+// after an optional display name. Both parts of the address are dot-atoms of
+// RFC 5322 (with the UTF-8 of RFC 6532) and the domain has a dot. The display
+// name is words or quoted strings; comments, quoted local parts and domain
+// literals are refused. It is a subset of what net/mail.ParseAddress reads.
+// Only ASCII whitespace around the value is trimmed, and a control or format
+// character anywhere refuses it: Go and JavaScript disagree on which of those a
+// trim removes, and none of them can be seen.
+//
+// The dashboard checks the same setting with the same rule
+// (apps/app/src/lib/resend.server.ts), and both are tested against
+// testdata/from_addresses.json.
+const (
+	asciiSpace  = " \t\n\v\f\r"
+	fromAtext   = "(?:[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]|[^\\x00-\\x7F\\p{Z}])"
+	fromQuoted  = `"(?:[ \t!#-\[\]-~]|[^\x00-\x7F]|\\[ \t!-~])*"`
+	fromName    = "(?:" + fromQuoted + "|" + fromAtext + "|[. \t\\p{Zs}])*"
+	fromLabel   = fromAtext + "+"
+	fromAddress = fromLabel + `(?:\.` + fromLabel + `)*@` + fromLabel + `(?:\.` + fromLabel + `)+`
+)
+
+var fromPattern = regexp.MustCompile("^(?:" + fromAddress + "|" + fromName + "<" + fromAddress + ">)$") //nolint:gocritic // the ranges are the printable ASCII the From header allows
+
+// isFromAddress reports whether from, already trimmed, is a usable from address.
+func isFromAddress(from string) bool {
+	return utf8.ValidString(from) && !strings.ContainsFunc(from, isInvisible) && fromPattern.MatchString(from)
+}
+
+// isInvisible reports a control or format character (the byte order mark, NEL,
+// zero width characters) or a Unicode line or paragraph separator. A tab is
+// ordinary whitespace.
+func isInvisible(r rune) bool {
+	return r != '\t' && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 func validateProfilingConfig(cfg *Config) error {
@@ -737,62 +831,15 @@ func validateProfilingConfig(cfg *Config) error {
 		return &domain.ConfigError{Field: "STRAIT_PROFILING_ENABLED", Message: "requires at least one profiling listener"}
 	}
 	if cfg.ProfilingManagementEnabled && (cfg.ProfilingManagementPort <= 0 || cfg.ProfilingManagementPort > 65535) {
-		return &domain.ConfigError{Field: "STRAIT_PROFILING_MANAGEMENT_PORT", Message: "must be between 1 and 65535"}
+		return &domain.ConfigError{Field: "STRAIT_PROFILING_MANAGEMENT_PORT", Message: mustBePort}
 	}
 	if cfg.ProfilingMutexFraction < 0 {
-		return &domain.ConfigError{Field: "STRAIT_PROFILING_MUTEX_FRACTION", Message: "must be >= 0"}
+		return &domain.ConfigError{Field: "STRAIT_PROFILING_MUTEX_FRACTION", Message: mustBeNonNegative}
 	}
 	if cfg.ProfilingBlockRate < 0 {
-		return &domain.ConfigError{Field: "STRAIT_PROFILING_BLOCK_RATE", Message: "must be >= 0"}
+		return &domain.ConfigError{Field: "STRAIT_PROFILING_BLOCK_RATE", Message: mustBeNonNegative}
 	}
 	return nil
-}
-
-// Redacted returns a map of config field names to values with secrets masked.
-// Includes all operationally useful fields while hiding credentials and keys.
-func (c *Config) Redacted() map[string]any {
-	return map[string]any{
-		"Mode":                   c.Mode,
-		"Port":                   c.Port,
-		"Edition":                c.Edition,
-		"WorkerConcurrency":      c.WorkerConcurrency,
-		"PollerInterval":         c.PollerInterval.String(),
-		"DBMaxConns":             c.DBMaxConns,
-		"SentryEnvironment":      c.SentryEnvironment,
-		"SentryTracesSampleRate": c.SentryTracesSampleRate,
-		"SentryRelease":          c.SentryRelease,
-		"DefaultAPIKeyRateLimit": c.DefaultAPIKeyRateLimit,
-		"DatabaseURL":            "[REDACTED]",
-		"RedisURL":               "[REDACTED]",
-		"InternalSecret":         "[REDACTED]",
-		"ProfilingSecret":        "[REDACTED]",
-		"JWTSigningKey":          "[REDACTED]",
-		"EncryptionKey":          "[REDACTED]",
-		"StripeSecretKey":        "[REDACTED]",
-		"StripeWebhookSecret":    "[REDACTED]",
-		"ResendAPIKey":           "[REDACTED]",
-		"PostHogAPIKey":          "[REDACTED]",
-		"SentryDSN":              "[REDACTED]",
-	}
-}
-
-// String returns a redacted string representation of the config for logging.
-// Keys are sorted for deterministic output.
-func (c *Config) String() string {
-	r := c.Redacted()
-	keys := make([]string, 0, len(r))
-	for k := range r {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	var sb strings.Builder
-	for _, k := range keys {
-		if sb.Len() > 0 {
-			sb.WriteString(" ")
-		}
-		fmt.Fprintf(&sb, "%s=%v", k, r[k])
-	}
-	return sb.String()
 }
 
 func parseCSVEnv(key string) []string {

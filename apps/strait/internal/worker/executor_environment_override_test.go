@@ -3,21 +3,25 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
-
-	"strait/internal/domain"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	orcstore "strait/internal/store"
 )
 
-func TestExecutor_EnvironmentOverride_Success(t *testing.T) {
+func TestExecutor_EnvironmentOverride_Success_DISP015(t *testing.T) {
 	t.Parallel()
 	// The override server should receive the request, not the original.
 	overrideCalled := false
@@ -40,7 +44,7 @@ func TestExecutor_EnvironmentOverride_Success(t *testing.T) {
 	require.NoError(
 		t, err)
 
-	overrideURL := "http://example.com" + ":" + overrideParsed.Port()
+	overrideURL := "http://example.com:8080"
 
 	transport := overrideServer.Client().Transport.(*http.Transport).Clone()
 	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -70,17 +74,17 @@ func TestExecutor_EnvironmentOverride_Success(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 	require.True(t,
 		overrideCalled,
 	)
 }
 
-func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint(t *testing.T) {
+func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint_DISP016(t *testing.T) {
 	t.Parallel()
 
 	var overrideCalled atomic.Bool
@@ -92,18 +96,14 @@ func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint(t *testing
 
 	var originalSecretHeader atomic.Value
 	originalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		originalSecretHeader.Store(r.Header.Get("X-Secret-API_KEY"))
+		originalSecretHeader.Store(r.Header.Get("X-Secret-Api_key"))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"from":"original"}`))
 	}))
 	defer originalServer.Close()
 
-	overrideParsed, err := url.Parse(overrideServer.URL)
-	require.NoError(
-		t, err)
-
-	overrideURL := "http://example.com" + ":" + overrideParsed.Port()
+	overrideURL := "http://example.com:8080"
 
 	store := &mockExecutorStore{}
 	store.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
@@ -125,7 +125,7 @@ func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint(t *testing
 				environment !=
 					"env-1")
 
-		return []domain.JobSecret{{SecretKey: "API_KEY", EncryptedValue: "super-secret"}}, nil
+		return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("super-secret"))}}, nil
 	}
 
 	exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, originalServer.Client())
@@ -135,11 +135,11 @@ func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint(t *testing
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 	require.False(t,
 		overrideCalled.
 			Load())
@@ -151,7 +151,7 @@ func TestExecutor_EnvironmentOverride_WithSecretsUsesOriginalEndpoint(t *testing
 	}
 }
 
-func TestExecutor_EnvironmentOverride_ErrorFallsBackToOriginal(t *testing.T) {
+func TestExecutor_EnvironmentOverride_ErrorFallsBackToOriginal_DISP018(t *testing.T) {
 	t.Parallel()
 	// When env resolution fails, the original endpoint should be used.
 	originalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -178,14 +178,59 @@ func TestExecutor_EnvironmentOverride_ErrorFallsBackToOriginal(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 }
 
-func TestExecutor_EnvironmentOverride_SSRFBlocked(t *testing.T) {
+func TestExecutor_UnopenedValuesSendNothing(t *testing.T) {
+	t.Parallel()
+	notOpened := fmt.Errorf("%w: key store is unavailable", orcstore.ErrValueNotOpened)
+	cases := map[string]func(store *mockExecutorStore){
+		"PROJ-062 an endpoint override that cannot be opened": func(store *mockExecutorStore) {
+			store.getResolvedEnvVarsFn = func(_ context.Context, _ string) (map[string]string, error) {
+				return nil, notOpened
+			}
+		},
+		"PROJ-062 a job secret that cannot be opened": func(store *mockExecutorStore) {
+			store.listSecretsFn = func(_ context.Context, _, _ string) ([]domain.JobSecret, error) {
+				return nil, notOpened
+			}
+		},
+	}
+	for name, arrange := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var requests atomic.Int32
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer endpoint.Close()
+
+			store := &mockExecutorStore{}
+			store.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
+				job := testJob(endpoint.URL, 1, 5)
+				job.EnvironmentID = "env-1"
+				return job, nil
+			}
+			arrange(store)
+
+			exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, endpoint.Client())
+
+			exec.execute(context.Background(), testRun(1))
+
+			require.Zero(t, requests.Load())
+			for _, call := range store.statusUpdates() {
+				require.NotEqual(t, domain.RunStateCompleted, call.to)
+			}
+		})
+	}
+}
+
+func TestExecutor_EnvironmentOverride_SSRFBlocked_DISP017(t *testing.T) {
 	t.Parallel()
 	// Override to a private IP should be rejected; original endpoint used.
 	originalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -213,11 +258,11 @@ func TestExecutor_EnvironmentOverride_SSRFBlocked(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
 
 	// Should complete using original endpoint, not the blocked override.
 }
@@ -249,9 +294,49 @@ func TestExecutor_EnvironmentOverride_EmptyValueKeepsOriginal(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2)
+		1)
 	require.Equal(t,
-		domain.StatusCompleted,
+		domain.RunStateCompleted,
 
-		calls[1].to)
+		calls[0].to)
+}
+
+// Every run of a job with an environment asks for the override, so the read is shared for a second. Most
+// environments have none, and that answer is kept too. A failed read is not: the next run asks again.
+func TestExecutor_EnvironmentOverride_IsReadOncePerSecond(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		variables := map[string]string{}
+		var fail error
+		reads := map[string]int{}
+		store := &mockExecutorStore{getResolvedEnvVarsFn: func(_ context.Context, id string) (map[string]string, error) {
+			reads[id]++
+			return maps.Clone(variables), fail
+		}}
+		exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
+		endpoint := func(project, environment string) string {
+			job := testJob("https://93.184.216.34/own", 1, 5)
+			job.ProjectID, job.EnvironmentID = project, environment
+			require.NoError(t, exec.applyEnvironmentEndpointOverride(t.Context(), testRun(1), job))
+			return job.EndpointURL
+		}
+
+		fail = errors.New("database away")
+		require.Equal(t, "https://93.184.216.34/own", endpoint("p", "env"))
+		fail = nil
+		for range 100 {
+			require.Equal(t, "https://93.184.216.34/own", endpoint("p", "env"))
+		}
+		assert.Equal(t, 2, reads["env"], "the failed read and one for the hundred runs")
+
+		variables["ENDPOINT_URL"] = "https://93.184.216.34/override"
+		time.Sleep(dispatchMetadataCacheTTL + time.Millisecond)
+		for range 100 {
+			require.Equal(t, "https://93.184.216.34/override", endpoint("p", "env"))
+		}
+		assert.Equal(t, 3, reads["env"])
+
+		endpoint("other", "env")
+		assert.Equal(t, 4, reads["env"], "another project never gets the answer of this one")
+	})
 }

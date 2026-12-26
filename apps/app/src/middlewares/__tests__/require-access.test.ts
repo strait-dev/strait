@@ -1,21 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mockQuery = vi.fn();
+const { mockQuery } = vi.hoisted(() => ({ mockQuery: vi.fn() }));
 vi.mock("@/lib/auth.server", () => ({
   getAuthPool: () => ({ query: mockQuery }),
 }));
 
+import { publicId } from "@/lib/public-id";
 import {
   getOrganizationRole,
-  requireActiveOrgAccess,
   requireActiveOrgAdmin,
   requireActiveProjectAccess,
-  requireActiveProjectAdmin,
   requireOrgAccess,
   requireOrgAdmin,
   requireOrgOwner,
   requireProjectAccess,
-  requireProjectAdmin,
 } from "../require-access";
 
 describe("requireOrgAccess", () => {
@@ -64,6 +62,24 @@ describe("requireProjectAccess", () => {
     await expect(
       requireProjectAccess("user-1", "proj-1", "org-1")
     ).resolves.toBeUndefined();
+  });
+
+  it("finds a project that is stored with its UUID or with its prefix", async () => {
+    const uuid = "0190c7b2-0000-7000-8000-00000000beef";
+    for (const id of [uuid, publicId("prj", uuid)]) {
+      mockQuery.mockReset().mockResolvedValue({ rowCount: 1 });
+      await expect(
+        requireActiveProjectAccess({
+          user: { id: "user-1" },
+          activeOrganizationId: "org-1",
+          activeProjectId: id,
+        })
+      ).resolves.toBe(publicId("prj", uuid));
+      expect(mockQuery.mock.calls[1]?.[1]).toEqual([
+        [publicId("prj", uuid), uuid],
+        "org-1",
+      ]);
+    }
   });
 
   it("throws when project belongs to different org", async () => {
@@ -151,28 +167,6 @@ describe("role-gated access helpers", () => {
     );
   });
 
-  it("checks project membership before project admin role", async () => {
-    mockQuery
-      .mockResolvedValueOnce({ rowCount: 1 })
-      .mockResolvedValueOnce({ rowCount: 1 })
-      .mockResolvedValueOnce({ rows: [{ role: "owner" }] });
-
-    await expect(
-      requireProjectAdmin("user-1", "project-1", "org-1")
-    ).resolves.toBeUndefined();
-  });
-
-  it("rejects project admin access when the project is outside the org", async () => {
-    mockQuery
-      .mockResolvedValueOnce({ rowCount: 1 })
-      .mockResolvedValueOnce({ rowCount: 0 });
-
-    await expect(
-      requireProjectAdmin("user-1", "project-1", "org-1")
-    ).rejects.toThrow("Forbidden");
-    expect(mockQuery).toHaveBeenCalledTimes(2);
-  });
-
   it("returns the active project after live membership checks", async () => {
     mockQuery.mockResolvedValue({ rowCount: 1 });
 
@@ -185,17 +179,6 @@ describe("role-gated access helpers", () => {
     ).resolves.toBe("project-1");
   });
 
-  it("returns the active org after live membership checks", async () => {
-    mockQuery.mockResolvedValue({ rowCount: 1 });
-
-    await expect(
-      requireActiveOrgAccess({
-        user: { id: "user-1" },
-        activeOrganizationId: "org-1",
-      })
-    ).resolves.toBe("org-1");
-  });
-
   it("requires admin role for active org admin checks", async () => {
     mockQuery.mockResolvedValue({ rows: [{ role: "member" }] });
 
@@ -205,15 +188,5 @@ describe("role-gated access helpers", () => {
         activeOrganizationId: "org-1",
       })
     ).rejects.toThrow("Forbidden");
-  });
-
-  it("rejects active project admin checks when the session has no project", async () => {
-    await expect(
-      requireActiveProjectAdmin({
-        user: { id: "user-1" },
-        activeOrganizationId: "org-1",
-      })
-    ).rejects.toThrow("Forbidden");
-    expect(mockQuery).not.toHaveBeenCalled();
   });
 });

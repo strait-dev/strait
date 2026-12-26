@@ -3,6 +3,7 @@
 package loadtest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"time"
 )
 
@@ -240,8 +242,8 @@ func (rg *ReportGenerator) generateDiff(current *Report) error {
 		}
 		diff.Changes = append(diff.Changes, DiffEntry{
 			Metric: "max_concurrency",
-			ValueA: fmt.Sprintf("%d", current.Concurrency.MaxRate),
-			ValueB: fmt.Sprintf("%d", other.Concurrency.MaxRate),
+			ValueA: strconv.Itoa(current.Concurrency.MaxRate),
+			ValueB: strconv.Itoa(other.Concurrency.MaxRate),
 			Change: change,
 		})
 	}
@@ -350,8 +352,8 @@ func (rg *ReportGenerator) buildSummary(report *Report) ReportSummary {
 	}
 
 	s.ChaosTotal = len(report.Chaos)
-	for _, c := range report.Chaos {
-		if c.Verdict == "PASS" {
+	for i := range report.Chaos {
+		if report.Chaos[i].Verdict == "PASS" {
 			s.ChaosPassed++
 		}
 	}
@@ -404,7 +406,7 @@ func (rg *ReportGenerator) loadJSONL(globPattern string, target *[]MetricsSnapsh
 			continue
 		}
 		for _, line := range splitLines(string(data)) {
-			if len(line) == 0 {
+			if line == "" {
 				continue
 			}
 			var snap MetricsSnapshot
@@ -416,8 +418,15 @@ func (rg *ReportGenerator) loadJSONL(globPattern string, target *[]MetricsSnapsh
 }
 
 func execCommand(name string, args ...string) ([]byte, error) {
-	return exec.Command(name, args...).Output()
+	// The reports run these tools after the load has ended, with no context of
+	// their own; the bound keeps a tool that hangs from holding the run.
+	ctx, cancel := context.WithTimeout(context.Background(), execCommandTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Output()
 }
+
+// execCommandTimeout bounds one external tool the reports run.
+const execCommandTimeout = 2 * time.Minute
 
 func numCPUs() int {
 	return runtime.NumCPU()

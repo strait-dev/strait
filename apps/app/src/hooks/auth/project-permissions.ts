@@ -1,100 +1,72 @@
 /**
- * Pure permission-derivation logic for a project role.
+ * What the signed-in person may do in the project, from the permissions that
+ * GET /v2/me gives. It only decides what a page offers: the API checks each
+ * call again.
  *
- * Kept free of server/React imports so the scope-to-UI-flag mapping can be unit
- * tested directly; the React Query hook lives in use-project-permissions.ts.
+ * Kept free of server/React imports so it can be unit tested directly; the
+ * React Query hook lives in use-project-permissions.ts.
  */
 
-export const SCOPE_ALL = "*";
-const SCOPE_JOBS_WRITE = "jobs:write";
-const SCOPE_JOBS_TRIGGER = "jobs:trigger";
-const SCOPE_RUNS_WRITE = "runs:write";
-const SCOPE_WORKFLOWS_WRITE = "workflows:write";
-const SCOPE_WORKFLOWS_TRIGGER = "workflows:trigger";
-const SCOPE_WEBHOOKS_WRITE = "webhooks:write";
-const SCOPE_API_KEYS_MANAGE = "api-keys:manage";
-const SCOPE_PROJECTS_WRITE = "projects:write";
-const SCOPE_PROJECTS_MANAGE = "projects:manage";
+const PERMISSION_ALL = "*";
 
-export type ProjectRole = {
-  permissions: string[] | null;
-};
+/** The permission each flag stands for, by the names of the v2 API. */
+const FLAG_PERMISSIONS = {
+  canWriteJobs: "jobs:write",
+  canTriggerJobs: "jobs:trigger",
+  canWritePipelines: "pipelines:write",
+  canTriggerPipelines: "pipelines:trigger",
+  canWriteWorkflows: "workflows:write",
+  canTriggerWorkflows: "workflows:trigger",
+  canWriteRuns: "runs:write",
+  canReplayDeadLetters: "dead-letters:replay",
+  canPurgeDeadLetters: "dead-letters:purge",
+  canWriteSchedules: "schedules:write",
+  canWriteEvents: "events:write",
+  canSendEvents: "events:send",
+  canWriteWebhooks: "webhooks:write",
+  canWriteLogDrains: "log-drains:write",
+  canManageApiKeys: "api-keys:manage",
+  canWriteDeployments: "deployments:write",
+  canManageProject: "projects:manage",
+  canReadUsage: "usage:read",
+  canReadWorkers: "workers:read",
+  canWriteWorkers: "workers:write",
+  canReadEnvironments: "environments:read",
+  canWriteEnvironments: "environments:write",
+  canReadSecrets: "secrets:read",
+  canWriteSecrets: "secrets:write",
+  canReadNotifications: "notifications:read",
+  canWriteNotifications: "notifications:write",
+  canReadAudit: "audit:read",
+} as const;
 
-export type RoleWithLineageResponse = {
-  role?: ProjectRole;
-  lineage?: ProjectRole[];
-};
+type PermissionFlag = keyof typeof FLAG_PERMISSIONS;
 
-export type ProjectPermissionFlags = {
-  permissions: string[];
-  canWriteJobs: boolean;
-  canTriggerJobs: boolean;
-  canWriteRuns: boolean;
-  canWriteWorkflows: boolean;
-  canTriggerWorkflows: boolean;
-  canWriteWebhooks: boolean;
-  canManageApiKeys: boolean;
-  canWriteProjects: boolean;
-  canManageProjects: boolean;
-};
+export type ProjectPermissionFlags = { permissions: string[] } & Record<
+  PermissionFlag,
+  boolean
+>;
 
-export const emptyProjectPermissionFlags: ProjectPermissionFlags = {
-  permissions: [],
-  canWriteJobs: false,
-  canTriggerJobs: false,
-  canWriteRuns: false,
-  canWriteWorkflows: false,
-  canTriggerWorkflows: false,
-  canWriteWebhooks: false,
-  canManageApiKeys: false,
-  canWriteProjects: false,
-  canManageProjects: false,
-};
-
-/** A scope is granted when present explicitly or via the "*" wildcard. */
-export function hasScope(permissions: string[], scope: string) {
-  return permissions.includes(SCOPE_ALL) || permissions.includes(scope);
+/** A permission is granted when present explicitly or via the "*" wildcard. */
+export function hasPermission(permissions: string[], permission: string) {
+  return (
+    permissions.includes(PERMISSION_ALL) || permissions.includes(permission)
+  );
 }
 
-/**
- * Derive the UI capability flags from a flat scope list. Write scopes imply the
- * matching trigger scope (a user who can edit jobs can also run them).
- */
+/** A write permission does not carry the trigger: the API asks for each. */
 export function flagsFromPermissions(
   permissions: string[]
 ): ProjectPermissionFlags {
+  const flags = Object.entries(FLAG_PERMISSIONS).map(([flag, permission]) => [
+    flag,
+    hasPermission(permissions, permission),
+  ]);
   return {
     permissions,
-    canWriteJobs: hasScope(permissions, SCOPE_JOBS_WRITE),
-    canTriggerJobs:
-      hasScope(permissions, SCOPE_JOBS_TRIGGER) ||
-      hasScope(permissions, SCOPE_JOBS_WRITE),
-    canWriteRuns: hasScope(permissions, SCOPE_RUNS_WRITE),
-    canWriteWorkflows: hasScope(permissions, SCOPE_WORKFLOWS_WRITE),
-    canTriggerWorkflows:
-      hasScope(permissions, SCOPE_WORKFLOWS_TRIGGER) ||
-      hasScope(permissions, SCOPE_WORKFLOWS_WRITE),
-    canWriteWebhooks: hasScope(permissions, SCOPE_WEBHOOKS_WRITE),
-    canManageApiKeys: hasScope(permissions, SCOPE_API_KEYS_MANAGE),
-    canWriteProjects: hasScope(permissions, SCOPE_PROJECTS_WRITE),
-    canManageProjects: hasScope(permissions, SCOPE_PROJECTS_MANAGE),
+    ...(Object.fromEntries(flags) as Record<PermissionFlag, boolean>),
   };
 }
 
-/**
- * Flatten a role response into a de-duplicated scope list. Accepts either a flat
- * role or a role-with-lineage response, in which case the role's own scopes and
- * every inherited role's scopes are merged.
- */
-export function rolePermissions(
-  response: ProjectRole | RoleWithLineageResponse
-): string[] {
-  if ("permissions" in response) {
-    return response.permissions ?? [];
-  }
-
-  return [
-    ...(response.role?.permissions ?? []),
-    ...(response.lineage ?? []).flatMap((role) => role.permissions ?? []),
-  ];
-}
+export const emptyProjectPermissionFlags: ProjectPermissionFlags =
+  flagsFromPermissions([]);

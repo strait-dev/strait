@@ -1,33 +1,10 @@
 package domain
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
-
-func TestNewVersionID_PanicsOnGenerateError(t *testing.T) {
-	// Not parallel: modifies package-level nanoidGenerate.
-	orig := nanoidGenerate
-	t.Cleanup(func() { nanoidGenerate = orig })
-
-	nanoidGenerate = func(alphabet string, size int) (string, error) {
-		return "", fmt.Errorf("injected failure")
-	}
-
-	defer func() {
-		r := recover()
-		require.NotNil(t, r)
-
-		msg, ok := r.(string)
-		require.True(t, ok)
-		require.Contains(t, msg, "injected failure")
-	}()
-
-	NewVersionID()
-}
 
 func TestDeploymentVersionStatus_IsValid(t *testing.T) {
 	t.Parallel()

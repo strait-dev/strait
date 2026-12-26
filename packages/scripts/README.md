@@ -10,8 +10,8 @@ These scripts are called by root Makefile targets. User-facing setup and backup 
 
 | Script | Purpose |
 |--------|---------|
-| `selfhost-init.sh` | Generates `.env.selfhost` with random secrets, checks Docker prerequisites, and prints next-step instructions. Supports `--reset` to wipe volumes and regenerate secrets. |
-| `selfhost-backup.sh` | Dumps the Strait Postgres database via `pg_dump`, compresses it with gzip, and removes backups older than 30 days. Configurable via `BACKUP_DIR` and `CONTAINER` env vars. |
+| `selfhost-init.sh` | Checks for Docker and `openssl`, writes `.env.selfhost` with random secrets and the key pair of the dashboard's session tokens, and prints the next steps. A value that is there is kept, the file is readable by its owner only, and the private key is never printed. `--analytics` adds the settings of the stack's ClickHouse. `--reset` removes the stack with its volumes and then the file; when Docker Compose fails it keeps the file and exits with an error. |
+| `selfhost-backup.sh` | Dumps the Strait Postgres database via `pg_dump`, compresses it with gzip, and removes backups older than 30 days. When a dump fails it exits with an error, writes no backup, and removes none. Configurable via `BACKUP_DIR` and `CONTAINER` env vars. |
 
 ## Usage
 
@@ -20,7 +20,9 @@ Called by Makefile targets:
 ```bash
 make selfhost              # runs selfhost-init.sh then starts the full compose stack
 make selfhost-core         # runs selfhost-init.sh then starts the API-only stack
+make selfhost-split        # runs selfhost-init.sh then starts one process per mode
 make selfhost-observability # runs selfhost-init.sh then starts the stack with Prometheus
+make selfhost-analytics    # runs selfhost-init.sh --analytics then starts the stack with ClickHouse
 make selfhost-reset        # runs selfhost-init.sh --reset
 ```
 
@@ -31,7 +33,7 @@ make selfhost-reset        # runs selfhost-init.sh --reset
 ```
 
 Referenced by:
-- `Makefile` (`selfhost`, `selfhost-core`, `selfhost-observability`, `selfhost-reset` targets)
+- `Makefile` (`selfhost`, `selfhost-core`, `selfhost-split`, `selfhost-observability`, `selfhost-analytics`, `selfhost-reset` targets)
 - `SELFHOST.md` (self-host guide)
 - `docker-compose.selfhost.yml` (inline required-env-var error messages -- `${VAR:?run ./packages/scripts/selfhost-init.sh}` -- shown if `.env.selfhost` hasn't been generated yet)
 

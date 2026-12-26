@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/httputil"
-
-	"github.com/stretchr/testify/require"
 )
 
-func TestNewExecutor_DefaultHTTPClientBlocksPrivateDNSAtDispatch(t *testing.T) {
+//nolint:paralleltest // swaps the global DNS lookup
+func TestNewExecutor_DefaultHTTPClientBlocksPrivateDNSAtDispatch_DISP049(t *testing.T) {
 	restore := httputil.SetLookupHostForTest(func(host string) ([]string, error) {
 		if host != "rebind.test" {
 			return nil, fmt.Errorf("unexpected host lookup: %s", host)
@@ -23,15 +24,16 @@ func TestNewExecutor_DefaultHTTPClientBlocksPrivateDNSAtDispatch(t *testing.T) {
 	})
 	t.Cleanup(restore)
 
-	exec := NewExecutor(ExecutorConfig{})
+	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
 	_, err := exec.dispatchToEndpoint(ctx, "http://rebind.test/hook", &domain.JobRun{
-		ID:      "run-ssrf",
-		JobID:   "job-ssrf",
-		Attempt: 1,
-		Payload: json.RawMessage(`{"ok":true}`),
+		ProjectID: testProjectID,
+		ID:        "run-ssrf",
+		JobID:     "job-ssrf",
+		Attempt:   1,
+		Payload:   json.RawMessage(`{"ok":true}`),
 	}, nil)
 	require.Error(t,
 		err)

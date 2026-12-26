@@ -7,40 +7,41 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func workerScanFn(now time.Time) func(dest ...any) error {
 	return func(dest ...any) error {
-		*(dest[0].(*string)) = "worker-1"
-		*(dest[1].(*string)) = "project-1"
-		*(dest[2].(*string)) = "critical"
-		*(dest[3].(*string)) = "host-1"
-		*(dest[4].(*string)) = "v1"
-		*(dest[5].(*string)) = string(domain.WorkerStatusActive)
-		*(dest[6].(*time.Time)) = now
-		*(dest[7].(*time.Time)) = now.Add(-time.Minute)
+		*mustBe[*string](dest[0]) = "worker-1"
+		*mustBe[*string](dest[1]) = "project-1"
+		*mustBe[*string](dest[2]) = "critical"
+		*mustBe[*string](dest[3]) = "host-1"
+		*mustBe[*string](dest[4]) = "v1"
+		*mustBe[*string](dest[5]) = "1.1"
+		*mustBe[*string](dest[6]) = string(domain.WorkerStatusActive)
+		*mustBe[*time.Time](dest[7]) = now
+		*mustBe[*time.Time](dest[8]) = now.Add(-time.Minute)
 		return nil
 	}
 }
 
 func workerTaskScanFn(now time.Time, withResult bool) func(dest ...any) error {
 	return func(dest ...any) error {
-		*(dest[0].(*string)) = "task-1"
-		*(dest[1].(*string)) = "worker-1"
-		*(dest[2].(*string)) = "run-1"
-		*(dest[3].(*string)) = "project-1"
-		*(dest[4].(*int)) = 2
-		*(dest[5].(*string)) = string(domain.WorkerTaskStatusResultReceived)
-		*(dest[6].(*time.Time)) = now.Add(-time.Minute)
+		*mustBe[*string](dest[0]) = "task-1"
+		*mustBe[*string](dest[1]) = "worker-1"
+		*mustBe[*string](dest[2]) = "run-1"
+		*mustBe[*string](dest[3]) = "project-1"
+		*mustBe[*int](dest[4]) = 2
+		*mustBe[*string](dest[5]) = string(domain.WorkerTaskStatusResultReceived)
+		*mustBe[*time.Time](dest[6]) = now.Add(-time.Minute)
 		acceptedAt := now.Add(-30 * time.Second)
 		finishedAt := now
-		*(dest[7].(**time.Time)) = &acceptedAt
-		*(dest[8].(**time.Time)) = &finishedAt
+		*mustBe[**time.Time](dest[7]) = &acceptedAt
+		*mustBe[**time.Time](dest[8]) = &finishedAt
 		if !withResult {
 			return nil
 		}
@@ -48,11 +49,12 @@ func workerTaskScanFn(now time.Time, withResult bool) func(dest ...any) error {
 		errText := "none"
 		duration := int64(42)
 		receivedAt := now.Add(-10 * time.Second)
-		*(dest[9].(**string)) = &status
-		*(dest[10].(*[]byte)) = []byte(`{"ok":true}`)
-		*(dest[11].(**string)) = &errText
-		*(dest[12].(**int64)) = &duration
-		*(dest[13].(**time.Time)) = &receivedAt
+		*mustBe[**domain.WorkerCall](dest[9]) = &domain.WorkerCall{Claim: 4}
+		*mustBe[**string](dest[10]) = &status
+		*mustBe[*[]byte](dest[11]) = []byte(`{"ok":true}`)
+		*mustBe[**string](dest[12]) = &errText
+		*mustBe[**int64](dest[13]) = &duration
+		*mustBe[**time.Time](dest[14]) = &receivedAt
 		return nil
 	}
 }
@@ -76,35 +78,34 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 		require.Equal(t, []string{"project-1", "project-2"}, projects)
 	})
 
-	t.Run("registers and updates worker status", func(t *testing.T) {
+	t.Run("registers a worker at its gateway", func(t *testing.T) {
 		t.Parallel()
 
-		execCalls := 0
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-				execCalls++
-				if execCalls == 1 {
-					require.Contains(t, sql, "INSERT INTO workers")
-					require.Contains(t, sql, "ON CONFLICT (project_id, id)")
-					require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active"}, args)
-					return pgconn.NewCommandTag("INSERT 0 1"), nil
-				}
-				require.Contains(t, sql, "UPDATE workers SET status")
-				require.Equal(t, []any{"draining", "worker-1", "project-1"}, args)
-				return pgconn.NewCommandTag("UPDATE 1"), nil
+				require.Contains(t, sql, "INSERT INTO workers")
+				require.Contains(t, sql, "ON CONFLICT (project_id, id)")
+				require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0", []string{"critical", "bulk"}, []string(nil), 4, "gateway-1", int64(60_000), 1, "registration-1", "", "", []string(nil)}, args)
+				return pgconn.NewCommandTag("INSERT 0 1"), nil
 			},
 		}
 		q := New(db)
 
 		require.NoError(t, q.RegisterWorker(context.Background(), &domain.Worker{
-			ID:        "worker-1",
-			ProjectID: "project-1",
-			QueueName: "critical",
-			Hostname:  "host-1",
-			Version:   "v1",
-			Status:    domain.WorkerStatusActive,
+			ID:              "worker-1",
+			ProjectID:       "project-1",
+			QueueName:       "critical",
+			Hostname:        "host-1",
+			Version:         "v1",
+			ProtocolVersion: "1.0",
+			Queues:          []string{"critical", "bulk"},
+			SlotsTotal:      4,
+			SlotsCarried:    1,
+			Status:          domain.WorkerStatusActive,
+			GatewayID:       "gateway-1",
+			RegistrationID:  "registration-1",
+			StreamLease:     time.Minute,
 		}))
-		require.NoError(t, q.SetWorkerStatus(context.Background(), "worker-1", "project-1", domain.WorkerStatusDraining))
 	})
 
 	t.Run("gets worker project and worker row", func(t *testing.T) {
@@ -117,11 +118,11 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 				case strings.Contains(sql, "SELECT project_id FROM workers"):
 					require.Equal(t, []any{"worker-1"}, args)
 					return &mockRow{scanFn: func(dest ...any) error {
-						*(dest[0].(*string)) = "project-1"
+						*mustBe[*string](dest[0]) = "project-1"
 						return nil
 					}}
 				case strings.Contains(sql, "FROM workers WHERE id = $1 AND project_id = $2"):
-					require.Equal(t, []any{"worker-1", "project-1"}, args)
+					require.Equal(t, []any{"worker-1", unitScopeProjectID}, args)
 					return &mockRow{scanFn: workerScanFn(now)}
 				default:
 					require.Failf(t, "unexpected query", "sql=%s args=%v", sql, args)
@@ -136,9 +137,10 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 		require.True(t, ok)
 		require.Equal(t, "project-1", projectID)
 
-		worker, err := q.GetWorker(context.Background(), "worker-1", "project-1")
+		worker, err := q.GetWorkerScoped(context.Background(), scopedProject(unitScopeProjectID), "worker-1")
 		require.NoError(t, err)
 		require.Equal(t, domain.WorkerStatusActive, worker.Status)
+		require.Equal(t, "1.1", worker.ProtocolVersion)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
@@ -157,11 +159,11 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "queue_name = $2")
 				require.Contains(t, sql, "LIMIT $3 OFFSET $4")
-				require.Equal(t, []any{"project-1", "critical", 10, 5}, args)
+				require.Equal(t, []any{unitScopeProjectID, "critical", 10, 5}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{workerScanFn(now)}}, nil
 			},
 		}
-		got, err := New(db).ListWorkers(context.Background(), "project-1", "critical", 10, 5)
+		got, err := New(db).ListWorkersScoped(context.Background(), scopedProject(unitScopeProjectID), "critical", 10, 5)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "worker-1", got[0].ID)
@@ -174,77 +176,68 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 	t.Run("evicts stale workers except exact active refs", func(t *testing.T) {
 		t.Parallel()
 
-		cutoff := time.Now().UTC()
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-				require.Contains(t, sql, "unnest($2::text[], $3::text[])")
-				require.Equal(t, cutoff, args[0])
+				require.Contains(t, sql, "unnest($2::text[], $3::uuid[])")
+				require.Equal(t, int64(30_000), args[0])
 				require.Equal(t, []string{"worker-1"}, args[1])
 				require.Equal(t, []string{"project-1"}, args[2])
 				return pgconn.NewCommandTag("UPDATE 3"), nil
 			},
 		}
-		got, err := New(db).EvictStaleWorkersExceptRefs(context.Background(), cutoff, []ActiveWorkerRef{{WorkerID: "worker-1", ProjectID: "project-1"}})
+		got, err := New(db).EvictStaleWorkersExceptRefs(context.Background(), 30*time.Second, []ActiveWorkerRef{{WorkerID: "worker-1", ProjectID: "project-1"}})
 		require.NoError(t, err)
 		require.Equal(t, int64(3), got)
 	})
 
-	t.Run("requires transactions for stale recovery and disconnected requeue", func(t *testing.T) {
+	t.Run("stale recovery and disconnected requeue are one statement each", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := New(&mockDBTX{}).RecoverStaleWorkerTasks(context.Background(), time.Now(), "stale")
-		require.ErrorContains(t, err, "requires transaction support")
-		_, err = New(&mockDBTX{}).RequeueOpenWorkerTasks(context.Background(), "worker-1", "project-1", "disconnected")
-		require.ErrorContains(t, err, "requires transaction support")
-	})
-
-	t.Run("lists recoverable stale worker task run ids", func(t *testing.T) {
-		t.Parallel()
-
-		cutoff := time.Now().UTC()
+		// The run move and the task failure must commit together; with no
+		// explicit transaction that holds only while they are one statement.
+		var statements []string
 		db := &mockDBTX{
-			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "stale_workers")
-				require.Contains(t, sql, "open_tasks")
-				require.Equal(t, cutoff, args[0])
-				require.Equal(t, []string{"worker-1"}, args[1])
-				require.Equal(t, []string{"project-1"}, args[2])
-				return &mockRows{scanFns: []func(dest ...any) error{
-					func(dest ...any) error {
-						*(dest[0].(*string)) = "run-1"
-						return nil
-					},
-				}}, nil
+			queryRowFn: func(_ context.Context, sql string, _ ...any) pgx.Row {
+				statements = append(statements, sql)
+				return &mockRow{scanFn: func(dest ...any) error {
+					*mustBe[*int64](dest[0]) = 2
+					*mustBe[*[]string](dest[1]) = []string{"run-1"}
+					return nil
+				}}
+			},
+			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+				t.Errorf("unexpected second statement: %s", sql)
+				return pgconn.CommandTag{}, nil
 			},
 		}
 
-		got, err := New(db).ListRecoverableStaleWorkerTaskRunIDs(context.Background(), cutoff, []ActiveWorkerRef{{WorkerID: "worker-1", ProjectID: "project-1"}})
+		want := LostWorkerTasks{Tasks: 2, RequeuedRunIDs: []string{"run-1"}}
+		got, err := New(db).RecoverStaleWorkerTasks(context.Background(), 0, "stale")
 		require.NoError(t, err)
-		require.Equal(t, []string{"run-1"}, got)
+		require.Equal(t, want, got)
+		got, err = New(db).RequeueOpenWorkerTasks(context.Background(), "worker-1", "project-1", "disconnected")
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+
+		require.Len(t, statements, 2)
+		for _, sql := range statements {
+			require.Contains(t, sql, "UPDATE runs r SET")
+			require.Contains(t, sql, "UPDATE worker_tasks SET")
+		}
 	})
 
-	t.Run("renews stream leases and deletes stale offline workers", func(t *testing.T) {
+	t.Run("deletes stale offline workers", func(t *testing.T) {
 		t.Parallel()
 
-		cutoff := time.Now().UTC()
-		expiresAt := cutoff.Add(time.Minute)
-		execCalls := 0
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-				execCalls++
-				if execCalls == 1 {
-					require.Contains(t, sql, "stream_lease_expires_at")
-					require.Equal(t, []any{expiresAt, "worker-1", "project-1"}, args)
-					return pgconn.NewCommandTag("UPDATE 1"), nil
-				}
 				require.Contains(t, sql, "DELETE FROM workers")
-				require.Equal(t, []any{cutoff}, args)
+				require.Equal(t, []any{int64(86_400_000)}, args)
 				return pgconn.NewCommandTag("DELETE 2"), nil
 			},
 		}
 		q := New(db)
-		require.NoError(t, q.RenewWorkerStreamLease(context.Background(), "worker-1", "project-1", expiresAt))
-		deleted, err := q.DeleteStaleOfflineWorkers(context.Background(), cutoff)
+		deleted, err := q.DeleteStaleOfflineWorkers(context.Background(), 24*time.Hour)
 		require.NoError(t, err)
 		require.Equal(t, int64(2), deleted)
 	})
@@ -263,7 +256,7 @@ func TestWorkerTaskLifecycleUnit(t *testing.T) {
 				switch execCalls {
 				case 1:
 					require.Contains(t, sql, "INSERT INTO worker_tasks")
-					require.Equal(t, []any{"task-1", "worker-1", "run-1", "project-1", 1, "assigned"}, args)
+					require.Equal(t, []any{"task-1", "worker-1", "run-1", "project-1", 1, "assigned", "", "", json.RawMessage(nil), true}, args)
 				case 2:
 					require.Contains(t, sql, "accepted_at = NOW()")
 					require.Equal(t, []any{"accepted", "task-1"}, args)
@@ -277,29 +270,11 @@ func TestWorkerTaskLifecycleUnit(t *testing.T) {
 			},
 		}
 		q := New(db)
-		task := &domain.WorkerTask{ID: "task-1", WorkerID: "worker-1", RunID: "run-1", ProjectID: "project-1", Status: domain.WorkerTaskStatusAssigned}
+		task := &domain.WorkerTask{ID: "task-1", WorkerID: "worker-1", RunID: "run-1", ProjectID: "project-1", Status: domain.WorkerTaskStatusAssigned, Delivered: true}
 		require.NoError(t, q.CreateWorkerTask(context.Background(), task))
 		require.Equal(t, 1, task.Attempt)
 		require.NoError(t, q.UpdateWorkerTaskStatus(context.Background(), "task-1", domain.WorkerTaskStatusAccepted))
 		require.NoError(t, q.UpdateWorkerTaskStatus(context.Background(), "task-1", domain.WorkerTaskStatusCompleted))
-	})
-
-	t.Run("marks result received idempotently", func(t *testing.T) {
-		t.Parallel()
-
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
-				require.Contains(t, sql, "SELECT EXISTS")
-				require.Equal(t, []any{"result_received", "task-1"}, args)
-				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*bool)) = true
-					return nil
-				}}
-			},
-		}
-		marked, err := New(db).MarkWorkerTaskResultReceived(context.Background(), "task-1")
-		require.NoError(t, err)
-		require.True(t, marked)
 	})
 
 	t.Run("records exact assignment result and rejects invalid attempts", func(t *testing.T) {
@@ -307,24 +282,34 @@ func TestWorkerTaskLifecycleUnit(t *testing.T) {
 
 		var captured []any
 		db := &mockDBTX{
-			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
 				require.Contains(t, sql, "result_received_at = NOW()")
 				captured = append([]any(nil), args...)
-				return pgconn.NewCommandTag("UPDATE 1"), nil
+				return &mockRow{scanFn: func(dest ...any) error {
+					*mustBe[*string](dest[0]) = "engine-1"
+					return nil
+				}}
 			},
 		}
 		q := New(db)
-		marked, err := q.MarkWorkerTaskResultReceivedByAssignment(context.Background(), "task-1", "worker-1", "project-1", "run-1", 0, "success", "", []byte(`{"ignored":true}`), 7)
+		marked, err := q.RecordWorkerAnswer(context.Background(), WorkerAnswer{
+			TaskID: "task-1", WorkerID: "worker-1", ProjectID: "project-1", RunID: "run-1", Attempt: 0,
+			Status: "success", Output: []byte(`{"ignored":true}`), DurationMS: 7,
+		})
 		require.NoError(t, err)
-		require.False(t, marked)
+		require.False(t, marked.Stored)
 
-		marked, err = q.MarkWorkerTaskResultReceivedByAssignment(context.Background(), "task-1", "worker-1", "project-1", "run-1", 2, "success", "", []byte(`{"ok":true}`), 7)
+		marked, err = q.RecordWorkerAnswer(context.Background(), WorkerAnswer{
+			TaskID: "task-1", WorkerID: "worker-1", ProjectID: "project-1", RunID: "run-1", Attempt: 2,
+			Status: "success", Output: []byte(`{"ok":true}`), DurationMS: 7,
+		})
 		require.NoError(t, err)
-		require.True(t, marked)
+		require.True(t, marked.Stored)
+		require.Equal(t, "engine-1", marked.EngineID)
 		require.Equal(t, "result_received", captured[0])
 		require.Equal(t, "success", captured[1])
 		require.Empty(t, captured[2])
-		require.JSONEq(t, `{"ok":true}`, string(captured[3].(json.RawMessage)))
+		require.JSONEq(t, `{"ok":true}`, string(mustBe[json.RawMessage](captured[3])))
 		require.Equal(t, int64(7), captured[4])
 		require.Equal(t, 2, captured[9])
 	})
@@ -352,15 +337,15 @@ func TestWorkerTaskLookupAndRecoveryUnit(t *testing.T) {
 		t.Parallel()
 
 		now := time.Now().UTC()
-		cutoff := now.Add(-time.Minute)
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.Contains(t, sql, "FOR UPDATE OF wt SKIP LOCKED")
-				require.Equal(t, []any{"result_received", cutoff, 100, "finalizing"}, args)
+				require.Contains(t, sql, "FOR UPDATE OF wt")
+				require.NotContains(t, sql, "SKIP LOCKED")
+				require.Equal(t, []any{"result_received", int64(60_000), 100, "finalizing", workerTaskFinalizingLease.Milliseconds()}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{workerTaskScanFn(now, true)}}, nil
 			},
 		}
-		got, err := New(db).ClaimRecoverableWorkerTaskResults(context.Background(), cutoff, 0)
+		got, err := New(db).ClaimRecoverableWorkerTaskResults(context.Background(), time.Minute, 0)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, domain.WorkerTaskStatusResultReceived, got[0].Status)
@@ -400,6 +385,7 @@ func TestWorkerTaskLookupAndRecoveryUnit(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "task-1", task.ID)
 		require.NotNil(t, task.Result)
+		require.EqualValues(t, 4, task.Claim())
 
 		task, err = q.GetOpenWorkerTaskByAssignment(context.Background(), "task-1", "worker-1", "project-1", "run-1", 2)
 		require.NoError(t, err)
@@ -422,11 +408,13 @@ func TestWorkerTaskLookupAndRecoveryUnit(t *testing.T) {
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "project_id = $2")
 				require.Contains(t, sql, "status = $3")
-				require.Equal(t, []any{"worker-1", "project-1", "assigned", 10, 5}, args)
+				require.Equal(t, []any{"worker-1", "0197aaaa-0000-7000-8000-000000000001", "assigned", 10, 5}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{workerTaskScanFn(now, false)}}, nil
 			},
 		}
-		got, err := New(db).ListWorkerTasksByWorker(context.Background(), "worker-1", "project-1", domain.WorkerTaskStatusAssigned, 10, 5)
+		scope, err := NewProjectScope("0197aaaa-0000-7000-8000-000000000001")
+		require.NoError(t, err)
+		got, err := New(db).ListWorkerTasksByWorkerScoped(context.Background(), scope, "worker-1", domain.WorkerTaskStatusAssigned, 10, 5)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "project-1", got[0].ProjectID)

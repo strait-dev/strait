@@ -1,0 +1,99 @@
+---
+title: "Sync an endpoint"
+description: "Tell Strait which code is live at your serve() endpoint after your host deploys it, with one call from CI."
+---
+
+Strait never runs your code: your host deploys it, and `serve()` answers Strait's calls. A sync tells Strait which build is live. Strait calls the endpoint, asks what it runs, and registers the answer: the code version, the workflows, and the jobs with the settings and schedules your code gives them. The Strait CLI runs it as `strait sync --url <serve URL> --env <environment>`, usually as the last step of a deploy.
+
+```bash
+curl -X POST http://localhost:8080/v2/endpoints/sync \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Idempotency-Key: sync_0123456789abcdef0123456789abcdef" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://app.example.com/api/strait",
+    "environment": "production"
+  }'
+```
+
+The key needs `deployments:write`, and more when the sync changes [schedules](#settings-and-schedules-of-your-code) or a [secret](#the-signing-secret). A key bound to one environment may sync only that environment.
+
+## What Strait does
+
+1. It finds the environment by its slug.
+2. It makes the describe call: a signed `POST` to `url` with the header `X-Strait-Call: describe`, a run id that starts with `dsc_`, and the body `{"type":"describe"}`. The call passes the same address checks as every call Strait makes to your code. It may take up to 15 seconds, and the answer may be up to 8 MiB.
+3. `serve()` checks the signature and answers with its code version, its workflows, its jobs, and the address of this one build when the host gives one (the per-build URL).
+4. Strait registers all of it in one transaction, or nothing. The code version is registered at the per-build URL when there is one, else at `url`. Each job gets the address with `?strait_job=<slug>`.
+
+The synced code version becomes the one new runs start on, also when Strait knew it already: a sync of an older build rolls back. Runs that are running keep their version. The same code version with the same definitions changes nothing and answers `unchanged`.
+
+## The signing secret
+
+The first sync of an endpoint needs its signing secret, the one `serve()` checks calls with. Send it as `signing_secret` (32 to 4096 bytes); the key then also needs `secrets:write`. Strait keeps it for the address, and later syncs need no secret. Send it again after you change the secret in your app.
+
+Moving a workflow, or a job that has secrets, to another address also needs `secrets:write`. A host that gives each build its own address does that on every sync, so its key needs `secrets:write`.
+
+## Settings and schedules of your code
+
+`@strait/ts` 0.8.0 and later sends the settings and the schedules that your code gives a job or a workflow. A sync applies them by the same rules as `register`.
+
+**Settings of a job.** A setting that your code sets is applied: retries, timeouts, the time to live, the queue, concurrency, the rate limit, and the debounce or batch window. One that your code does not set stays as it is, so you can still set it in the dashboard. When your code removes a setting, the job keeps the last value. A job has a debounce window or a batch window, so when your code sets one, the sync ends the other.
+
+**Schedules.** Your code owns the schedules it declares. Their names in Strait start with `code:`.
+
+- A new schedule in your code is created, and a changed one is updated. A field your code leaves out has its default: the time zone of the project, the overlap policy `allow`, and no input.
+- A schedule that left your code is deleted.
+- A schedule you made yourself is not touched, unless its name starts with `code:`: do not use that start for your own.
+- A paused schedule stays paused.
+- The schedules of a job or workflow that left your code stay, as the job or workflow does.
+
+A sync that creates, updates or deletes a schedule needs `schedules:write`, and `jobs:trigger` or `workflows:trigger` for what the schedule starts. Without them the sync answers 403, names the missing permission, and changes nothing. A sync that changes no schedule needs none of these.
+
+## The answer
+
+```json
+{
+  "code_version": "3f9c2ab",
+  "url": "https://app.example.com/api/strait",
+  "per_build_url": "https://app-3f9c2ab.vercel.app/api/strait",
+  "status": "created",
+  "workflows": [
+    { "slug": "send-invoice", "status": "created" },
+    { "slug": "welcome", "status": "unchanged" }
+  ],
+  "jobs": [{ "slug": "resize-image", "status": "updated", "changed_fields": ["max_attempts"] }],
+  "schedules": [
+    { "name": "code:nightly", "target_kind": "job", "target_slug": "resize-image", "status": "created" }
+  ],
+  "missing_workflows": ["old-onboarding"]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `status` | `created` when the code version is new for the environment, `updated` when the sync changed something else (an older build made current again, a job moved, a setting or a schedule changed), `unchanged` when it changed nothing. |
+| `workflows`, `jobs` | One entry for each workflow and job the endpoint answered with: `created`, `updated` or `unchanged`. |
+| `changed_fields` | The fields of an updated job or schedule that changed. |
+| `schedules` | One entry for each schedule of your code, and one for each that left it: `created`, `updated`, `unchanged` or `deleted`. |
+| `missing_workflows` | Workflows the environment has that the endpoint no longer answers with. Strait does not remove them: archive them yourself when they are gone for good. |
+| `per_build_url` | Absent when the host gives no address for the build. |
+
+A new job is named by its slug.
+
+## Errors
+
+| Status | `code` | When |
+|---|---|---|
+| 403 | `forbidden` | The key lacks `deployments:write`, is bound to another environment, sends `signing_secret` without `secrets:write`, or may not change a schedule or start its job or workflow. |
+| 404 | `environment_not_found` | The project has no environment with that slug. |
+| 422 | `ssrf_blocked` | `url`, or the per-build URL of the answer, is an address Strait may not call. |
+| 422 | `signing_secret_required` | Strait has no endpoint at `url` in the environment: send `signing_secret`. |
+| 422 | `describe_invalid` | The answer is not a description: not JSON, another protocol, over the limits of a registration (100 workflows, 100 jobs, 100 schedules for each), or with a setting or a schedule that Strait refuses. |
+| 429 | `rate_limited` | Too many syncs in a minute. |
+| 429 | `limit_exceeded` | A new job or schedule passes a limit of the project. |
+| 502 | `describe_signature_invalid` | The endpoint answered 401 or 403: it holds another signing secret than Strait. |
+| 502 | `endpoint_unreachable` | The call did not reach the endpoint in time, or it answered another error status. |
+
+A refused sync registers nothing. The error names the field it is about in `field`.
+
+A sync is safe to repeat: with the same `Idempotency-Key` the second call returns the first answer and calls your endpoint no more.

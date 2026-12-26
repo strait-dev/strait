@@ -1,7 +1,6 @@
 package crypto
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -15,8 +14,6 @@ const (
 )
 
 var hmacSigningSeparator = []byte(".")
-
-type hmacSignatureHex [64]byte
 
 // SignWebhookRequest adds the canonical X-Strait-{Timestamp,Delivery-ID,Signature}
 // headers (plus X-Strait-Signature-256 for sha256 receivers) to req.
@@ -32,36 +29,28 @@ type hmacSignatureHex [64]byte
 // X-Strait-Signature-256 follows the widely used GitHub "sha256=<hex>"
 // convention, which signs the raw body alone: HMAC-SHA256(secret, body).
 //
-// Callers choose the timestamp and a per-delivery ID. Passing an empty secret is
-// a programming error: SignWebhookRequest returns immediately without setting
-// headers so the caller can decide whether to fail or to deliver unsigned.
-func SignWebhookRequest(req *http.Request, secret []byte, body []byte, deliveryID, timestamp string) {
-	if req == nil || len(secret) == 0 {
-		return
+// Callers choose the timestamp and a per-delivery ID. An empty secret returns
+// ErrMissingSecret and a nil request returns ErrNilRequest, in both cases
+// before any header is set. A caller that wants to deliver unsigned must say so
+// by not calling SignWebhookRequest.
+func SignWebhookRequest(req *http.Request, secret, body []byte, deliveryID, timestamp string) error {
+	if req == nil {
+		return ErrNilRequest
 	}
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(timestamp))
-	mac.Write(hmacSigningSeparator)
-	mac.Write(body)
-	var sum [sha256.Size]byte
-	mac.Sum(sum[:0])
-	var sigHex hmacSignatureHex
-	hex.Encode(sigHex[:], sum[:])
-
-	bodyMac := hmac.New(sha256.New, secret)
-	bodyMac.Write(body)
-	var bodySum [sha256.Size]byte
-	bodyMac.Sum(bodySum[:0])
-	var bodySigHex hmacSignatureHex
-	hex.Encode(bodySigHex[:], bodySum[:])
+	if len(secret) == 0 {
+		return ErrMissingSecret
+	}
+	sum := requestMAC(secret, timestamp, "", body)
+	bodySum := bodyMAC(secret, body)
 
 	setCanonicalHeader(req.Header, headerStraitTimestamp, timestamp)
 	setCanonicalHeader(req.Header, headerStraitDeliveryID, deliveryID)
-	setCanonicalHeader(req.Header, headerStraitSignature, webhookV1SignatureHeader(sigHex))
-	setCanonicalHeader(req.Header, headerStraitSignature256, webhookSHA256SignatureHeader(bodySigHex))
+	setCanonicalHeader(req.Header, headerStraitSignature, webhookV1SignatureHeader(sum))
+	setCanonicalHeader(req.Header, headerStraitSignature256, webhookSHA256SignatureHeader(bodySum))
+	return nil
 }
 
-func setCanonicalHeader(header http.Header, key string, value string) {
+func setCanonicalHeader(header http.Header, key, value string) {
 	values := header[key]
 	if len(values) == 0 {
 		header[key] = []string{value}
@@ -71,10 +60,17 @@ func setCanonicalHeader(header http.Header, key string, value string) {
 	header[key] = values[:1]
 }
 
-func webhookV1SignatureHeader(sigHex hmacSignatureHex) string {
-	return "v1=" + string(sigHex[:])
+func webhookV1SignatureHeader(sum [sha256.Size]byte) string {
+	return encodeSignatureHeader("v1=", sum)
 }
 
-func webhookSHA256SignatureHeader(sigHex hmacSignatureHex) string {
-	return "sha256=" + string(sigHex[:])
+func webhookSHA256SignatureHeader(sum [sha256.Size]byte) string {
+	return encodeSignatureHeader("sha256=", sum)
+}
+
+func encodeSignatureHeader(prefix string, sum [sha256.Size]byte) string {
+	var out [len("sha256=") + sha256.Size*2]byte
+	copy(out[:], prefix)
+	hex.Encode(out[len(prefix):], sum[:])
+	return string(out[:len(prefix)+sha256.Size*2])
 }

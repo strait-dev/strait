@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -34,7 +35,7 @@ func main() {
 	os.Exit(exitCode(os.Args[1:], os.Stdout, os.Stderr, os.Create))
 }
 
-func exitCode(args []string, stdout io.Writer, stderr io.Writer, createFile createFileFunc) int {
+func exitCode(args []string, stdout, stderr io.Writer, createFile createFileFunc) int {
 	if err := run(args, stdout, createFile); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -44,7 +45,7 @@ func exitCode(args []string, stdout io.Writer, stderr io.Writer, createFile crea
 
 func run(args []string, stdout io.Writer, createFile createFileFunc) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: format-benchmarks <input-file> [output-file]")
+		return errors.New("usage: format-benchmarks <input-file> [output-file]")
 	}
 
 	pkgResults, err := parse(args[0])
@@ -67,7 +68,7 @@ func run(args []string, stdout io.Writer, createFile createFileFunc) error {
 }
 
 func parse(path string) (map[string][]*result, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G703: a developer tool opens the file named on its own command line
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -92,16 +93,7 @@ func parse(path string) (map[string][]*result, error) {
 		}
 
 		name := m[1]
-		ops, _ := strconv.Atoi(m[2])
-		nsOp, _ := strconv.ParseFloat(m[3], 64)
-
-		s := sample{ops: ops, nsPerOp: nsOp}
-		if m[4] != "" {
-			s.bPerOp, _ = strconv.ParseFloat(m[4], 64)
-		}
-		if m[5] != "" {
-			s.allocs, _ = strconv.Atoi(m[5])
-		}
+		s := parseSample(m)
 
 		pkg := currentPkg
 		if pkg == "" {
@@ -124,6 +116,22 @@ func parse(path string) (map[string][]*result, error) {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	return pkgResults, nil
+}
+
+// parseSample reads the numbers of one benchLineRe match. The B/op and
+// allocs/op columns are absent without -benchmem and read as zero.
+func parseSample(m []string) sample {
+	ops, _ := strconv.Atoi(m[2])
+	nsOp, _ := strconv.ParseFloat(m[3], 64)
+
+	s := sample{ops: ops, nsPerOp: nsOp}
+	if m[4] != "" {
+		s.bPerOp, _ = strconv.ParseFloat(m[4], 64)
+	}
+	if m[5] != "" {
+		s.allocs, _ = strconv.Atoi(m[5])
+	}
+	return s
 }
 
 func writeMarkdown(out io.Writer, pkgResults map[string][]*result) {

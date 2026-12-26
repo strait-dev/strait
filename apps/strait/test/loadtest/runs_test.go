@@ -1,4 +1,4 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
@@ -11,19 +11,18 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/domain"
 )
 
 func TestRuns_ListRuns(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-lr-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
-	tgt := newTargeter("GET", "/v1/runs/?project_id="+projectID+"&limit=50", nil)
+	tgt := newTargeter("GET", "/v2/runs/?project_id="+projectID+"&limit=50", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-runs", tgt)
@@ -32,23 +31,22 @@ func TestRuns_ListRuns(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-runs", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-runs", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_ListRunsByStatus(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-lrs-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 30)
 
-	tgt := newTargeter("GET", "/v1/runs/?project_id="+projectID+"&status=queued", nil)
+	tgt := newTargeter("GET", "/v2/runs/?project_id="+projectID+"&status=queued", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-runs-status", tgt)
@@ -57,23 +55,22 @@ func TestRuns_ListRunsByStatus(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-runs-status", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-runs-status", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_ListRunsPaginated(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-lrp-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	seedManyRuns(t, jobID, 50)
 
-	tgt := newTargeter("GET", "/v1/runs/?project_id="+projectID+"&limit=10", nil)
+	tgt := newTargeter("GET", "/v2/runs/?project_id="+projectID+"&limit=10", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-runs-paginated", tgt)
@@ -82,23 +79,22 @@ func TestRuns_ListRunsPaginated(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-runs-paginated", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-runs-paginated", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_GetRun(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-gr-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+runID+"/", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-run", tgt)
@@ -107,19 +103,18 @@ func TestRuns_GetRun(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-run", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-run", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_CancelRun(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-cr-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runIDs := seedManyRuns(t, jobID, 200)
 
@@ -127,11 +122,9 @@ func TestRuns_CancelRun(t *testing.T) {
 	tgt := func(tgt *vegeta.Target) error {
 		i := idx.Add(1) - 1
 		i %= int64(len(runIDs))
-		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/runs/" + runIDs[i] + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.Method = "POST"
+		tgt.URL = baseURL + "/v2/runs/" + runIDs[i] + "/cancel"
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -151,13 +144,12 @@ func TestRuns_CancelRun(t *testing.T) {
 }
 
 func TestRuns_ReplayRun(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-rr-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	failedIDs := make([]string, 50)
 	for i := range 50 {
-		failedIDs[i] = seedRunTerminal(t, jobID, domain.StatusFailed)
+		failedIDs[i] = seedRunTerminal(t, jobID, domain.RunStateFailed)
 	}
 
 	var idx atomic.Int64
@@ -165,11 +157,9 @@ func TestRuns_ReplayRun(t *testing.T) {
 		i := idx.Add(1) - 1
 		i %= int64(len(failedIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/runs/" + failedIDs[i] + "/replay"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.URL = baseURL + "/v2/runs/" + failedIDs[i] + "/replay"
+		tgt.Header = internalHeader()
+		tgt.Body = []byte(`{"from":"start"}`)
 		return nil
 	}
 
@@ -189,24 +179,23 @@ func TestRuns_ReplayRun(t *testing.T) {
 }
 
 func TestRuns_ListDLQ(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-dlq-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	ctx := context.Background()
 
 	for range 20 {
-		id, _ := seedRun(t, jobID)
-		_ = testStore.UpdateRunStatus(ctx, id, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+		id := seedRun(t, jobID)
+		_ = testStore.UpdateRunStatus(ctx, id, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 			"started_at": time.Now().UTC(),
 		})
-		_ = testStore.UpdateRunStatus(ctx, id, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-		_ = testStore.UpdateRunStatus(ctx, id, domain.StatusExecuting, domain.StatusDeadLetter, map[string]any{
-			"finished_at": time.Now().UTC(),
-			"error":       "max attempts exceeded",
+		_ = testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{
+			"failure_reason": domain.FailureReasonJobError,
+			"finished_at":    time.Now().UTC(),
+			"error":          "max attempts exceeded",
 		})
 	}
 
-	tgt := newTargeter("GET", "/v1/runs/dlq?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/dead-letters?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-dlq", tgt)
@@ -215,19 +204,18 @@ func TestRuns_ListDLQ(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-dlq", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-dlq", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_BulkCancel(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-bc-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runIDs := seedManyRuns(t, jobID, 100)
 
@@ -245,11 +233,8 @@ func TestRuns_BulkCancel(t *testing.T) {
 			_, _ = fmt.Fprintf(&ids, `"%s"`, runIDs[i+j])
 		}
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/runs/bulk-cancel"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
+		tgt.URL = baseURL + "/v2/runs/bulk-cancel"
+		tgt.Header = internalHeader()
 		tgt.Body = fmt.Appendf(nil, `{"run_ids":[%s]}`, ids.String())
 		return nil
 	}
@@ -266,18 +251,17 @@ func TestRuns_BulkCancel(t *testing.T) {
 }
 
 func TestRuns_ListRunEvents(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-re-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	for i := range 10 {
-		httpDo(t, "POST", "/sdk/v1/runs/"+runID+"/log", fmt.Sprintf(
-			`{"type":"log","level":"info","message":"Step %d done","data":{"step":%d}}`, i, i,
+		httpDo(t, "POST", "/v2/sdk/runs/"+runID+"/events", fmt.Sprintf(
+			`{"events":[{"type":"log","level":"info","message":"Step %d done","data":{"step":%d}}]}`, i, i,
 		), http.Header{"Authorization": []string{"Bearer " + runToken}})
 	}
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/events", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+runID+"/events", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-run-events", tgt)
@@ -286,23 +270,22 @@ func TestRuns_ListRunEvents(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-run-events", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-run-events", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_ListChildRuns(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-child-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/children", nil)
+	tgt := newTargeter("GET", "/v2/runs?parent_run_id="+runID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-children", tgt)
@@ -311,29 +294,28 @@ func TestRuns_ListChildRuns(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-children", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-children", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_ListCheckpoints(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-ckpt-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	for i := range 5 {
-		httpDo(t, "POST", "/sdk/v1/runs/"+runID+"/checkpoint", fmt.Sprintf(
+		httpDo(t, "POST", "/v2/sdk/runs/"+runID+"/checkpoints", fmt.Sprintf(
 			`{"state":{"step":%d,"progress":%.1f}}`, i, float64(i)*20.0,
 		), http.Header{"Authorization": []string{"Bearer " + runToken}})
 	}
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/checkpoints", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+runID+"/checkpoints", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-checkpoints", tgt)
@@ -342,29 +324,28 @@ func TestRuns_ListCheckpoints(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-checkpoints", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-checkpoints", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_ListOutputs(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-out-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	for i := range 3 {
-		httpDo(t, "POST", "/sdk/v1/runs/"+runID+"/output", fmt.Sprintf(
+		httpDo(t, "POST", "/v2/sdk/runs/"+runID+"/outputs", fmt.Sprintf(
 			`{"output_key":"result-%d","value":{"data":"output-%d"}}`, i, i,
 		), http.Header{"Authorization": []string{"Bearer " + runToken}})
 	}
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/outputs", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+runID+"/outputs", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-outputs", tgt)
@@ -373,35 +354,34 @@ func TestRuns_ListOutputs(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-outputs", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-outputs", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_ListByMetadata(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-meta-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 
 	for range 10 {
 		id, token := seedExecutingRun(t, jobID)
-		httpDo(t, "POST", "/sdk/v1/runs/"+id+"/annotate",
-			`{"annotations":{"env":"prod","region":"us-east"}}`,
+		httpDo(t, "POST", "/v2/sdk/runs/"+id+"/events",
+			`{"events":[{"annotations":{"env":"prod","region":"us-east"}}]}`,
 			http.Header{"Authorization": []string{"Bearer " + token}})
 	}
 	for range 5 {
 		id, token := seedExecutingRun(t, jobID)
-		httpDo(t, "POST", "/sdk/v1/runs/"+id+"/annotate",
-			`{"annotations":{"env":"staging"}}`,
+		httpDo(t, "POST", "/v2/sdk/runs/"+id+"/events",
+			`{"events":[{"annotations":{"env":"staging"}}]}`,
 			http.Header{"Authorization": []string{"Bearer " + token}})
 	}
 
-	tgt := newTargeter("GET", "/v1/runs/?project_id="+projectID+"&metadata_key=env&metadata_value=prod", nil)
+	tgt := newTargeter("GET", "/v2/runs/?project_id="+projectID+"&metadata_key=env&metadata_value=prod", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-by-metadata", tgt)
@@ -410,23 +390,24 @@ func TestRuns_ListByMetadata(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-by-metadata", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-by-metadata", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_DebugBundle(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-debug-bundle-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/debug-bundle", nil)
+	_, key := seedAPIKey(t, projectID, []string{"runs:read"})
+
+	tgt := newBearerTargeter("GET", "/v2/runs/"+runID+"/debug-bundle", key, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "run-debug-bundle", tgt)
@@ -436,23 +417,22 @@ func TestRuns_DebugBundle(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "run-debug-bundle", tgt)
-		assertSuccessRate(t, m, 0.60)
+		assertAdmittedSuccessRate(t, m, 0.60)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "run-debug-bundle", tgt)
-		assertSuccessRate(t, m, 0.50)
+		assertAdmittedSuccessRate(t, m, 0.50)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_SetDebugMode(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-set-debug-mode-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
-	tgt := newTargeter("POST", "/v1/runs/"+runID+"/debug", func() []byte {
+	tgt := newTargeter("PATCH", "/v2/runs/"+runID, func() []byte {
 		return []byte(`{"debug_mode":true}`)
 	})
 
@@ -463,23 +443,22 @@ func TestRuns_SetDebugMode(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "run-set-debug-mode", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "run-set-debug-mode", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_Lineage(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-run-lineage-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
-	runID, _ := seedRun(t, jobID)
+	runID := seedRun(t, jobID)
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/lineage", nil)
+	tgt := newTargeter("GET", "/v2/runs/"+runID+"/lineage", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "run-lineage", tgt)
@@ -488,33 +467,34 @@ func TestRuns_Lineage(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "run-lineage", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "run-lineage", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestRuns_BulkDLQReplay(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-bulk-dlq-replay-" + newID()
+	projectID := newProject(t)
 	jobID := seedJob(t, projectID)
 	ctx := context.Background()
 
-	deadLetterRunIDs := make([]string, 500)
-	for i := range 500 {
-		runID, _ := seedRun(t, jobID)
+	// The baseline replays five runs a request, twenty requests a second, and
+	// each run once.
+	deadLetterRunIDs := make([]string, 5*20*int(cfg.BaselineDuration/time.Second))
+	for i := range deadLetterRunIDs {
+		runID := seedRun(t, jobID)
 		require.NoError(t,
 
 			testStore.
 				UpdateRunStatus(ctx,
 					runID, domain.
-						StatusQueued,
+						RunStateQueued,
 					domain.
-						StatusDequeued,
+						RunStateRunning,
 					map[string]any{"started_at": time.
 						Now().UTC()}))
 		require.NoError(t,
@@ -522,21 +502,11 @@ func TestRuns_BulkDLQReplay(t *testing.T) {
 			testStore.
 				UpdateRunStatus(ctx,
 					runID, domain.
-						StatusDequeued,
+						RunStateRunning,
 					domain.
-						StatusExecuting,
+						RunStateDeadLetter,
 
-					map[string]any{}))
-		require.NoError(t,
-
-			testStore.
-				UpdateRunStatus(ctx,
-					runID, domain.
-						StatusExecuting,
-					domain.
-						StatusDeadLetter,
-
-					map[string]any{"finished_at": time.Now().UTC(), "error": "dead letter for load test"}))
+					map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC(), "error": "dead letter for load test"}))
 
 		deadLetterRunIDs[i] = runID
 	}
@@ -555,26 +525,23 @@ func TestRuns_BulkDLQReplay(t *testing.T) {
 			_, _ = fmt.Fprintf(&runIDsJSON, `"%s"`, deadLetterRunIDs[i+j])
 		}
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/v1/runs/bulk-dlq-replay"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-			"Content-Type":      []string{"application/json"},
-		}
-		tgt.Body = fmt.Appendf(nil, `{"run_ids":[%s]}`, runIDsJSON.String())
+		tgt.URL = baseURL + "/v2/runs/bulk-replay"
+		tgt.Header = internalHeader()
+		tgt.Body = fmt.Appendf(nil, `{"run_ids":[%s],"from":"start"}`, runIDsJSON.String())
 		return nil
 	}
 
 	t.Run("baseline", func(t *testing.T) {
-		m := runBaseline(t, "bulk-dlq-replay", tgt, withRate(20))
+		m := runBaseline(t, "bulk-replay", tgt, withRate(20))
 		assertSuccessRate(t, m, 0.70)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("stress", func(t *testing.T) {
-		m := runStress(t, "bulk-dlq-replay", tgt, withWorkers(10))
+		m := runStress(t, "bulk-replay", tgt, withWorkers(10))
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
-		m := runSpike(t, "bulk-dlq-replay", tgt)
+		m := runSpike(t, "bulk-replay", tgt)
 		assertNoServerErrors(t, m)
 	})
 }

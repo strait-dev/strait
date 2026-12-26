@@ -1,10 +1,9 @@
-//go:build loadtest
+//go:build loadtest && integration
 
 package loadtest
 
 import (
 	"fmt"
-	"net/http"
 	"sync/atomic"
 	"testing"
 
@@ -12,10 +11,9 @@ import (
 )
 
 func TestJobGroups_Create(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-jg-create-" + newID()
+	projectID := newProject(t)
 
-	tgt := newTargeter("POST", "/v1/job-groups/", func() []byte {
+	tgt := newTargeter("POST", "/v2/job-groups/", func() []byte {
 		slug := "grp-" + newID()
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","name":"load-group-%s","slug":"%s","description":"load test group"}`,
@@ -30,7 +28,7 @@ func TestJobGroups_Create(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "create-job-group", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
@@ -39,19 +37,18 @@ func TestJobGroups_Create(t *testing.T) {
 		// in testcontainers without production tuning. Production environments with
 		// proper shared_buffers and connection pooling show lower tail latencies.
 		m := runSpike(t, "create-job-group", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestJobGroups_List(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-jg-list-" + newID()
+	projectID := newProject(t)
 	for range 20 {
 		seedJobGroup(t, projectID)
 	}
 
-	tgt := newTargeter("GET", "/v1/job-groups/?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/job-groups/?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-job-groups", tgt)
@@ -60,22 +57,21 @@ func TestJobGroups_List(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-job-groups", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "list-job-groups", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestJobGroups_Get(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-jg-get-" + newID()
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/job-groups/"+groupID+"/", nil)
+	tgt := newTargeter("GET", "/v2/job-groups/"+groupID+"/", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-job-group", tgt)
@@ -84,23 +80,22 @@ func TestJobGroups_Get(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "get-job-group", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "get-job-group", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestJobGroups_Update(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-jg-upd-" + newID()
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 
 	var counter atomic.Int64
-	tgt := newTargeter("PATCH", "/v1/job-groups/"+groupID+"/", func() []byte {
+	tgt := newTargeter("PATCH", "/v2/job-groups/"+groupID+"/", func() []byte {
 		n := counter.Add(1)
 		return fmt.Appendf(nil, `{"description":"updated group %d"}`, n)
 	})
@@ -112,22 +107,21 @@ func TestJobGroups_Update(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "update-job-group", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "update-job-group", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestJobGroups_Delete(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-jg-del-" + newID()
+	projectID := newProject(t)
 
-	groupIDs := make([]string, 200)
-	for i := range 200 {
+	groupIDs := make([]string, baselineRequests())
+	for i := range groupIDs {
 		groupIDs[i] = seedJobGroup(t, projectID)
 	}
 
@@ -136,10 +130,8 @@ func TestJobGroups_Delete(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(groupIDs))
 		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/job-groups/" + groupIDs[pos] + "/"
-		tgt.Header = http.Header{
-			"X-Internal-Secret": []string{"test-secret-value"},
-		}
+		tgt.URL = baseURL + "/v2/job-groups/" + groupIDs[pos] + "/"
+		tgt.Header = internalHeader()
 		return nil
 	}
 
@@ -151,14 +143,13 @@ func TestJobGroups_Delete(t *testing.T) {
 }
 
 func TestJobGroups_ListJobsByGroup(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-jg-jobs-" + newID()
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 	for range 10 {
 		seedJob(t, projectID)
 	}
 
-	tgt := newTargeter("GET", "/v1/job-groups/"+groupID+"/jobs", nil)
+	tgt := newTargeter("GET", "/v2/jobs?job_group_id="+groupID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-jobs-by-group", tgt)
@@ -167,17 +158,16 @@ func TestJobGroups_ListJobsByGroup(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "list-jobs-by-group", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 }
 
 func TestJobGroups_PauseAll(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-jg-pause-" + newID()
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/job-groups/"+groupID+"/pause-all", nil)
+	tgt := newTargeter("POST", "/v2/job-groups/"+groupID+"/pause", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "pause-all-jobs", tgt)
@@ -187,11 +177,10 @@ func TestJobGroups_PauseAll(t *testing.T) {
 }
 
 func TestJobGroups_ResumeAll(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-jg-resume-" + newID()
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/job-groups/"+groupID+"/resume-all", nil)
+	tgt := newTargeter("POST", "/v2/job-groups/"+groupID+"/resume", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "resume-all-jobs", tgt)
@@ -201,11 +190,10 @@ func TestJobGroups_ResumeAll(t *testing.T) {
 }
 
 func TestJobGroups_Stats(t *testing.T) {
-	mustClean(t)
-	projectID := "proj-jg-stats-" + newID()
+	projectID := newProject(t)
 	groupID := seedJobGroup(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/job-groups/"+groupID+"/stats", nil)
+	tgt := newTargeter("GET", "/v2/job-groups/"+groupID+"/stats", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "job-group-stats", tgt)
@@ -214,12 +202,12 @@ func TestJobGroups_Stats(t *testing.T) {
 	})
 	t.Run("stress", func(t *testing.T) {
 		m := runStress(t, "job-group-stats", tgt)
-		assertSuccessRate(t, m, 0.95)
+		assertAdmittedSuccessRate(t, m, 0.95)
 		assertNoServerErrors(t, m)
 	})
 	t.Run("spike", func(t *testing.T) {
 		m := runSpike(t, "job-group-stats", tgt)
-		assertSuccessRate(t, m, 0.90)
+		assertAdmittedSuccessRate(t, m, 0.90)
 		assertNoServerErrors(t, m)
 	})
 }

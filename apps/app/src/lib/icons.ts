@@ -7,16 +7,15 @@
 // matches that existing usage to keep a single canonical import per concept.
 
 import {
-  AlarmClockIcon as _AlarmClockIcon,
   AlertCircleIcon as _AlertCircleIcon,
-  CreditCardIcon as _CreditCardIcon,
   HelpCircleIcon as _HelpCircleIcon,
   LinkSquare01Icon as _LinkSquare01Icon,
   MoreVerticalIcon as _MoreVerticalIcon,
   SparklesIcon as _SparklesIcon,
-  StarIcon as _StarIcon,
   UnfoldMoreIcon as _UnfoldMoreIcon,
   UserIcon as _UserIcon,
+  WorkflowSquare06Icon as _WorkflowIcon,
+  ZapIcon as _ZapIcon,
   Activity01Icon,
   Add01Icon,
   Alert02Icon,
@@ -24,6 +23,7 @@ import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   ArrowUpRight01Icon,
+  Audit01Icon,
   Briefcase01Icon,
   BubbleChatIcon,
   Building01Icon,
@@ -31,10 +31,13 @@ import {
   Cancel01Icon,
   ChartIncreaseIcon,
   CheckmarkCircle01Icon,
-  CheckmarkCircle02Icon,
   Clock01Icon,
+  Coins01Icon,
+  Copy01Icon,
   Delete02Icon,
+  Download01Icon,
   File01Icon,
+  Flag02Icon,
   GitBranchIcon,
   Globe02Icon,
   Home07Icon,
@@ -44,11 +47,14 @@ import {
   Logout05Icon,
   Mail01Icon,
   Moon02Icon,
+  Notification01Icon,
   PauseIcon,
   PencilEdit02Icon,
   PlayIcon,
   Refresh01Icon,
+  Rocket01Icon,
   Search01Icon,
+  ServerStack01Icon,
   Settings01Icon,
   Store01Icon,
   Sun01Icon,
@@ -62,7 +68,10 @@ import {
 // Navigation / layout
 export const DashboardIcon = Home07Icon;
 export const BriefcaseIcon = Briefcase01Icon;
-export const WorkflowIcon = GitBranchIcon;
+export const PipelineIcon = GitBranchIcon;
+export const WorkflowIcon = _WorkflowIcon;
+export const DeploymentIcon = Rocket01Icon;
+export const ZapIcon = _ZapIcon;
 
 // Actions
 export const PlayActionIcon = PlayIcon;
@@ -70,6 +79,7 @@ export const PauseActionIcon = PauseIcon;
 export const PlusIcon = Add01Icon;
 export const TrashIcon = Delete02Icon;
 export const RefreshIcon = Refresh01Icon;
+export const CopyIcon = Copy01Icon;
 export const SearchIcon = Search01Icon;
 export const PencilEditIcon = PencilEdit02Icon;
 
@@ -77,11 +87,11 @@ export const PencilEditIcon = PencilEdit02Icon;
 export const AlertIcon = Alert02Icon;
 export const XCircleIcon = Cancel01Icon;
 export const CheckCircleIcon = CheckmarkCircle01Icon;
+export const ResultIcon = Flag02Icon;
 export const CheckIcon = Tick02Icon;
 export const HelpCircleIcon = _HelpCircleIcon;
 export const ClockIcon = Clock01Icon;
 export const ActivityIcon = Activity01Icon;
-export const CheckCircle2Icon = CheckmarkCircle02Icon;
 export const ChatIcon = BubbleChatIcon;
 
 // Arrows / navigation
@@ -106,7 +116,6 @@ export const UsersIcon = UserMultiple02Icon;
 export const EyeIcon = ViewIcon;
 export const SunIcon = Sun01Icon;
 export const MoonIcon = Moon02Icon;
-export const StarIcon = _StarIcon;
 
 // Security / auth
 export const KeyIcon = Key01Icon;
@@ -117,16 +126,19 @@ export const BuildingIcon = Building01Icon;
 // Infrastructure
 export const SettingsOutlineIcon = Settings01Icon;
 
-// Commerce / billing
-export const CreditCardIcon = _CreditCardIcon;
+// Commerce
+export const CoinsIcon = Coins01Icon;
 export const StoreIcon = Store01Icon;
 
 // Misc
 export const MoreVerticalIcon = _MoreVerticalIcon;
 export const TrendingUpIcon = ChartIncreaseIcon;
-export const AlarmClockIcon = _AlarmClockIcon;
 export const AlertCircleIcon = _AlertCircleIcon;
 export const LinkSquareIcon = _LinkSquare01Icon;
 export const SparklesIcon = _SparklesIcon;
 export const UnfoldMoreIcon = _UnfoldMoreIcon;
 export const UsersAltIcon = UserMultipleIcon;
+export const DownloadIcon = Download01Icon;
+export const WorkerIcon = ServerStack01Icon;
+export const NotificationIcon = Notification01Icon;
+export const AuditIcon = Audit01Icon;

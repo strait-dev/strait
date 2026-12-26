@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Empty,
   EmptyContent,
@@ -7,7 +7,7 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-} from "@strait/ui/components/empty";
+} from "@setluca/ui/components/empty";
 import { Link } from "@tanstack/react-router";
 import { SearchIcon } from "@/lib/icons";
 
@@ -22,26 +22,21 @@ const EntityNotFound = ({ entity, backTo, backLabel }: EntityNotFoundProps) => {
   const label = backLabel ?? `Back to ${entity}s`;
 
   return (
-    <Empty border={false} className="min-h-[350px]">
+    <Empty border={false} className="min-h-[60dvh]">
       <EmptyHeader>
         <EmptyMedia media="icon" size="lg">
           <HugeiconsIcon className="size-6 text-foreground" icon={SearchIcon} />
         </EmptyMedia>
-        <EmptyTitle>{entity} not found</EmptyTitle>
+        <EmptyTitle className="type-section">{entity} not found</EmptyTitle>
         <EmptyDescription>
-          This {entity.toLowerCase()} doesn't exist or was removed. Check the
-          URL or try searching.
+          This {entity.toLowerCase()} does not exist in this project, or it was
+          removed. It may be in another project.
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button
-          onClick={() => window.history.back()}
-          type="button"
-          variant="outline"
-        >
-          Go back
+        <Button render={<Link to={back} />} variant="outline">
+          {label}
         </Button>
-        <Button render={<Link to={back} />}>{label}</Button>
       </EmptyContent>
     </Empty>
   );

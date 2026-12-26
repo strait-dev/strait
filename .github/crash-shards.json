@@ -1,0 +1,209 @@
+[
+  {
+    "name": "core",
+    "job": 2,
+    "run": "^(TestHarness|TestKillVictimCounting|TestExitsWhileTheLoopIsNotWaiting|TestTryKillReportsTheSignal|TestClockOverlayAppliesOffset|TestP0BarJobKills|TestAllEngineProcessesKilled|TestKillSchedule|TestSeedFromEnv|TestP3CrashBarsHaveTests|TestServerStatementsAllHaveAScope|TestRunCostKilledAfterCall)$",
+    "seconds": 492
+  },
+  {
+    "name": "jobs-slow",
+    "job": 2,
+    "run": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills|RunsAndReadyEventsUnderRandomKills)$",
+    "seconds": 644
+  },
+  {
+    "name": "jobs-waits",
+    "job": 6,
+    "run": "^(TestJob.*|TestRunDeadlinesAcrossCrash|TestRunsLongRetryDelay|TestRunsScheduledSurviveEngineRestart|TestWakeLatency|TestEventWaitTimeoutAcrossCrash|TestWaitsSurviveACrash|TestApprovalAndEventWaitSurviveACrash|TestPipelineStatusSurvivesACrash)$",
+    "skip": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills|RunsAndReadyEventsUnderRandomKills)$",
+    "seconds": 494
+  },
+  {
+    "name": "pipelines",
+    "job": 4,
+    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBefore.*|TestPipelineTriggerKilledBeforeItsFirstStep|TestApprovalStepHeldAcrossCrashes|TestApprovedCostGateSurvivesACrash|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency|TestPipelineStepStartKilledBeforeCommit|TestPipelineJobStepOnAWorkerSurvivesItsGateway)$",
+    "seconds": 684
+  },
+  {
+    "name": "timers",
+    "job": 3,
+    "run": "^(TestP0Bar(TimerWake|SimulatedThreeDayWait|Failover|StalledEngineProcess)|TestTimer.*)$",
+    "seconds": 624
+  },
+  {
+    "name": "clocks",
+    "job": 5,
+    "run": "^(TestEngineProcessClocks|TestEngineClockDayAhead|TestScheduleMissedDuringOutage|TestTriggerWindowsFollowTheDatabaseClock)$",
+    "seconds": 581
+  },
+  {
+    "name": "outbox",
+    "job": 4,
+    "run": "^TestOutbox",
+    "kills": "100",
+    "seconds": 429
+  },
+  {
+    "name": "p3-bar",
+    "job": 1,
+    "run": "^(TestP3BarJobKills|TestRunsEngineKilledAtRandomPoints)$",
+    "seconds": 421
+  },
+  {
+    "name": "dispatch-batches-keys",
+    "job": 6,
+    "run": "^(TestDispatchKilledBeforeResultSaved|TestGatewayLostWorkerKeepsKey|TestWorkerTaskRowKilled|TestGatewayKilledInDelivery|TestLostWorkerRunEnds|TestRunLosingEveryAttemptEndsDeadLetterCrash|TestRunsHeldByAnOpenCircuitAndTheirStartWindow|TestWorkerDrainKeepsConcurrencyLimit|TestKillMidCompletionBatch|TestKillMidStaleBatch|TestKillMidDeadLetterTrim|TestScheduleLeaderKilledMidBatch|TestTriggersFanoutKilledBetweenTargets|TestTriggersSignedEventKilledBeforeCommit|TestBatchFlushKilledBeforeCommit|TestEventPrefixSendKilledMidBatch|TestPostgresKeyOutlivesRetention|TestPostgresStartKeyAcrossDeploy|TestBudgetCountersKilledBetweenReserveAndSettle|TestUsageLeaseKilledBetweenCountAndFlush|TestRunCostKilledAfterResult)$",
+    "seconds": 634
+  },
+  {
+    "name": "delivery",
+    "job": 3,
+    "run": "^TestDeliveryKills$",
+    "kills": "24",
+    "seconds": 182
+  },
+  {
+    "name": "delivery-takeover",
+    "job": 4,
+    "run": "^TestDeliveryTakenOverByAnotherNode$",
+    "seconds": 30
+  },
+  {
+    "name": "log-drain",
+    "job": 3,
+    "run": "^TestLogDrainKills$",
+    "kills": "8",
+    "seconds": 532
+  },
+  {
+    "name": "replica-failover",
+    "job": 5,
+    "run": "^(TestReplicaFailoverUnderLoad|TestReplicaFailoverUnderLoadAsync|TestPostgresProxyRepoint|TestGatewayReplicaFailover)$",
+    "seconds": 168
+  },
+  {
+    "name": "gateway-kills",
+    "job": 2,
+    "run": "^TestGatewayKills$",
+    "seconds": 75
+  },
+  {
+    "name": "gateway-clock",
+    "job": 3,
+    "run": "^TestGatewayKilledWithAFastClock$",
+    "seconds": 50
+  },
+  {
+    "name": "gateway-partition",
+    "job": 4,
+    "run": "^(TestGatewayPartition|TestGatewayKilledNearTheWorkerLimit)$",
+    "seconds": 115
+  },
+  {
+    "name": "gateway-and-engine",
+    "job": 6,
+    "run": "^TestGatewayAndEngineKills_DUR049$",
+    "seconds": 105
+  },
+  {
+    "name": "gateway-outlives-engine",
+    "job": 6,
+    "run": "^TestGatewayOutlivesItsEngine_DUR443$",
+    "seconds": 75
+  },
+  {
+    "name": "production-lease",
+    "job": 1,
+    "run": "^(TestP0BarJobKills|TestJob(KillMidCall|KillClaimHolder|WorkerKilled|GatewayKilled))$",
+    "nightly": true,
+    "lease": "production",
+    "kills": "20",
+    "go_test_timeout": "230m",
+    "seconds": 146
+  },
+  {
+    "name": "modes",
+    "job": 5,
+    "run": "^(TestMode(Smoke|Drain)|TestPartition(OfAGateway)?|TestRollingDeploy|TestWRK118_APIDeployLeavesStreamsOpen|TestDUR048_RollingDeployOfEveryGateway|TestWRK113_WorkersThatShutDown|TestWRK119_RetryAfterADrainKeepsTheKey)$",
+    "seconds": 175
+  },
+  {
+    "name": "undo",
+    "job": 1,
+    "run": "^(TestTriggerKilledAtItsCommitKeepsItsEntry|TestUndoKills|TestPipelineStepRetryKilledBeforeDue|TestRunsCancelKilledBetweenParentAndChildren)$",
+    "seconds": 151
+  },
+  {
+    "name": "singletons",
+    "job": 2,
+    "run": "^TestDUR056_HolderOfEachSingletonKilled$",
+    "seconds": 120
+  },
+  {
+    "name": "schedule-failover",
+    "job": 4,
+    "run": "^TestDUR057_ScheduleFiresOnceAcrossAFailover$",
+    "seconds": 175
+  },
+  {
+    "name": "three-engines",
+    "job": 5,
+    "run": "^(TestDUR051_OneOfThreeEnginesKilled|TestDUR053_RollingReplaceOfEveryEngine|TestDUR055_EngineAddedUnderLoad|TestTRIG035_TwoScheduleLeadersMakeOneRun|TestTickerLeaderKill)$",
+    "seconds": 185
+  },
+  {
+    "name": "workflows-waits",
+    "job": 1,
+    "run": "^(TestWorkflowSleepCrash|TestWorkflowDeployWhileWaiting|TestWorkflowManyWaitingRuns|TestWorkflowPostgresFailover|TestWorkflowBigResultCrash)$",
+    "seconds": 145
+  },
+  {
+    "name": "workflows-kills",
+    "job": 1,
+    "run": "^(TestWorkflowKillAfterEveryJournalPoint|TestWorkflowKillPoints|TestWorkflowProcessFaults|TestWorkflowRecordingIsChecked)$",
+    "seconds": 145
+  },
+  {
+    "name": "workflows-kill-every-second",
+    "job": 5,
+    "run": "^TestWorkflowKillEverySecond$",
+    "seconds": 160
+  },
+  {
+    "name": "workflows-gateway-kill",
+    "job": 6,
+    "run": "^TestWorkflowGatewayKill$",
+    "seconds": 120
+  },
+  {
+    "name": "clickhouse-export",
+    "job": 2,
+    "run": "^TestClickHouseExportKills?$",
+    "kills": "20",
+    "seconds": 100
+  },
+  {
+    "name": "clickhouse-export-outage",
+    "job": 3,
+    "run": "^TestClickHouseExportStartsDuringOutage$",
+    "seconds": 40
+  },
+  {
+    "name": "workflows-cleanup-waits",
+    "job": 5,
+    "run": "^(TestWorkflowCleanupKill|TestWorkflowLeaseHandoff|TestWorkflowKillInWaits)$",
+    "seconds": 127
+  },
+  {
+    "name": "pipelines-kill-every-second",
+    "job": 1,
+    "run": "^TestPipelineKilledEverySecond$",
+    "seconds": 156
+  },
+  {
+    "name": "workflow-schedules",
+    "job": 1,
+    "run": "^TestWorkflowScheduleLeaderKilledMidBatch$",
+    "seconds": 272
+  }
+]

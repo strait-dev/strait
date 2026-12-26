@@ -1,5 +1,9 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 import { selectTab } from "../../support/navigation";
+import {
+  expectNotFoundOnLoad,
+  expectNotFoundOnNavigation,
+} from "../../support/not-found";
 import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Run detail page", () => {
@@ -29,18 +33,22 @@ test.describe("Run detail page", () => {
         waitUntil: "domcontentloaded",
       });
 
-      await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+      await expect(page.getByText(run.id, { exact: true })).toBeVisible();
       await expect(
-        page
-          .getByText(/queued|executing|completed|succeeded|failed|dead letter/i)
-          .first()
+        page.getByText(/queued|running|completed|failed|dead letter/i).first()
       ).toBeVisible();
-      await expect(page.getByText("What happened")).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "What happened" })
+      ).toBeVisible();
 
       await selectTab(page, "Payload");
-      await expect(page.getByText("expected")).toBeVisible();
+      await expect(
+        page.getByRole("tabpanel").getByText("expected")
+      ).toBeVisible();
       await selectTab(page, "Response");
-      await expect(page.locator("pre").first()).toBeVisible();
+      await expect(
+        page.getByRole("tabpanel").locator("pre").first()
+      ).toBeVisible();
       await selectTab(page, "Logs");
       await expect(page.getByText(/No log events|run/i).first()).toBeVisible();
     } finally {
@@ -62,28 +70,41 @@ test.describe("Run detail page", () => {
         waitUntil: "domcontentloaded",
       });
 
-      await expect(
-        page.getByRole("heading", { name: failedRunId })
-      ).toBeVisible();
+      await expect(page.getByText(failedRunId, { exact: true })).toBeVisible();
       await expect(page.getByText(/failed|dead letter/i).first()).toBeVisible();
-      await expect(page.getByText("What happened")).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "What happened" })
+      ).toBeVisible();
       await selectTab(page, "Payload");
-      await expect(page.getByText("expected")).toBeVisible();
+      await expect(
+        page.getByRole("tabpanel").getByText("expected")
+      ).toBeVisible();
       await selectTab(page, "Response");
-      await expect(page.locator("pre").first()).toBeVisible();
+      await expect(
+        page.getByRole("tabpanel").locator("pre").first()
+      ).toBeVisible();
     } finally {
       await data.cleanup.run();
     }
   });
 
-  test("shows not-found state for invalid run IDs", async ({ page }) => {
-    await page.goto("/app/runs/not-a-real-run", {
-      waitUntil: "domcontentloaded",
-    });
+  test("REST-264 shows not-found state for invalid run IDs", async ({
+    page,
+  }) => {
+    await expectNotFoundOnLoad(
+      page,
+      "/app/runs/not-a-real-run",
+      "Run not found"
+    );
+  });
 
-    await expect(page.locator("main")).toBeVisible();
-    await expect(
-      page.getByText(/not found|couldn't find|error/i)
-    ).toBeVisible();
+  test("REST-264 shows not-found state on a client navigation", async ({
+    page,
+  }) => {
+    await expectNotFoundOnNavigation(page, {
+      from: "/app/runs",
+      path: "/app/runs/not-a-real-run",
+      title: "Run not found",
+    });
   });
 });

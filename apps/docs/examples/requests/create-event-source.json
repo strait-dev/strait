@@ -1,7 +1,6 @@
 {
-  "project_id": "proj_acme_production",
   "name": "stripe",
-  "description": "Stripe events that can resume Strait workflows",
+  "description": "Stripe events that start Strait runs",
   "enabled": true,
   "signature_header": "Stripe-Signature",
   "signature_algorithm": "stripe-v1",

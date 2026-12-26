@@ -48,18 +48,25 @@ type DBWatchdog struct {
 	lastSamples        atomic.Pointer[[]LongTxnSample]
 }
 
+const (
+	defaultWatchdogInterval      = 15 * time.Second
+	defaultLongTxnAlertThreshold = time.Minute
+)
+
 // NewDBWatchdog creates a watchdog with the given pool and thresholds. The
 // meter is taken from otel.GetMeterProvider() so it is wired into the same
 // exporter as the rest of telemetry.
+//
+//nolint:maintidx // the defaults, then one registration per gauge in a flat list
 func NewDBWatchdog(pool DBPool, interval, alertThreshold time.Duration, logger *slog.Logger) (*DBWatchdog, error) {
 	if pool == nil {
 		return nil, errors.New("db watchdog: pool is nil")
 	}
 	if interval <= 0 {
-		interval = 15 * time.Second
+		interval = defaultWatchdogInterval
 	}
 	if alertThreshold <= 0 {
-		alertThreshold = 60 * time.Second
+		alertThreshold = defaultLongTxnAlertThreshold
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -77,7 +84,6 @@ func NewDBWatchdog(pool DBPool, interval, alertThreshold time.Duration, logger *
 	idleInTxn, err := meter.Int64Gauge(
 		"strait_db_idle_in_txn_count",
 		metric.WithDescription("Number of connections idle in transaction"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create idle in txn gauge: %w", err)
@@ -85,7 +91,6 @@ func NewDBWatchdog(pool DBPool, interval, alertThreshold time.Duration, logger *
 	oldestXmin, err := meter.Int64Gauge(
 		"strait_db_oldest_xmin_age_txids",
 		metric.WithDescription("Age of the oldest backend xmin in transaction ids"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create oldest xmin gauge: %w", err)
@@ -93,7 +98,6 @@ func NewDBWatchdog(pool DBPool, interval, alertThreshold time.Duration, logger *
 	staleSlots, err := meter.Int64Gauge(
 		"strait_db_stale_replication_slots",
 		metric.WithDescription("Number of inactive replication slots that may pin the xmin horizon"),
-		metric.WithUnit("1"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create stale slots gauge: %w", err)
@@ -154,6 +158,8 @@ func (w *DBWatchdog) LastSamples() []LongTxnSample {
 
 // sampleOnce runs a single probe. It is resilient to transient query failures
 // and never panics.
+//
+//nolint:gocognit,maintidx // one pass over the probe rows
 func (w *DBWatchdog) sampleOnce(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {

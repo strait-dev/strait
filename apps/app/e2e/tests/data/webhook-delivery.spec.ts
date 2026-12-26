@@ -1,6 +1,7 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 import { gotoAndExpect, selectTab } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow } from "../../support/webhooks";
 
 let api: ApiHelper;
 let data: TestDataFactory;
@@ -12,7 +13,10 @@ test.describe("Webhook data flows", () => {
     api = new ApiHelper();
     data = new TestDataFactory(api);
 
-    webhookUrl = api.fakeEndpoint("/echo?name=data-webhook");
+    // Each worker runs this hook, and a project takes a webhook address once.
+    webhookUrl = api.fakeEndpoint(
+      `/echo?name=data-webhook-${crypto.randomUUID()}`
+    );
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
       event_types: ["run.completed", "run.failed"],
@@ -29,19 +33,23 @@ test.describe("Webhook data flows", () => {
     page,
   }) => {
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("table", { name: "Webhooks" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("table")).toBeVisible();
 
-    await expect(page.getByText(webhookUrl).first()).toBeVisible();
+    await expect(webhookRow(page, webhookId)).toBeVisible();
     await page.goto(`/app/webhooks/${webhookId}`, {
       waitUntil: "domcontentloaded",
     });
 
     await expect(page).toHaveURL(new RegExp(`/app/webhooks/${webhookId}`));
-    await expect(page.getByText(webhookUrl).first()).toBeVisible();
+    await expect(
+      page.getByText(api.shownURL(webhookUrl)).first()
+    ).toBeVisible();
   });
 
   test("deleted webhook is removed from the list", async ({ page }) => {
-    const deleteUrl = api.fakeEndpoint("/echo?name=delete-webhook");
+    const deleteUrl = api.fakeEndpoint(
+      `/echo?name=delete-webhook-${crypto.randomUUID()}`
+    );
     const webhook = await api.createWebhook({
       webhook_url: deleteUrl,
       event_types: ["run.completed"],
@@ -50,17 +58,18 @@ test.describe("Webhook data flows", () => {
     await gotoAndExpect(
       page,
       `/app/webhooks/${webhook.id}`,
-      page.getByText(deleteUrl).first()
+      page.getByText(api.shownURL(deleteUrl)).first()
     );
     await selectTab(page, "Settings");
     await expect(page.getByText("Subscribed events")).toBeVisible();
     await api.deleteWebhook(webhook.id);
     await expect(async () => {
-      const webhooks = await api.listWebhooks({ limit: 100 });
+      const webhooks = await api.listWebhooks();
       expect(webhooks.data.some((item) => item.id === webhook.id)).toBe(false);
     }).toPass({ timeout: 15_000 });
 
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText(deleteUrl)).not.toBeVisible();
+    await expect(page.getByRole("main").getByRole("table")).toBeVisible();
+    await expect(webhookRow(page, webhook.id)).toHaveCount(0);
   });
 });

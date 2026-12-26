@@ -1,0 +1,555 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+)
+
+type pipelineRunScanFunc func(dest ...any) error
+
+func (f pipelineRunScanFunc) Scan(dest ...any) error {
+	return f(dest...)
+}
+
+func fillPipelineRunDest(dest []any, id string, createdAt time.Time) {
+	runError := "failed downstream"
+	startedAt := createdAt.Add(time.Second)
+	finishedAt := createdAt.Add(2 * time.Second)
+	expiresAt := createdAt.Add(time.Hour)
+	retryOfRunID := "retry-source"
+	parentPipelineRunID := "parent-run"
+	parentStepRunID := "parent-step"
+	versionID := "version-1"
+	createdBy := "user-1"
+	expectedCompletionAt := createdAt.Add(10 * time.Minute)
+
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "pipeline-1"
+	*mustBe[*string](dest[2]) = "project-1"
+	*mustBe[*domain.PipelineRunStatus](dest[3]) = domain.WfStatusRunning
+	*mustBe[*string](dest[4]) = domain.TriggerManual
+	*mustBe[*[]byte](dest[5]) = []byte(`{"deploy":true}`)
+	*mustBe[*int](dest[6]) = 3
+	*mustBe[*int](dest[7]) = 4
+	*mustBe[**string](dest[8]) = &runError
+	*mustBe[**time.Time](dest[9]) = &startedAt
+	*mustBe[**time.Time](dest[10]) = &finishedAt
+	*mustBe[**time.Time](dest[11]) = &expiresAt
+	*mustBe[**string](dest[12]) = &retryOfRunID
+	*mustBe[**string](dest[13]) = &parentPipelineRunID
+	*mustBe[**string](dest[14]) = &parentStepRunID
+	*mustBe[*time.Time](dest[15]) = createdAt
+	*mustBe[*[]byte](dest[16]) = []byte(`{"release":"v2"}`)
+	*mustBe[**string](dest[17]) = &versionID
+	*mustBe[**string](dest[18]) = &createdBy
+	*mustBe[*[]byte](dest[19]) = []byte(`{"trace_id":"abc"}`)
+	*mustBe[*[]byte](dest[20]) = []byte(`[{"step_ref":"a","enabled":false}]`)
+	*mustBe[**time.Time](dest[21]) = &expectedCompletionAt
+	*mustBe[*string](dest[22]) = "environment-1"
+	if len(dest) > 28 {
+		*mustBe[*int64](dest[28]) = 42
+	}
+}
+
+func TestCreatePipelineRun(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sets defaults and inserts encoded fields", func(t *testing.T) {
+		t.Parallel()
+
+		createdAt := time.Now().UTC()
+		queryRows := 0
+		var insertArgs []any
+		db := &mockDBTX{
+			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+				queryRows++
+				require.Contains(t, sql, "INSERT INTO runs")
+				insertArgs = append([]any(nil), args...)
+				return &mockRow{scanFn: func(dest ...any) error {
+					*mustBe[*time.Time](dest[0]) = createdAt
+					return nil
+				}}
+			},
+		}
+		run := &domain.PipelineRun{
+			PipelineID:       "pipeline-1",
+			ProjectID:        "project-1",
+			MaxParallelSteps: 4,
+			Tags:             map[string]string{"release": "v2"},
+			TraceContext:     map[string]string{"trace_id": "abc"},
+			StepOverrides:    []domain.StepOverride{{StepRef: "a"}},
+		}
+
+		require.NoError(t, New(db).CreatePipelineRun(context.Background(), run))
+		require.NotEmpty(t, run.ID)
+		require.Equal(t, domain.WfStatusRunning, run.Status)
+		require.Equal(t, domain.TriggerManual, run.TriggeredBy)
+		require.Equal(t, 1, run.PipelineVersion)
+		require.Equal(t, createdAt, run.CreatedAt)
+		require.Equal(t, 1, queryRows)
+		require.Len(t, insertArgs, 26)
+		require.Equal(t, run.ID, insertArgs[0])
+		require.Equal(t, domain.WfStatusRunning, insertArgs[3])
+		require.JSONEq(t, `{"release":"v2"}`, string(mustBe[[]byte](insertArgs[15])))
+		require.JSONEq(t, `{"trace_id":"abc"}`, string(mustBe[[]byte](insertArgs[18])))
+		require.JSONEq(t, `[{"step_ref":"a","enabled":false}]`, string(mustBe[[]byte](insertArgs[19])))
+	})
+
+	t.Run("wraps an insert error", func(t *testing.T) {
+		t.Parallel()
+
+		insertErr := errors.New("insert failed")
+		db := &mockDBTX{
+			queryRowFn: func(context.Context, string, ...any) pgx.Row {
+				return &mockRow{scanFn: func(...any) error { return insertErr }}
+			},
+		}
+
+		err := New(db).CreatePipelineRun(context.Background(), &domain.PipelineRun{})
+		require.ErrorContains(t, err, "create pipeline run")
+		require.ErrorIs(t, err, insertErr)
+	})
+}
+
+func TestPipelineRunLookupsAndScan(t *testing.T) {
+	t.Parallel()
+
+	t.Run("get maps missing row", func(t *testing.T) {
+		t.Parallel()
+
+		db := &mockDBTX{
+			queryRowFn: func(context.Context, string, ...any) pgx.Row {
+				return &mockRow{scanFn: func(...any) error {
+					return pgx.ErrNoRows
+				}}
+			},
+		}
+
+		_, err := New(db).GetPipelineRun(context.Background(), "missing")
+		require.ErrorIs(t, err, ErrPipelineRunNotFound)
+	})
+
+	t.Run("get with cache version decodes cache and optional fields", func(t *testing.T) {
+		t.Parallel()
+
+		createdAt := time.Now().UTC()
+		db := &mockDBTX{
+			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+				require.Contains(t, sql, "r.updated_at")
+				require.Equal(t, []any{"run-1"}, args)
+				return &mockRow{scanFn: func(dest ...any) error {
+					fillPipelineRunDest(dest, "run-1", createdAt)
+					return nil
+				}}
+			},
+		}
+
+		got, cacheVersion, err := New(db).GetPipelineRunWithCacheVersion(context.Background(), "run-1")
+		require.NoError(t, err)
+		require.Equal(t, int64(42), cacheVersion)
+		require.Equal(t, int64(42), got.CacheVersion)
+		require.Equal(t, "run-1", got.ID)
+		require.JSONEq(t, `{"deploy":true}`, string(got.Payload))
+		require.Equal(t, "failed downstream", got.Error)
+		require.Equal(t, "retry-source", got.RetryOfRunID)
+		require.Equal(t, "parent-run", got.ParentPipelineRunID)
+		require.Equal(t, "parent-step", got.ParentStepRunID)
+		require.Equal(t, "version-1", got.PipelineVersionID)
+		require.Equal(t, []domain.StepOverride{{StepRef: "a"}}, got.StepOverrides)
+		require.Equal(t, "v2", got.Tags["release"])
+		require.Equal(t, "abc", got.TraceContext["trace_id"])
+		require.NotNil(t, got.ExpectedCompletionAt)
+	})
+
+	t.Run("scan leaves empty json fields at zero values", func(t *testing.T) {
+		t.Parallel()
+
+		createdAt := time.Now().UTC()
+		got, err := scanPipelineRun(pipelineRunScanFunc(func(dest ...any) error {
+			*mustBe[*string](dest[0]) = "run-1"
+			*mustBe[*string](dest[1]) = "pipeline-1"
+			*mustBe[*string](dest[2]) = "project-1"
+			*mustBe[*domain.PipelineRunStatus](dest[3]) = domain.WfStatusRunning
+			*mustBe[*string](dest[4]) = domain.TriggerManual
+			*mustBe[*int](dest[6]) = 1
+			*mustBe[*int](dest[7]) = 2
+			*mustBe[*time.Time](dest[15]) = createdAt
+			*mustBe[*[]byte](dest[16]) = []byte(`{}`)
+			*mustBe[*[]byte](dest[19]) = []byte(`{}`)
+			return nil
+		}))
+
+		require.NoError(t, err)
+		require.Empty(t, got.Payload)
+		require.Nil(t, got.Tags)
+		require.Nil(t, got.TraceContext)
+		require.Empty(t, got.PipelineVersionID)
+		require.Empty(t, got.StepOverrides)
+	})
+
+	t.Run("scan returns json decode errors", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name      string
+			destIndex int
+		}{
+			{name: "tags", destIndex: 16},
+			{name: "trace", destIndex: 19},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				_, err := scanPipelineRun(pipelineRunScanFunc(func(dest ...any) error {
+					*mustBe[*string](dest[0]) = "run-1"
+					*mustBe[*string](dest[1]) = "pipeline-1"
+					*mustBe[*string](dest[2]) = "project-1"
+					*mustBe[*domain.PipelineRunStatus](dest[3]) = domain.WfStatusRunning
+					*mustBe[*string](dest[4]) = domain.TriggerManual
+					*mustBe[*int](dest[6]) = 1
+					*mustBe[*int](dest[7]) = 2
+					*mustBe[*time.Time](dest[15]) = time.Now().UTC()
+					*mustBe[*[]byte](dest[tt.destIndex]) = []byte(`{"broken"`)
+					return nil
+				}))
+				require.Error(t, err)
+			})
+		}
+	})
+}
+
+func TestPipelineRunListQueries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("list pipeline runs applies cursor", func(t *testing.T) {
+		t.Parallel()
+
+		cursor := time.Now().UTC()
+		createdAt := cursor.Add(-time.Minute)
+		db := &mockDBTX{
+			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+				require.Contains(t, sql, "r.created_at < $2")
+				require.Equal(t, []any{"pipeline-1", cursor, 2}, args)
+				return &mockRows{scanFns: []func(dest ...any) error{
+					func(dest ...any) error {
+						fillPipelineRunDest(dest, "run-1", createdAt)
+						return nil
+					},
+				}}, nil
+			},
+		}
+
+		got, err := New(db).ListPipelineRuns(context.Background(), "pipeline-1", 2, &domain.PageCursor{CreatedAt: cursor})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.Equal(t, "run-1", got[0].ID)
+	})
+
+	t.Run("list by project builds status cursor query", func(t *testing.T) {
+		t.Parallel()
+
+		cursor := time.Now().UTC()
+		status := domain.WfStatusRunning
+		db := &mockDBTX{
+			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+				require.Contains(t, sql, "ARRAY['pipeline_' || $2::text]")
+				require.Contains(t, sql, "created_at < $3")
+				require.Contains(t, sql, "LIMIT $4")
+				require.Equal(t, []any{unitScopeProjectID, status, cursor, 5}, args)
+				return &mockRows{}, nil
+			},
+		}
+
+		_, err := New(db).ListPipelineRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), &status, 5, &domain.PageCursor{CreatedAt: cursor})
+		require.NoError(t, err)
+	})
+
+	t.Run("list methods wrap query scan and row errors", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name string
+			call func(*Queries) error
+			rows pgx.Rows
+			err  error
+			want string
+		}{
+			{name: "list query", call: func(q *Queries) error {
+				_, err := q.ListPipelineRuns(context.Background(), "pipeline-1", 2, nil)
+				return err
+			}, err: errors.New("query failed"), want: "list pipeline runs"},
+			{name: "list scan", call: func(q *Queries) error {
+				_, err := q.ListPipelineRuns(context.Background(), "pipeline-1", 2, nil)
+				return err
+			}, rows: &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("scan failed") }}}, want: "list pipeline runs scan"},
+			{name: "project rows", call: func(q *Queries) error {
+				_, err := q.ListPipelineRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, 2, nil)
+				return err
+			}, rows: &mockRows{err: errors.New("rows failed")}, want: "list pipeline runs by project rows"},
+			{name: "project scan", call: func(q *Queries) error {
+				_, err := q.ListPipelineRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID), nil, 2, nil)
+				return err
+			}, rows: &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("project scan failed") }}}, want: "list pipeline runs by project scan"},
+			{name: "parent scan", call: func(q *Queries) error {
+				_, err := q.GetPipelineRunsByParent(context.Background(), "parent-1")
+				return err
+			}, rows: &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("parent scan failed") }}}, want: "get pipeline runs by parent scan"},
+			{name: "parent rows", call: func(q *Queries) error {
+				_, err := q.GetPipelineRunsByParent(context.Background(), "parent-1")
+				return err
+			}, rows: &mockRows{err: errors.New("parent rows failed")}, want: "get pipeline runs by parent rows"},
+			{name: "stalled rows", call: func(q *Queries) error {
+				_, err := q.ListStalledPipelineRuns(context.Background(), time.Minute)
+				return err
+			}, rows: &mockRows{err: errors.New("stalled rows failed")}, want: "list stalled pipeline runs rows"},
+			{name: "stalled scan", call: func(q *Queries) error {
+				_, err := q.ListStalledPipelineRuns(context.Background(), time.Minute)
+				return err
+			}, rows: &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("stalled scan failed") }}}, want: "list stalled pipeline runs scan"},
+			{name: "tag scan", call: func(q *Queries) error {
+				_, err := q.ListPipelineRunsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "release", "v2", 2, nil)
+				return err
+			}, rows: &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("tag scan failed") }}}, want: "list pipeline runs by tag scan"},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				db := &mockDBTX{
+					queryFn: func(context.Context, string, ...any) (pgx.Rows, error) {
+						return tt.rows, tt.err
+					},
+				}
+				err := tt.call(New(db))
+				require.ErrorContains(t, err, tt.want)
+			})
+		}
+	})
+
+	t.Run("list by tag builds key-only and key-value filters", func(t *testing.T) {
+		t.Parallel()
+
+		cursor := time.Now().UTC()
+		calls := 0
+		db := &mockDBTX{
+			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+				calls++
+				switch calls {
+				case 1:
+					require.Contains(t, sql, "tags ? $2")
+					require.Equal(t, []any{unitScopeProjectID, "release", 3}, args)
+				case 2:
+					require.Contains(t, sql, "tags ->> $2 = $3")
+					require.Contains(t, sql, "created_at < $4")
+					require.Equal(t, []any{unitScopeProjectID, "release", "v2", cursor, 3}, args)
+				default:
+					require.Fail(t, "unexpected query")
+				}
+				return &mockRows{}, nil
+			},
+		}
+		q := New(db)
+
+		_, err := q.ListPipelineRunsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "release", "", 3, nil)
+		require.NoError(t, err)
+		_, err = q.ListPipelineRunsByTagScoped(context.Background(), scopedProject(unitScopeProjectID), "release", "v2", 3, &domain.PageCursor{CreatedAt: cursor})
+		require.NoError(t, err)
+		require.Equal(t, 2, calls)
+	})
+}
+
+func TestCreatePipelineRunBootstrapUnit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a running run and its steps are one statement", func(t *testing.T) {
+		t.Parallel()
+
+		var sent []any
+		db := &mockDBTX{
+			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+				require.Empty(t, sent, "one statement")
+				require.Contains(t, sql, "INSERT INTO runs")
+				require.Contains(t, sql, "INSERT INTO pipeline_step_runs")
+				sent = append([]any(nil), args...)
+				return &mockRow{scanFn: func(dest ...any) error {
+					*mustBe[*time.Time](dest[0]) = time.Now().UTC()
+					return nil
+				}}
+			},
+		}
+		run := &domain.PipelineRun{PipelineID: "pipeline-1", ProjectID: "project-1"}
+		stepRuns := []domain.PipelineStepRun{
+			{PipelineStepID: "step-1", StepRef: "build"},
+			{PipelineStepID: "step-2", StepRef: "deploy", Status: domain.StepCompleted, JobRunID: "run-1", Output: json.RawMessage(`{}`), Attempt: 2, Counted: true},
+		}
+
+		require.NoError(t, New(db).CreatePipelineRunBootstrap(context.Background(), run, stepRuns, time.Now().UTC(), 0))
+		require.Equal(t, domain.WfStatusRunning, run.Status)
+		require.NotNil(t, run.StartedAt)
+		require.Len(t, sent, 40)
+		assert.Equal(t, []string{"step-1", "step-2"}, sent[27])
+		assert.Equal(t, []*string{nil, new("run-1")}, sent[29])
+		assert.Equal(t, []string{"pending", "completed"}, sent[30])
+		assert.Equal(t, []*string{nil, new("{}")}, sent[33])
+		assert.Equal(t, []int{1, 2}, sent[37])
+		assert.Equal(t, []bool{false, true}, sent[38])
+	})
+
+	t.Run("an insert error is wrapped", func(t *testing.T) {
+		t.Parallel()
+
+		db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
+			return &mockRow{scanFn: func(...any) error { return errors.New("insert failed") }}
+		}}
+		err := New(db).CreatePipelineRunBootstrap(context.Background(), &domain.PipelineRun{}, nil, time.Now().UTC(), 0)
+		require.ErrorContains(t, err, "create pipeline run bootstrap")
+		require.ErrorContains(t, err, "insert failed")
+	})
+
+	t.Run("a run limit needs a transaction", func(t *testing.T) {
+		t.Parallel()
+
+		err := New(&mockDBTX{}).CreatePipelineRunBootstrap(context.Background(), &domain.PipelineRun{}, nil, time.Now().UTC(), 1)
+		require.ErrorIs(t, err, ErrTransactionUnsupported)
+	})
+}
+
+func TestUpdatePipelineRunStatusUnit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sorts allowed fields and normalizes raw json and empty error", func(t *testing.T) {
+		t.Parallel()
+
+		var capturedSQL string
+		var capturedArgs []any
+		db := &mockDBTX{
+			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+				capturedSQL = sql
+				capturedArgs = append([]any(nil), args...)
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			},
+		}
+		fields := map[string]any{
+			"payload":    json.RawMessage(`{}`),
+			"started_at": time.Unix(10, 0).UTC(),
+			"error":      "",
+		}
+
+		err := New(db).UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusPaused, domain.WfStatusRunning, fields)
+		require.NoError(t, err)
+		require.Contains(t, capturedSQL, "error = $4, payload = $5, started_at = $6")
+		require.Equal(t, []any{domain.WfStatusRunning, "run-1", domain.WfStatusPaused, nil, json.RawMessage(`{}`), time.Unix(10, 0).UTC()}, capturedArgs)
+	})
+
+	t.Run("rejects invalid transitions and disallowed fields", func(t *testing.T) {
+		t.Parallel()
+
+		q := New(&mockDBTX{})
+		err := q.UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusCompleted, domain.WfStatusRunning, nil)
+		require.ErrorContains(t, err, "invalid pipeline status transition")
+
+		err = q.UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusPaused, domain.WfStatusRunning, map[string]any{"status": "bad"})
+		require.Error(t, err)
+		var fieldErr *domain.FieldError
+		require.ErrorAs(t, err, &fieldErr)
+		require.Equal(t, "status", fieldErr.Field)
+	})
+
+	t.Run("handles idempotent zero-row update and conflict", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name          string
+			currentStatus domain.PipelineRunStatus
+			wantErr       string
+		}{
+			{name: "idempotent", currentStatus: domain.WfStatusRunning},
+			{name: "conflict", currentStatus: domain.WfStatusFailed, wantErr: "update pipeline run status conflict"},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				db := &mockDBTX{
+					execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+						return pgconn.NewCommandTag("UPDATE 0"), nil
+					},
+					queryRowFn: func(context.Context, string, ...any) pgx.Row {
+						return &mockRow{scanFn: func(dest ...any) error {
+							*mustBe[*domain.PipelineRunStatus](dest[0]) = tt.currentStatus
+							return nil
+						}}
+					},
+				}
+				err := New(db).UpdatePipelineRunStatus(context.Background(), "run-1", domain.WfStatusPaused, domain.WfStatusRunning, nil)
+				if tt.wantErr == "" {
+					require.NoError(t, err)
+					return
+				}
+				require.ErrorContains(t, err, tt.wantErr)
+			})
+		}
+	})
+}
+
+func TestPipelineRunMaintenanceQueries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("count active pipeline runs by version scans count", func(t *testing.T) {
+		t.Parallel()
+
+		db := &mockDBTX{
+			queryRowFn: func(_ context.Context, sql string, args ...any) pgx.Row {
+				require.Contains(t, sql, "pipeline_version_id = $2")
+				require.Equal(t, []any{"pipeline-1", "version-1"}, args)
+				return &mockRow{scanFn: func(dest ...any) error {
+					*mustBe[*int](dest[0]) = 3
+					return nil
+				}}
+			},
+		}
+
+		count, err := New(db).CountActivePipelineRunsByVersion(context.Background(), "pipeline-1", "version-1")
+		require.NoError(t, err)
+		require.Equal(t, 3, count)
+	})
+
+	t.Run("list active versions scans grouped counts", func(t *testing.T) {
+		t.Parallel()
+
+		db := &mockDBTX{
+			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+				require.Contains(t, sql, "COUNT(*) FILTER")
+				require.Equal(t, []any{"pipeline-1"}, args)
+				return &mockRows{scanFns: []func(dest ...any) error{
+					func(dest ...any) error {
+						*mustBe[*string](dest[0]) = "version-2"
+						*mustBe[*int](dest[1]) = 2
+						*mustBe[*int](dest[2]) = 2
+						*mustBe[*int](dest[3]) = 3
+						*mustBe[*int](dest[4]) = 5
+						return nil
+					},
+				}}, nil
+			},
+		}
+
+		got, err := New(db).ListActivePipelineVersions(context.Background(), "pipeline-1")
+		require.NoError(t, err)
+		require.Equal(t, []ActiveVersion{{VersionID: "version-2", Version: 2, Running: 2, Paused: 3, Total: 5}}, got)
+	})
+}

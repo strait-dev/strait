@@ -1,17 +1,17 @@
-import {
-  OrganizationDeleted,
-  OrganizationVerificationCode,
-} from "@strait/transactional";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { nanoid } from "nanoid";
 import z from "zod/v4";
-import { apiPath } from "@/lib/api-client.server";
 import { getAuth, getAuthPool } from "@/lib/auth.server";
-import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
+import { deleteBackendProjects } from "@/lib/delete-backend-projects.server";
+import {
+  organizationDeletedEmail,
+  organizationVerificationCodeEmail,
+} from "@/lib/emails";
 import { kvGet, kvGetDelete, kvSet, kvSetIfAbsent } from "@/lib/kv.server";
 import { ensureProjectTable } from "@/lib/project-handler";
-import { getResend } from "@/lib/resend.server";
+import { publicId, storedProjectIds } from "@/lib/public-id";
+import { sendEmail } from "@/lib/resend.server";
 import type {
   ResendOrganizationDeletionCodeResponseSchema,
   VerifyOrganizationDeletionResponseSchema,
@@ -24,6 +24,8 @@ import {
   VerifyOrganizationDeletionSchema,
 } from "@/lib/schema";
 import { authMiddleware } from "@/middlewares/auth";
+import { canOpenProject } from "@/middlewares/project-role";
+import { requireOrgOwner } from "@/middlewares/require-access";
 
 type ProjectRow = {
   id: string;
@@ -69,7 +71,7 @@ function remainingCooldownSeconds(stored: string | null): number {
  * @returns {Promise<Organization>} A promise resolving to the organization data.
  */
 const getFullOrganizationAuth = createServerFn({ method: "GET" })
-  .inputValidator((data: { organizationId: string }) =>
+  .validator((data: { organizationId: string }) =>
     z.object({ organizationId: z.string() }).parse(data)
   )
   .handler(async ({ data }) => {
@@ -97,7 +99,7 @@ const getFullOrganizationAuth = createServerFn({ method: "GET" })
  * @returns {Promise<Organization | null>} A promise resolving to the organization data.
  */
 export const setActiveOrganizationAuth = createServerFn({ method: "POST" })
-  .inputValidator((data: { organizationId: string }) =>
+  .validator((data: { organizationId: string }) =>
     z.object({ organizationId: z.string() }).parse(data)
   )
   .middleware([authMiddleware])
@@ -115,21 +117,30 @@ export const setActiveOrganizationAuth = createServerFn({ method: "POST" })
       throw new Error("Failed to set active organization");
     }
 
-    const projectResult = await getAuthPool().query<ProjectRow>(
-      `SELECT id
-       FROM project
-       WHERE organization_id = $1
-       ORDER BY created_at ASC
-       LIMIT 1`,
-      [data.organizationId]
-    );
-
-    const activeProjectId = projectResult.rows[0]?.id ?? null;
-
     const session = await auth.api.getSession({ headers });
     if (!session?.user?.id) {
       throw new Error("Unauthorized");
     }
+
+    const projectResult = await getAuthPool().query<ProjectRow>(
+      `SELECT id
+       FROM project
+       WHERE organization_id = $1
+       ORDER BY created_at ASC`,
+      [data.organizationId]
+    );
+
+    const membership = await Promise.all(
+      projectResult.rows.map(async (project) => {
+        try {
+          const projectId = publicId("prj", project.id);
+          return (await canOpenProject(projectId)) ? projectId : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    const activeProjectId = membership.find((id) => id !== null) ?? null;
 
     await getAuthPool().query(
       `UPDATE "user"
@@ -169,25 +180,7 @@ async function listOrganizationProjectIds(
     "SELECT id FROM project WHERE organization_id = $1 ORDER BY created_at ASC",
     [organizationId]
   );
-  return result.rows.map((row) => row.id);
-}
-
-async function deleteBackendProjects(projectIds: string[]): Promise<void> {
-  for (const projectId of projectIds) {
-    try {
-      await runWithSentryReport(
-        apiEffect(apiPath`/v1/projects/${projectId}`, {
-          method: "DELETE",
-          projectId,
-        })
-      );
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("(404)")) {
-        continue;
-      }
-      throw error;
-    }
-  }
+  return result.rows.map(({ id }) => publicId("prj", id));
 }
 
 async function clearActiveProjectIds(projectIds: string[]): Promise<void> {
@@ -198,7 +191,7 @@ async function clearActiveProjectIds(projectIds: string[]): Promise<void> {
     `UPDATE "user"
      SET "activeProjectId" = NULL
      WHERE "activeProjectId" = ANY($1::text[])`,
-    [projectIds]
+    [projectIds.flatMap(storedProjectIds)]
   );
 }
 
@@ -209,12 +202,13 @@ async function clearActiveProjectIds(projectIds: string[]): Promise<void> {
 export const requestOrganizationDeletionServerFn = createServerFn({
   method: "POST",
 })
-  .inputValidator((data: z.infer<typeof RequestOrganizationDeletionSchema>) =>
+  .validator((data: z.infer<typeof RequestOrganizationDeletionSchema>) =>
     RequestOrganizationDeletionSchema.parse(data)
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const cooldownKey = deletionCooldownKey(organizationId, context.user.id);
     const lastRequestTime = await kvGet(cooldownKey);
@@ -265,11 +259,10 @@ export const requestOrganizationDeletionServerFn = createServerFn({
       }
     );
 
-    await getResend().emails.send({
-      from: "Strait <noreply@strait.dev>",
+    await sendEmail({
       to: context.user.email,
       subject: `Verification code for organization deletion of ${organization.name}`,
-      react: OrganizationVerificationCode({
+      ...organizationVerificationCodeEmail({
         name: context.user.name,
         organizationName: organization.name,
         verificationCode,
@@ -289,11 +282,12 @@ export const requestOrganizationDeletionServerFn = createServerFn({
 export const verifyOrganizationDeletionServerFn = createServerFn({
   method: "POST",
 })
-  .inputValidator((data: z.infer<typeof VerifyOrganizationDeletionSchema>) =>
+  .validator((data: z.infer<typeof VerifyOrganizationDeletionSchema>) =>
     VerifyOrganizationDeletionSchema.parse(data)
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
+    await requireOrgOwner(context.user.id, data.organizationId);
     const key = deletionCodeKey(data.organizationId, context.user.id);
     const storedCode = await kvGetDelete(key);
 
@@ -330,12 +324,13 @@ export const verifyOrganizationDeletionServerFn = createServerFn({
 export const deleteOrganizationWithTokenServerFn = createServerFn({
   method: "POST",
 })
-  .inputValidator((data: z.infer<typeof DeleteOrganizationWithTokenSchema>) =>
+  .validator((data: z.infer<typeof DeleteOrganizationWithTokenSchema>) =>
     DeleteOrganizationWithTokenSchema.parse(data)
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId, verificationToken, nextOrganizationId } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const tokenKey = deletionTokenKey(
       organizationId,
@@ -402,11 +397,10 @@ export const deleteOrganizationWithTokenServerFn = createServerFn({
       headers,
     });
 
-    await getResend().emails.send({
-      from: "Strait <hello@usestrait.com>",
+    await sendEmail({
       to: context.user.email,
       subject: "Organization deleted successfully",
-      react: OrganizationDeleted({
+      ...organizationDeletedEmail({
         name: context.user.name,
       }),
     });
@@ -426,13 +420,13 @@ export const deleteOrganizationWithTokenServerFn = createServerFn({
 export const resendOrganizationDeletionCodeServerFn = createServerFn({
   method: "POST",
 })
-  .inputValidator(
-    (data: z.infer<typeof ResendOrganizationDeletionCodeSchema>) =>
-      ResendOrganizationDeletionCodeSchema.parse(data)
+  .validator((data: z.infer<typeof ResendOrganizationDeletionCodeSchema>) =>
+    ResendOrganizationDeletionCodeSchema.parse(data)
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const cooldownKey = deletionCooldownKey(organizationId, context.user.id);
     const lastRequestTime = await kvGet(cooldownKey);
@@ -478,11 +472,10 @@ export const resendOrganizationDeletionCodeServerFn = createServerFn({
       }
     );
 
-    await getResend().emails.send({
-      from: "Strait <hello@usestrait.com>",
+    await sendEmail({
       to: context.user.email,
       subject: `Verification code for organization deletion of ${organization.name}`,
-      react: OrganizationVerificationCode({
+      ...organizationVerificationCodeEmail({
         name: context.user.name,
         organizationName: organization.name,
         verificationCode,
@@ -502,13 +495,13 @@ export const resendOrganizationDeletionCodeServerFn = createServerFn({
 export const deleteLastOrganizationWithTokenServerFn = createServerFn({
   method: "POST",
 })
-  .inputValidator(
-    (data: z.infer<typeof DeleteLastOrganizationWithTokenSchema>) =>
-      DeleteLastOrganizationWithTokenSchema.parse(data)
+  .validator((data: z.infer<typeof DeleteLastOrganizationWithTokenSchema>) =>
+    DeleteLastOrganizationWithTokenSchema.parse(data)
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId, verificationToken } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const tokenKey = deletionTokenKey(
       organizationId,
@@ -565,11 +558,10 @@ export const deleteLastOrganizationWithTokenServerFn = createServerFn({
     });
 
     try {
-      await getResend().emails.send({
-        from: "Strait <hello@usestrait.com>",
+      await sendEmail({
         to: context.user.email,
         subject: "Organization deleted successfully",
-        react: OrganizationDeleted({
+        ...organizationDeletedEmail({
           name: context.user.name,
         }),
       });

@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
 )
 
 func (q *Queries) GetEndpointCircuitState(ctx context.Context, endpointURL string) (*domain.EndpointCircuitState, error) {
@@ -26,8 +26,19 @@ func (q *Queries) getEndpointCircuitState(ctx context.Context, endpointURL strin
 		WHERE endpoint_url = $1
 	`
 
+	state, err := scanEndpointCircuitState(q.db.QueryRow(ctx, sql, endpointURL))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
+		}
+		return nil, fmt.Errorf("query endpoint circuit state: %w", err)
+	}
+	return state, nil
+}
+
+func scanEndpointCircuitState(scanner scanTarget) (*domain.EndpointCircuitState, error) {
 	var state domain.EndpointCircuitState
-	err := q.db.QueryRow(ctx, sql, endpointURL).Scan(
+	if err := scanner.Scan(
 		&state.EndpointURL,
 		&state.State,
 		&state.ConsecutiveFailures,
@@ -35,14 +46,9 @@ func (q *Queries) getEndpointCircuitState(ctx context.Context, endpointURL strin
 		&state.HalfOpenUntil,
 		&state.UpdatedAt,
 		&state.CreatedAt,
-	)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("query endpoint circuit state: %w", err)
+	); err != nil {
+		return nil, err
 	}
-
 	return &state, nil
 }
 
@@ -95,16 +101,7 @@ func (q *Queries) canDispatchEndpointLocked(ctx context.Context, endpointURL str
 		WHERE NOT EXISTS (SELECT 1 FROM maybe_reset)
 	`
 
-	var state domain.EndpointCircuitState
-	err := q.db.QueryRow(ctx, sql, endpointURL, now).Scan(
-		&state.EndpointURL,
-		&state.State,
-		&state.ConsecutiveFailures,
-		&state.OpenedAt,
-		&state.HalfOpenUntil,
-		&state.UpdatedAt,
-		&state.CreatedAt,
-	)
+	state, err := scanEndpointCircuitState(q.db.QueryRow(ctx, sql, endpointURL, now))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The row disappeared between the fast read and locked slow path.
@@ -115,7 +112,7 @@ func (q *Queries) canDispatchEndpointLocked(ctx context.Context, endpointURL str
 	}
 
 	// If the circuit is still open (half_open_until is in the future), reject.
-	if endpointCircuitCoolingDown(&state, now) {
+	if endpointCircuitCoolingDown(state, now) {
 		return false, state.HalfOpenUntil, nil
 	}
 
@@ -200,4 +197,34 @@ func (q *Queries) RecordEndpointCircuitSuccess(ctx context.Context, endpointURL 
 	}
 
 	return nil
+}
+
+// EndpointCircuitKept is how long the circuit of an endpoint is kept after its last change.
+const EndpointCircuitKept = 30 * 24 * time.Hour
+
+// SweepIdleCircuits deletes up to limit circuits that did not change for EndpointCircuitKept and do not hold their
+// endpoint back. An endpoint without a row has a closed circuit, as a new endpoint does. The rows are keyed by a hash
+// that names no project, so this is also what removes the rows of a deleted project.
+func (q *Queries) SweepIdleCircuits(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepIdleCircuits")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep idle circuits: %w", err)
+	}
+	// The rows are locked in key order, as the close of a batch of circuits locks them, and the lock tests them again,
+	// so a circuit that a call changes while the statement waits for it is kept.
+	tag, err := q.db.Exec(ctx, `
+		DELETE FROM endpoint_circuit_state
+		WHERE endpoint_url IN (
+			SELECT endpoint_url FROM endpoint_circuit_state
+			WHERE updated_at < now() - make_interval(secs => $1::float8)
+			  AND (half_open_until IS NULL OR half_open_until < now())
+			ORDER BY endpoint_url
+			LIMIT $2
+			FOR UPDATE)`, EndpointCircuitKept.Seconds(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("sweep idle circuits: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }

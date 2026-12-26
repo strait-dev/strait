@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Dialog,
   DialogClose,
@@ -8,12 +8,12 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@strait/ui/components/dialog";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { Textarea } from "@strait/ui/components/textarea";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/dialog";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { Textarea } from "@setluca/ui/components/textarea";
+import { toast } from "@setluca/ui/components/toast";
 import { useForm } from "@tanstack/react-form";
 import { z } from "zod/v4";
 import type { Project } from "@/hooks/api/types";
@@ -60,9 +60,9 @@ const CreateProjectDialog = ({
             description: parsed.description,
           }),
           {
-            loading: "Creating project...",
-            success: "Project created successfully!",
-            error: "Failed to create project. Please try again.",
+            loading: "Creating project…",
+            success: "Project created",
+            error: "Unable to create project. Try again.",
           }
         );
 
@@ -90,7 +90,7 @@ const CreateProjectDialog = ({
           <DialogHeader>
             <DialogTitle>Create new project</DialogTitle>
             <DialogDescription>
-              Projects organize your jobs, workflows, and runs within an
+              Projects organize your jobs, pipelines, and runs within an
               organization.
             </DialogDescription>
           </DialogHeader>
@@ -178,7 +178,7 @@ const CreateProjectDialog = ({
                     <HugeiconsIcon className="size-4" icon={PlusIcon} />
                   )}
                   {isSubmitting || isPending
-                    ? "Creating project..."
+                    ? "Creating project…"
                     : "Create project"}
                 </Button>
               )}

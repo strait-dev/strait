@@ -5,29 +5,17 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
-import type { APIKey, ListParams, PaginatedResponse } from "@/hooks/api/types";
+import type { ListParams } from "@/hooks/api/types";
+import { useResourceMutation } from "@/hooks/api/use-resource-mutation";
 import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { getPostHog } from "@/lib/analytics";
-import { apiPath } from "@/lib/api-client.server";
+import { API_KEY_PERMISSIONS } from "@/lib/api-key-permissions";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import {
-  requireActiveProjectAccess,
-  requireActiveProjectAdmin,
-} from "@/middlewares/require-access";
+import { requireActiveProjectAccess } from "@/middlewares/require-access";
 
-const allowedApiKeyScopes = new Set([
-  "jobs:read",
-  "jobs:write",
-  "jobs:trigger",
-  "runs:read",
-  "workflows:read",
-  "workflows:write",
-  "webhooks:read",
-  "webhooks:write",
-  "api-keys:manage",
-]);
+const allowedApiKeyScopes = new Set<string>(API_KEY_PERMISSIONS);
 
 function validateApiKeyScopes(scopes: string[]): void {
   if (scopes.length === 0) {
@@ -41,28 +29,27 @@ function validateApiKeyScopes(scopes: string[]): void {
 }
 
 const fetchApiKeys = createServerFn({ method: "GET" })
-  .inputValidator((data: ListParams) => data)
+  .validator((data: ListParams) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     await requireActiveProjectAccess(context);
     return await runWithSentryReport(
-      apiEffect<PaginatedResponse<APIKey>>("/v1/api-keys", {
-        params: { limit: data.limit, cursor: data.cursor },
+      apiEffect("GET", "/v2/api-keys", {
+        query: { limit: data.limit, cursor: data.cursor },
       })
     );
   });
 
 const createApiKeyFn = createServerFn({ method: "POST" })
-  .inputValidator(
+  .validator(
     (data: { name: string; scopes: string[]; expiresInDays?: number }) => data
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
-    const projectId = await requireActiveProjectAdmin(context);
+    const projectId = await requireActiveProjectAccess(context);
     validateApiKeyScopes(data.scopes);
     return await runWithSentryReport(
-      apiEffect<APIKey & { key: string }>("/v1/api-keys", {
-        method: "POST",
+      apiEffect("POST", "/v2/api-keys", {
         body: {
           name: data.name,
           project_id: projectId,
@@ -74,15 +61,39 @@ const createApiKeyFn = createServerFn({ method: "POST" })
   });
 
 const revokeApiKeyFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { keyId: string }) => data)
+  .validator((data: { keyId: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
-    await requireActiveProjectAdmin(context);
-    return await runWithSentryReport(
-      apiEffect<void>(apiPath`/v1/api-keys/${data.keyId}`, {
-        method: "DELETE",
+    await requireActiveProjectAccess(context);
+    await runWithSentryReport(
+      apiEffect("DELETE", "/v2/api-keys/{api_key_id}", {
+        path: { api_key_id: data.keyId },
       })
     );
+  });
+
+const rotateApiKeyFn = createServerFn({ method: "POST" })
+  .validator((data: { keyId: string; graceSecs: number }) => data)
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }): Promise<{ key: string }> => {
+    await requireActiveProjectAccess(context);
+    const { key } = await runWithSentryReport(
+      apiEffect("POST", "/v2/api-keys/{api_key_id}/rotate", {
+        path: { api_key_id: data.keyId },
+        body: { grace_period_secs: data.graceSecs },
+      })
+    );
+    return { key };
+  });
+
+export const useRotateApiKey = () =>
+  useResourceMutation({
+    event: "api_key_rotated",
+    mutate: (data: { keyId: string; graceSecs: number }) =>
+      rotateApiKeyFn({ data }),
+    keys: [queryKeys.apiKeys._def],
+    failed: "The key was not rotated.",
+    secret: true,
   });
 
 export const apiKeysQueryOptions = (search?: ListParams) =>
@@ -98,6 +109,8 @@ export const useCreateApiKey = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ["apiKeys", "create"],
+    // The answer holds the key itself, so it must not stay in the mutation cache.
+    gcTime: 0,
     mutationFn: (data: {
       name: string;
       scopes: string[];

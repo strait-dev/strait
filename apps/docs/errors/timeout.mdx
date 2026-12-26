@@ -1,31 +1,34 @@
 ---
 title: "strait.timeout"
-description: "One attempt of a call took longer than the client's timeout."
+description: "One attempt of a call took longer than the client's timeout, or a run did not end while you waited for it."
 ---
 
 **Raised as:** A `StraitError` from the client or the run context (`@strait/ts`). Its message links here.
 
 ## What it means
 
-One attempt of a call took longer than the client's timeout.
+One attempt of a call took longer than the client's timeout, or a run did not end while you waited for it. The run goes on.
 
 ## When it happens
 
-- The server or the network was slow. The default timeout is 30000 ms.
+- The server or the network was slow. The default timeout of a request is 30 seconds.
+- `run.output()` or `run.result()` waited for its `timeout`, by default 5 minutes, and the run had not ended.
 
 ## What to do
 
-- Raise `timeoutMs` in `createClient()`, or `STRAIT_TIMEOUT_MS` for `createClientFromEnv()`.
+- For a slow request, raise `timeout` in `createClient()`.
+- For a long run, pass a longer `timeout` to `run.output()`, or keep `run.id` and read the run later.
 - Check the network.
 
 ## Example
 
 ```ts
 import { createClient } from "@strait/ts";
+import { summarize } from "./jobs";
 
-const client = createClient({
-  baseUrl: "https://api.strait.dev",
-  apiKey: process.env.STRAIT_API_KEY ?? "",
-  timeoutMs: 60_000,
-});
+const strait = createClient({ timeout: "1m" });
+
+const run = await strait.trigger(summarize, { text: "a long text" });
+const { summary } = await run.output({ timeout: "30m" });
+console.log(summary);
 ```

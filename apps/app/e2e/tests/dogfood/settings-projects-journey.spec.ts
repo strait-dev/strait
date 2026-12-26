@@ -82,11 +82,9 @@ test.describe("Dogfood settings and project journeys", () => {
         "Default project",
         secondProjectName
       );
-      await expect(page.getByText("Project created successfully!")).toBeVisible(
-        {
-          timeout: 15_000,
-        }
-      );
+      await expect(page.getByText("Project created")).toBeVisible({
+        timeout: 15_000,
+      });
       await expect(
         page.getByRole("button", { name: secondProjectName }).first()
       ).toBeVisible({ timeout: 15_000 });
@@ -163,6 +161,10 @@ async function switchProject(
   const option = page.getByRole("menuitemcheckbox", { name: targetName });
   await openProjectMenu(page, currentName, option);
   await option.click();
+  // The menu shows the new name before the switch is saved.
+  await expect(page.getByText(`Now in ${targetName}`)).toBeVisible({
+    timeout: 15_000,
+  });
 }
 
 async function openProjectMenu(
@@ -176,7 +178,11 @@ async function openProjectMenu(
   await expect(trigger).toBeEnabled({ timeout: 15_000 });
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await trigger.click();
-    if (await expectedItem.isVisible({ timeout: 2000 }).catch(() => false)) {
+    const opened = await expectedItem
+      .waitFor({ state: "visible", timeout: 3000 })
+      .then(() => true)
+      .catch(() => false);
+    if (opened) {
       break;
     }
   }

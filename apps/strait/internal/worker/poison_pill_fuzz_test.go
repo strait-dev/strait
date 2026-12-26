@@ -2,16 +2,15 @@ package worker
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // FuzzErrorHash verifies that errorHash never panics on arbitrary input and
@@ -83,7 +82,7 @@ func FuzzErrorHashRuneBoundary(f *testing.F) {
 		if prefixLen < 0 || prefixLen > 300 {
 			return
 		}
-		if len(runeStr) == 0 {
+		if runeStr == "" {
 			return
 		}
 
@@ -94,9 +93,13 @@ func FuzzErrorHashRuneBoundary(f *testing.F) {
 			16)
 
 		// If the input has > 200 runes, the hash should match the first-200-runes hash.
-		runes := []rune(input)
-		if len(runes) > 200 {
-			truncated := string(runes[:200])
+		// Cut by byte offset: a round trip through []rune would change invalid bytes.
+		offsets := make([]int, 0, len(input))
+		for i := range input {
+			offsets = append(offsets, i)
+		}
+		if len(offsets) > 200 {
+			truncated := input[:offsets[200]]
 			hTrunc := errorHash(truncated)
 			assert.Equal(t,
 				hTrunc,
@@ -133,10 +136,11 @@ func FuzzPoisonPillDetection(f *testing.F) {
 
 		st := &mockExecutorStore{}
 		exec := NewExecutor(ExecutorConfig{
-			Pool:         NewPool(10),
-			Queue:        &mockExecQueue{},
-			Store:        st,
-			PollInterval: time.Hour,
+			JWTSigningKey: testRunTokenKey,
+			Pool:          NewPool(10),
+			Queue:         &mockExecQueue{},
+			Store:         st,
+			PollInterval:  time.Hour,
 		})
 
 		var thresholdPtr *int
@@ -154,10 +158,11 @@ func FuzzPoisonPillDetection(f *testing.F) {
 		}
 
 		run := &domain.JobRun{
-			ID:       "fuzz-run",
-			JobID:    "fuzz-job",
-			Attempt:  attempt,
-			Metadata: meta,
+			ProjectID: testProjectID,
+			ID:        "fuzz-run",
+			JobID:     "fuzz-job",
+			Attempt:   attempt,
+			Metadata:  meta,
 		}
 		job := &domain.Job{
 			ID:                  "fuzz-job",
@@ -176,15 +181,15 @@ func FuzzPoisonPillDetection(f *testing.F) {
 		assert.False(t,
 			last.to !=
 				domain.
-					StatusQueued &&
+					RunStateQueued &&
 				last.
-					to != domain.StatusDeadLetter,
+					to != domain.RunStateDeadLetter,
 		)
 
 		// Invariant: status must be queued (retry) or dead_letter (terminal).
 
 		// Invariant: if retrying, attempt must be incremented.
-		if last.to == domain.StatusQueued {
+		if last.to == domain.RunStateQueued {
 			nextAttempt, ok := last.fields["attempt"].(int)
 			require.True(t,
 				ok)
@@ -208,7 +213,7 @@ func FuzzPoisonPillDetection(f *testing.F) {
 		}
 
 		// Invariant: if status is dead_letter, finished_at must be set.
-		if last.to == domain.StatusDeadLetter {
+		if last.to == domain.RunStateDeadLetter {
 			if _, ok := last.fields["finished_at"]; !ok {
 				assert.Fail(t,
 
@@ -229,10 +234,11 @@ func FuzzPoisonPillDifferentErrors(f *testing.F) {
 	f.Fuzz(func(t *testing.T, errA, errB string) {
 		st := &mockExecutorStore{}
 		exec := NewExecutor(ExecutorConfig{
-			Pool:         NewPool(10),
-			Queue:        &mockExecQueue{},
-			Store:        st,
-			PollInterval: time.Hour,
+			JWTSigningKey: testRunTokenKey,
+			Pool:          NewPool(10),
+			Queue:         &mockExecQueue{},
+			Store:         st,
+			PollInterval:  time.Hour,
 		})
 
 		threshold := 2
@@ -246,7 +252,8 @@ func FuzzPoisonPillDifferentErrors(f *testing.F) {
 		// First failure with errA.
 		endpointA := &domain.EndpointError{StatusCode: 500, Body: errA}
 		run1 := &domain.JobRun{
-			ID: "fuzz-run", JobID: "fuzz-job", Attempt: 1,
+			ProjectID: testProjectID,
+			ID:        "fuzz-run", JobID: "fuzz-job", Attempt: 1,
 			Metadata: map[string]string{},
 		}
 		exec.handleFailure(context.Background(), run1, job, policy, endpointA, nil)
@@ -256,7 +263,8 @@ func FuzzPoisonPillDifferentErrors(f *testing.F) {
 		// Second failure with errB.
 		endpointB := &domain.EndpointError{StatusCode: 500, Body: errB}
 		run2 := &domain.JobRun{
-			ID: "fuzz-run", JobID: "fuzz-job", Attempt: 2,
+			ProjectID: testProjectID,
+			ID:        "fuzz-run", JobID: "fuzz-job", Attempt: 2,
 			Metadata: copyMap(meta1),
 		}
 		exec.handleFailure(context.Background(), run2, job, policy, endpointB, nil)
@@ -269,7 +277,7 @@ func FuzzPoisonPillDifferentErrors(f *testing.F) {
 		if hashA == hashB {
 			assert.Equal(t,
 				domain.
-					StatusDeadLetter,
+					RunStateDeadLetter,
 				last.
 					to)
 
@@ -277,7 +285,7 @@ func FuzzPoisonPillDifferentErrors(f *testing.F) {
 		} else {
 			assert.Equal(t,
 				domain.
-					StatusQueued,
+					RunStateQueued,
 				last.to)
 
 			// Different hash: count resets to 1, should retry.
@@ -348,13 +356,13 @@ func isValidInt(s string) bool {
 func FuzzErrorHashCollisions(f *testing.F) {
 	f.Add("error 1", "error 2")
 	f.Add("same", "same")
-	f.Add(fmt.Sprintf("endpoint returned 500: %s", strings.Repeat("x", 200)),
-		fmt.Sprintf("endpoint returned 500: %s", strings.Repeat("y", 200)))
+	f.Add("endpoint returned 500: "+strings.Repeat("x", 200),
+		"endpoint returned 500: "+strings.Repeat("y", 200))
 
 	seen := make(map[string]string) // hash -> first input that produced it
 	var collisions int
 
-	f.Fuzz(func(t *testing.T, a, b string) {
+	f.Fuzz(func(_ *testing.T, a, b string) {
 		ha := errorHash(a)
 		hb := errorHash(b)
 

@@ -8,8 +8,11 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
+// lockPollInterval is how often a waiter asks again for a plan limit lock.
+const lockPollInterval = 5 * time.Millisecond
+
 func (q *Queries) acquirePlanLimitLock(ctx context.Context, key string) error {
-	ticker := time.NewTicker(5 * time.Millisecond)
+	ticker := time.NewTicker(lockPollInterval)
 	defer ticker.Stop()
 
 	for {
@@ -30,7 +33,7 @@ func (q *Queries) acquirePlanLimitLock(ctx context.Context, key string) error {
 }
 
 // EnforceCronScheduleLimit serializes org-wide cron schedule quota checks for
-// jobs and workflows. Callers that are about to create or add a cron schedule
+// jobs and pipelines. Callers that are about to create or add a cron schedule
 // must invoke this inside the same transaction as the following write.
 func (q *Queries) EnforceCronScheduleLimit(ctx context.Context, orgID string, maxSchedules int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.EnforceCronScheduleLimit")

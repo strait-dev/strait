@@ -2,10 +2,13 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"strings"
+	"testing"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -13,13 +16,35 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.41.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
+)
+
+const (
+	schemeHTTP = "http"
 )
 
 // Init sets up OpenTelemetry tracing with an OTLP HTTP exporter.
 // Returns a shutdown function that should be deferred.
-// If endpoint is empty, tracing is disabled (noop).
+// If endpoint is empty, no span is recorded and the trace context of a caller is still passed on.
 func Init(ctx context.Context, serviceName, endpoint, environment string) (func(context.Context) error, error) {
+	return InitWithOptions(ctx, serviceName, endpoint, environment, TraceOptions{SampleRate: 1})
+}
+
+// TraceOptions tunes trace export.
+type TraceOptions struct {
+	// SampleRate is the fraction of traces exported, chosen by trace id.
+	// Error spans are exported whatever the rate. See NewTraceSampler.
+	SampleRate float64
+	// QueueSize bounds the export queue; zero means DefaultSpanQueueSize.
+	QueueSize int
+}
+
+// InitWithOptions is Init with a sampling rate and a queue bound.
+func InitWithOptions(ctx context.Context, serviceName, endpoint, environment string, opts TraceOptions) (func(context.Context) error, error) {
+	// Set without an exporter too: the trace of a caller goes through this server to the code it calls,
+	// whether or not this server reports spans of its own.
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+
 	if endpoint == "" {
 		slog.Info("otel tracing disabled (no endpoint configured)")
 		return func(context.Context) error { return nil }, nil
@@ -27,15 +52,18 @@ func Init(ctx context.Context, serviceName, endpoint, environment string) (func(
 
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return nil, fmt.Errorf("parse otel trace endpoint: %w", err)
+		return nil, otlpEndpointParseError("trace", err)
 	}
-	opts := []otlptracehttp.Option{
+	if err := refuseExportFromTest(u); err != nil {
+		return nil, err
+	}
+	exporterOpts := []otlptracehttp.Option{
 		otlptracehttp.WithEndpoint(u.Host),
 	}
-	if u.Scheme == "http" {
-		opts = append(opts, otlptracehttp.WithInsecure())
+	if u.Scheme == schemeHTTP {
+		exporterOpts = append(exporterOpts, otlptracehttp.WithInsecure())
 	}
-	exporter, err := otlptracehttp.New(ctx, opts...)
+	exporter, err := otlptracehttp.New(ctx, exporterOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("create otlp exporter: %w", err)
 	}
@@ -59,19 +87,47 @@ func Init(ctx context.Context, serviceName, endpoint, environment string) (func(
 	}
 
 	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter),
+		sdktrace.WithSampler(NewTraceSampler(opts.SampleRate)),
+		sdktrace.WithIDGenerator(NewSpanIDGenerator()),
+		sdktrace.WithSpanProcessor(NewBoundedSpanProcessor(scrubbingExporter{exporter}, opts.QueueSize, otel.Meter("strait/telemetry"), slog.Default())),
 		sdktrace.WithResource(res),
 	)
 
 	otel.SetTracerProvider(tp)
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
-		propagation.TraceContext{},
-		propagation.Baggage{},
-	))
 
 	slog.Info("otel tracing enabled", "endpoint", redactOTLPEndpoint(u))
 
 	return tp.Shutdown, nil
+}
+
+// ErrExportFromTest is the refusal to build an exporter in a test binary.
+var ErrExportFromTest = errors.New("a test exports telemetry only to this machine; record it with internal/testutil/telemetrytest")
+
+// refuseExportFromTest keeps the telemetry of a test on the machine: an endpoint from the
+// environment of the developer or of CI must not receive it.
+func refuseExportFromTest(u *url.URL) error {
+	if !testing.Testing() {
+		return nil
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return ErrExportFromTest
+}
+
+// otlpEndpointParseError reports an unusable OTLP endpoint without repeating
+// the endpoint: a url.Error carries the whole raw URL, which can include
+// credentials in its userinfo or query.
+func otlpEndpointParseError(kind string, err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		return fmt.Errorf("parse otel %s endpoint: %w", kind, urlErr.Err)
+	}
+	return fmt.Errorf("parse otel %s endpoint: %w", kind, err)
 }
 
 func redactOTLPEndpoint(u *url.URL) string {
@@ -93,6 +149,7 @@ func redactOTLPEndpoint(u *url.URL) string {
 	return redacted.String()
 }
 
+//nolint:cyclop,gocyclo // one list of credential parameter names
 func isCredentialQueryKey(key string) bool {
 	key = strings.ToLower(key)
 	switch key {

@@ -11,8 +11,8 @@ import (
 
 func TestIdempotencyAdvisoryKey_Stable(t *testing.T) {
 	t.Parallel()
-	a := idempotencyAdvisoryKey("proj-1", "key-abc")
-	b := idempotencyAdvisoryKey("proj-1", "key-abc")
+	a := idempotencyAdvisoryKeys("proj-1", "key-abc")
+	b := idempotencyAdvisoryKeys("proj-1", "key-abc")
 	require.Equal(
 		t, b, a)
 }
@@ -29,20 +29,21 @@ func TestIdempotencyAdvisoryKey_DifferentPairsDiffer(t *testing.T) {
 	}
 	seen := make(map[int64][2]string, len(pairs))
 	for _, p := range pairs {
-		k := idempotencyAdvisoryKey(p[0], p[1])
-		if prev, ok := seen[k]; ok {
-			require.Failf(t, "test failure",
+		for _, k := range idempotencyAdvisoryKeys(p[0], p[1]) {
+			if prev, ok := seen[k]; ok {
+				require.Failf(t, "test failure",
 
-				"advisory key collision: %v vs %v -> %d", prev, p, k)
+					"advisory key collision: %v vs %v -> %d", prev, p, k)
+			}
+			seen[k] = p
 		}
-		seen[k] = p
 	}
 }
 
 func TestIdempotencyAdvisoryKey_NoSeparatorInjection(t *testing.T) {
 	t.Parallel()
-	a := idempotencyAdvisoryKey("a", "b:c")
-	b := idempotencyAdvisoryKey("a:b", "c")
+	a := idempotencyAdvisoryKeys("a", "b:c")
+	b := idempotencyAdvisoryKeys("a:b", "c")
 	require.NotEqual(t, b, a)
 }
 

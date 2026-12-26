@@ -3,7 +3,7 @@ title: Observability
 description: Metrics, traces, profiling, error reporting, and the Sentry tag taxonomy Strait emits.
 ---
 
-Strait exposes the same telemetry surface in both editions: Prometheus metrics, OpenTelemetry traces, Pyroscope profiling, and Sentry error reporting. Each is opt-in via environment variables. Nothing is uploaded anywhere unless you configure an endpoint.
+Strait exposes a single telemetry surface: Prometheus metrics, OpenTelemetry traces, Pyroscope profiling, and Sentry error reporting. Each is opt-in via environment variables. Nothing is uploaded anywhere unless you configure an endpoint.
 
 ## Prometheus metrics
 
@@ -22,19 +22,108 @@ curl http://localhost:8080/metrics \
   -H "X-Internal-Secret: $INTERNAL_SECRET"
 ```
 
-Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and workflow throughput, API ingress, triggers and webhooks, and audit events.
+When Strait runs as [separate processes](/guides/deployment#process-modes), scrape every one of them. An `engine` and a `gateway` serve `/metrics` on `OPS_PORT` (`8081`), with the same secret. The queue, scheduler, webhook, and database watchdog series come from the engines, and the `strait_grpc_worker_*` series from the gateways.
+
+The [Metric Reference](/operations/metrics) lists every metric with its type and meaning.
+
+Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and pipeline throughput, API ingress, triggers and webhooks, code-first workflows, and audit events.
 
 Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_MAX` based on what the dashboards show under your real load. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
+
+### Renamed and removed series
+
+Release note: several series are now exported under their declared names, so queries written against the old names return no data. Update your own rules and dashboards when you upgrade. The ones shipped in `apps/strait/monitoring/` already use the new names.
+
+Gauges lost the `_ratio` suffix. For example, `strait_queue_depth_ratio` is now `strait_queue_depth`. This applies to:
+
+| Area | Series, under the new name |
+| --- | --- |
+| Queue | `strait_queue_depth`, `strait_queue_depth_per_job`, `strait_dlq_depth`, `strait_queue_backpressure_tokens_available`, `strait_queue_pgque_consumer_lag_ticks`, `strait_queue_index_dead_items` |
+| Workers | `strait_worker_pool_active`, `strait_worker_pool_idle`, `strait_worker_pool_running`, `strait_worker_pool_waiting` |
+| Database and Redis | `strait_db_pool_acquired_conns`, `strait_db_pool_idle_conns`, `strait_db_pool_total_conns`, `strait_db_pool_max_conns`, `strait_db_pool_acquire_waits_total`, `strait_db_pool_acquire_wait_seconds_total`, `strait_db_idle_in_txn_count`, `strait_db_oldest_xmin_age_txids`, `strait_db_stale_replication_slots`, `strait_redis_pool_active` |
+| Delivery and export | `strait_webhook_backlog_depth`, `strait_clickhouse_exporter_pending` |
+| Audit | `strait_audit_siem_breaker_state`, `strait_audit_drainer_queue_depth`, `strait_audit_drainer_queue_capacity` |
+
+The two execution trace histograms are now called dispatch trace, and record seconds instead of milliseconds, so divide any threshold on them by 1000. The labels did not change:
+
+| Old names | New name |
+| --- | --- |
+| `strait_dispatch_trace_dispatch_duration_milliseconds`, `strait_dispatch_trace_dispatch_duration_seconds` | `strait_dispatch_trace_dispatch_duration_seconds` |
+| `strait_dispatch_trace_queue_wait_duration_milliseconds`, `strait_dispatch_trace_queue_wait_duration_seconds` | `strait_dispatch_trace_queue_wait_duration_seconds` |
+
+Other changes to account for:
+
+- `strait_webhook_circuit_breaker_state_ratio` is removed. `strait_webhook_circuit_breaker_endpoints{state}` counts the endpoints on a node whose breaker is `open` or `half_open`. The endpoint host is in the delivery logs, not on a label.
+- `strait_db_pool_acquired`, `strait_db_pool_idle`, `strait_db_pool_total`, and `strait_db_pool_wait_count` are removed. They repeated `strait_db_pool_acquired_conns`, `strait_db_pool_idle_conns`, `strait_db_pool_total_conns`, and `strait_db_pool_acquire_waits_total`, with values up to five minutes old. The series that stay are read from the pool at each scrape.
+- `strait_queue_backpressure_tokens_available` is the lowest balance across all projects.
+- `strait_dispatch_duration_seconds`, `strait_queue_visibility_timeout_expirations_total`, `strait_queue_concurrency_utilization`, and `strait_endpoint_health_score` are removed. None of them was ever recorded. Use `strait_worker_dispatch_duration_seconds` for dispatch latency and `strait_queue_heartbeat_reclaims_total` for runs taken from a worker that went quiet.
+- `strait_worker_dispatch_duration_seconds` now has job runs over HTTP too, with `mode="http"`. Before, it had only runs on a worker (`mode="grpc"`). The shipped alerts on the share of failed dispatches and on dispatch latency now see HTTP runs, so they can fire where they were silent. Add `mode="grpc"` to a query of your own that must stay as it was.
+- `strait_queue_dequeue_scan_rows`, `strait_queue_masked_rows_pending`, `strait_analytics_query_duration_seconds`, `strait_bulk_operations_total`, and `strait_bulk_items_processed_total` are removed. None of them was ever recorded. Request traces, which are named by route, show each analytics and bulk call.
+- `strait_queue_notify_degraded_duration_seconds` and `strait_notification_delivery_failures_total` were declared before and are now recorded.
+- `strait_http_request_duration_seconds` carries `method`, `route` (the bounded chi route pattern, or
+  `unmatched`), and `status`, so latency and error rate can be read per endpoint.
+- `strait_queue_health_sample_failures_total{sample,stage}` counts failed queue health samples; a
+  non-zero rate means the queue gauges may hold their last value.
+- No metric carries a project, job, run, pipeline, step, or webhook host label. Use traces and logs to find the one behind a series.
+
+### Workflow runs
+
+These series watch [code-first workflows](/concepts/durable-workflows). The `Strait - Workflows` dashboard (`workflows.json`) shows them.
+
+| Series | Meaning |
+| --- | --- |
+| `strait_workflow_runs_stuck{reason}` | Open workflow runs that made no progress for 15 minutes. `reason` is `queued` (ready and not claimed), `lease` (a call whose lease ran out), `no_wait` (waiting with no open wait), or `overdue_wait` (a wait past its due time) |
+| `strait_workflow_runs_held` | Runs paused because their code version is gone and the workflow holds them |
+| `strait_workflow_runs_held_oldest_seconds` | How long the oldest held run has been paused |
+| `strait_workflow_journal_rows`, `strait_workflow_journal_bytes` | Rows and bytes on disk of the step journal, all projects together |
+| `strait_workflow_step_saves_total{outcome}` | Step saves by outcome: `saved`, `error`, or the refusal code, such as `claim_lost`, `code_changed` or `too_many_steps` |
+| `strait_workflow_runs_code_changed_total` | Runs that ended `code_changed` |
+
+The gauges come from a sample the engine that holds the housekeeping lock takes once a minute. An engine reports them only while its sample is less than 5 minutes old, so take the `max` across engines.
+
+| Alert | Runbook |
+| --- | --- |
+| `StraitWorkflowRunsStuck` | [Stuck Workflow Runs](/operations/workflow-stuck-runs) |
+| `StraitWorkflowCodeChanged` | [Workflow Code Changed](/operations/workflow-code-changed) |
+| `StraitWorkflowSaveRefusals` | [Workflow Save Refusals](/operations/workflow-save-refusals) |
+| `StraitWorkflowJournalGrowth` | [Workflow Journal Growth](/operations/workflow-journal-growth) |
+| `StraitWorkflowRunsHeld` | [Held Workflow Runs](/operations/workflow-held-runs) |
 
 ## OpenTelemetry traces
 
 | Variable | Purpose |
 | --- | --- |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP endpoint for traces and logs. |
-| `OTLP_METRIC_ENDPOINT` | OTLP endpoint for metrics, if different from the trace endpoint. |
-| `OTLP_METRIC_ENABLED` | Enable OTLP metric export. Defaults to `false`. |
+| `OTLP_METRIC_ENDPOINT` | Reserved. Metrics are not pushed over OTLP; scrape `/metrics` instead. |
+| `OTLP_METRIC_ENABLED` | Reserved. Has no effect. |
 
-Strait emits one span per HTTP request, per dequeued run, and per workflow step. Spans propagate `trace_id` and `span_id` into structured logs and Sentry events, so an incident in one tool can be followed into the others.
+Strait emits one span per HTTP request, per dequeued run, per pipeline step, per call and step of a
+workflow, per notification, and per message of a worker except heartbeats and log lines. Spans propagate
+`trace_id` and `span_id` into structured logs and Sentry events, so an incident in one tool can be
+followed into the others. Failed queue claims and enqueues, worker failures and timeouts, outbox
+delivery, webhook claims, log drain delivery, and dispatch calls record the error and error status
+on their span, so they are exported even when the trace was not sampled.
+
+### One trace for a run
+
+A run, its calls, the requests your code sends back, its events and its webhooks are one trace.
+
+- Send a W3C `traceparent` header on a trigger and the run continues your trace. Strait checks the header. A header that is not valid, or is there twice, starts a new trace and is not an error. Strait does not read `baggage`, and it decides itself which traces to export.
+- Each call to your endpoint, your worker, your webhook receiver and your notification channel carries `traceparent`. Its parent is the span of that call. Continue it in your code to see your own spans under the run.
+- A child run, a continued run, a pipeline step and an invoked workflow stay in the trace of the run that started them. A replay joins the trace of the replay request.
+- A debounced run continues the trace of the last trigger. The run of a batch continues the trace of its newest trigger and links to up to 100 others.
+- The runs that undo a pipeline stay in the trace of the pipeline run.
+- A scheduled run starts a trace of its own.
+- The run in the API has its `trace_id`, when it has one.
+- A step of a workflow has one span for its work, `workflow.step`. When a later call gets the saved result back, the trace has a short span with `replay=true` that links to the first one. One call records at most 100 of them; `steps` on `workflow.call` has the full number.
+
+### What a span holds
+
+A span holds ids, sizes, counts, states and times. Ids have their public form, such as `run_id=run_01jx...`.
+
+- Strait removes everything else before it exports a span: inputs and outputs, error messages, step names, the path and query of a URL, and the address and user agent of a caller. A value that Strait cannot recognize as an id or a state becomes `[REDACTED]`.
+- A failed span has `error.code` and `error.expected`. An expected error, such as a timeout or an error your code declared, has only its code. An unexpected error of the server also has an exception with its type and stack trace.
+- To read the message of an error, open the logs with the same `trace_id`, or the run in the API.
 
 ## Pyroscope profiling
 
@@ -51,7 +140,7 @@ curl "http://localhost:8080/debug/pprof/goroutine" \
   -H "X-Internal-Secret: $INTERNAL_SECRET"
 ```
 
-Set `STRAIT_PROFILING_SECRET` to require a profiling-specific secret instead of `INTERNAL_SECRET`. Set `STRAIT_PROFILING_ALLOWED_CIDRS` to restrict profiling access to specific scraper networks. The startup log reports whether a separate secret and CIDR allowlist are configured, but it does not log secret or CIDR values.
+`STRAIT_PROFILING_SECRET` is required, with at least 16 characters, when `STRAIT_PROFILING_ENABLED=true`: start fails without it. Callers present it instead of `INTERNAL_SECRET`. Set `STRAIT_PROFILING_ALLOWED_CIDRS` to restrict profiling access to specific scraper networks. The startup log reports whether a separate secret and CIDR allowlist are configured, but it does not log secret or CIDR values.
 
 By default, pprof is exposed on the API listener when `STRAIT_PROFILING_ENABLED=true`. To move pprof to a local management listener, set:
 
@@ -91,20 +180,25 @@ sum(rate(strait_pprof_requests_total{status=~"2.."}[5m])) > 0
 
 Set `SENTRY_DSN` to send unhandled errors and panics to Sentry. The full list of Sentry-related variables (sample rate, breadcrumb limits, scheduler check-ins, release identifier) is in [Environment Variables](/configuration/environment-variables).
 
+### Event limit
+
+Each process sends at most 60 error events of one group in any minute, so a burst of one failure does not flood your Sentry project or your on-call phone. The group is the fingerprint of the event. An event without one is grouped by the type of its error and the line of code that reported it. While more than 256 groups are active, new groups share one limit.
+
+`strait_sentry_events_dropped_total` counts the events that were not sent. Every error log is still written to the process log. The limit does not cover transactions, which `SENTRY_TRACES_SAMPLE_RATE` controls, or scheduler check-ins.
+
 ### Tag taxonomy
 
-Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and routed consistently. Tags are intentionally low-cardinality except for documented resource identifiers such as `project_id`, `run_id`, and `job_id`.
+Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and routed consistently. Every error event carries `subsystem`, `mode`, `region`, and `version`, with `unknown` for a value that is not known. Tags are intentionally low-cardinality except for documented resource identifiers such as `project_id`, `run_id`, and `job_id`.
 
 | Tag | Source | Cardinality | Notes |
 | --- | --- | --- | --- |
-| `edition` | Process | Low | `community` or `cloud`. |
-| `subsystem` | Capture path | Low | One of `api`, `grpc`, `worker`, `queue`, `workflow`, `scheduler`, `billing`, `webhook`, `cdc`, `logdrain`, or `unknown`. |
-| `mode` | Process config | Low | `api`, `worker`, `all`, or `unknown`. |
+| `subsystem` | Capture path | Low | One of `api`, `grpc`, `worker`, `queue`, `pipeline`, `scheduler`, `webhook`, `events`, `logdrain`, or `unknown`. |
+| `mode` | Process config | Low | `api`, `engine`, `gateway`, `all`, or `unknown`. |
 | `region` | Process config | Low | Deployment region. Defaults to `unknown` when unset. |
 | `version` | Build metadata | Low | Binary or release version. Defaults to `unknown` when unset. |
 | `route` | HTTP API | Low | Chi route pattern or request path fallback. |
 | `method` | HTTP API | Low | HTTP method. |
-| `status_class` | HTTP API | Low | Normalized status family such as `4xx` or `5xx`. |
+| `status_class` | HTTP API | Low | Normalized status family such as `4xx` or `5xx`. Also set from the status of the error when it has one. |
 | `service` | gRPC API | Low | Fully-qualified gRPC service name. |
 | `rpc` | gRPC API | Low | gRPC method name. |
 | `grpc_code` | gRPC API | Low | gRPC status code for captured server-side errors. |
@@ -118,11 +212,11 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 | `span_id` | OpenTelemetry | Identifier | Span correlation ID. |
 | `job_id` | Domain | Identifier | Job identifier when a run or job path captures an error. |
 | `run_id` | Domain | Identifier | Run identifier when available. |
-| `workflow_id` | Domain | Identifier | Workflow identifier when available. |
-| `step_id` | Domain | Identifier | Workflow step identifier when available. |
+| `pipeline_id` | Domain | Identifier | Pipeline identifier when available. |
+| `step_id` | Domain | Identifier | Pipeline step identifier when available. |
 | `delivery_id` | Webhooks | Identifier | Webhook delivery identifier. |
 | `attempt` | Domain | Low | Retry or run attempt number. |
-| `error_class` | Capture path | Low | Normalized class such as `server`, `timeout`, or `network`. |
+| `failure_reason` | Capture path | Low | Why an attempt or run failed, such as `job_error`, `unreachable`, or `system_error`. |
 
 New Sentry capture paths should use the typed helpers in `internal/telemetry/sentry_tags.go` instead of introducing free-form tag keys.
 

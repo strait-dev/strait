@@ -3,90 +3,11 @@ package store
 import (
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestIsShortPeriod_Exactly24h verifies the boundary where exactly 24h is still short.
-func TestIsShortPeriod_Exactly24h(t *testing.T) {
-	t.Parallel()
-
-	from := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	to := from.Add(24 * time.Hour)
-	require.True(t,
-		isShortPeriod(from,
-			to))
-}
-
-// TestIsShortPeriod_OneMsOver24h verifies one millisecond over 24h is not short.
-func TestIsShortPeriod_OneMsOver24h(t *testing.T) {
-	t.Parallel()
-
-	from := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	to := from.Add(24*time.Hour + time.Millisecond)
-	require.False(
-		t, isShortPeriod(from,
-			to),
-	)
-}
-
-// TestIsShortPeriod_ZeroDuration verifies from == to is short.
-func TestIsShortPeriod_ZeroDuration(t *testing.T) {
-	t.Parallel()
-
-	now := time.Now()
-	require.True(t,
-		isShortPeriod(now,
-			now))
-}
-
-// TestIsShortPeriod_InvertedRange verifies from > to yields a negative duration.
-func TestIsShortPeriod_InvertedRange(t *testing.T) {
-	t.Parallel()
-
-	from := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	require.True(t,
-		isShortPeriod(from,
-			to))
-
-	// Negative duration is <= 24h, so isShortPeriod returns true.
-}
-
-// TestIsShortPeriod_NegativeDuration verifies a large negative range is still short.
-func TestIsShortPeriod_NegativeDuration(t *testing.T) {
-	t.Parallel()
-
-	from := time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	require.True(t,
-		isShortPeriod(from,
-			to))
-
-	// to.Sub(from) is very negative, which is <= 24h.
-}
-
-// FuzzIsShortPeriod fuzzes the isShortPeriod boundary with random time ranges.
-func FuzzIsShortPeriod(f *testing.F) {
-	f.Add(int64(0), int64(86400))
-	f.Add(int64(0), int64(86401))
-	f.Add(int64(1000000), int64(1000000))
-	f.Add(int64(100), int64(0))
-
-	f.Fuzz(func(t *testing.T, fromSec, toSec int64) {
-		from := time.Unix(fromSec, 0)
-		to := time.Unix(toSec, 0)
-		got := isShortPeriod(from, to)
-		want := to.Sub(from) <= 24*time.Hour
-		assert.Equal(t,
-			want,
-			got)
-	})
-}
-
-// TestJobMemoryQuotaError_Is verifies errors.Is matching for both quota kinds.
 func TestJobMemoryQuotaError_Is(t *testing.T) {
 	t.Parallel()
 
@@ -146,8 +67,8 @@ func TestJobMemoryQuotaError_Message(t *testing.T) {
 	}
 }
 
-// TestJobMemoryQuota_ExactlyAtPerKey verifies the per-key boundary where size == max.
-func TestJobMemoryQuota_ExactlyAtPerKey(t *testing.T) {
+// TestJobMemoryQuota_ExactlyAtPerKey_RUNS247 verifies the per-key boundary where size == max.
+func TestJobMemoryQuota_ExactlyAtPerKey_RUNS247(t *testing.T) {
 	t.Parallel()
 
 	// UpsertJobMemoryWithQuota checks: mem.SizeBytes > maxPerKey.
@@ -251,7 +172,7 @@ func checkPerKeyQuota(sizeBytes, maxPerKey int) error {
 	return nil
 }
 
-// TestAuditEvent_EmptyDetails verifies CreateAuditEvent handles empty details by
+// TestAuditEvent_EmptyDetails verifies the append handles empty details by
 // defaulting to "{}". This is a DB-dependent test; we verify the panic path.
 func TestAuditEvent_EmptyDetails(t *testing.T) {
 	t.Parallel()
@@ -262,7 +183,7 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 	}()
 
 	//nolint:staticcheck // intentionally calling with nil receiver.
-	_ = q.CreateAuditEvent(nil, nil)
+	_ = q.AppendAuditEvents(nil, nil)
 }
 
 // TestAuditEvent_HugePayload verifies that a 10MB payload does not crash query building.
@@ -275,7 +196,7 @@ func TestAuditEvent_HugePayload(t *testing.T) {
 	}()
 
 	//nolint:staticcheck // intentionally calling with nil receiver.
-	_ = q.CreateAuditEvent(nil, nil)
+	_ = q.AppendAuditEvents(nil, nil)
 }
 
 // TestAuditEvent_NullBytesInActor verifies null bytes in actor string do not crash.
@@ -288,5 +209,5 @@ func TestAuditEvent_NullBytesInActor(t *testing.T) {
 	}()
 
 	//nolint:staticcheck // intentionally calling with nil receiver.
-	_ = q.CreateAuditEvent(nil, nil)
+	_ = q.AppendAuditEvents(nil, nil)
 }

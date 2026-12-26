@@ -1,0 +1,834 @@
+{
+  "$comment": "The names that every Strait SDK shares. A word is in snake_case; each SDK writes it in the case of its language and compares the list with what it exports, in both directions: an extra or a missing name, argument or option fails. The arguments are in order. `part` says what the word belongs to, and an SDK may ship part by part. `on` says where it is, as `places` explains. The meaning of the words is in the glossary. The REST calls are not here: they are generated from the API and keep its names.",
+  "parts": [
+    "definitions",
+    "client",
+    "run",
+    "workflows",
+    "jobs",
+    "worker",
+    "serve",
+    "testing",
+    "errors"
+  ],
+  "places": {
+    "package": "a function of the package itself",
+    "client": "what create_client gives",
+    "run": "the handle of a run: what trigger and run of the client give",
+    "step": "the second argument of the handler of a workflow",
+    "step_info": "the argument of the code of a step",
+    "workflow_context": "the third argument of the handler of a workflow",
+    "job_context": "the second argument of the handler of a job",
+    "job_context.data": "keys and values of the run",
+    "job_context.log": "the log of the run",
+    "job_context.memory": "keys and values that a job keeps across its runs",
+    "worker": "what create_worker gives",
+    "test_run": "what test_workflow gives",
+    "test_worker": "what test_worker gives",
+    "test_workflow": "test_workflow itself: a call that starts no test run",
+    "strait_error": "the one error type of the SDK",
+    "declared_error": "an error of define_error"
+  },
+  "error_codes": [
+    "strait.already_finished",
+    "strait.decode",
+    "strait.http_status",
+    "strait.invalid_config",
+    "strait.invalid_input",
+    "strait.invalid_output",
+    "strait.missing_run_token",
+    "strait.replay_exhausted",
+    "strait.replay_mismatch",
+    "strait.run_failed",
+    "strait.timeout",
+    "strait.transport",
+    "strait.trigger_buffered",
+    "strait.trigger_many_failed",
+    "strait.workflow_not_registered"
+  ],
+  "names": [
+    {
+      "part": "definitions",
+      "on": "package",
+      "word": "define_app",
+      "arguments": ["options"],
+      "options": ["events", "jobs", "workflows"]
+    },
+    {
+      "part": "definitions",
+      "on": "package",
+      "word": "define_event",
+      "arguments": ["key", "payload"]
+    },
+    {
+      "part": "definitions",
+      "on": "package",
+      "word": "define_job",
+      "arguments": ["options", "handler"],
+      "handler": ["input", "ctx"],
+      "options": [
+        "attempt_timeout",
+        "batch",
+        "concurrency",
+        "debounce",
+        "description",
+        "errors",
+        "input",
+        "name",
+        "output",
+        "queue",
+        "rate_limit",
+        "retry",
+        "run_timeout",
+        "schedules",
+        "slug",
+        "ttl"
+      ]
+    },
+    {
+      "part": "definitions",
+      "on": "package",
+      "word": "define_tool",
+      "arguments": ["options", "handler"],
+      "handler": ["input", "ctx"],
+      "options": [
+        "description",
+        "hidden_fields",
+        "input",
+        "name",
+        "output",
+        "timeout"
+      ]
+    },
+    {
+      "part": "definitions",
+      "on": "package",
+      "word": "define_error",
+      "arguments": ["type", "options"],
+      "options": ["data", "message", "retry"]
+    },
+    {
+      "part": "definitions",
+      "on": "package",
+      "word": "define_workflow",
+      "arguments": ["options", "handler"],
+      "handler": ["input", "step", "ctx"],
+      "options": [
+        "budget",
+        "call_timeout",
+        "description",
+        "errors",
+        "input",
+        "name",
+        "output",
+        "retry",
+        "run_timeout",
+        "schedules",
+        "slug",
+        "version_gone_policy"
+      ]
+    },
+    {
+      "part": "client",
+      "on": "package",
+      "word": "create_client",
+      "arguments": ["options"],
+      "options": ["allow_http", "api_key", "api_url", "headers", "retry", "timeout"]
+    },
+    {
+      "part": "client",
+      "on": "client",
+      "word": "run",
+      "arguments": ["definition", "id"]
+    },
+    {
+      "part": "client",
+      "on": "client",
+      "word": "send_event",
+      "arguments": ["event", "payload", "options"],
+      "options": ["dedupe_key"]
+    },
+    {
+      "part": "client",
+      "on": "client",
+      "word": "trigger",
+      "arguments": ["definition", "input", "options"],
+      "options": [
+        "batch_key",
+        "concurrency_key",
+        "debounce_key",
+        "idempotency_key",
+        "max_attempts",
+        "priority",
+        "start_at",
+        "tags",
+        "ttl"
+      ]
+    },
+    {
+      "part": "client",
+      "on": "client",
+      "word": "trigger_many",
+      "arguments": ["definition", "inputs", "options"],
+      "options": [
+        "batch_key",
+        "concurrency_key",
+        "debounce_key",
+        "idempotency_keys",
+        "max_attempts",
+        "priority",
+        "start_at",
+        "tags",
+        "ttl"
+      ]
+    },
+    {
+      "part": "run",
+      "on": "run",
+      "word": "cancel",
+      "arguments": ["reason"]
+    },
+    {
+      "part": "run",
+      "on": "run",
+      "word": "id"
+    },
+    {
+      "part": "run",
+      "on": "run",
+      "word": "messages",
+      "arguments": []
+    },
+    {
+      "part": "run",
+      "on": "run",
+      "word": "output",
+      "arguments": ["options"],
+      "options": ["poll_interval", "timeout"]
+    },
+    {
+      "part": "run",
+      "on": "run",
+      "word": "replay",
+      "arguments": []
+    },
+    {
+      "part": "run",
+      "on": "run",
+      "word": "result",
+      "arguments": ["options"],
+      "options": ["poll_interval", "timeout"]
+    },
+    {
+      "part": "run",
+      "on": "run",
+      "word": "status",
+      "arguments": []
+    },
+    {
+      "part": "workflows",
+      "on": "package",
+      "word": "check_deploy",
+      "arguments": ["client", "app", "options"],
+      "options": ["ignore_workflows", "timeout"]
+    },
+    {
+      "part": "workflows",
+      "on": "step",
+      "word": "all",
+      "arguments": ["name", "branches", "options"],
+      "options": ["concurrency", "fail_fast"]
+    },
+    {
+      "part": "workflows",
+      "on": "step",
+      "word": "defer",
+      "arguments": ["name", "cleanup"]
+    },
+    {
+      "part": "workflows",
+      "on": "step",
+      "word": "invoke",
+      "arguments": ["name", "target", "input", "options"],
+      "options": ["timeout", "version"]
+    },
+    {
+      "part": "workflows",
+      "on": "step",
+      "word": "patched",
+      "arguments": ["id"]
+    },
+    {
+      "part": "workflows",
+      "on": "step",
+      "word": "race",
+      "arguments": ["name", "branches"]
+    },
+    {
+      "part": "workflows",
+      "on": "step",
+      "word": "run",
+      "arguments": ["name", "fn", "options"],
+      "options": ["retry", "schema"]
+    },
+    {
+      "part": "workflows",
+      "on": "step",
+      "word": "select",
+      "arguments": ["name", "waits"]
+    },
+    {
+      "part": "workflows",
+      "on": "step",
+      "word": "sleep",
+      "arguments": ["name", "duration"]
+    },
+    {
+      "part": "workflows",
+      "on": "step",
+      "word": "sleep_until",
+      "arguments": ["name", "time"]
+    },
+    {
+      "part": "workflows",
+      "on": "step",
+      "word": "wait_for_event",
+      "arguments": ["name", "wait", "options"],
+      "options": ["filter", "timeout"]
+    },
+    {
+      "part": "workflows",
+      "on": "step_info",
+      "word": "attempt"
+    },
+    {
+      "part": "workflows",
+      "on": "step_info",
+      "word": "idempotency_key"
+    },
+    {
+      "part": "workflows",
+      "on": "step_info",
+      "word": "key"
+    },
+    {
+      "part": "workflows",
+      "on": "step_info",
+      "word": "signal"
+    },
+    {
+      "part": "workflows",
+      "on": "workflow_context",
+      "word": "idempotency_key"
+    },
+    {
+      "part": "workflows",
+      "on": "workflow_context",
+      "word": "run_id"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "annotate",
+      "arguments": ["annotations"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "attempt"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "checkpoint",
+      "arguments": ["state"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "chunk",
+      "arguments": ["chunk", "options"],
+      "options": ["done", "stream_id"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "continue_as_new",
+      "arguments": ["input"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "data"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "deadline"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "heartbeat",
+      "arguments": []
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "idempotency_key"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "last_checkpoint"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "last_checkpoint_at"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "log"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "memory"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "previous_error"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "progress",
+      "arguments": ["percent", "message", "options"],
+      "options": ["eta", "step"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "report_cost",
+      "arguments": ["cost_microusd"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "run_id"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "save_output",
+      "arguments": ["key", "value", "options"],
+      "options": ["schema"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "secrets"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "signal"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "spawn",
+      "arguments": ["job", "input"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context",
+      "word": "trace"
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.log",
+      "word": "debug",
+      "arguments": ["message", "data"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.log",
+      "word": "info",
+      "arguments": ["message", "data"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.log",
+      "word": "warn",
+      "arguments": ["message", "data"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.log",
+      "word": "error",
+      "arguments": ["message", "data"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.data",
+      "word": "delete",
+      "arguments": ["key"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.data",
+      "word": "get",
+      "arguments": ["key", "schema"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.data",
+      "word": "list",
+      "arguments": []
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.data",
+      "word": "set",
+      "arguments": ["key", "value"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.memory",
+      "word": "delete",
+      "arguments": ["key"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.memory",
+      "word": "get",
+      "arguments": ["key", "schema"]
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.memory",
+      "word": "list",
+      "arguments": []
+    },
+    {
+      "part": "jobs",
+      "on": "job_context.memory",
+      "word": "set",
+      "arguments": ["key", "value", "options"],
+      "options": ["ttl"]
+    },
+    {
+      "part": "worker",
+      "on": "package",
+      "word": "create_worker",
+      "arguments": ["options"],
+      "options": [
+        "address",
+        "allow_http",
+        "api_key",
+        "api_url",
+        "code_version",
+        "drain_timeout",
+        "heartbeat_interval",
+        "hostname",
+        "jobs",
+        "logger",
+        "metadata",
+        "name",
+        "on_notice",
+        "queues",
+        "reconnect",
+        "signing_secret",
+        "slots",
+        "tools",
+        "worker_id",
+        "workflows"
+      ]
+    },
+    {
+      "part": "worker",
+      "on": "worker",
+      "word": "closed"
+    },
+    {
+      "part": "worker",
+      "on": "worker",
+      "word": "drain",
+      "arguments": []
+    },
+    {
+      "part": "worker",
+      "on": "worker",
+      "word": "run",
+      "arguments": []
+    },
+    {
+      "part": "worker",
+      "on": "worker",
+      "word": "start",
+      "arguments": []
+    },
+    {
+      "part": "worker",
+      "on": "worker",
+      "word": "stop",
+      "arguments": []
+    },
+    {
+      "part": "serve",
+      "on": "package",
+      "word": "register",
+      "arguments": ["client", "app", "options"],
+      "options": [
+        "activate",
+        "code_version",
+        "dry_run",
+        "environment_id",
+        "signing_secret",
+        "url",
+        "worker"
+      ]
+    },
+    {
+      "part": "serve",
+      "on": "package",
+      "word": "serve",
+      "arguments": ["options"],
+      "options": [
+        "allow_http",
+        "api_url",
+        "code_version",
+        "jobs",
+        "logger",
+        "signing_secret",
+        "url",
+        "workflows"
+      ]
+    },
+    {
+      "part": "serve",
+      "on": "package",
+      "word": "verify_request",
+      "arguments": ["request", "secret"]
+    },
+    {
+      "part": "testing",
+      "on": "package",
+      "word": "test_job",
+      "arguments": ["job", "input", "options"],
+      "options": [
+        "attempt",
+        "data",
+        "deadline",
+        "idempotency_key",
+        "last_checkpoint",
+        "memory",
+        "secrets",
+        "signal",
+        "timeout"
+      ]
+    },
+    {
+      "part": "testing",
+      "on": "package",
+      "word": "test_tool",
+      "arguments": ["tool", "input", "options"],
+      "options": ["attempt", "idempotency_key", "signal", "timeout"]
+    },
+    {
+      "part": "testing",
+      "on": "package",
+      "word": "test_worker",
+      "arguments": ["options"],
+      "options": [
+        "drain_timeout",
+        "jobs",
+        "logger",
+        "reconnect",
+        "slots",
+        "tools"
+      ]
+    },
+    {
+      "part": "testing",
+      "on": "package",
+      "word": "test_workflow",
+      "arguments": ["workflow", "input", "options"],
+      "options": ["code_version", "journal", "now", "retry", "run_timeout"]
+    },
+    {
+      "part": "testing",
+      "on": "test_workflow",
+      "word": "from_run",
+      "arguments": ["workflow", "options"],
+      "options": ["client", "input", "journal", "run_id", "timeout"]
+    },
+    {
+      "part": "testing",
+      "on": "test_run",
+      "word": "advance",
+      "arguments": ["by"]
+    },
+    {
+      "part": "testing",
+      "on": "test_run",
+      "word": "crash",
+      "arguments": ["at"]
+    },
+    {
+      "part": "testing",
+      "on": "test_run",
+      "word": "drive",
+      "arguments": []
+    },
+    {
+      "part": "testing",
+      "on": "test_run",
+      "word": "drop_connection",
+      "arguments": ["at"]
+    },
+    {
+      "part": "testing",
+      "on": "test_run",
+      "word": "journal",
+      "arguments": []
+    },
+    {
+      "part": "testing",
+      "on": "test_run",
+      "word": "outcome",
+      "arguments": []
+    },
+    {
+      "part": "testing",
+      "on": "test_run",
+      "word": "replace_code",
+      "arguments": ["workflow"]
+    },
+    {
+      "part": "testing",
+      "on": "test_run",
+      "word": "resolve_invoke",
+      "arguments": ["step", "child", "result"]
+    },
+    {
+      "part": "testing",
+      "on": "test_run",
+      "word": "send_event",
+      "arguments": ["event", "payload"]
+    },
+    {
+      "part": "testing",
+      "on": "test_worker",
+      "word": "call",
+      "arguments": ["tool", "input", "options"],
+      "options": ["attempt", "idempotency_key", "signal", "timeout"]
+    },
+    {
+      "part": "testing",
+      "on": "test_worker",
+      "word": "drain",
+      "arguments": []
+    },
+    {
+      "part": "testing",
+      "on": "test_worker",
+      "word": "drop_connection",
+      "arguments": []
+    },
+    {
+      "part": "testing",
+      "on": "test_worker",
+      "word": "run",
+      "arguments": ["job", "input", "options"],
+      "options": [
+        "attempt",
+        "data",
+        "idempotency_key",
+        "memory",
+        "signal",
+        "timeout"
+      ]
+    },
+    {
+      "part": "testing",
+      "on": "test_worker",
+      "word": "stop",
+      "arguments": []
+    },
+    {
+      "part": "errors",
+      "on": "strait_error",
+      "word": "message"
+    },
+    {
+      "part": "errors",
+      "on": "strait_error",
+      "word": "status"
+    },
+    {
+      "part": "errors",
+      "on": "strait_error",
+      "word": "code"
+    },
+    {
+      "part": "errors",
+      "on": "strait_error",
+      "word": "details"
+    },
+    {
+      "part": "errors",
+      "on": "strait_error",
+      "word": "field"
+    },
+    {
+      "part": "errors",
+      "on": "strait_error",
+      "word": "items"
+    },
+    {
+      "part": "errors",
+      "on": "strait_error",
+      "word": "request_id"
+    },
+    {
+      "part": "errors",
+      "on": "strait_error",
+      "word": "retry_after_ms"
+    },
+    {
+      "part": "errors",
+      "on": "declared_error",
+      "word": "type"
+    },
+    {
+      "part": "errors",
+      "on": "declared_error",
+      "word": "data"
+    },
+    {
+      "part": "errors",
+      "on": "declared_error",
+      "word": "retry"
+    },
+    {
+      "part": "errors",
+      "on": "declared_error",
+      "word": "step"
+    },
+    {
+      "part": "errors",
+      "on": "declared_error",
+      "word": "child_run_id"
+    },
+    {
+      "part": "errors",
+      "on": "declared_error",
+      "word": "message"
+    }
+  ]
+}

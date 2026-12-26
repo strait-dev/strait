@@ -8,17 +8,20 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/testutil"
-
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
+	"strait/internal/store"
+	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // TestAdversarial_SQLInjectionThruAPI verifies that SQL injection payloads in
@@ -26,7 +29,7 @@ import (
 func TestAdversarial_SQLInjectionThruAPI(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-sqli-" + newID()
+	projectID := testutil.ID("proj-sqli-" + newID())
 	injectionName := "'; DROP TABLE jobs; --"
 	slug := "sqli-slug-" + newID()
 
@@ -39,7 +42,7 @@ func TestAdversarial_SQLInjectionThruAPI(t *testing.T) {
 		"timeout_secs": 60
 	}`, projectID, injectionName, slug)
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", body)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -49,7 +52,7 @@ func TestAdversarial_SQLInjectionThruAPI(t *testing.T) {
 	jobID := asString(t, created, "id")
 
 	// Verify the job can be fetched back and the name is stored verbatim.
-	w2 := doRequest(t, http.MethodGet, "/v1/jobs/"+jobID, "")
+	w2 := doRequest(t, http.MethodGet, "/v2/jobs/"+jobID, "")
 	require.Equal(t, http.
 		StatusOK,
 		w2.Code)
@@ -59,7 +62,6 @@ func TestAdversarial_SQLInjectionThruAPI(t *testing.T) {
 	require.Equal(t, injectionName,
 
 		gotName)
-
 }
 
 // TestAdversarial_ConcurrentDequeueSameRun verifies that when a single run is
@@ -73,7 +75,7 @@ func TestAdversarial_ConcurrentDequeueSameRun(t *testing.T) {
 	_ = testutil.MustEnqueueRun(t, ctx, q, job, nil)
 
 	const goroutines = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var gotRun atomic.Int32
 
 	for range goroutines {
@@ -90,7 +92,6 @@ func TestAdversarial_ConcurrentDequeueSameRun(t *testing.T) {
 	wg.Wait()
 	require.EqualValues(t, 1, gotRun.
 		Load())
-
 }
 
 // TestAdversarial_TagSpecialCharsFullPipeline verifies that jobs with unicode,
@@ -98,7 +99,7 @@ func TestAdversarial_ConcurrentDequeueSameRun(t *testing.T) {
 func TestAdversarial_TagSpecialCharsFullPipeline(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-tags-" + newID()
+	projectID := testutil.ID("proj-tags-" + newID())
 	slug := "tag-job-" + newID()
 
 	body := fmt.Sprintf(`{
@@ -111,7 +112,7 @@ func TestAdversarial_TagSpecialCharsFullPipeline(t *testing.T) {
 		"tags": {"team": "<script>alert('xss')</script>", "env": "\u00e9\u00e8\u00ea"}
 	}`, projectID, slug)
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body, projectID)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", body, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -126,7 +127,7 @@ func TestAdversarial_TagSpecialCharsFullPipeline(t *testing.T) {
 		teamTag)
 
 	// List jobs filtered by tag.
-	w2 := doRequest(t, http.MethodGet, fmt.Sprintf("/v1/jobs/?tag_key=team&tag_value=%s", "<script>alert('xss')</script>"), "", projectID)
+	w2 := doRequest(t, http.MethodGet, fmt.Sprintf("/v2/jobs/?tag_key=team&tag_value=%s", "<script>alert('xss')</script>"), "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w2.Code)
@@ -135,59 +136,6 @@ func TestAdversarial_TagSpecialCharsFullPipeline(t *testing.T) {
 	require.Len(t, jobs,
 		1,
 	)
-
-}
-
-// TestAdversarial_CronOverlapSkipConcurrent verifies that a cron job with
-// overlap=skip policy skips new triggers while an active run exists.
-func TestAdversarial_CronOverlapSkipConcurrent(t *testing.T) {
-	mustClean(t)
-
-	projectID := "proj-overlap-" + newID()
-	slug := "overlap-slug-" + newID()
-
-	body := fmt.Sprintf(`{
-		"project_id": %q,
-		"name": "overlap-job",
-		"slug": %q,
-		"endpoint_url": "https://example.com/webhook",
-		"max_attempts": 3,
-		"timeout_secs": 60,
-		"cron": "*/5 * * * *",
-		"cron_overlap_policy": "skip"
-	}`, projectID, slug)
-
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body, projectID)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
-
-	created := mustDecodeObject(t, w)
-	jobID := asString(t, created, "id")
-
-	// Create an active (executing) run directly via store.
-	ctx := context.Background()
-	jobObj, err := testStore.GetJob(ctx, jobID)
-	require.NoError(t, err)
-
-	status := domain.StatusExecuting
-	_ = testutil.MustCreateRun(t, ctx, testStore, jobObj, &testutil.RunOpts{
-		Status: &status,
-	})
-
-	// Try to trigger another run; overlap=skip should prevent it.
-	req := authedRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", `{}`)
-	w2 := httptest.NewRecorder()
-	testServer.ServeHTTP(w2, req)
-	require.False(t, w2.Code >=
-		500,
-	)
-
-	// The server should either skip (returning 200 with existing run info or a
-	// specific skip status) or return a conflict. Any 2xx/4xx is valid; only a
-	// 5xx would indicate a bug.
-
 }
 
 // TestAdversarial_EventTriggerAdversarialKeys creates an event trigger with
@@ -196,11 +144,11 @@ func TestAdversarial_EventTriggerAdversarialKeys(t *testing.T) {
 	mustClean(t)
 
 	ctx := context.Background()
-	projectID := "proj-evt-" + newID()
+	projectID := testutil.ID("proj-evt-" + newID())
 	job := testutil.MustCreateJob(t, ctx, testStore, &testutil.JobOpts{
 		ProjectID: &projectID,
 	})
-	status := domain.StatusWaiting
+	status := domain.RunStateWaiting
 	run := testutil.MustCreateRun(t, ctx, testStore, job, &testutil.RunOpts{
 		Status: &status,
 	})
@@ -227,7 +175,6 @@ func TestAdversarial_EventTriggerAdversarialKeys(t *testing.T) {
 	require.Equal(t, trigger.
 		ID, got.
 		ID)
-
 }
 
 // TestAdversarial_JobMemoryQuotaConcurrentWrites verifies that concurrent
@@ -242,9 +189,12 @@ func TestAdversarial_JobMemoryQuotaConcurrentWrites(t *testing.T) {
 	const maxPerKey = 1024
 	const maxPerJob = 4096
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var successCount atomic.Int32
 	var quotaErrors atomic.Int32
+
+	memoryScope, err := store.NewProjectScope(job.ProjectID)
+	require.NoError(t, err)
 
 	for i := range goroutines {
 		idx := i
@@ -257,7 +207,7 @@ func TestAdversarial_JobMemoryQuotaConcurrentWrites(t *testing.T) {
 				Value:     json.RawMessage(fmt.Sprintf(`{"idx":%d,"data":"%s"}`, idx, strings.Repeat("x", 800))),
 				SizeBytes: 820,
 			}
-			err := testStore.UpsertJobMemoryWithQuota(ctx, mem, maxPerKey, maxPerJob)
+			err := testStore.UpsertJobMemoryWithQuota(ctx, memoryScope, mem, maxPerKey, maxPerJob)
 			if err == nil {
 				successCount.Add(1)
 			} else {
@@ -274,14 +224,13 @@ func TestAdversarial_JobMemoryQuotaConcurrentWrites(t *testing.T) {
 
 	// With maxPerJob=4096 and each entry ~820 bytes, at most 4 should succeed.
 
-	totalSize, err := testStore.SumJobMemorySizeBytes(ctx, job.ID)
+	totalSize, err := testStore.SumJobMemorySizeBytes(ctx, memoryScope, job.ID)
 	require.NoError(t, err)
 	require.LessOrEqual(t,
 
 		totalSize,
 		maxPerJob,
 	)
-
 }
 
 // TestAdversarial_BudgetEnforcementConcurrentSpend sets up a project and
@@ -289,20 +238,20 @@ func TestAdversarial_JobMemoryQuotaConcurrentWrites(t *testing.T) {
 func TestAdversarial_BudgetEnforcementConcurrentSpend(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-budget-" + newID()
+	projectID := testutil.ID("proj-budget-" + newID())
 	job := createJob(t, projectID, "budget-job", "budget-slug-"+newID())
 	jobID := asString(t, job, "id")
 
 	const goroutines = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var created atomic.Int32
 
 	for i := range goroutines {
 		idx := i
 		wg.Go(func() {
-			req := authedRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", `{"idx":`+fmt.Sprintf("%d", idx)+`}`)
+			req := authedRequest(http.MethodPost, "/v2/jobs/"+jobID+"/trigger", `{"payload":{"idx":`+strconv.Itoa(idx)+`}}`)
 			w := httptest.NewRecorder()
-			testServer.ServeHTTP(w, req)
+			publicidtest.Customer(testServer).ServeHTTP(w, req)
 			if w.Code == http.StatusCreated {
 				created.Add(1)
 			}
@@ -314,10 +263,10 @@ func TestAdversarial_BudgetEnforcementConcurrentSpend(t *testing.T) {
 	ctx := context.Background()
 	runs, err := testStore.ListRunsByJob(ctx, jobID, 100, 0)
 	require.NoError(t, err)
+	require.EqualValues(t, goroutines, created.Load())
 	require.Equal(t, created.
 		Load(),
 		int32(len(runs)))
-
 }
 
 // TestAdversarial_WebhookSubscriptionURLReal verifies that creating a webhook
@@ -325,7 +274,7 @@ func TestAdversarial_BudgetEnforcementConcurrentSpend(t *testing.T) {
 func TestAdversarial_WebhookSubscriptionURLReal(t *testing.T) {
 	mustClean(t)
 
-	projectID := "proj-webhook-" + newID()
+	projectID := testutil.ID("proj-webhook-" + newID())
 
 	blockedURLs := []string{
 		"http://localhost/callback",
@@ -338,17 +287,15 @@ func TestAdversarial_WebhookSubscriptionURLReal(t *testing.T) {
 		body := fmt.Sprintf(`{
 			"project_id": %q,
 			"webhook_url": %q,
-			"event_types": ["run.completed"],
-			"secret": "test-secret-value"
+			"event_types": ["run.completed"]
 		}`, projectID, badURL)
 
-		w := doRequest(t, http.MethodPost, "/v1/webhooks/subscriptions", body, projectID)
+		w := doRequest(t, http.MethodPost, "/v2/webhook-subscriptions", body, projectID)
 		require.False(t, w.Code ==
 			http.
 				StatusCreated ||
 			w.Code ==
 				http.StatusOK,
 		)
-
 	}
 }

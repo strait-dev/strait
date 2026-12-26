@@ -11,10 +11,10 @@ The request did not reach the Strait API, or the connection broke before an answ
 
 ## When it happens
 
-- DNS, TLS or a network failure between your code and `baseUrl`.
-- A wrong `baseUrl` or `STRAIT_API_URL`.
+- DNS, TLS or a network failure between your code and `apiUrl`.
+- A wrong `apiUrl` or `STRAIT_API_URL`.
 
 ## What to do
 
-- Check `baseUrl` (or `STRAIT_API_URL`) and the network.
+- Check `apiUrl` (or `STRAIT_API_URL`) and the network.
 - Reads and calls with an idempotency key were already retried by the client. Retry the call later.

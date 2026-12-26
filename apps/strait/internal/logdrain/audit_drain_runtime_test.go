@@ -10,21 +10,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 // TestAuditSIEMDrain_BufferFullDropsAndCounts forces the internal channel
 // to a tiny size and ensures floods beyond capacity are dropped without
 // blocking the caller. Verifies Enqueue is non-blocking and drops are
 // visible (observed via not-all-enqueued making it through a hanging
-// server — we instead rely on no-hang behavior and that the non-dropped
+// server; we instead rely on no-hang behavior and that the non-dropped
 // subset never exceeds the buffer + in-flight batch).
 func TestAuditSIEMDrain_BufferFullDropsAndCounts(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 
 	// Server that hangs until the test ends, to guarantee the forwarder
 	// goroutine is stuck on the HTTP call and the buffer fills.
@@ -57,27 +57,27 @@ func TestAuditSIEMDrain_BufferFullDropsAndCounts(t *testing.T) {
 
 	// Send one event and wait for the server to receive it, ensuring
 	// the forwarder goroutine is stuck in the HTTP handler.
-	drain.Enqueue(domain.AuditEvent{ID: "prime", Action: "a"})
+	drain.Enqueue(context.Background(), domain.AuditEvent{ID: "prime", Action: "a"})
 	select {
 	case <-requestArrived:
 	case <-time.After(2 * time.Second):
 		require.Fail(t, "first request never reached the server")
 	}
 
-	// Now flood — forwarder is stuck, buffer fills and drops kick in.
-	const flood = 2000
+	// Now flood: forwarder is stuck, buffer fills and drops kick in.
+	const flood = minSIEMBufferSize + 2000
 	done := make(chan struct{})
 	concWG.Go(func() {
 		for range flood {
-			drain.Enqueue(domain.AuditEvent{ID: "ev", Action: "a"})
+			drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev", Action: "a"})
 		}
 		close(done)
 	})
 
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "Enqueue blocked - non-blocking contract violated")
+	case <-time.After(3 * siemMaxWait):
+		require.Fail(t, "Enqueue waited longer than its patience")
 	}
 
 	assert.Equal(t, int32(1), hits.Load())
@@ -85,6 +85,8 @@ func TestAuditSIEMDrain_BufferFullDropsAndCounts(t *testing.T) {
 
 // TestAuditSIEMDrain_StartStopRacefree checks that Start/Stop do not leak
 // goroutines. Uses a goroutine count sampled before/after.
+//
+//nolint:paralleltest // counts the goroutines of the whole process
 func TestAuditSIEMDrain_StartStopRacefree(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -97,7 +99,7 @@ func TestAuditSIEMDrain_StartStopRacefree(t *testing.T) {
 		drain := NewAuditSIEMDrain(srv.URL, "", 5, 20*time.Millisecond)
 		drain.Start(context.Background())
 		for range 20 {
-			drain.Enqueue(domain.AuditEvent{ID: "ev", Action: "a"})
+			drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev", Action: "a"})
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		drain.Stop(ctx)
@@ -132,7 +134,7 @@ func TestAuditSIEMDrain_EnqueueBeforeStart_Noop(t *testing.T) {
 	t.Parallel()
 	drain := NewAuditSIEMDrain("https://example.com", "", 10, time.Second)
 	// Must not panic; must not block.
-	drain.Enqueue(domain.AuditEvent{ID: "ev"})
+	drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev"})
 }
 
 // TestAuditSIEMDrain_NilReceiverSafe exercises the nil-receiver contract.
@@ -140,7 +142,7 @@ func TestAuditSIEMDrain_NilReceiverSafe(t *testing.T) {
 	t.Parallel()
 	var drain *AuditSIEMDrain
 	drain.Start(context.Background())
-	drain.Enqueue(domain.AuditEvent{})
+	drain.Enqueue(context.Background(), domain.AuditEvent{})
 	drain.Stop(context.Background())
 	assert.NoError(t,
 		drain.
@@ -216,7 +218,7 @@ func TestSIEMDrain_FlushNow_Idempotent(t *testing.T) {
 			FlushNow(context.
 				Background()))
 
-	// Empty buffer — FlushNow must return nil and not hit the server.
+	// Empty buffer: FlushNow must return nil and not hit the server.
 
 	require.Equal(t, int32(0), hits.Load())
 }
@@ -237,7 +239,7 @@ func TestSIEMDrain_Stop_CancelsInFlightFlush(t *testing.T) {
 		}
 		select {
 		case <-r.Context().Done():
-			// Caller cancellation observed — return.
+			// Caller cancellation observed; return.
 			return
 		case <-release:
 			w.WriteHeader(http.StatusOK)
@@ -249,7 +251,7 @@ func TestSIEMDrain_Stop_CancelsInFlightFlush(t *testing.T) {
 	drain := NewAuditSIEMDrain(srv.URL, "", 1, time.Hour)
 	drain.Start(context.Background())
 
-	drain.Enqueue(domain.AuditEvent{ID: "ev-1", Action: "a"})
+	drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev-1", Action: "a"})
 
 	// Wait for the request to actually reach the server before calling
 	// Stop, so the shutdown timing reflects the in-flight cancellation
@@ -287,7 +289,7 @@ func TestSIEMDrain_Enqueue_Stop_NoSendOnClosedChannel(t *testing.T) {
 		drain := NewAuditSIEMDrain(srv.URL, "", 10, 10*time.Millisecond)
 		drain.Start(context.Background())
 
-		var wg conc.WaitGroup
+		wg := tasks.New(t)
 		stopWaiting := make(chan struct{})
 		for range 8 {
 			wg.Go(func() {
@@ -296,7 +298,7 @@ func TestSIEMDrain_Enqueue_Stop_NoSendOnClosedChannel(t *testing.T) {
 					case <-stopWaiting:
 						return
 					default:
-						drain.Enqueue(domain.AuditEvent{ID: "ev"})
+						drain.Enqueue(context.Background(), domain.AuditEvent{ID: "ev"})
 					}
 				}
 			})

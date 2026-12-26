@@ -1,115 +1,126 @@
 ---
-title: "Durable Workflows"
-description: "Run workflows that wait for hours or days without losing progress."
-sidebarTitle: "Durable Workflows"
+title: "Code-first Workflows"
+description: "Write a workflow as one function in your own code. Strait calls it, saves each step, and calls it again after a crash, a wait or a deploy."
+icon: "code"
 ---
 
-## Common Tasks
+A code-first workflow is a function in your code that runs steps. Strait calls the function, and the function saves each step to Strait as it ends. When the function is called again, for example after a crash, a sleep or a deploy, it gets the saved steps back and skips them. Only the steps that never ended run again.
 
-- [Build multi-step workflows](/use-cases/multi-step-workflows)
-- [Troubleshoot event triggers](/guides/troubleshooting-event-triggers)
-- [Inspect runs and logs](/guides/inspect-runs)
+Your code stays on your infrastructure. Strait calls it at an HTTP endpoint you register, or sends the call to a [private worker](/guides/private-workers) over its stream. A [pipeline](/concepts/pipelines) is a graph you declare to Strait. A code-first workflow is code you deploy yourself.
 
-Some workflows take longer than a single request: an order may wait for payment, a deployment may wait for approval, or a pipeline may pause until the next business day.
+With the [TypeScript SDK](/sdks/typescript#workflows), a workflow is a function of `defineWorkflow`:
 
-Durable workflows keep that progress in Strait until every step finishes or fails.
+```ts
+import { defineEvent, defineWorkflow } from "@strait/ts";
+import { z } from "zod";
 
-## When to Use Them
+export const paid = defineEvent("invoice.{invoiceId}.paid", z.object({ amount: z.number() }));
 
-Use durable workflows when a process needs to wait:
-
-- **Order fulfillment**: Create an order, wait for payment, reserve inventory, then send confirmation.
-- **Human approval**: Run checks, pause for a reviewer, then continue.
-- **Delayed follow-up**: Run a step, sleep for a period, then check the result later.
-
-## Wait Types
-
-Durable workflows support three wait types:
-
-| Wait type | Use it when |
-|---|---|
-| `sleep` | The workflow should continue after a known duration. |
-| `wait_for_event` | An external system will send a matching event later. |
-| `approval` | A person must approve or reject the step. |
-
-While a workflow waits, it does not keep a worker busy.
-
-## Recovery Contract
-
-Strait persists workflow progress at the step boundary. If a worker loses its heartbeat while a job step is running, Strait retries the step when attempts remain and marks it crashed only after attempts are exhausted.
-
-Write job steps so they can run more than once safely. Use idempotency keys with downstream systems, store external operation IDs, and make repeated callbacks or writes converge on the same result.
-
-## Example
-
-```json
-{
-  "steps": [
-    { "step_ref": "create-order", "job_id": "order-create" },
-    {
-      "step_ref": "wait-for-payment",
-      "type": "wait_for_event",
-      "event_key": "payment.confirmed.{{create-order.order_id}}",
-      "timeout_secs": 86400,
-      "depends_on": ["create-order"]
-    },
-    {
-      "step_ref": "approve-high-value",
-      "type": "approval",
-      "timeout_secs": 3600,
-      "depends_on": ["wait-for-payment"]
-    },
-    {
-      "step_ref": "reserve-inventory",
-      "job_id": "inventory-reserve",
-      "depends_on": ["approve-high-value"]
-    },
-    {
-      "step_ref": "send-confirmation",
-      "job_id": "notifications-send",
-      "depends_on": ["reserve-inventory"]
-    }
-  ]
-}
-```
-
-This workflow waits up to 24 hours for payment, pauses for approval on high-value orders, reserves inventory, and sends a confirmation.
-
-## Completion Estimates
-
-Add `expected_duration_secs` to steps when you want Strait to estimate when a workflow should finish.
-
-```json
-{
-  "steps": [
-    { "step_ref": "validate", "expected_duration_secs": 5 },
-    { "step_ref": "charge", "depends_on": ["validate"], "expected_duration_secs": 10 },
-    { "step_ref": "notify", "depends_on": ["charge"], "expected_duration_secs": 3 }
-  ]
-}
-```
-
-In this example, the expected duration is 18 seconds. If the workflow has parallel branches, Strait uses the branch that takes the longest.
-
-## Step Notifications
-
-Steps can notify your team when they complete, fail, or are skipped.
-
-```json
-{
-  "step_ref": "charge",
-  "stage_notifications": {
-    "on_complete": true,
-    "on_failure": true,
-    "on_skipped": true
+export const sendInvoice = defineWorkflow(
+  { slug: "send-invoice", input: z.object({ invoiceId: z.string() }) },
+  async ({ invoiceId }, step) => {
+    await step.run("send", () => ({ sent: invoiceId }));
+    const payment = await step.waitForEvent("payment", paid({ invoiceId }), { timeout: "3d" });
+    return { status: payment === null ? "unpaid" : "paid" };
   }
-}
+);
 ```
 
-Use step notifications for approval handoffs, failed payment steps, or any stage where a person needs to know what happened.
+`serve({ workflows: [sendInvoice] })` answers the calls over HTTP, and `createWorker({ workflows: [sendInvoice] })` takes them on a worker. In another language, the code that answers a call implements the [Workflow Protocol](/reference/workflow-protocol) itself.
 
-## Related
+## How a Run Moves
 
-- [Workflows](/concepts/workflows)
-- [Event Triggers](/concepts/event-triggers)
-- [Workflow Approvals](/guides/workflow-approvals)
+1. **Register.** Each deploy of your code registers its workflows under a code version, such as a git hash. With the TypeScript SDK, [`register`](/sdks/typescript#register-and-code-versions) does this, and a worker does it when it connects. See [Workflows API](/api-reference/workflows). The slug of a new workflow starts with a letter or a digit and holds only letters, digits, `.`, `_` and `-`, as the [slug of a job](/concepts/jobs#slugs) does.
+2. **Trigger.** `POST /v2/workflows/{workflow_id}/trigger` creates a run. A [schedule](/concepts/scheduling) or an [event trigger](/concepts/event-triggers) can start one too. The run is pinned to the code version that is current at that moment.
+3. **Call.** Strait claims the run and calls your code with the input and the steps saved so far, called the journal.
+4. **Save.** Each step that ends is saved with `POST /v2/sdk/runs/{run_id}/steps` before the function goes on. A save is checked against the claim of the call, so only one call of a run can save at a time.
+5. **End the call.** The function returns, throws, or stops because every branch waits. Strait moves the run: `completed`, `failed`, `waiting`, or `queued` for the next call.
+
+A run is a row of the run list with the kind `workflow`. It has the [statuses](/concepts/runs#run-statuses) of every run, and the dashboard and `GET /v2/runs/{run_id}` show it as any other run.
+
+## Saved Steps
+
+A step is named by its name, the branch it runs in, and a counter for a name that occurs more than once. The SDK, or your own code that answers the call, computes this key, as the [protocol](/reference/workflow-protocol#the-journal) says, and the same step has the same key in every call of the run.
+
+| Saved status | What the function does when it reaches the step |
+|---|---|
+| `completed` | Returns the saved result. The step does not run again. |
+| `failed` | Throws the saved error. The step does not run again. |
+| `running` | A try failed and another try is due. It runs the step again after `retry_in_ms`. |
+| `waiting` | A wait is open. The branch stops here until the wait resolves. |
+
+Rules that follow from this:
+
+- A step result must be JSON. A result over the inline limit of the call is uploaded first and saved as a reference. See [Workflow Limits](/reference/workflow-limits).
+- A step may run more than once: a call can crash after the work and before the save. Pass the step key to the systems you call as an idempotency key. It is `<idempotency key of the run>_<step key>`.
+- The first save of a step wins. A late save from a call that lost the run is refused with `claim_lost`, and the saved result stays.
+- A failed try with tries left is saved as `running`, and the next try waits for its retry delay. The tries of a step are counted on the step. Calls that fail and save nothing are counted on the run, up to its `max_attempts`, and then the run becomes a dead letter. See [When your app is down](#when-your-app-is-down).
+
+### When your app is down
+
+A call that finds no app runs no code. Strait keeps trying for longer than it does for code that fails, so a deploy or a restart of your app does not end the runs that need it.
+
+| What happens to the call | Calls in a row before the run becomes a dead letter |
+|---|---|
+| Strait cannot connect, the connection breaks before the answer, or a proxy answers `502` or `503` | 10, over about 8 and a half minutes |
+| Your code answers with an error such as `500`, or the call runs out of time | 3 |
+
+The waits start at one second and double. All failed calls in a row add to one count: when your app is back after three or more missed calls, a call that then fails in your code ends the run. A call that saves a step sets the count back to 0.
+
+These are the defaults of a workflow without a `retry` setting. When you write a retry policy, Strait follows it exactly, also while your app is down. To wait longer, set a higher `max_attempts` in the `retry` of the workflow. Without `max_attempts`, a policy has 3 calls. Replay a dead letter when your app is back. For a workflow on a worker, a run waits while no worker is connected, and those waits do not count.
+
+### See when each step ran
+
+The page of a run in the dashboard lists its steps in the order they started, with a bar for when each one ran. Open a step to see its saved result or its error. `GET /v2/runs/{run_id}/steps` gives the same facts:
+
+| Field | Meaning |
+|---|---|
+| `started_at` | When the first try of the step began, or when its wait opened |
+| `finished_at` | When the step completed or failed for good, or when its wait closed. Absent for a step that goes on, and for one that waited for parallel branches |
+| `workflow.next_try_at` | When a failed step with tries left runs again |
+| `workflow.wait_until` | When an open sleep ends, or an open wait times out |
+
+The route pages the steps by key, not by time, so sort them by `started_at`. A step in its first try is not saved yet, so it is not in the list.
+
+### Read the journal of a run
+
+`GET /v2/runs/{run_id}/journal` returns the saved steps in the form a call of the run carries them. Use it to replay a run on other code, for example to check before a deploy that new code still fits the runs that wait. `checkDeploy` of the TypeScript SDK does this check for every open run. An API key with `runs:read` is enough, and the read changes nothing.
+
+- The answer has `steps`, and `next` when there are more. Send `next` as `after` to read the next page.
+- `type` is `run`, `sleep`, `sleep_until`, `wait_for_event`, `invoke`, `select`, `race`, `all`, `patched`, `defer` or `cleanup`.
+- `state` is `running` for a failed step with tries left, `waiting` for an open wait, `completed`, or `failed`. `retry_in_ms` says how long until the next try, and `order` is the place of a `defer`.
+- A step with no `result` and no `result_ref` returned nothing, which is not the same as `null`.
+- A result over 256 KB is in `result_ref`. Read its bytes with `GET /v2/runs/{run_id}/values/{value_id}`, where the id is the last part of `key`, and check them against `size` and `sha256`.
+- `child.run_id` is the run that an `invoke` started. Read its status with `GET /v2/runs/{run_id}`.
+
+A run of a job or a pipeline has no journal and answers `422` with `not_supported_for_kind`.
+
+## Waits and Groups
+
+A step can wait: a sleep, an event, a child run, or the first of several waits. A wait is saved when it opens and resolves in Strait, so the run uses no compute while it waits. Steps can also run in parallel branches with `all` and `race`. See [Workflow Waits](/concepts/workflow-waits).
+
+A workflow does not invoke a pipeline in this release. A step that invokes a pipeline is refused with `unsupported_step_type`, and no child run starts. Invoke a job or another workflow instead.
+
+## Versions
+
+A run keeps the code version it started on. A deploy changes only the runs triggered after it. When the code of a running workflow changes its steps under a run, the run ends with `code_changed`. When the version a run is pinned to no longer answers, the run moves to the version that answers, or waits for it. See [Workflow Versions](/concepts/workflow-versions).
+
+## Control and Cleanup
+
+A run can be paused, resumed and canceled, can have a deadline and a start window, and can register cleanup functions that run when it ends. See [Workflow Lifecycle](/concepts/workflow-lifecycle).
+
+## Monitoring
+
+The metrics and alerts of workflow runs are in [Observability](/operations/observability#workflow-runs). Each alert has a runbook:
+
+- [Stuck workflow runs](/operations/workflow-stuck-runs)
+- [Runs that ended code_changed](/operations/workflow-code-changed)
+- [Refused step saves](/operations/workflow-save-refusals)
+- [Journal growth](/operations/workflow-journal-growth)
+- [Held runs](/operations/workflow-held-runs)
+
+## Next
+
+- [Workflow Protocol](/reference/workflow-protocol): the messages, for an SDK author or a debugging session
+- [Workflows API](/api-reference/workflows): register, list, trigger, turn off and archive
+- [Workflow Limits](/reference/workflow-limits)

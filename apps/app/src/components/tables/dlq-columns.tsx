@@ -1,86 +1,112 @@
-import { Button } from "@strait/ui/components/button";
-import { IdCell } from "@strait/ui/components/id-cell";
-import type { ColumnDef } from "@tanstack/react-table";
+import { Button } from "@setluca/ui/components/button";
+import { Nothing } from "@/components/common/nothing";
 import { RelativeTime } from "@/components/common/relative-time";
-import type { JobRun } from "@/hooks/api/types";
+import { RunKindBadge, RunTargetLink } from "@/components/runs/run-target";
+import type { RunSummary } from "@/hooks/api/types";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { EyeIcon, RefreshIcon, TrashIcon } from "@/lib/icons";
+import { shortRunId } from "@/lib/run-id";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
 
 type DlqColumnActions = {
-  onView?: (run: JobRun) => void;
-  onRetry?: (run: JobRun) => void;
-  onDiscard?: (run: JobRun) => void;
+  onView?: (run: RunSummary) => void;
+  onReplay?: (run: RunSummary) => void;
+  /** Whether the person may replay this run. */
+  canReplay?: (run: RunSummary) => boolean;
+  onPurge?: (run: RunSummary) => void;
   disabled?: boolean;
 };
 
 export const createDlqColumns = (
   actions: DlqColumnActions = {}
-): ColumnDef<JobRun>[] => [
-  createSelectColumn<JobRun>(),
+): AppColumnDef<RunSummary>[] => [
+  createSelectColumn<RunSummary>(),
   {
     accessorKey: "id",
+    size: 130,
     header: "Run ID",
     cell: ({ row }) => (
       <Button
         aria-label={`View run ${row.original.id}`}
-        className="font-mono"
+        className="px-0 font-mono"
         disabled={actions.disabled}
         onClick={(event) => {
           event.stopPropagation();
           actions.onView?.(row.original);
         }}
         size="xs"
+        title={row.original.id}
         variant="link"
       >
-        {row.original.id.slice(0, 8)}
+        {shortRunId(row.original.id)}
       </Button>
     ),
   },
   {
-    accessorKey: "job_id",
-    header: "Job",
-    cell: ({ row }) => <IdCell id={row.original.job_id} length={8} />,
+    accessorKey: "kind",
+    size: 100,
+    header: "Kind",
+    cell: ({ row }) => <RunKindBadge kind={row.original.kind} />,
+  },
+  {
+    id: "target",
+    size: 180,
+    header: "Target",
+    cell: ({ row }) => <RunTargetLink run={row.original} />,
   },
   {
     accessorKey: "error",
+    size: 280,
     header: "Error",
     cell: ({ row }) => (
-      <span className="line-clamp-1 text-sm">
-        {row.original.error || "\u2014"}
+      <span
+        className="line-clamp-1 text-muted-foreground text-sm"
+        title={row.original.error}
+      >
+        {row.original.error || <Nothing />}
       </span>
     ),
   },
   {
     accessorKey: "attempt",
+    size: 90,
     header: "Attempts",
     cell: ({ row }) => (
       <span className="text-sm">
-        {row.original.attempt}/{row.original.max_attempts_override || "\u2014"}
+        {row.original.attempt === undefined
+          ? "-"
+          : `${row.original.attempt}/${row.original.max_attempts ?? "-"}`}
       </span>
     ),
   },
   {
-    accessorKey: "created_at",
+    id: "failed_at",
+    size: 120,
     header: "Failed at",
-    cell: ({ row }) => <RelativeTime value={row.original.created_at} />,
+    cell: ({ row }) => (
+      <RelativeTime
+        value={row.original.finished_at ?? row.original.created_at}
+      />
+    ),
   },
-  createActionsColumn<JobRun>([
+  createActionsColumn<RunSummary>([
     {
       label: "View",
       icon: EyeIcon,
       onClick: (row) => actions.onView?.(row.original),
     },
     {
-      label: "Retry",
-      hidden: !actions.onRetry,
+      label: "Replay",
+      hidden: !actions.onReplay,
+      isAvailable: (run) => actions.canReplay?.(run) ?? true,
       icon: RefreshIcon,
-      onClick: (row) => actions.onRetry?.(row.original),
+      onClick: (row) => actions.onReplay?.(row.original),
     },
     {
-      label: "Discard",
-      hidden: !actions.onDiscard,
+      label: "Purge",
+      hidden: !actions.onPurge,
       icon: TrashIcon,
-      onClick: (row) => actions.onDiscard?.(row.original),
+      onClick: (row) => actions.onPurge?.(row.original),
       variant: "destructive",
     },
   ]),

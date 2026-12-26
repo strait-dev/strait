@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestCloneJob_Nil(t *testing.T) {
@@ -56,14 +56,11 @@ func TestCloneJob_IsolatesMutableFields(t *testing.T) {
 	t.Parallel()
 
 	job := &domain.Job{
-		Tags:                     map[string]string{"team": "ops"},
-		DefaultRunMetadata:       map[string]string{"trace": "on"},
-		RetryDelaysSecs:          []int{1, 2, 3},
-		RateLimitKeys:            []domain.RateLimitKey{{Name: "customer", Max: 10, WindowSecs: 60}},
-		PreferredRegions:         []string{"iad", "fra"},
-		ResultSchema:             json.RawMessage(`{"type":"object"}`),
-		OnCompletePayloadMapping: json.RawMessage(`{"result":"$.output"}`),
-		OnFailurePayloadMapping:  json.RawMessage(`{"error":"$.error"}`),
+		Tags:               map[string]string{"team": "ops"},
+		DefaultRunMetadata: map[string]string{"trace": "on"},
+		RetryDelaysSecs:    []int{1, 2, 3},
+		PreferredRegions:   []string{"iad", "fra"},
+		ResultSchema:       json.RawMessage(`{"type":"object"}`),
 	}
 
 	clone := cloneJob(job)
@@ -71,30 +68,18 @@ func TestCloneJob_IsolatesMutableFields(t *testing.T) {
 	clone.Tags["team"] = "platform"
 	clone.DefaultRunMetadata["trace"] = "off"
 	clone.RetryDelaysSecs[0] = 99
-	clone.RateLimitKeys[0].Name = "tenant"
 	clone.PreferredRegions[0] = "sfo"
 	clone.ResultSchema[0] = '['
-	clone.OnCompletePayloadMapping[0] = '['
-	clone.OnFailurePayloadMapping[0] = '['
 	require.Equal(t, "ops",
 		job.Tags["team"])
 	require.Equal(t, "on",
 		job.DefaultRunMetadata["trace"])
 	require.Equal(t, 1, job.
 		RetryDelaysSecs[0])
-	require.Equal(t, "customer",
-		job.
-			RateLimitKeys[0].Name)
 	require.Equal(t, "iad",
 		job.PreferredRegions[0])
 	require.JSONEq(t, `{"type":"object"}`,
 
 		string(job.ResultSchema),
 	)
-	require.JSONEq(t, `{"result":"$.output"}`,
-
-		string(job.OnCompletePayloadMapping))
-	require.JSONEq(t, `{"error":"$.error"}`,
-
-		string(job.OnFailurePayloadMapping))
 }

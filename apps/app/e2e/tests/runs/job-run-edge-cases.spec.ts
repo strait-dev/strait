@@ -39,7 +39,7 @@ test.describe("Job run edge cases", () => {
       expect([
         "queued",
         "waiting",
-        "delayed",
+        "scheduled",
         "completed",
         "succeeded",
         "dead_letter",
@@ -47,13 +47,18 @@ test.describe("Job run edge cases", () => {
     }).toPass({ timeout: 90_000 });
 
     await page.goto(`/app/runs/${run.id}`, { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+    await expect(page.getByText(run.id, { exact: true })).toBeVisible();
     await expect(
       page
         .getByText(/queued|waiting|delayed|completed|succeeded|dead letter/i)
         .first()
     ).toBeVisible();
-    await expect(page.getByText("Attempt")).toBeVisible();
+    await expect(
+      page
+        .getByRole("region", { name: "Timeline" })
+        .getByText("Attempt")
+        .first()
+    ).toBeVisible();
   });
 
   test("times out slow endpoints and exposes timeout context in run detail", async ({
@@ -74,11 +79,13 @@ test.describe("Job run edge cases", () => {
     expect(["failed", "timed_out", "dead_letter"]).toContain(failed.status);
 
     await page.goto(`/app/runs/${run.id}`, { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading", { name: run.id })).toBeVisible();
+    await expect(page.getByText(run.id, { exact: true })).toBeVisible();
     await expect(
       page.getByText(/failed|timed out|dead letter/i).first()
     ).toBeVisible();
-    await expect(page.getByText("What happened")).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "What happened" })
+    ).toBeVisible();
   });
 
   test("cancels an active long-running job run through the Go API", async () => {
@@ -91,9 +98,7 @@ test.describe("Job run edge cases", () => {
     const run = await api.triggerJob(job.id, { scenario: "cancel" });
     await expect(async () => {
       const current = await api.getRun(run.id);
-      expect(["queued", "dequeued", "executing", "waiting"]).toContain(
-        current.status
-      );
+      expect(["queued", "running", "waiting"]).toContain(current.status);
     }).toPass({ timeout: 30_000 });
 
     await api.cancelRun(run.id);
@@ -105,7 +110,7 @@ test.describe("Job run edge cases", () => {
     const job = await data.job("invalid-trigger-payload");
     const response = await api.requestRaw(
       "POST",
-      `/v1/jobs/${job.id}/trigger`,
+      `/v2/jobs/${job.id}/trigger`,
       {
         project_id: api.getProjectId(),
         concurrency_key: "x".repeat(300),
@@ -114,7 +119,7 @@ test.describe("Job run edge cases", () => {
     );
 
     expect(response.status).toBe(422);
-    const runs = await api.listRuns({ job_id: job.id, limit: 20 });
-    expect(runs.data.some((run) => run.job_id === job.id)).toBe(false);
+    const runs = await api.listRuns({ target_id: job.id, limit: 20 });
+    expect(runs.data).toEqual([]);
   });
 });

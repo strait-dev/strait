@@ -12,15 +12,16 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // TestRateLimit_ZeroWindow verifies behavior when window is zero.
 func TestRateLimit_ZeroWindow(t *testing.T) {
 	t.Parallel()
 
-	client := newMockRedisClient(func(_ context.Context, cmd redis.Cmder) error {
+	client := newMockRedisClient(func(_ context.Context, _ redis.Cmder) error {
 		require.Fail(t, "redis should not be called for zero window")
 		return nil
 	})
@@ -43,7 +44,7 @@ func TestRateLimit_ZeroWindow(t *testing.T) {
 func TestRateLimit_NegativeWindow(t *testing.T) {
 	t.Parallel()
 
-	client := newMockRedisClient(func(_ context.Context, cmd redis.Cmder) error {
+	client := newMockRedisClient(func(_ context.Context, _ redis.Cmder) error {
 		require.Fail(t, "redis should not be called for negative window")
 		return nil
 	})
@@ -155,7 +156,7 @@ func TestRateLimit_ConcurrentAccess(t *testing.T) {
 
 	var allowed atomic.Int64
 	var denied atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range goroutines {
 		wg.Go(func() {

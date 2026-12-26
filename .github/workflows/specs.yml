@@ -1,0 +1,50 @@
+name: Specs
+
+# Called by ci.yml: the TLA+ models of apps/strait/specs, and the tests that
+# check a recorded run of the real code against one of them. The plan starts it
+# for the label ci:specs and on a full run
+# (apps/strait/cmd/ciplan/select.go). The test jobs install the checker too
+# (.github/actions/everystate), for the runs their tests record.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  specs:
+    name: specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-go
+        with:
+          cache: integration
+
+      - uses: $/.github/actions/service-images
+
+      - uses: $/.github/actions/everystate
+
+      # First, because they take minutes and the models take more. They are
+      # found by name. Every pipeline test of internal/pipelines records, and a
+      # fan out of 14 steps takes 30 s to check, so the timeout is that of the
+      # integration shards. The integration shards run them too, with every other
+      # recording of workflows and pipelines; here they run beside the models
+      # whose change may break them.
+      - name: Check recorded runs of the code against the models
+        working-directory: apps/strait
+        run: |
+          set -euo pipefail
+          files="$(grep -rl --include='*_test.go' '^func TestConform_' internal)"
+          mapfile -t packages < <(xargs -n 1 dirname <<<"$files" | sort -u | sed 's|^|./|')
+          go test -count=1 -tags=integration -run='^TestConform_' -timeout=20m "${packages[@]}"
+
+      - name: Check every model
+        if: ${{ !cancelled() }}
+        working-directory: apps/strait
+        run: ./scripts/check-specs.sh

@@ -2,15 +2,14 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http/httptrace"
 	"sync"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
-
-	"github.com/sourcegraph/conc"
+	"strait/internal/store"
 )
 
 type httpDispatchTraceRecorder struct {
@@ -80,52 +79,106 @@ func (r *httpDispatchTraceRecorder) executionTrace(gotLastByte time.Time) *domai
 	return execTrace
 }
 
-func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *domain.JobRun) (json.RawMessage, *domain.ExecutionTrace, error) {
+func (e *Executor) tracedDispatch(ctx context.Context, job *domain.Job, run *domain.JobRun) (dispatch.Result, *domain.ExecutionTrace, error) {
 	traceRecorder := newHTTPDispatchTraceRecorder(time.Now())
 
 	tracedCtx := httptrace.WithClientTrace(ctx, traceRecorder.clientTrace())
 
-	// Secrets and checkpoint live in two independent cache entries and must
-	// be resolved independently. Resume headers depend on checkpoint being
-	// populated on every retry attempt, not just retries that also miss the
-	// secrets cache.
-	var inputs dispatchHeaderInputs
-	var secretsErr error
-
-	var dispatchWG conc.WaitGroup
-	if cached, ok := dispatchCacheGet[[]domain.JobSecret](ctx, dispatchSecretsCacheKey(job)); ok {
-		inputs.secrets = cached
-	} else {
-		dispatchWG.Go(func() {
-			inputs.secrets, secretsErr = e.dispatchSecrets(tracedCtx, job)
-		})
-	}
-	if run.Attempt > 1 {
-		checkpointCacheKey := "checkpoint:" + run.ID
-		if cached, ok := dispatchCacheGet[*domain.RunCheckpoint](ctx, checkpointCacheKey); ok {
-			inputs.checkpoint = cached
-		} else {
-			dispatchWG.Go(func() {
-				inputs.checkpoint, _ = e.store.GetLatestCheckpoint(tracedCtx, run.ID)
-			})
-		}
-	}
-	dispatchWG.Wait()
-	if run.Attempt > 1 && inputs.checkpoint != nil {
-		dispatchCacheSet(ctx, "checkpoint:"+run.ID, inputs.checkpoint)
-	}
-
-	if secretsErr != nil {
-		return nil, nil, fmt.Errorf("load job %s secrets: %w", job.ID, secretsErr)
-	}
-
-	extraHeaders, err := e.buildDispatchHeaders(job, run, inputs.secrets, inputs.checkpoint)
+	inputs, err := e.dispatchInputs(tracedCtx, job, run)
 	if err != nil {
-		return nil, nil, err
+		return dispatch.Result{}, nil, err
 	}
 
-	result, err := e.dispatchToEndpoint(tracedCtx, job.EndpointURL, run, extraHeaders)
+	target, opts, err := e.httpCall(tracedCtx, job.EndpointURL, job, run, buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint))
+	if err != nil {
+		return dispatch.Result{}, nil, err
+	}
+
+	if err := e.recordCall(tracedCtx, run, store.CallPrimary); err != nil {
+		if errors.Is(err, domain.ErrRunCanceled) {
+			return dispatch.Result{}, nil, err
+		}
+		// Nothing was sent, so the run waits like one whose inputs could not be read.
+		return dispatch.Result{}, nil, newSetupError(false, "%w", err)
+	}
+
+	result, err := dispatch.Call(tracedCtx, target, run.Payload, opts)
 	gotLastByte := time.Now()
+	if result.NotSent {
+		e.withdrawCall(tracedCtx, run, store.CallPrimary)
+	}
 
 	return result, traceRecorder.executionTrace(gotLastByte), err
+}
+
+// dispatchInputs reads what the request headers are built from. Secrets and
+// checkpoint live in two independent cache entries and must be resolved
+// independently: resume headers depend on the checkpoint being populated on
+// every retry attempt, not just retries that also miss the secrets cache. When
+// both miss, a store with a batched read serves them in one round trip; a
+// failed batch falls back to the separate reads so each keeps its own handling.
+//
+//nolint:gocognit,cyclop,gocyclo,maintidx // secret and checkpoint cache paths stay together.
+func (e *Executor) dispatchInputs(ctx context.Context, job *domain.Job, run *domain.JobRun) (dispatchHeaderInputs, error) {
+	secretsKey := dispatchSecretsCacheKey(job)
+	if cached, ok := dispatchCacheGet[[]domain.JobSecret](ctx, secretsKey); ok {
+		inputs := dispatchHeaderInputs{secrets: cached}
+		if run.Attempt > 1 {
+			inputs.checkpoint = e.dispatchCheckpoint(ctx, run)
+		}
+		return inputs, nil
+	}
+	if run.Attempt <= 1 {
+		secrets, err := e.loadDispatchSecrets(ctx, secretsKey, job, func(loadCtx context.Context) ([]domain.JobSecret, error) {
+			return e.readJobSecrets(loadCtx, job)
+		})
+		return dispatchHeaderInputs{secrets: secrets}, err
+	}
+
+	checkpointKey := dispatchCheckpointCacheKey(run.ID)
+	if cachedCheckpoint, ok := dispatchCacheGet[*domain.RunCheckpoint](ctx, checkpointKey); ok {
+		secrets, err := e.loadDispatchSecrets(ctx, secretsKey, job, func(loadCtx context.Context) ([]domain.JobSecret, error) {
+			return e.readJobSecrets(loadCtx, job)
+		})
+		return dispatchHeaderInputs{secrets: secrets, checkpoint: cachedCheckpoint}, err
+	}
+
+	var (
+		capturedCheckpoint *domain.RunCheckpoint
+		checkpointRead     bool
+		secretsLoaderRan   bool
+	)
+	loadSecrets := func(loadCtx context.Context) ([]domain.JobSecret, error) {
+		if reader, ok := e.store.(dispatchHeaderBatchReader); ok {
+			read, readErr := e.readDispatchHeaderInputs(loadCtx, reader, job, run)
+			if readErr == nil {
+				secretsLoaderRan = true
+				capturedCheckpoint = read.Checkpoint
+				checkpointRead = read.CheckpointLoaded
+				return read.Secrets, nil
+			}
+		}
+		secretsLoaderRan = true
+		secrets, secretErr := e.listJobSecrets(loadCtx, job)
+		cp, cpErr := e.readDispatchCheckpoint(loadCtx, run)
+		if cpErr {
+			capturedCheckpoint = cp
+			checkpointRead = true
+		}
+		return secrets, secretErr
+	}
+	secrets, err := e.loadDispatchSecrets(ctx, secretsKey, job, loadSecrets)
+	inputs := dispatchHeaderInputs{secrets: secrets}
+	switch {
+	case secretsLoaderRan && checkpointRead:
+		inputs.checkpoint = capturedCheckpoint
+		if err == nil || capturedCheckpoint != nil {
+			dispatchCacheSet(ctx, checkpointKey, capturedCheckpoint)
+		}
+	case secretsLoaderRan:
+		inputs.checkpoint = nil
+	default:
+		inputs.checkpoint = e.dispatchCheckpoint(ctx, run)
+	}
+	return inputs, err
 }

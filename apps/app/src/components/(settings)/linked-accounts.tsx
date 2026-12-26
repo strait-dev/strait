@@ -1,12 +1,12 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
+} from "@setluca/ui/components/card";
 import {
   Item,
   ItemActions,
@@ -15,9 +15,9 @@ import {
   ItemGroup,
   ItemMedia,
   ItemTitle,
-} from "@strait/ui/components/item";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/item";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -25,7 +25,7 @@ import {
   useUnlinkAccount,
 } from "@/hooks/auth/use-account";
 import { authClient } from "@/lib/auth-client";
-import { GlobeIcon, WorkflowIcon } from "@/lib/icons";
+import { GlobeIcon, PipelineIcon } from "@/lib/icons";
 import { captureException } from "@/lib/sentry";
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -37,7 +37,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 const LINKABLE_PROVIDERS = ["google", "github"] as const;
 const PROVIDER_ICONS = {
   google: GlobeIcon,
-  github: WorkflowIcon,
+  github: PipelineIcon,
 } as const;
 
 const LinkedAccounts = () => {
@@ -56,7 +56,9 @@ const LinkedAccounts = () => {
       });
     } catch (error) {
       captureException(error);
-      toast.error(`Failed to link ${PROVIDER_LABELS[provider] ?? provider}.`);
+      toast.error(
+        `Unable to link ${PROVIDER_LABELS[provider] ?? provider}. Try again.`
+      );
       setLinkingProvider(null);
     }
   };
@@ -77,7 +79,7 @@ const LinkedAccounts = () => {
       toast.error(
         error instanceof Error
           ? error.message
-          : `Failed to unlink ${PROVIDER_LABELS[provider] ?? provider}.`
+          : `Unable to unlink ${PROVIDER_LABELS[provider] ?? provider}. Try again.`
       );
     }
   };
@@ -85,16 +87,14 @@ const LinkedAccounts = () => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Linked accounts</CardTitle>
-        <CardDescription>
-          Manage the sign-in methods connected to your account.
-        </CardDescription>
+        <CardTitle level={2}>Linked accounts</CardTitle>
+        <CardDescription>Other accounts that can sign you in.</CardDescription>
       </CardHeader>
       <CardContent>
         {isLoading && (
           <div className="flex items-center gap-2 text-muted-foreground text-sm">
             <Spinner />
-            Loading accounts...
+            Loading accounts…
           </div>
         )}
         {!isLoading && (
@@ -135,6 +135,7 @@ const LinkedAccounts = () => {
                       <Button
                         disabled={isProcessing}
                         onClick={() => handleLink(provider)}
+                        variant="outline"
                       >
                         {isProcessing ? <Spinner size="xs" /> : null}
                         Link

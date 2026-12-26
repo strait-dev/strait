@@ -1,7 +1,7 @@
 ---
-title: "Batch Operations"
-description: "Trigger thousands of jobs in a single API call, track progress, and handle failures individually."
-sidebarTitle: "Batch Operations"
+title: "Bulk Triggers"
+description: "Trigger many runs of one job in a single API call, track progress, and handle failures individually."
+sidebarTitle: "Bulk Triggers"
 ---
 
 ## Common Tasks
@@ -10,9 +10,9 @@ sidebarTitle: "Batch Operations"
 - [Use the Runs API](/api-reference/runs)
 - [Drain queue backlog](/operations/queue-backlog)
 
-Batch operations let you trigger thousands of jobs in a single API call, track their progress as a group, and handle failures individually without losing the entire batch.
+A bulk trigger starts many runs of one job in a single API call. You follow them as a group, and each run succeeds or fails on its own. It is not the same as the [batch window](/concepts/jobs#avoid-duplicate-work) of a job, which collects many triggers into one run.
 
-## When to Use Batch Operations
+## When to Use It
 
 - **Bulk notifications**: Send a message to 10,000 users in one call.
 - **Data pipeline fan-out**: Process each row of an import file as a separate job run.
@@ -20,12 +20,12 @@ Batch operations let you trigger thousands of jobs in a single API call, track t
 
 Any time you need to create many runs of the same job from a single trigger point.
 
-## Triggering a Batch
+## Trigger Many Runs
 
 Send an array of payloads to the bulk trigger endpoint:
 
 ```http
-POST /v1/jobs/{jobID}/trigger/bulk
+POST /v2/jobs/{job_id}/bulk-trigger
 ```
 
 ```json
@@ -38,54 +38,64 @@ POST /v1/jobs/{jobID}/trigger/bulk
 }
 ```
 
-Strait creates a `BatchOperation` to track the group and individual runs for each item. Each run's `batch_id` links back to the batch operation.
+The answer is `200` with the id of the bulk trigger and a result for each item. The `bulk_operation_id` of each run is the id of the bulk trigger.
+
+One request takes at most 500 items, and more answer `400`. A self-hosted server can set another limit with `MAX_BULK_TRIGGER_ITEMS`.
+
+The request is all or nothing. When any item is refused, no run is created and the error names the item.
+
+Each item passes the same checks as a single trigger and gets a run built the same way: the same limits on `priority`, `concurrency_key`, `ttl_secs` and the payload size, the same expiry counted from when the run is due, and the same [job dependencies](/concepts/job-chaining#job-dependencies). A run whose dependency is not met yet is created with the status `waiting`. The `Traceparent`, `Tracestate`, `Sentry-Trace` and `Baggage` headers of the request apply to every run of it.
 
 ## Tracking Progress
 
-Query the batch to see how many items have been processed:
+Read the bulk trigger to see how many items have been processed:
 
 ```http
-GET /v1/batch-operations/{batchID}?project_id=...
+GET /v2/bulk-triggers/{bulk_trigger_id}
 ```
 
 ```json
 {
-  "id": "batch_abc",
-  "job_id": "job_abc123",
+  "id": "batch_01ma47ahe7fhfrztc0j3r8me8g",
+  "job_id": "job_01ma47ahe9f5y8f1eydvgg26r8",
   "item_count": 3,
   "created_count": 3,
-  "finished_at": null
+  "created_at": "2026-12-19T10:00:00Z"
 }
 ```
 
+A bulk trigger belongs to the environment of its job. An [environment-scoped API key](/concepts/environments#environment-scoped-api-keys) lists and reads only those of its own environment, and gets `404` for another.
+
 - `item_count`: Number of items submitted.
 - `created_count`: Number of runs actually created (may be less due to deduplication).
-- `finished_at`: Set when all items have been processed. Null while in progress.
+- `finished_at`: Set when all items have been processed. Left out until then.
 
-To list all runs in a batch:
+To list its runs:
 
 ```http
-GET /v1/runs?batch_id={batchID}
+GET /v2/runs?bulk_operation_id={bulk_trigger_id}
 ```
+
+`GET /v2/bulk-triggers` lists all bulk triggers of the project.
 
 ## Idempotency
 
-If your job has a [deduplication window](/concepts/jobs) configured, duplicate payloads within the same batch are filtered. The gap between `item_count` and `created_count` tells you how many items were deduplicated.
+If your job has a [deduplication window](/concepts/jobs) configured, duplicate payloads within the same request are filtered. The gap between `item_count` and `created_count` tells you how many items were deduplicated.
 
 ## Error Handling
 
-Individual items can fail without failing the entire batch. Each item becomes its own run with independent retry and failure handling. A batch with 1,000 items where 3 fail gives you 997 successful runs and 3 failed runs to investigate, not a single failed batch.
+Once the runs are created, individual items can fail without failing the others. Each item becomes its own run with independent retry and failure handling. A bulk trigger with 500 items where 3 fail gives you 497 successful runs and 3 failed runs to investigate.
 
 ## Configuration Reference
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `id` | `string` | Unique batch identifier (auto-generated). |
+| `id` | `string` | The id of the bulk trigger. |
 | `job_id` | `string` | The job that was bulk-triggered. |
 | `item_count` | `int` | Number of items submitted in the request. |
 | `created_count` | `int` | Number of runs actually created. |
-| `created_by` | `string` | Actor who initiated the batch (user ID or `apikey:<id>`). |
-| `created_at` | `timestamp` | When the batch was created. |
+| `created_by` | `string` | Actor who started it (a person or an API key). |
+| `created_at` | `timestamp` | When it was created. |
 | `finished_at` | `timestamp` | When all items were processed. Null while in progress. |
 
 ## Related

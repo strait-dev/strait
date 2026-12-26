@@ -4,17 +4,17 @@ import (
 	"fmt"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestExportBundle_EmptyJobs verifies exporting with no jobs produces empty job list.
 func TestExportBundle_EmptyJobs(t *testing.T) {
 	t.Parallel()
 
-	b := ExportBundle("proj-1", nil, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, nil, nil, nil)
 
 	require.NotNil(t, b)
 	assert.Empty(t, b.Resources.Jobs)
@@ -22,67 +22,71 @@ func TestExportBundle_EmptyJobs(t *testing.T) {
 	assert.Equal(t, "proj-1", b.SourceProjectID)
 }
 
-// TestExportBundle_EmptyWorkflows verifies exporting with jobs but no workflows.
-func TestExportBundle_EmptyWorkflows(t *testing.T) {
+// TestExportBundle_EmptyPipelines verifies exporting with jobs but no pipelines.
+func TestExportBundle_EmptyPipelines(t *testing.T) {
 	t.Parallel()
 
 	jobs := []domain.Job{
 		{ID: "j1", Slug: "test-job", Name: "Test", EndpointURL: "https://example.com"},
 	}
 
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Equal(t, "test-job", b.Resources.Jobs[0].Slug)
-	assert.Empty(t, b.Resources.Workflows)
+	assert.Empty(t, b.Resources.Pipelines)
 }
 
 // TestExportBundle_MissingSlugMapping verifies that a job ID not in the slug map
-// results in an empty job slug on workflow steps.
+// fails the export with a typed error instead of writing an empty job slug.
 func TestExportBundle_MissingSlugMapping(t *testing.T) {
 	t.Parallel()
 
-	workflows := []domain.Workflow{
-		{ID: "wf1", Slug: "my-wf", Name: "Workflow"},
+	pipelines := []domain.Pipeline{
+		{ID: "wf1", Slug: "my-wf", Name: "Pipeline"},
 	}
-	steps := map[string][]domain.WorkflowStep{
+	steps := map[string][]domain.PipelineStep{
 		"wf1": {
-			{ID: "s1", WorkflowID: "wf1", JobID: "missing-job-id", StepRef: "step-1"},
+			{ID: "s1", PipelineID: "wf1", JobID: "missing-job-id", StepRef: "step-1"},
 		},
 	}
-	// Empty jobIDToSlug map, so the job ID won't resolve.
-	jobIDToSlug := map[string]string{}
 
-	b := ExportBundle("proj-1", nil, workflows, steps, nil, jobIDToSlug, nil)
+	b, err := ExportBundle("proj-1", nil, pipelines, steps, nil, map[string]string{}, nil)
 
-	require.Len(t, b.Resources.Workflows, 1)
-	wf := b.Resources.Workflows[0]
-	require.Len(t, wf.Steps, 1)
-	assert.Empty(t, wf.Steps[0].JobSlug)
+	require.Nil(t, b)
+	var missing *MissingJobSlugError
+	require.ErrorAs(t, err, &missing)
+	assert.Equal(t, "step-1", missing.StepRef)
 }
 
-// TestExportBundle_NilMaps verifies nil maps do not cause panics.
-func TestExportBundle_NilMaps(t *testing.T) {
+// TestExportBundle_NilMaps_BUN004 verifies nil maps do not cause panics.
+func TestExportBundle_NilMaps_BUN004(t *testing.T) {
 	t.Parallel()
 
 	jobs := []domain.Job{
-		{ID: "j1", Slug: "job-1", EnvironmentID: "env-1"},
+		{ID: "j1", Slug: "job-1"},
 	}
-	workflows := []domain.Workflow{
+	pipelines := []domain.Pipeline{
 		{ID: "wf1", Slug: "wf-1"},
 	}
 
 	// All maps are nil.
-	b := ExportBundle("proj-1", jobs, workflows, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, pipelines, nil, nil, nil, nil)
 
 	require.NotNil(t, b)
 	require.Len(t, b.Resources.Jobs, 1)
-	// Environment slug should be empty since envIDToSlug is nil.
 	assert.Empty(t, b.Resources.Jobs[0].EnvironmentSlug)
+
+	// Without its environment the job would move to the whole project.
+	jobs[0].EnvironmentID = "env-1"
+	_, err := ExportBundle("proj-1", jobs, pipelines, nil, nil, nil, nil)
+	var missing *MissingReferenceError
+	require.ErrorAs(t, err, &missing)
+	assert.Equal(t, "environment_slug", missing.Field)
 }
 
-// TestExportBundle_LargeBundle verifies exporting 1000 jobs and 100 workflows.
-func TestExportBundle_LargeBundle(t *testing.T) {
+// TestExportBundle_LargeBundle_BUN016 verifies exporting 1000 jobs and 100 pipelines.
+func TestExportBundle_LargeBundle_BUN016(t *testing.T) {
 	t.Parallel()
 
 	jobs := make([]domain.Job, 1000)
@@ -94,35 +98,35 @@ func TestExportBundle_LargeBundle(t *testing.T) {
 		jobIDToSlug[id] = slug
 	}
 
-	workflows := make([]domain.Workflow, 100)
-	steps := make(map[string][]domain.WorkflowStep, 100)
-	for i := range workflows {
+	pipelines := make([]domain.Pipeline, 100)
+	steps := make(map[string][]domain.PipelineStep, 100)
+	for i := range pipelines {
 		wfID := fmt.Sprintf("wf-%d", i)
-		workflows[i] = domain.Workflow{ID: wfID, Slug: fmt.Sprintf("wf-slug-%d", i), Name: fmt.Sprintf("WF %d", i)}
-		steps[wfID] = []domain.WorkflowStep{
-			{ID: fmt.Sprintf("step-%d", i), WorkflowID: wfID, JobID: fmt.Sprintf("job-%d", i%1000), StepRef: "s1"},
+		pipelines[i] = domain.Pipeline{ID: wfID, Slug: fmt.Sprintf("wf-slug-%d", i), Name: fmt.Sprintf("WF %d", i)}
+		steps[wfID] = []domain.PipelineStep{
+			{ID: fmt.Sprintf("step-%d", i), PipelineID: wfID, JobID: fmt.Sprintf("job-%d", i%1000), StepRef: "s1"},
 		}
 	}
 
-	b := ExportBundle("proj-1", jobs, workflows, steps, nil, jobIDToSlug, nil)
+	b := mustExportBundle(t, "proj-1", jobs, pipelines, steps, nil, jobIDToSlug, nil)
 
 	assert.Len(t, b.Resources.Jobs, 1000)
-	require.Len(t, b.Resources.Workflows, 100)
+	require.Len(t, b.Resources.Pipelines, 100)
 
-	// Verify step slug resolution for the first workflow.
-	require.Len(t, b.Resources.Workflows[0].Steps, 1)
-	assert.Equal(t, "slug-0", b.Resources.Workflows[0].Steps[0].JobSlug)
+	// Verify step slug resolution for the first pipeline.
+	require.Len(t, b.Resources.Pipelines[0].Steps, 1)
+	assert.Equal(t, "slug-0", b.Resources.Pipelines[0].Steps[0].JobSlug)
 }
 
-// FuzzExportBundle fuzzes the number of jobs and workflows passed to ExportBundle.
-func FuzzExportBundle(f *testing.F) {
+// FuzzExportBundle_BUN017 fuzzes the number of jobs and pipelines passed to ExportBundle.
+func FuzzExportBundle_BUN017(f *testing.F) {
 	f.Add(0, 0)
 	f.Add(1, 0)
 	f.Add(0, 1)
 	f.Add(5, 3)
 	f.Add(50, 10)
 
-	f.Fuzz(func(t *testing.T, numJobs, numWorkflows int) {
+	f.Fuzz(func(t *testing.T, numJobs, numPipelines int) {
 		// Clamp to reasonable bounds.
 		if numJobs < 0 {
 			numJobs = 0
@@ -130,11 +134,11 @@ func FuzzExportBundle(f *testing.F) {
 		if numJobs > 200 {
 			numJobs = 200
 		}
-		if numWorkflows < 0 {
-			numWorkflows = 0
+		if numPipelines < 0 {
+			numPipelines = 0
 		}
-		if numWorkflows > 50 {
-			numWorkflows = 50
+		if numPipelines > 50 {
+			numPipelines = 50
 		}
 
 		jobs := make([]domain.Job, numJobs)
@@ -145,17 +149,17 @@ func FuzzExportBundle(f *testing.F) {
 			}
 		}
 
-		workflows := make([]domain.Workflow, numWorkflows)
-		for i := range workflows {
-			workflows[i] = domain.Workflow{
+		pipelines := make([]domain.Pipeline, numPipelines)
+		for i := range pipelines {
+			pipelines[i] = domain.Pipeline{
 				ID:   fmt.Sprintf("wf-%d", i),
 				Slug: fmt.Sprintf("wfs-%d", i),
 			}
 		}
 
-		b := ExportBundle("proj", jobs, workflows, nil, nil, nil, nil)
+		b := mustExportBundle(t, "proj", jobs, pipelines, nil, nil, nil, nil)
 		require.NotNil(t, b)
 		assert.Len(t, b.Resources.Jobs, numJobs)
-		assert.Len(t, b.Resources.Workflows, numWorkflows)
+		assert.Len(t, b.Resources.Pipelines, numPipelines)
 	})
 }

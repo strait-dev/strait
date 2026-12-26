@@ -25,5 +25,4 @@ func TestIntegrationSentryBeforeSendDropsExpectedNoiseAndKeepsServerErrors(t *te
 		&sentry.EventHint{OriginalException: errors.New("dispatch panic")},
 	)
 	require.NotNil(t, kept)
-
 }

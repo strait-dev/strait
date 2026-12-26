@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // Unit tests for the DB circuit breaker.
@@ -26,6 +27,7 @@ func newTestCircuit(now *time.Time) *DBCircuit {
 }
 
 func TestCircuit_ClosedPassesThrough(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	err := c.Do(context.Background(), func(_ context.Context) error { return nil })
@@ -37,6 +39,7 @@ func TestCircuit_ClosedPassesThrough(t *testing.T) {
 }
 
 func TestCircuit_OpensAtThreshold(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -59,6 +62,7 @@ func TestCircuit_OpensAtThreshold(t *testing.T) {
 }
 
 func TestCircuit_HalfOpenAfterCooldown(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -78,6 +82,7 @@ func TestCircuit_HalfOpenAfterCooldown(t *testing.T) {
 }
 
 func TestCircuit_HalfOpenSuccessCloses(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -96,6 +101,7 @@ func TestCircuit_HalfOpenSuccessCloses(t *testing.T) {
 }
 
 func TestCircuit_HalfOpenCanceledProbeAllowsRetry(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -123,7 +129,8 @@ func TestCircuit_HalfOpenCanceledProbeAllowsRetry(t *testing.T) {
 }
 
 func TestCircuit_HalfOpenAllowsOnlyOneProbe(t *testing.T) {
-	var concWG conc.WaitGroup
+	t.Parallel()
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	now := time.Now()
 	c := NewDBCircuit(DBCircuitConfig{
@@ -176,6 +183,7 @@ func TestCircuit_HalfOpenAllowsOnlyOneProbe(t *testing.T) {
 }
 
 func TestCircuit_HalfOpenFailureReopensExponentially(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -203,6 +211,7 @@ func TestCircuit_HalfOpenFailureReopensExponentially(t *testing.T) {
 }
 
 func TestCircuit_DoesNotCountContextCanceled(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	for range 10 {
@@ -215,6 +224,7 @@ func TestCircuit_DoesNotCountContextCanceled(t *testing.T) {
 }
 
 func TestCircuit_WindowPruning(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -232,6 +242,7 @@ func TestCircuit_WindowPruning(t *testing.T) {
 }
 
 func TestCircuit_ConcurrentFailuresOpenOnce(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := newTestCircuit(&now)
 	boom := errors.New("boom")
@@ -253,6 +264,7 @@ func TestCircuit_ConcurrentFailuresOpenOnce(t *testing.T) {
 }
 
 func TestCircuit_MaxOpenForCap(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := NewDBCircuit(DBCircuitConfig{
 		FailureThreshold: 1,
@@ -278,6 +290,7 @@ func TestCircuit_MaxOpenForCap(t *testing.T) {
 // recordTransitionLocked hook that emits the telemetry counter is
 // exercised on every transition here.
 func TestCircuit_AllTransitionsVisible(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := NewDBCircuit(DBCircuitConfig{
 		FailureThreshold: 2,
@@ -322,7 +335,8 @@ func TestCircuit_AllTransitionsVisible(t *testing.T) {
 		c.State())
 	require.NoError(t, c.Do(context.
 		Background(), func(_ context.
-		Context) error {
+		Context,
+	) error {
 		return nil
 	}))
 	require.Equal(t,
@@ -356,5 +370,63 @@ func FuzzCircuitTransitions(f *testing.F) {
 			}
 		}
 		_ = c.State()
+	})
+}
+
+func TestCircuit_ClaimsResumeSoonAfterALongOutage(t *testing.T) {
+	t.Parallel()
+	t.Run("DUR-072 DUR-102 claims resume within 15 s of the database returning however long it was gone", func(t *testing.T) {
+		t.Parallel()
+		now := time.Now()
+		c := NewDBCircuit(DBCircuitConfig{Clock: func() time.Time { return now }})
+		down, probes := true, 0
+		claim := func(context.Context) error {
+			if down {
+				probes++
+				return errors.New("database is down")
+			}
+			return nil
+		}
+		const poll = 100 * time.Millisecond
+		for range int(10 * time.Minute / poll) {
+			_ = c.Do(context.Background(), claim)
+			now = now.Add(poll)
+		}
+		// The worst moment for the database to return is right after a probe failed.
+		for before := probes; probes == before; now = now.Add(poll) {
+			_ = c.Do(context.Background(), claim)
+		}
+
+		down = false
+		returned := now
+		for c.Do(context.Background(), claim) != nil {
+			now = now.Add(poll)
+			require.Less(t, now.Sub(returned), 5*time.Minute, "the circuit never closed")
+		}
+
+		assert.LessOrEqual(t, now.Sub(returned), 15*time.Second+poll)
+	})
+}
+
+func TestCircuit_ProbePanics(t *testing.T) {
+	t.Parallel()
+	t.Run("DUR-108 a half-open probe that panics counts as a failed one", func(t *testing.T) {
+		t.Parallel()
+		now := time.Now()
+		c := newTestCircuit(&now)
+		for range 3 {
+			_ = c.Do(t.Context(), func(context.Context) error { return errors.New("database is down") })
+		}
+		require.Equal(t, CircuitOpen, c.State())
+		now = now.Add(150 * time.Millisecond)
+
+		require.PanicsWithValue(t, "boom", func() {
+			_ = c.Do(t.Context(), func(context.Context) error { panic("boom") })
+		})
+
+		assert.Equal(t, CircuitOpen, c.State(), "a panic is a failed probe")
+		now = now.Add(time.Second)
+		require.NoError(t, c.Do(t.Context(), func(context.Context) error { return nil }), "the next probe runs")
+		assert.Equal(t, CircuitClosed, c.State())
 	})
 }

@@ -1,0 +1,153 @@
+---
+title: "Bundles"
+description: "Keep the configuration of a project in one file, check what it would change, and apply it all or nothing."
+---
+
+A bundle is one YAML or JSON document with the configuration of a project: its environments, job groups, jobs, pipelines, schedules and webhook subscriptions, and a note of its workflows. You check a bundle to see what it would change, and then you apply exactly that.
+
+## Check, then apply
+
+`POST /v2/bundles/check` compares the bundle with the project and writes nothing. The document travels as text in `bundle`:
+
+```bash
+jq -n --rawfile bundle strait.yaml '{bundle: $bundle}' |
+  curl -X POST http://localhost:8080/v2/bundles/check \
+    -H "Authorization: Bearer $STRAIT_API_KEY" \
+    -H "Content-Type: application/json" \
+    -d @-
+```
+
+The answer counts what would be `created`, `updated` and `skipped`. Its `diff` has an entry for each resource, with the `fields` that change and never their values. Its `checksum` names this result.
+
+`POST /v2/bundles/apply` takes the same `bundle` and that `checksum`, and answers with the same fields and `applied`, the id of each resource it wrote.
+
+- **All or nothing.** When one resource is refused, nothing is written, and `error.details` names every refused resource with its reason.
+- **What you saw is what you get.** When the project or the bundle changed since the check, the apply answers `409` and `error.details` names the resources that changed. Check again and apply the new checksum.
+- **Nothing is deleted.** A resource or a variable that the bundle does not name stays as it is.
+- **Safe to send again.** A repeated request with the same [`Idempotency-Key`](/guides/idempotency) returns the first answer. Applying a bundle that changes nothing writes nothing.
+
+Both routes work on the project of your key. `source_project_id` in the document is a note and is not read.
+
+## The document
+
+```yaml
+version: "2"
+resources:
+  environments:
+    - slug: staging-eu
+      name: Staging EU
+      variables:
+        REGION: eu
+        API_TOKEN: <REDACTED>
+  job_groups:
+    - slug: billing
+      name: Billing
+  jobs:
+    - slug: charge
+      name: Charge
+      environment_slug: staging-eu
+      group_slug: billing
+      endpoint_url: https://api.example.com/charge
+      timeout_secs: 60
+  pipelines:
+    - slug: order
+      name: Order
+      steps:
+        - step_ref: charge
+          job_slug: charge
+  schedules:
+    - name: nightly
+      target_kind: pipeline
+      target_slug: order
+      cron: "0 2 * * *"
+      timezone: Europe/Berlin
+  webhook_subscriptions:
+    - url: https://hooks.example.com/strait
+      events: [run.failed]
+      kinds: [pipeline]
+      top_level_only: true
+```
+
+This is version 2 of the format. A document of version 1 is refused with a message that says so.
+
+Settings have the name they have in the API, except two of a webhook subscription: `url` is `webhook_url` in the API, and `events` is `event_types`. A field with a name that a bundle does not know is refused, never ignored.
+
+A job in a bundle can also have a `webhook_url`, for its [job webhook](/concepts/webhooks#job-webhooks). No other route sets that one.
+
+Where the API takes an id, a bundle takes a slug: `environment_slug`, `group_slug`, `parent_slug`, `job_slug`, `undo_job_slug`, `sub_pipeline_slug` and `target_slug`. A slug may name a resource of the same bundle or one the project already has.
+
+- **A setting you leave out goes back to its default.** This includes `enabled` of a job, a pipeline or a subscription: one that does not say is on.
+- A webhook subscription is found by its URL. `events`, `enabled` and the filter can change. The filter is `kinds` and `top_level_only`, as in [a subscription of the API](/concepts/webhook-subscriptions#create-a-subscription). Without `kinds` it gets the runs of every kind.
+- A [schedule](/concepts/scheduling) is found by its target and its name. With another name it is another schedule, and the old one stays. The target of a schedule can be a job, a pipeline or a workflow, and `environment_slug` names the environment of a workflow. Whether a schedule is paused is not in a bundle: an apply does not pause or resume one. A job or a pipeline has no cron field.
+- A workflow is only a note. Your code registers workflows, so a bundle that names one the project does not have is refused.
+- The standard environments of a project are always skipped.
+- A pipeline cannot lose a step or move to another environment, as on its own route.
+- An unknown field is refused, with its path and line.
+
+A bundle holds at most 1,000 resources and 1 MiB, and the request body has the limit of the server, `MAX_REQUEST_BODY_SIZE`.
+
+## Secrets
+
+`<REDACTED>` stands for a value that is not in the document. Strait never stores it: the resource keeps the value it has. When it has none, `needs_value` in the diff names what you still have to set.
+
+- The value of a variable is `<REDACTED>` in an exported bundle. A variable that your bundle gives a value is written by each apply, because Strait cannot show that it is the same.
+- In an exported URL, the user, the password and the query values are redacted.
+- The payload of a step, tags, run metadata and schemas are in clear. Do not keep a secret in them.
+- The signing secret of a new webhook subscription is not in the answer. Get one with `POST /v2/webhook-subscriptions/{webhook_subscription_id}/rotate-secret`, with the id from `applied`.
+
+## Deploy a bundle
+
+A deployment can carry a bundle, so that a promote changes the configuration of the project and a rollback changes it back.
+
+```bash
+curl -X POST http://localhost:8080/v2/deployments \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "environment": "production",
+    "runtime": "node",
+    "artifact_uri": "https://example.com/app.tgz",
+    "manifest_format": "bundle",
+    "manifest": {"version": "2", "resources": {"job_groups": [{"slug": "billing", "name": "Billing"}]}}
+  }'
+```
+
+`manifest_format` says what the manifest is. With `bundle` it is checked at once, and a broken bundle is refused. With `json`, the default, the manifest is any document of yours: Strait keeps it and never applies it.
+
+1. **Create** answers with a draft and its `manifest_checksum`, which Strait makes from the manifest. The `checksum` you may send is your own and is not checked.
+2. **Finalize** (`POST /v2/deployments/{deployment_id}/finalize`) takes the `manifest_checksum` you expect. When the manifest has another one, the answer is `409` and the deployment stays a draft.
+3. **Promote** (`POST /v2/deployments/{deployment_id}/promote`) makes the deployment active and applies its bundle together. When anything fails, the old deployment stays active and the project stays as it was. The answer has the result of the apply in `bundle`.
+4. **Roll back** (`POST /v2/deployments/{deployment_id}/rollback`) does the same with an older deployment. `replaced_deployment_id` of the active deployment names the one before it.
+
+A promote and a rollback need `deployments:write` and the permissions an apply of the same bundle needs, with a key of the whole project. Both allow 30 requests a minute.
+
+- **A rollback is an apply of the older bundle.** What the newer bundle added stays, because an apply deletes nothing. A rollback that would have to remove a step of a pipeline is refused as a whole, with the reason.
+- **No secret in the manifest.** It is kept as you send it, and whoever reads deployments reads it. A variable with a value, or a URL with a password or a query value, is refused: write `<REDACTED>` and set the value on the resource itself. So a rollback does not bring back an older value of a variable.
+- **No canary.** A bundle is applied to the whole project at once, so `"strategy": "canary"` is refused.
+- **One environment label at a time.** A bundle covers the whole project, so only one label can have an active deployment with a bundle. A promote for a second label answers `409` with the name of the first. To move to another label, promote a deployment without a bundle for the first label, and then promote the bundle for the second. The resources stay as they are in between.
+- **An apply on its own route** changes the project and leaves the active deployment as it is.
+
+A deployment is deleted 90 days after it last changed: after it was created, finalized, or replaced. The active deployment of each label is kept, and so are the one it replaced and the one it was rolled back from.
+
+## Permissions
+
+| In the bundle | Check | Apply also needs |
+| :--- | :--- | :--- |
+| Any bundle | `deployments:read` | `deployments:write` |
+| Environments | `environments:read` | `environments:write` |
+| Job groups and jobs | `jobs:read` | `jobs:write` |
+| Pipelines | `pipelines:read` | `pipelines:write` |
+| Schedules | `schedules:read` | `schedules:write` and the `trigger` permission of the target |
+| Webhook subscriptions | `webhooks:read` | `webhooks:write` |
+| Workflows | `workflows:read` | nothing more |
+| The value of a variable, or a new endpoint for a job that has secrets | | `secrets:write` |
+
+The permission has to hold for the whole project: a policy on one job is not enough, and a key bound to one environment is refused. A missing permission answers `403` before anything is written.
+
+Each resource an apply changes has its own entry in the [audit log](/concepts/audit-logging), with the caller who applied it.
+
+## Related
+
+- [Environments](/concepts/environments)
+- [Versioning](/concepts/versioning)
+- [Webhook Subscriptions](/concepts/webhook-subscriptions)

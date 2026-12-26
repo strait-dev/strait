@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // TestTryFallbackDispatch_CarriesSecretsTokenAndCheckpoint locks in that failover
@@ -39,7 +39,7 @@ func TestTryFallbackDispatch_CarriesSecretsTokenAndCheckpoint(t *testing.T) {
 				environment !=
 					"env-secret")
 
-		return []domain.JobSecret{{SecretKey: "API_KEY", EncryptedValue: "super-secret"}}, nil
+		return []domain.JobSecret{{SecretKey: "API_KEY", Value: domain.NewSecretValue([]byte("super-secret"))}}, nil
 	}
 	store.getLatestCheckpointFn = func(_ context.Context, runID string) (*domain.RunCheckpoint, error) {
 		require.Equal(t,
@@ -70,16 +70,16 @@ func TestTryFallbackDispatch_CarriesSecretsTokenAndCheckpoint(t *testing.T) {
 	run := testRun(2)
 
 	// A timeout-class primary error qualifies for fallback dispatch.
-	result, dispErr, used := exec.tryFallbackDispatch(context.Background(), job, run, context.DeadlineExceeded)
+	fallbackCall := exec.tryFallbackDispatch(context.Background(), job, run, context.DeadlineExceeded, 5*time.Second)
 	require.True(t,
-		used)
-	require.NoError(t, dispErr)
-	require.NotEmpty(t, result)
+		fallbackCall.succeeded)
+	require.NoError(t, fallbackCall.err)
+	require.NotEmpty(t, fallbackCall.result)
 
 	headers := <-captured
 	assert.Equal(t,
 		"super-secret", headers.
-			Get("X-Secret-API_KEY"))
+			Get("X-Secret-Api_key"))
 	assert.NotEmpty(
 		t, headers.Get("X-Run-Token"))
 	assert.NotEmpty(

@@ -22,15 +22,7 @@ func TestNewAnalyticsStore_NilBoth(t *testing.T) {
 	s := NewAnalyticsStore(nil, nil)
 	require.NotNil(t, s)
 	assert.Nil(t, s.client)
-	assert.Nil(t, s.pgFallback)
-}
-
-func TestNewPgHealthAdapter(t *testing.T) {
-	t.Parallel()
-
-	a := NewPgHealthAdapter(nil)
-	require.NotNil(t, a)
-	assert.Nil(t, a.pool)
+	assert.Nil(t, s.live)
 }
 
 // AnalyticsStore methods with nil client -- only for methods that call
@@ -125,16 +117,16 @@ func TestAnalyticsStore_NilClient_QueryMethods(t *testing.T) {
 			_, err := s.GetTagCost(context.Background(), "p1", from, now, 10)
 			return err
 		}},
-		{"GetWorkflowStepDurations", func() error {
-			_, err := s.GetWorkflowStepDurations(context.Background(), "p1", "wf1", from, now)
+		{"GetPipelineStepDurations", func() error {
+			_, err := s.GetPipelineStepDurations(context.Background(), "p1", "wf1", from, now)
 			return err
 		}},
-		{"GetWorkflowCompletionRates_day", func() error {
-			_, err := s.GetWorkflowCompletionRates(context.Background(), "p1", from, now, "day")
+		{"GetPipelineCompletionRates_day", func() error {
+			_, err := s.GetPipelineCompletionRates(context.Background(), "p1", from, now, "day")
 			return err
 		}},
-		{"GetWorkflowCompletionRates_hour", func() error {
-			_, err := s.GetWorkflowCompletionRates(context.Background(), "p1", from, now, "hour")
+		{"GetPipelineCompletionRates_hour", func() error {
+			_, err := s.GetPipelineCompletionRates(context.Background(), "p1", from, now, "hour")
 			return err
 		}},
 		{"GetWebhookDeliveryStats", func() error {
@@ -179,7 +171,7 @@ func TestAnalyticsStore_NilClient_QueryMethods(t *testing.T) {
 // AnalyticsStore methods that use QueryRow first (which has no nil-safety).
 // We use a closed-db client to exercise the error path without panicking.
 
-func TestAnalyticsStore_ClosedDB_QueryRowMethods(t *testing.T) {
+func TestAnalyticsStore_ClosedDB_QueryRowMethods_INS023(t *testing.T) {
 	t.Parallel()
 
 	client := newClosedDBClient(t)
@@ -203,8 +195,8 @@ func TestAnalyticsStore_ClosedDB_QueryRowMethods(t *testing.T) {
 			_, err := s.GetRunSummary(context.Background(), "p1", from, now)
 			return err
 		}},
-		{"GetWorkflowSummary", func() error {
-			_, err := s.GetWorkflowSummary(context.Background(), "p1", from, now)
+		{"GetPipelineSummary", func() error {
+			_, err := s.GetPipelineSummary(context.Background(), "p1", from, now)
 			return err
 		}},
 		{"GetEventLatency", func() error {
@@ -249,27 +241,27 @@ func TestAnalyticsStore_ClosedDB_GetCostAnalytics(t *testing.T) {
 	require.Error(t, err)
 }
 
-// AnalyticsStore with failing pgFallback
+// AnalyticsStore with a failing live counter
 
-type failingPgHealthQuerier struct {
+type failingLiveCounter struct {
 	countErr error
 	depthErr error
 }
 
-func (f *failingPgHealthQuerier) CountJobs(_ context.Context, _ string) (int, int, error) {
+func (f *failingLiveCounter) CountJobs(_ context.Context, _ string) (total, enabled int, err error) {
 	return 0, 0, f.countErr
 }
 
-func (f *failingPgHealthQuerier) QueueDepth(_ context.Context, _ string) (int, error) {
+func (f *failingLiveCounter) QueueDepth(_ context.Context, _ string) (int, error) {
 	return 0, f.depthErr
 }
 
-func TestAnalyticsStore_PgFallback_CountJobsError(t *testing.T) {
+func TestAnalyticsStore_LiveCounter_CountJobsError(t *testing.T) {
 	t.Parallel()
 
 	// Since all ClickHouse queries will fail with nil client, we verify the
-	// error comes from the ClickHouse query, not from pgFallback.
-	fallback := &failingPgHealthQuerier{
+	// error comes from the ClickHouse query, not from the live counter.
+	fallback := &failingLiveCounter{
 		countErr: errors.New("pg connection refused"),
 	}
 	s := NewAnalyticsStore(nil, fallback)
@@ -279,7 +271,7 @@ func TestAnalyticsStore_PgFallback_CountJobsError(t *testing.T) {
 
 // isShortPeriod edge cases
 
-func TestIsShortPeriod_Exact24Hours(t *testing.T) {
+func TestIsShortPeriod_Exact24Hours_INS014(t *testing.T) {
 	t.Parallel()
 
 	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -297,7 +289,7 @@ func TestIsShortPeriod_OneNanosecondOver(t *testing.T) {
 		to))
 }
 
-func TestIsShortPeriod_ZeroDuration(t *testing.T) {
+func TestIsShortPeriod_ZeroDuration_INS015(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()

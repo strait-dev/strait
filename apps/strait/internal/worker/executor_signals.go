@@ -4,12 +4,10 @@ import (
 	"context"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 	"strait/internal/store"
-
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 )
 
 type successfulDispatchSignals struct {
@@ -20,7 +18,7 @@ type successfulDispatchSignals struct {
 }
 
 func newSuccessfulDispatchSignals(job *domain.Job, transition successfulRunTransition, recordCircuitSuccess bool) successfulDispatchSignals {
-	endpointKey := endpointStateKey(job.ProjectID, job.EndpointURL)
+	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL)
 	return successfulDispatchSignals{
 		endpointKey:          endpointKey,
 		endpointURL:          job.EndpointURL,
@@ -35,7 +33,7 @@ func newSuccessfulDispatchSignals(job *domain.Job, transition successfulRunTrans
 }
 
 func (e *Executor) recordSuccessfulDispatchSignals(ctx context.Context, job *domain.Job, transition successfulRunTransition) {
-	signals := newSuccessfulDispatchSignals(job, transition, e.txPool == nil)
+	signals := newSuccessfulDispatchSignals(job, transition, e.completions == nil)
 	if signals.recordCircuitSuccess && e.shouldRecordCircuitSuccess(signals.endpointKey, time.Now()) {
 		if err := e.store.RecordEndpointCircuitSuccess(ctx, signals.endpointKey); err != nil {
 			e.clearCircuitSuccessSample(signals.endpointKey)
@@ -80,7 +78,7 @@ func (e *Executor) recordSuccessfulLatencyAnomaly(
 			return
 		}
 		var statsErr error
-		stats, statsErr = e.getJobHealthStats(ctx, job.ID, time.Now())
+		stats, statsErr = e.getJobHealthStats(ctx, job.ProjectID, job.ID, time.Now())
 		if statsErr != nil {
 			stats = nil
 		}
@@ -93,8 +91,7 @@ func (e *Executor) recordSuccessfulLatencyAnomaly(
 		"run_id", run.ID, "job_id", run.JobID,
 		"duration_ms", anomaly.duration.Milliseconds(), "p95_ms", anomaly.p95.Milliseconds())
 	if e.metrics != nil {
-		e.metrics.LatencyAnomalies.Add(ctx, 1,
-			metric.WithAttributes(attribute.String("job_id", run.JobID)))
+		e.metrics.LatencyAnomalies.Add(ctx, 1)
 	}
 }
 
@@ -116,7 +113,7 @@ func (k failedDispatchSignalKind) logName() string {
 
 func (e *Executor) recordFailedDispatchSignals(ctx context.Context, job *domain.Job, kind failedDispatchSignalKind) {
 	signals := newFailedDispatchSignalPayload(job, kind, time.Now().UTC())
-	e.endpointGuardCache.invalidate(signals.endpointKey)
+	e.endpointGuardCache.Invalidate(signals.endpointKey)
 
 	if err := e.store.RecordEndpointCircuitFailure(ctx, signals.endpointKey, signals.circuitFailedAt, e.circuitThreshold, e.circuitOpenFor); err != nil {
 		e.logger.Warn("failed to record circuit breaker "+signals.logName, "endpoint", httputil.RedactURLForLog(signals.endpointURL), "error", err)
@@ -137,11 +134,34 @@ func (e *Executor) shouldRecordCircuitSuccess(endpointKey string, now time.Time)
 		e.lastCircuitSuccess = make(map[string]time.Time)
 	}
 	last, ok := e.lastCircuitSuccess[endpointKey]
+	if !ok {
+		e.pruneCircuitSuccessLocked(now)
+	}
 	if ok && now.Sub(last) < e.circuitSuccessSampleInterval {
 		return false
 	}
 	e.lastCircuitSuccess[endpointKey] = now
 	return true
+}
+
+// pruneCircuitSuccessLocked keeps the circuit-success sampling map bounded.
+// Caller holds e.circuitSuccessMu.
+func (e *Executor) pruneCircuitSuccessLocked(now time.Time) {
+	if len(e.lastCircuitSuccess) < endpointSampleStateLimit {
+		return
+	}
+	staleBefore := now.Add(-2 * e.circuitSuccessSampleInterval)
+	for endpoint, last := range e.lastCircuitSuccess {
+		if last.Before(staleBefore) {
+			delete(e.lastCircuitSuccess, endpoint)
+		}
+	}
+	for endpoint := range e.lastCircuitSuccess {
+		if len(e.lastCircuitSuccess) <= endpointSampleStateLimit/2 {
+			return
+		}
+		delete(e.lastCircuitSuccess, endpoint)
+	}
 }
 
 func (e *Executor) clearCircuitSuccessSample(endpointKey string) {
@@ -173,7 +193,7 @@ type failedDispatchSignalPayload struct {
 }
 
 func newFailedDispatchSignalPayload(job *domain.Job, kind failedDispatchSignalKind, circuitFailedAt time.Time) failedDispatchSignalPayload {
-	endpointKey := endpointStateKey(job.ProjectID, job.EndpointURL)
+	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL)
 	return failedDispatchSignalPayload{
 		endpointKey:     endpointKey,
 		endpointURL:     job.EndpointURL,

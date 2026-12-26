@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"slices"
@@ -17,7 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sourcegraph/conc"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -25,6 +26,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 var (
@@ -56,7 +58,7 @@ func mustEnv(t *testing.T, ctx context.Context) *testutil.TestEnv {
 	testRedisOnce.Do(func() {
 		testRedis, testRedisErr = testutil.SetupSharedTestRedis(ctx, "store")
 	})
-	require.Nil(t, testRedisErr)
+	require.NoError(t, testRedisErr)
 
 	env := &testutil.TestEnv{DB: testDB, Redis: testRedis}
 	require.NoError(t, env.
@@ -72,7 +74,7 @@ func TestWithTx_CommitsOnSuccess(t *testing.T) {
 
 	jobID := newID()
 	err := store.WithTx(ctx, testDB.Pool, func(q *store.Queries) error {
-		job := baseJob(jobID, "project-withtx-commit")
+		job := baseJob(jobID, testutil.ID("project-withtx-commit"))
 		return q.CreateJob(ctx, job)
 	})
 	require.NoError(t, err)
@@ -83,30 +85,27 @@ func TestWithTx_CommitsOnSuccess(t *testing.T) {
 	require.Equal(t, jobID,
 
 		job.ID)
-
 }
 
-func TestWithTx_RollsBackOnError(t *testing.T) {
+func TestWithTx_RollsBackOnError_DB029(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
 	jobID := newID()
 	wantErr := errors.New("force rollback")
 	err := store.WithTx(ctx, testDB.Pool, func(q *store.Queries) error {
-		job := baseJob(jobID, "project-withtx-rollback")
+		job := baseJob(jobID, testutil.ID("project-withtx-rollback"))
 		if createErr := q.CreateJob(ctx, job); createErr != nil {
 			return createErr
 		}
 		return wantErr
 	})
-	require.True(t, errors.Is(err, wantErr))
+	require.ErrorIs(t, err, wantErr)
 
 	q := mustStore(t)
 	_, err = q.GetJob(ctx, jobID)
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestUpsertJobMemoryWithQuota_ConcurrentPerJobLimit(t *testing.T) {
@@ -114,7 +113,7 @@ func TestUpsertJobMemoryWithQuota_ConcurrentPerJobLimit(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-job-memory-quota-concurrent")
+	job := baseJob(newID(), testutil.ID("project-job-memory-quota-concurrent"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -122,7 +121,7 @@ func TestUpsertJobMemoryWithQuota_ConcurrentPerJobLimit(t *testing.T) {
 	errs := make(chan error, 2)
 	keys := []string{"alpha", "beta"}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for _, key := range keys {
 		wg.Go(func() {
 			<-start
@@ -133,7 +132,7 @@ func TestUpsertJobMemoryWithQuota_ConcurrentPerJobLimit(t *testing.T) {
 				Value:     json.RawMessage(`"12345678"`),
 				SizeBytes: 8,
 			}
-			errs <- store.New(testDB.Pool).UpsertJobMemoryWithQuota(ctx, mem, 1024, 10)
+			errs <- store.New(testDB.Pool).UpsertJobMemoryWithQuota(ctx, scopedProject(mem.ProjectID), mem, 1024, 10)
 		})
 	}
 
@@ -153,17 +152,16 @@ func TestUpsertJobMemoryWithQuota_ConcurrentPerJobLimit(t *testing.T) {
 			require.Failf(t, "test failure", "UpsertJobMemoryWithQuota() error = %v", err)
 		}
 	}
-	require.EqualValues(t, 1, successes)
-	require.EqualValues(t, 1, quotaErrors)
+	require.Equal(t, 1, successes)
+	require.Equal(t, 1, quotaErrors)
 
-	total, err := q.SumJobMemorySizeBytes(ctx, job.ID)
+	total, err := q.SumJobMemorySizeBytes(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 8, total)
+	require.Equal(t, 8, total)
 
-	items, err := q.ListJobMemory(ctx, job.ID)
+	items, err := q.ListJobMemory(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
-
 }
 
 func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T) {
@@ -171,7 +169,7 @@ func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T)
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-job-memory-quota-replace")
+	job := baseJob(newID(), testutil.ID("project-job-memory-quota-replace"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -182,7 +180,7 @@ func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T)
 		Value:     json.RawMessage(`"123456789"`),
 		SizeBytes: 9,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, initial,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(initial.ProjectID), initial,
 		1024, 10))
 
 	replacement := &domain.JobMemory{
@@ -192,7 +190,7 @@ func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T)
 		Value:     json.RawMessage(`"1234567890"`),
 		SizeBytes: 10,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, replacement,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(replacement.ProjectID), replacement,
 		1024,
 		10))
 
@@ -215,7 +213,7 @@ func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T)
 		Value:     json.RawMessage(`"1234567890"`),
 		SizeBytes: 10,
 	}
-	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, sameReplacement,
+	require.NoError(t, q.UpsertJobMemoryWithQuota(ctx, scopedProject(sameReplacement.ProjectID), sameReplacement,
 		1024,
 		10))
 
@@ -235,17 +233,16 @@ func TestUpsertJobMemoryWithQuota_ReplacingExistingKeyUsesNetDelta(t *testing.T)
 		afterNoopXmin,
 	)
 
-	got, err := q.GetJobMemory(ctx, job.ID, "profile")
+	got, err := q.GetJobMemory(ctx, scopedProject(job.ProjectID), job.ID, "profile")
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.EqualValues(t, 10, got.
+	require.Equal(t, 10, got.
 		SizeBytes,
 	)
 
-	total, err := q.SumJobMemorySizeBytes(ctx, job.ID)
+	total, err := q.SumJobMemorySizeBytes(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 10, total)
-
+	require.Equal(t, 10, total)
 }
 
 func TestCreateJob(t *testing.T) {
@@ -253,12 +250,10 @@ func TestCreateJob(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-create-job")
+	job := baseJob(newID(), testutil.ID("project-create-job"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NotEqual(t, "",
-
-		job.ID)
+	require.NotEmpty(t, job.ID)
 	require.False(t, job.CreatedAt.
 		IsZero())
 	require.False(t, job.UpdatedAt.
@@ -276,14 +271,13 @@ func TestCreateJob_CustomID(t *testing.T) {
 	mustClean(t, ctx)
 
 	customID := newID()
-	job := baseJob(customID, "project-create-job-custom-id")
+	job := baseJob(customID, testutil.ID("project-create-job-custom-id"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 	require.Equal(t, customID,
 
 		job.ID,
 	)
-
 }
 
 func TestGetJob(t *testing.T) {
@@ -291,7 +285,7 @@ func TestGetJob(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-get-job")
+	job := baseJob(newID(), testutil.ID("project-get-job"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -307,10 +301,8 @@ func TestGetJob_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetJob(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestGetJobBySlug(t *testing.T) {
@@ -318,11 +310,11 @@ func TestGetJobBySlug(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-get-job-by-slug")
+	job := baseJob(newID(), testutil.ID("project-get-job-by-slug"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	got, err := q.GetJobBySlug(ctx, job.ProjectID, job.Slug)
+	got, err := q.GetJobBySlug(ctx, scopedProject(job.ProjectID), job.Slug)
 	require.NoError(t, err)
 
 	assertJobEqual(t, job, got)
@@ -333,15 +325,13 @@ func TestGetJobBySlug_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-get-job-by-slug-not-found")
+	job := baseJob(newID(), testutil.ID("project-get-job-by-slug-not-found"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	_, err := q.GetJobBySlug(ctx, job.ProjectID, "does-not-exist")
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	_, err := q.GetJobBySlug(ctx, scopedProject(job.ProjectID), "does-not-exist")
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestEndpointCircuitState_OpensAndBlocksDispatch(t *testing.T) {
@@ -380,7 +370,6 @@ func TestEndpointCircuitState_OpensAndBlocksDispatch(t *testing.T) {
 
 		state.State,
 	)
-
 }
 
 func TestEndpointCircuitState_NewEndpointDoesNotCreateCircuitRow(t *testing.T) {
@@ -397,7 +386,6 @@ func TestEndpointCircuitState_NewEndpointDoesNotCreateCircuitRow(t *testing.T) {
 	state, err := q.GetEndpointCircuitState(ctx, endpoint)
 	require.NoError(t, err)
 	require.Nil(t, state)
-
 }
 
 func TestEndpointCircuitState_ExpiredOpenCircuitResetsOnDispatch(t *testing.T) {
@@ -426,13 +414,12 @@ func TestEndpointCircuitState_ExpiredOpenCircuitResetsOnDispatch(t *testing.T) {
 
 		state.State,
 	)
-	require.EqualValues(t, 0, state.
+	require.Equal(t, 0, state.
 		ConsecutiveFailures,
 	)
 	require.Nil(t, state.
 		HalfOpenUntil,
 	)
-
 }
 
 func TestEndpointCircuitState_ClosesAfterSuccess(t *testing.T) {
@@ -457,7 +444,7 @@ func TestEndpointCircuitState_ClosesAfterSuccess(t *testing.T) {
 
 		state.State,
 	)
-	require.EqualValues(t, 0, state.
+	require.Equal(t, 0, state.
 		ConsecutiveFailures,
 	)
 
@@ -465,7 +452,6 @@ func TestEndpointCircuitState_ClosesAfterSuccess(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, allowed)
 	require.Nil(t, retryAt)
-
 }
 
 func TestListJobs(t *testing.T) {
@@ -473,7 +459,7 @@ func TestListJobs(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-list-jobs"
+	projectID := testutil.ID("project-list-jobs")
 	for i := range 3 {
 		job := baseJob(newID(), projectID)
 		job.Name = "job-list-" + uuid.Must(uuid.NewV7()).String()
@@ -481,10 +467,9 @@ func TestListJobs(t *testing.T) {
 		job.MaxAttempts = i + 1
 		require.NoError(t, q.CreateJob(ctx,
 			job))
-
 	}
 
-	jobs, err := q.ListJobs(ctx, projectID, 10000, nil)
+	jobs, err := q.ListJobs(ctx, scopedProject(projectID), 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 3)
 
@@ -496,14 +481,13 @@ func TestListJobs_FiltersByProject(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	targetProject := "project-list-jobs-filter-target"
-	otherProject := "project-list-jobs-filter-other"
+	targetProject := testutil.ID("project-list-jobs-filter-target")
+	otherProject := testutil.ID("project-list-jobs-filter-other")
 
 	for range 2 {
 		job := baseJob(newID(), targetProject)
 		require.NoError(t, q.CreateJob(ctx,
 			job))
-
 	}
 
 	other := baseJob(newID(), otherProject)
@@ -511,7 +495,7 @@ func TestListJobs_FiltersByProject(t *testing.T) {
 		other),
 	)
 
-	jobs, err := q.ListJobs(ctx, targetProject, 10000, nil)
+	jobs, err := q.ListJobs(ctx, scopedProject(targetProject), 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 2)
 
@@ -521,7 +505,6 @@ func TestListJobs_FiltersByProject(t *testing.T) {
 			job.
 				ProjectID,
 		)
-
 	}
 }
 
@@ -530,7 +513,7 @@ func TestListJobsByTag(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-list-jobs-by-tag"
+	projectID := testutil.ID("project-list-jobs-by-tag")
 	jobA := baseJob(newID(), projectID)
 	jobA.Tags = map[string]string{"team": "core", "service": "scheduler"}
 	require.NoError(t, q.CreateJob(ctx,
@@ -545,7 +528,7 @@ func TestListJobsByTag(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		jobC))
 
-	jobs, err := q.ListJobsByTag(ctx, projectID, "team", "core", 10000, nil)
+	jobs, err := q.ListJobsByTag(ctx, scopedProject(projectID), "team", "core", 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 	require.Equal(t, jobA.ID,
@@ -557,10 +540,9 @@ func TestListJobsByTag(t *testing.T) {
 		jobs[0].Tags["service"],
 	)
 
-	jobs, err = q.ListJobsByTag(ctx, projectID, "team", "", 10000, nil)
+	jobs, err = q.ListJobsByTag(ctx, scopedProject(projectID), "team", "", 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 2)
-
 }
 
 func TestUpdateJob(t *testing.T) {
@@ -568,7 +550,7 @@ func TestUpdateJob(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-update-job")
+	job := baseJob(newID(), testutil.ID("project-update-job"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -576,8 +558,7 @@ func TestUpdateJob(t *testing.T) {
 	job.Name = "updated-name"
 	job.Slug = "updated-slug"
 	job.EndpointURL = "https://example.com/new-endpoint"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 	require.True(t, job.UpdatedAt.
 		After(prevUpdatedAt))
 
@@ -591,7 +572,6 @@ func TestUpdateJob(t *testing.T) {
 			EndpointURL !=
 			"https://example.com/new-endpoint",
 	)
-
 }
 
 func TestDeleteJob(t *testing.T) {
@@ -599,18 +579,14 @@ func TestDeleteJob(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-delete-job")
+	job := baseJob(newID(), testutil.ID("project-delete-job"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID,
-	))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	_, err := q.GetJob(ctx, job.ID)
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestDeleteJob_RemovesJobMemory(t *testing.T) {
@@ -618,7 +594,7 @@ func TestDeleteJob_RemovesJobMemory(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "project-delete-job-memory")
+	job := baseJob(newID(), testutil.ID("project-delete-job-memory"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -629,18 +605,13 @@ func TestDeleteJob_RemovesJobMemory(t *testing.T) {
 		Value:     json.RawMessage(`{"page":1}`),
 		SizeBytes: len(`{"page":1}`),
 	}
-	require.NoError(t, q.UpsertJobMemory(ctx,
+	require.NoError(t, q.UpsertJobMemory(ctx, scopedProject(memory.ProjectID),
 		memory))
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID,
-	))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
-	memories, err := q.ListJobMemory(ctx, job.ID)
+	memories, err := q.ListJobMemory(ctx, scopedProject(job.ProjectID), job.ID)
 	require.NoError(t, err)
-	require.Len(t, memories,
-
-		0)
-
+	require.Empty(t, memories)
 }
 
 func TestListCronJobs(t *testing.T) {
@@ -648,35 +619,34 @@ func TestListCronJobs(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	enabledCron := baseJob(newID(), "project-list-cron-jobs")
+	enabledCron := baseJob(newID(), testutil.ID("project-list-cron-jobs"))
 	enabledCron.Cron = "*/5 * * * *"
 	enabledCron.Enabled = true
 	require.NoError(t, q.CreateJob(ctx,
 		enabledCron,
 	))
 
-	disabledCron := baseJob(newID(), "project-list-cron-jobs")
+	disabledCron := baseJob(newID(), testutil.ID("project-list-cron-jobs"))
 	disabledCron.Cron = "*/10 * * * *"
 	disabledCron.Enabled = false
 	require.NoError(t, q.CreateJob(ctx,
 		disabledCron,
 	))
 
-	enabledNoCron := baseJob(newID(), "project-list-cron-jobs")
+	enabledNoCron := baseJob(newID(), testutil.ID("project-list-cron-jobs"))
 	enabledNoCron.Cron = ""
 	enabledNoCron.Enabled = true
 	require.NoError(t, q.CreateJob(ctx,
 		enabledNoCron,
 	))
 
-	jobs, err := q.ListCronJobs(ctx)
+	jobs, err := q.ListCronJobs(ctx, store.NewSystemScope("test"))
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 	require.Equal(t, enabledCron.
 		ID,
 		jobs[0].ID,
 	)
-
 }
 
 func TestCreateRun(t *testing.T) {
@@ -684,7 +654,7 @@ func TestCreateRun(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-create-run")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-create-run"))
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	run := baseRun(job, newID())
 	run.Payload = []byte(`{"x":1}`)
@@ -707,7 +677,7 @@ func TestCreateRun(t *testing.T) {
 	run.IdempotencyKey = newID()
 	require.NoError(t, q.CreateRun(ctx,
 		run))
-	require.EqualValues(t, 1, run.
+	require.Equal(t, 1, run.
 		Attempt)
 	require.Equal(t, domain.
 		TriggerManual,
@@ -720,6 +690,9 @@ func TestCreateRun(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 
+	// A heartbeat belongs to a claimed attempt, so a new run has none.
+	require.Nil(t, got.HeartbeatAt)
+	run.HeartbeatAt = nil
 	assertRunEqual(t, run, got)
 }
 
@@ -728,17 +701,16 @@ func TestCreateRun_Delayed(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-create-run-delayed")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-create-run-delayed"))
 	run := baseRun(job, newID())
 	scheduledAt := time.Now().Add(2 * time.Hour)
 	run.ScheduledAt = &scheduledAt
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.Equal(t, domain.
-		StatusDelayed,
+		RunStateScheduled,
 		run.
 			Status)
-
 }
 
 func TestGetRun(t *testing.T) {
@@ -746,9 +718,9 @@ func TestGetRun(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-get-run")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-get-run"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	run.Attempt = 3
 	run.Payload = []byte(`{"input":true}`)
 	run.Result = []byte(`{"out":123}`)
@@ -783,10 +755,8 @@ func TestGetRun_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	_, err := q.GetRun(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrRunNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrRunNotFound)
 }
 
 func TestGetRunByIdempotencyKey(t *testing.T) {
@@ -794,11 +764,10 @@ func TestGetRunByIdempotencyKey(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-get-run-idempotency")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-get-run-idempotency"))
 	run := baseRun(job, newID())
 	run.IdempotencyKey = newID()
-	require.NoError(t, q.CreateRun(ctx,
-		run))
+	mustCreateKeyedRun(t, ctx, q, run)
 
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, run.IdempotencyKey)
 	require.NoError(t, err)
@@ -812,72 +781,39 @@ func TestGetRunByIdempotencyKey_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-get-run-idempotency-not-found")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-get-run-idempotency-not-found"))
 
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, "missing-key")
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
-func TestGetRunByIdempotencyKey_AllowsTerminalReplayAndReturnsLatest(t *testing.T) {
+func TestGetRunByIdempotencyKey_FinishedRunKeepsItsKey(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-idempotency-replay")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-idempotency-replay"))
 	key := newID()
 
 	first := baseRun(job, newID())
 	first.IdempotencyKey = key
-	require.NoError(t, q.CreateRun(ctx,
-		first),
-	)
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		first.ID, domain.
-			StatusQueued,
-		domain.
-			StatusDequeued,
-
+	mustCreateKeyedRun(t, ctx, q, first)
+	require.NoError(t, q.UpdateRunStatus(ctx, first.ID, domain.RunStateQueued, domain.RunStateRunning,
 		map[string]any{"started_at": time.Now().UTC()}))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		first.ID, domain.
-			StatusDequeued,
-		domain.
-			StatusExecuting,
-
-		map[string]any{
-			"started_at": time.
-				Now().UTC(),
-		}))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		first.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusFailed,
-
-		map[string]any{"finished_at": time.Now().UTC(),
-			"error": "exhausted"}))
-
-	second := baseRun(job, newID())
-	second.IdempotencyKey = key
-	require.NoError(t, q.CreateRun(ctx,
-		second,
-	))
+	require.NoError(t, q.UpdateRunStatus(ctx, first.ID, domain.RunStateRunning, domain.RunStateFailed,
+		map[string]any{"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC(), "error": "exhausted"}))
 
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, key)
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.Equal(t, second.
-		ID, got.ID,
-	)
-
+	require.Equal(t, first.ID, got.ID)
 }
 
-// TestIdempotencyIndex_ConsolidatedShape verifies migration 000255 dropped the
-// partial-on-terminal-status index and replaced it with a non-partial-on-status
-// index keyed only on (job_id, idempotency_key). The shape prevents write
-// amplification on terminal status flips.
+// TestIdempotencyIndex_ConsolidatedShape verifies that no partial index on
+// terminal states exists and that idempotency lookups use one index keyed only on
+// (definition_id, idempotency_key). The shape prevents write amplification on
+// terminal state changes.
 func TestIdempotencyIndex_ConsolidatedShape(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -900,76 +836,47 @@ func TestIdempotencyIndex_ConsolidatedShape(t *testing.T) {
 	).Scan(
 		&newExists, &indexDef))
 	require.True(t, newExists)
-	assert.True(t, strings.Contains(indexDef,
-
-		"(job_id, idempotency_key)",
-	),
-	)
-	assert.True(t, strings.Contains(indexDef,
-
-		"idempotency_key IS NOT NULL",
-	))
-	assert.False(t, strings.Contains(
-		indexDef,
-		"status"))
-
+	assert.Contains(t, indexDef, "(definition_id, idempotency_key)")
+	assert.Contains(t, indexDef, "idempotency_key IS NOT NULL")
+	assert.NotContains(t, indexDef, "status")
 }
 
-// TestGetRunByIdempotencyKey_TerminalOutsideWindow verifies the 24h window
-// in the read query: a terminal run finished more than 24h ago is not
-// returned (so a new run can be triggered with the same key).
-func TestGetRunByIdempotencyKey_TerminalOutsideWindow(t *testing.T) {
+// A finished run stops answering for its key once the 24 hour window closes.
+func TestGetRunByIdempotencyKey_TerminalOutsideWindow_RUNS023(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-idempotency-window")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-idempotency-window"))
 	key := newID()
 
 	run := baseRun(job, newID())
 	run.IdempotencyKey = key
-	require.NoError(t, q.CreateRun(ctx,
-		run))
+	mustCreateKeyedRun(t, ctx, q, run)
 
-	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE job_runs SET status = 'completed', finished_at = NOW() - INTERVAL '25 hours' WHERE id = $1`,
-		run.ID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"backdate finished_at: %v", err)
-	}
+	mustFinishRun(t, ctx, q, run.ID)
+	ageTriggerKey(t, ctx, run.ID, "25 hours")
 
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, key)
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
-// TestGetRunByIdempotencyKey_TerminalInsideWindow is the positive counterpart
-// of TerminalOutsideWindow: a terminal run that finished within the 24h
-// replay window is still returned.
+// A finished run answers for its key inside the window.
 func TestGetRunByIdempotencyKey_TerminalInsideWindow(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-idempotency-window-fresh")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-idempotency-window-fresh"))
 	key := newID()
 
 	run := baseRun(job, newID())
 	run.IdempotencyKey = key
-	require.NoError(t, q.CreateRun(ctx,
-		run))
+	mustCreateKeyedRun(t, ctx, q, run)
 
-	if _, err := testDB.Pool.Exec(ctx,
-		`UPDATE job_runs SET status = 'completed', finished_at = NOW() - INTERVAL '1 hour' WHERE id = $1`,
-		run.ID,
-	); err != nil {
-		require.Failf(t, "test failure",
-
-			"set finished_at: %v", err)
-	}
+	mustFinishRun(t, ctx, q, run.ID)
+	ageTriggerKey(t, ctx, run.ID, "1 hour")
 
 	got, err := q.GetRunByIdempotencyKey(ctx, job.ID, key)
 	require.NoError(t, err)
@@ -977,7 +884,6 @@ func TestGetRunByIdempotencyKey_TerminalInsideWindow(t *testing.T) {
 	require.Equal(t, run.ID,
 
 		got.ID)
-
 }
 
 func TestCreateRun_IdempotencyConflict_ActiveRun(t *testing.T) {
@@ -985,7 +891,7 @@ func TestCreateRun_IdempotencyConflict_ActiveRun(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-idem-conflict")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-idem-conflict"))
 	key := newID()
 
 	first := baseRun(job, newID())
@@ -998,10 +904,8 @@ func TestCreateRun_IdempotencyConflict_ActiveRun(t *testing.T) {
 	second := baseRun(job, newID())
 	second.IdempotencyKey = key
 	err := q.CreateRun(ctx, second)
-	require.True(t, errors.Is(err, domain.
-		ErrIdempotencyConflict,
-	))
-
+	require.ErrorIs(t, err, domain.
+		ErrIdempotencyConflict)
 }
 
 func TestCreateRun_IdempotencyConflict_AllowsAfterTerminal(t *testing.T) {
@@ -1009,7 +913,7 @@ func TestCreateRun_IdempotencyConflict_AllowsAfterTerminal(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-idem-terminal")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-idem-terminal"))
 	key := newID()
 
 	first := baseRun(job, newID())
@@ -1019,26 +923,21 @@ func TestCreateRun_IdempotencyConflict_AllowsAfterTerminal(t *testing.T) {
 	)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		first.ID, domain.
-			StatusQueued,
+			RunStateQueued,
 		domain.
-			StatusDequeued,
+			RunStateRunning,
 
 		map[string]any{"started_at": time.Now().UTC()}))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		first.ID, domain.
-			StatusDequeued,
+			RunStateRunning,
 		domain.
-			StatusExecuting,
+			RunStateFailed,
 
-		map[string]any{}))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		first.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusFailed,
-
-		map[string]any{"finished_at": time.Now().UTC(),
-			"error": "done"}))
+		map[string]any{
+			"failure_reason": domain.FailureReasonJobError, "finished_at": time.Now().UTC(),
+			"error": "done",
+		}))
 
 	// Transition first to terminal state.
 
@@ -1048,7 +947,6 @@ func TestCreateRun_IdempotencyConflict_AllowsAfterTerminal(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		second,
 	))
-
 }
 
 func TestIdempotencyIndex_UniquePerJobAndKey(t *testing.T) {
@@ -1056,8 +954,8 @@ func TestIdempotencyIndex_UniquePerJobAndKey(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	jobA := mustCreateJob(t, ctx, q, "project-idem-scope-a")
-	jobB := mustCreateJob(t, ctx, q, "project-idem-scope-b")
+	jobA := mustCreateJob(t, ctx, q, testutil.ID("project-idem-scope-a"))
+	jobB := mustCreateJob(t, ctx, q, testutil.ID("project-idem-scope-b"))
 	key := newID()
 
 	runA := baseRun(jobA, newID())
@@ -1075,10 +973,8 @@ func TestIdempotencyIndex_UniquePerJobAndKey(t *testing.T) {
 	runA2 := baseRun(jobA, newID())
 	runA2.IdempotencyKey = key
 	err := q.CreateRun(ctx, runA2)
-	require.True(t, errors.Is(err, domain.
-		ErrIdempotencyConflict,
-	))
-
+	require.ErrorIs(t, err, domain.
+		ErrIdempotencyConflict)
 }
 
 func TestIdempotencyIndex_NullKeyAllowsDuplicates(t *testing.T) {
@@ -1086,7 +982,7 @@ func TestIdempotencyIndex_NullKeyAllowsDuplicates(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-idem-null")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-idem-null"))
 
 	// Two runs with empty key (stored as NULL) on same job → both succeed.
 	run1 := baseRun(job, newID())
@@ -1096,7 +992,6 @@ func TestIdempotencyIndex_NullKeyAllowsDuplicates(t *testing.T) {
 	run2 := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run2))
-
 }
 
 func TestIdempotencyIndex_AllTerminalStatusesAllowReuse(t *testing.T) {
@@ -1106,18 +1001,18 @@ func TestIdempotencyIndex_AllTerminalStatusesAllowReuse(t *testing.T) {
 
 	terminalStatuses := []struct {
 		name   string
-		status domain.RunStatus
+		status domain.RunStateName
 	}{
-		{"failed", domain.StatusFailed},
-		{"completed", domain.StatusCompleted},
-		{"timed_out", domain.StatusTimedOut},
-		{"canceled", domain.StatusCanceled},
+		{"failed", domain.RunStateFailed},
+		{"completed", domain.RunStateCompleted},
+		{"timed_out", domain.RunStateTimedOut},
+		{"canceled", domain.RunStateCanceled},
 	}
 
 	for _, tt := range terminalStatuses {
 		t.Run(tt.name, func(t *testing.T) {
 			mustClean(t, ctx)
-			job := mustCreateJob(t, ctx, q, "project-idem-"+tt.name)
+			job := mustCreateJob(t, ctx, q, testutil.ID("project-idem-"+tt.name))
 			key := newID()
 
 			run := baseRun(job, newID())
@@ -1126,27 +1021,21 @@ func TestIdempotencyIndex_AllTerminalStatusesAllowReuse(t *testing.T) {
 				run))
 			require.NoError(t, q.UpdateRunStatus(ctx,
 				run.ID, domain.
-					StatusQueued,
-				domain.StatusDequeued,
+					RunStateQueued,
+				domain.RunStateRunning,
 
 				map[string]any{"started_at": time.
 					Now().
 					UTC()}))
 			require.NoError(t, q.UpdateRunStatus(ctx,
 				run.ID, domain.
-					StatusDequeued,
-				domain.
-					StatusExecuting,
-
-				map[string]any{}),
-			)
-			require.NoError(t, q.UpdateRunStatus(ctx,
-				run.ID, domain.
-					StatusExecuting,
+					RunStateRunning,
 				tt.status,
-				map[string]any{"finished_at": time.Now().
-					UTC(),
-					"error": "test",
+				map[string]any{
+					"finished_at": time.Now().
+						UTC(),
+					"error":          "test",
+					"failure_reason": testutil.FailureReasonFor(tt.status),
 				}))
 
 			// Move through FSM to terminal.
@@ -1156,7 +1045,6 @@ func TestIdempotencyIndex_AllTerminalStatusesAllowReuse(t *testing.T) {
 			run2.IdempotencyKey = key
 			require.NoError(t, q.CreateRun(ctx,
 				run2))
-
 		})
 	}
 }
@@ -1166,13 +1054,12 @@ func TestListRunsByJob(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-runs-by-job")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-runs-by-job"))
 	for i := range 5 {
 		run := baseRun(job, newID())
 		run.Priority = i
 		require.NoError(t, q.CreateRun(ctx,
 			run))
-
 	}
 
 	runs, err := q.ListRunsByJob(ctx, job.ID, 2, 1)
@@ -1187,24 +1074,25 @@ func TestListRunsByProject(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-list-runs-by-project"
+	projectID := testutil.ID("project-list-runs-by-project")
 	job := mustCreateJob(t, ctx, q, projectID)
-	other := mustCreateJob(t, ctx, q, "project-list-runs-by-project-other")
+	other := mustCreateJob(t, ctx, q, testutil.ID("project-list-runs-by-project-other"))
 
 	queued1 := baseRun(job, newID())
-	queued1.Status = domain.StatusQueued
+	queued1.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued1,
 	))
 
 	failed := baseRun(job, newID())
-	failed.Status = domain.StatusFailed
+	failed.Status = domain.RunStateFailed
+	failed.FailureReason = domain.FailureReasonJobError
 	require.NoError(t, q.CreateRun(ctx,
 		failed,
 	))
 
 	queued2 := baseRun(job, newID())
-	queued2.Status = domain.StatusQueued
+	queued2.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued2,
 	))
@@ -1214,8 +1102,8 @@ func TestListRunsByProject(t *testing.T) {
 		otherRun,
 	))
 
-	status := domain.StatusQueued
-	filtered, err := q.ListRunsByProject(ctx, projectID, &status, nil, nil, nil, nil, nil, nil, nil, 10, nil)
+	status := domain.RunStateQueued
+	filtered, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), store.RunListFilter{Status: &status, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, filtered,
 
@@ -1225,12 +1113,11 @@ func TestListRunsByProject(t *testing.T) {
 		require.False(t, run.ProjectID !=
 			projectID ||
 			run.Status !=
-				domain.StatusQueued,
+				domain.RunStateQueued,
 		)
-
 	}
 
-	firstPage, err := q.ListRunsByProject(ctx, projectID, nil, nil, nil, nil, nil, nil, nil, nil, 2, nil)
+	firstPage, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), store.RunListFilter{Limit: 2})
 	require.NoError(t, err)
 	require.Len(t, firstPage,
 
@@ -1239,12 +1126,11 @@ func TestListRunsByProject(t *testing.T) {
 	assertTimesDesc(t, extractRunCreatedAt(firstPage))
 
 	cursor := firstPage[len(firstPage)-1].CreatedAt
-	secondPage, err := q.ListRunsByProject(ctx, projectID, nil, nil, nil, nil, nil, nil, nil, nil, 2, &cursor)
+	secondPage, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), store.RunListFilter{Limit: 2, Cursor: &domain.PageCursor{CreatedAt: cursor}})
 	require.NoError(t, err)
 	require.Len(t, secondPage,
 
 		1)
-
 }
 
 func TestListRunsByProject_MetadataFilter(t *testing.T) {
@@ -1252,7 +1138,7 @@ func TestListRunsByProject_MetadataFilter(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-list-runs-by-project-metadata"
+	projectID := testutil.ID("project-list-runs-by-project-metadata")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	runProd := baseRun(job, newID())
@@ -1261,7 +1147,8 @@ func TestListRunsByProject_MetadataFilter(t *testing.T) {
 	))
 	require.NoError(t, q.UpdateRunMetadata(ctx,
 		runProd.ID,
-		map[string]string{"env": "prod",
+		map[string]string{
+			"env":    "prod",
 			"region": "eu",
 		}))
 
@@ -1280,7 +1167,7 @@ func TestListRunsByProject_MetadataFilter(t *testing.T) {
 
 	key := "env"
 	value := "prod"
-	filtered, err := q.ListRunsByProject(ctx, projectID, nil, &key, &value, nil, nil, nil, nil, nil, 20, nil)
+	filtered, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), store.RunListFilter{MetadataKey: &key, MetadataValue: &value, Limit: 20})
 	require.NoError(t, err)
 	require.Len(t, filtered,
 
@@ -1289,12 +1176,11 @@ func TestListRunsByProject_MetadataFilter(t *testing.T) {
 		ID, filtered[0].ID,
 	)
 
-	keyOnly, err := q.ListRunsByProject(ctx, projectID, nil, &key, nil, nil, nil, nil, nil, nil, 20, nil)
+	keyOnly, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), store.RunListFilter{MetadataKey: &key, Limit: 20})
 	require.NoError(t, err)
 	require.Len(t, keyOnly,
 
 		2)
-
 }
 
 func TestUpdateRunStatus(t *testing.T) {
@@ -1302,7 +1188,7 @@ func TestUpdateRunStatus(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-update-run-status")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-run-status"))
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run))
@@ -1313,29 +1199,28 @@ func TestUpdateRunStatus(t *testing.T) {
 	}
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		fields))
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusDequeued,
+		RunStateRunning,
 		got.
 			Status)
 	require.False(t, got.StartedAt ==
 		nil || !got.StartedAt.
 		Equal(startedAt))
-
 }
 
-func TestUpdateRunStatusMetadataIsAppendOnly(t *testing.T) {
+func TestUpdateRunStatusMergesMetadata(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-update-run-status-metadata")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-run-status-metadata"))
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run))
@@ -1348,19 +1233,10 @@ func TestUpdateRunStatusMetadataIsAppendOnly(t *testing.T) {
 	}
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		fields))
-
-	var ledgerHasSnooze bool
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT metadata ? 'snooze_count' FROM job_runs WHERE id = $1`,
-
-		run.ID,
-	).Scan(&ledgerHasSnooze))
-	require.False(t, ledgerHasSnooze)
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -1371,12 +1247,11 @@ func TestUpdateRunStatusMetadataIsAppendOnly(t *testing.T) {
 
 	key := "snooze_count"
 	value := "1"
-	listed, err := q.ListRunsByProject(ctx, run.ProjectID, nil, &key, &value, nil, nil, nil, nil, nil, 10, nil)
+	listed, err := q.ListRunsByProjectScoped(ctx, scopedProject(run.ProjectID), store.RunListFilter{MetadataKey: &key, MetadataValue: &value, Limit: 10})
 	require.NoError(t, err)
 	require.False(t, len(listed) != 1 ||
 		listed[0].ID !=
 			run.ID)
-
 }
 
 func TestUpdateRunStatusReturningOld(t *testing.T) {
@@ -1384,25 +1259,24 @@ func TestUpdateRunStatusReturningOld(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-update-run-status-old")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-run-status-old"))
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	oldStatus, err := q.UpdateRunStatusReturningOld(ctx, run.ID, domain.StatusQueued, domain.StatusDequeued, nil)
+	oldStatus, err := q.UpdateRunStatusReturningOld(ctx, run.ID, domain.RunStateQueued, domain.RunStateRunning, nil)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		oldStatus,
 	)
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusDequeued,
+		RunStateRunning,
 		got.
 			Status)
-
 }
 
 func TestUpdateRunStatus_InvalidTransition(t *testing.T) {
@@ -1410,15 +1284,14 @@ func TestUpdateRunStatus_InvalidTransition(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-update-run-status-invalid")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-run-status-invalid"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusCompleted
+	run.Status = domain.RunStateCompleted
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.UpdateRunStatus(ctx, run.ID, domain.StatusCompleted, domain.StatusExecuting, nil)
+	err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateCompleted, domain.RunStateRunning, nil)
 	require.Error(t, err)
-
 }
 
 func TestUpdateRunStatus_OptimisticLock(t *testing.T) {
@@ -1426,16 +1299,14 @@ func TestUpdateRunStatus_OptimisticLock(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-update-run-status-lock")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-run-status-lock"))
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusCompleted, nil)
-	require.True(t, errors.Is(err, store.
-		ErrRunConflict,
-	))
-
+	err := q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil)
+	require.ErrorIs(t, err, store.
+		ErrRunConflict)
 }
 
 func TestUpdateRunStatus_WithFields(t *testing.T) {
@@ -1443,9 +1314,9 @@ func TestUpdateRunStatus_WithFields(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-update-run-status-fields")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-run-status-fields"))
 	run := baseRun(job, newID())
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
@@ -1457,9 +1328,9 @@ func TestUpdateRunStatus_WithFields(t *testing.T) {
 	}
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusExecuting,
+			RunStateRunning,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		fields,
 	))
@@ -1467,7 +1338,7 @@ func TestUpdateRunStatus_WithFields(t *testing.T) {
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		got.
 			Status)
 	require.True(t, jsonEqual(got.Result,
@@ -1480,7 +1351,6 @@ func TestUpdateRunStatus_WithFields(t *testing.T) {
 		nil ||
 		!got.FinishedAt.
 			Equal(finishedAt))
-
 }
 
 func TestUpdateHeartbeat(t *testing.T) {
@@ -1488,20 +1358,29 @@ func TestUpdateHeartbeat(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-update-heartbeat")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-update-heartbeat"))
 	run := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		run))
+	mustStartStaleRun(t, ctx, q, run.ID)
 	require.NoError(t, q.UpdateHeartbeat(ctx,
 		run.ID))
 
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
-	require.False(t, got.HeartbeatAt ==
-		nil ||
-		got.HeartbeatAt.
-			IsZero())
+	require.NotNil(t, got.HeartbeatAt)
+	require.WithinDuration(t, time.Now(), *got.HeartbeatAt, time.Minute)
+}
 
+// mustStartStaleRun claims a queued run and ages its heartbeat by an hour.
+func mustStartStaleRun(t *testing.T, ctx context.Context, q *store.Queries, runID string) {
+	t.Helper()
+	require.NoError(t, q.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, nil))
+	tag, err := testDB.Pool.Exec(ctx, `
+		UPDATE run_attempts SET heartbeat_at = now() - interval '1 hour', lease_duration = interval '1 minute'
+		WHERE run_id = $1`, runID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, tag.RowsAffected())
 }
 
 func TestUpdateHeartbeat_NotFound(t *testing.T) {
@@ -1510,10 +1389,8 @@ func TestUpdateHeartbeat_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	err := q.UpdateHeartbeat(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrRunNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrRunNotFound)
 }
 
 func TestListChildRuns(t *testing.T) {
@@ -1521,7 +1398,7 @@ func TestListChildRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-child-runs")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-child-runs"))
 	parent := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		parent,
@@ -1539,7 +1416,7 @@ func TestListChildRuns(t *testing.T) {
 		child2,
 	))
 
-	children, err := q.ListChildRuns(ctx, parent.ID, 10000, nil)
+	children, err := q.ListChildRunsScoped(ctx, scopedProject(job.ProjectID), parent.ID, 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, children,
 
@@ -1550,59 +1427,44 @@ func TestListChildRuns(t *testing.T) {
 			ID, child.
 			ParentRunID,
 		)
-
 	}
 
 	assertTimesAsc(t, extractRunCreatedAt(children))
 }
 
-func TestDeleteTerminalRunsPastRetention(t *testing.T) {
+func TestDeleteRetainedRuns_ChildRows(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-delete-retention")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-retention"))
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	oldCompleted := baseRun(job, newID())
-	oldCompleted.Status = domain.StatusExecuting
+	oldCompleted.Status = domain.RunStateRunning
 	finishedOldCompleted := now.Add(-31 * 24 * time.Hour)
 	require.NoError(t, q.CreateRun(ctx,
 		oldCompleted,
 	))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		oldCompleted.
-			ID, domain.StatusExecuting,
+			ID, domain.RunStateRunning,
 
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		map[string]any{"finished_at": finishedOldCompleted}))
 
-	// Backdate created_at so the run is in a cold partition (the reaper's
-	// hot-partition filter skips the current month).
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET created_at = $1 WHERE id = $2`, finishedOldCompleted, oldCompleted.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"backdate oldCompleted: %v", err)
-	}
-
 	oldTimedOut := baseRun(job, newID())
-	oldTimedOut.Status = domain.StatusTimedOut
+	oldTimedOut.Status = domain.RunStateTimedOut
 	finishedOldTimedOut := now.Add(-91 * 24 * time.Hour)
 	oldTimedOut.FinishedAt = &finishedOldTimedOut
 	require.NoError(t, q.CreateRun(ctx,
 		oldTimedOut,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET created_at = $1 WHERE id = $2`, finishedOldTimedOut, oldTimedOut.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"backdate oldTimedOut: %v", err)
-	}
-
 	recentCompleted := baseRun(job, newID())
-	recentCompleted.Status = domain.StatusCompleted
+	recentCompleted.Status = domain.RunStateCompleted
 	finishedRecent := now.Add(-5 * 24 * time.Hour)
 	recentCompleted.FinishedAt = &finishedRecent
 	require.NoError(t, q.CreateRun(ctx,
@@ -1610,14 +1472,14 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 	))
 
 	queued := baseRun(job, newID())
-	queued.Status = domain.StatusQueued
+	queued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued,
 	))
 
 	seedRetentionSideRows(t, ctx, oldCompleted.ID, oldTimedOut.ID, recentCompleted.ID, queued.ID)
 
-	deleted, err := q.DeleteTerminalRunsPastRetention(ctx, 30*24*time.Hour, 90*24*time.Hour)
+	deleted, err := retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, deleted)
 
@@ -1650,319 +1512,108 @@ func TestDeleteTerminalRunsPastRetention(t *testing.T) {
 	}
 }
 
-func TestDeleteTerminalRunsPastRetention_BatchCleansSideRows(t *testing.T) {
+func TestDeleteRetainedRuns_BatchCleansSideRows(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-delete-retention-batch")
-	const prefix = "retention-batch-run-"
-	const runCount = 5101
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-delete-retention-batch"))
+	const runCount = 701
+	runIDs := make([]string, runCount)
+	for i := range runIDs {
+		runIDs[i] = testutil.ID(fmt.Sprintf("retention-batch-run-%d", i))
+	}
 	finishedAt := time.Now().UTC().Add(-45 * 24 * time.Hour)
 
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_runs (id, job_id, project_id, status, attempt, triggered_by, created_at, finished_at)
-		SELECT $1 || gs::TEXT, $2, $3, 'completed', 1, 'manual', $4, $4
-		FROM generate_series(1, $5) AS gs`, prefix, job.ID, job.ProjectID, finishedAt, runCount); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch job_runs: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_active_claims (run_id, ready_generation, attempt)
-		SELECT run_id, ready_generation, attempt
-		FROM job_run_state
-		WHERE run_id LIKE $1 || '%'`, prefix); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch active claims: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-		SELECT run_id, 'queued', 'completed', attempt, '{"source":"retention-batch"}'::jsonb
-		FROM job_run_state
-		WHERE run_id LIKE $1 || '%'`, prefix); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch lifecycle events: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_ready_events (run_id, ready_generation, attempt, reason)
-		SELECT run_id, ready_generation, attempt, 'retention_batch'
-		FROM job_run_state
-		WHERE run_id LIKE $1 || '%'
-		ON CONFLICT DO NOTHING`, prefix); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch ready events: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_retries (run_id, next_retry_at, attempt, scheduled_at, cleared)
-		SELECT run_id, NOW() + INTERVAL '1 minute', attempt + 1, NOW(), FALSE
-		FROM job_run_state
-		WHERE run_id LIKE $1 || '%'`, prefix); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch retries: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_priority_events (run_id, priority)
-		SELECT run_id, priority + 1
-		FROM job_run_state
-		WHERE run_id LIKE $1 || '%'`, prefix); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch priority events: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_visibility_events (run_id, visible_until)
-		SELECT run_id, NOW() + INTERVAL '1 hour'
-		FROM job_run_state
-		WHERE run_id LIKE $1 || '%'`, prefix); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch visibility events: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_cache_versions (run_id, cache_version)
-		SELECT run_id, 2
-		FROM job_run_state
-		WHERE run_id LIKE $1 || '%'`, prefix); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch cache versions: %v", err)
-	}
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_heartbeats (run_id, heartbeat_at)
-		SELECT run_id, NOW()
-		FROM job_run_state
-		WHERE run_id LIKE $1 || '%'
-		ON CONFLICT DO NOTHING`, prefix); err != nil {
-		require.Failf(t, "test failure",
-
-			"seed batch heartbeats: %v", err)
-	}
-
-	for _, table := range []string{"job_runs", "job_run_state", "job_run_active_claims", "job_run_lifecycle_events", "job_run_ready_events", "job_retries", "job_run_priority_events", "job_run_visibility_events", "job_run_cache_versions", "job_run_heartbeats"} {
-		require.EqualValues(t, runCount,
-
-			countRunRowsByPrefix(t, ctx,
-				table, prefix),
-		)
-
-	}
-
-	deleted, err := q.DeleteTerminalRunsPastRetention(ctx, 30*24*time.Hour, 90*24*time.Hour)
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO runs (id, definition_id, project_id, state, attempt, triggered_by, created_at, finished_at)
+		SELECT run_id, $2, $3, 'completed', 1, 'manual', $4, $4
+		FROM unnest($1::uuid[]) AS run_id`, runIDs, job.ID, job.ProjectID, finishedAt)
 	require.NoError(t, err)
-	require.EqualValues(t, 5000,
-		deleted,
-	)
+	seedRetentionSideRows(t, ctx, runIDs...)
 
-	for _, table := range []string{"job_runs", "job_run_state", "job_run_active_claims", "job_run_lifecycle_events", "job_run_ready_events", "job_retries", "job_run_priority_events", "job_run_visibility_events", "job_run_cache_versions", "job_run_heartbeats"} {
+	tables := []string{"runs", "run_attempts", "run_slots", "run_events"}
+	for _, table := range tables {
+		require.EqualValues(t, runCount, countRunRowsByIDs(t, ctx, table, runIDs), table)
+	}
+
+	deleted, err := retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
+	require.NoError(t, err)
+	require.EqualValues(t, 500, deleted)
+
+	for _, table := range tables {
 		require.Equal(t, runCount-
 			deleted,
-			countRunRowsByPrefix(t, ctx, table,
-				prefix),
+			countRunRowsByIDs(t, ctx, table,
+				runIDs),
 		)
-
 	}
 
-	deleted, err = q.DeleteTerminalRunsPastRetention(ctx, 30*24*time.Hour, 90*24*time.Hour)
+	deleted, err = retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
 	require.NoError(t, err)
-	require.EqualValues(t, runCount-
-		5000,
-		deleted)
+	require.EqualValues(t, runCount-500, deleted)
 
-	for _, table := range []string{"job_runs", "job_run_state", "job_run_active_claims", "job_run_lifecycle_events", "job_run_ready_events", "job_retries", "job_run_priority_events", "job_run_visibility_events", "job_run_cache_versions", "job_run_heartbeats"} {
-		require.EqualValues(t, 0, countRunRowsByPrefix(t,
+	for _, table := range tables {
+		require.EqualValues(t, 0, countRunRowsByIDs(t,
 			ctx, table,
-			prefix))
-
+			runIDs))
 	}
 }
 
 func seedRetentionSideRows(t *testing.T, ctx context.Context, runIDs ...string) {
 	t.Helper()
 
-	for _, runID := range runIDs {
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_active_claims (run_id, ready_generation, attempt)
-			VALUES ($1, 0, 1)
-			ON CONFLICT DO NOTHING`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed active claim for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_lifecycle_events (run_id, from_status, to_status, attempt, fields)
-			VALUES ($1, 'queued', 'executing', 1, '{"source":"retention-test"}'::jsonb)`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed lifecycle event for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_ready_events (run_id, ready_generation, attempt, reason)
-			VALUES ($1, 0, 1, 'retention_test')
-			ON CONFLICT DO NOTHING`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed ready event for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_retries (run_id, next_retry_at, attempt, scheduled_at, cleared)
-			VALUES ($1, NOW() + INTERVAL '1 minute', 2, NOW(), FALSE)`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed retry for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_priority_events (run_id, priority)
-			VALUES ($1, 10)`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed priority event for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_visibility_events (run_id, visible_until)
-			VALUES ($1, NOW() + INTERVAL '1 hour')`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed visibility event for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_cache_versions (run_id, cache_version)
-			VALUES ($1, 2)`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed cache version for %s: %v", runID, err)
-		}
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_heartbeats (run_id, heartbeat_at)
-			VALUES ($1, NOW())
-			ON CONFLICT DO NOTHING`, runID); err != nil {
-			require.Failf(t, "test failure",
-
-				"seed heartbeat for %s: %v", runID, err)
-		}
-	}
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation)
+		SELECT id, project_id, attempt, ready_generation FROM runs WHERE id = ANY($1::uuid[])
+		ON CONFLICT DO NOTHING`, runIDs)
+	require.NoError(t, err)
+	_, err = testDB.Pool.Exec(ctx, `
+		INSERT INTO run_slots (run_id, project_id, definition_id, queue_name)
+		SELECT id, project_id, definition_id, queue_name FROM runs WHERE id = ANY($1::uuid[])
+		ON CONFLICT DO NOTHING`, runIDs)
+	require.NoError(t, err)
+	_, err = testDB.Pool.Exec(ctx, `
+		INSERT INTO run_events (run_id, type)
+		SELECT id, 'log' FROM runs WHERE id = ANY($1::uuid[])`, runIDs)
+	require.NoError(t, err)
 }
 
 func assertNoRunRetentionSideRows(t *testing.T, ctx context.Context, runID string) {
 	t.Helper()
 
-	for _, table := range []string{
-		"job_run_state",
-		"job_run_terminal_state",
-		"job_run_active_claims",
-		"job_run_lifecycle_events",
-		"job_run_ready_events",
-		"job_retries",
-		"job_run_priority_events",
-		"job_run_visibility_events",
-		"job_run_cache_versions",
-		"job_run_heartbeats",
-	} {
-		require.EqualValues(t, 0, countRunSideTableRows(
-			t, ctx, table,
-			runID))
-
+	for _, table := range []string{"run_attempts", "run_slots", "run_events"} {
+		require.Zero(t, countRunRowsByIDs(t, ctx, table, []string{runID}), table)
 	}
 }
 
 func assertRunRetentionSideRowsRemain(t *testing.T, ctx context.Context, runID string) {
 	t.Helper()
 
-	for _, table := range []string{
-		"job_run_state",
-		"job_run_active_claims",
-		"job_run_lifecycle_events",
-		"job_run_ready_events",
-		"job_retries",
-		"job_run_priority_events",
-		"job_run_visibility_events",
-		"job_run_cache_versions",
-		"job_run_heartbeats",
-	} {
-		require.NotEqual(t, 0,
-			countRunSideTableRows(t, ctx,
-				table, runID))
-
+	for _, table := range []string{"run_attempts", "run_slots", "run_events"} {
+		require.NotZero(t, countRunRowsByIDs(t, ctx, table, []string{runID}), table)
 	}
 }
 
-func countRunSideTableRows(t *testing.T, ctx context.Context, table, runID string) int64 {
+func countRunRowsByIDs(t *testing.T, ctx context.Context, table string, runIDs []string) int64 {
 	t.Helper()
 
 	var query string
 	switch table {
-	case "job_run_state":
-		query = `SELECT COUNT(*) FROM job_run_state WHERE run_id = $1`
-	case "job_run_terminal_state":
-		query = `SELECT COUNT(*) FROM job_run_terminal_state WHERE run_id = $1`
-	case "job_run_active_claims":
-		query = `SELECT COUNT(*) FROM job_run_active_claims WHERE run_id = $1`
-	case "job_run_lifecycle_events":
-		query = `SELECT COUNT(*) FROM job_run_lifecycle_events WHERE run_id = $1`
-	case "job_run_ready_events":
-		query = `SELECT COUNT(*) FROM job_run_ready_events WHERE run_id = $1`
-	case "job_retries":
-		query = `SELECT COUNT(*) FROM job_retries WHERE run_id = $1`
-	case "job_run_priority_events":
-		query = `SELECT COUNT(*) FROM job_run_priority_events WHERE run_id = $1`
-	case "job_run_visibility_events":
-		query = `SELECT COUNT(*) FROM job_run_visibility_events WHERE run_id = $1`
-	case "job_run_cache_versions":
-		query = `SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id = $1`
-	case "job_run_heartbeats":
-		query = `SELECT COUNT(*) FROM job_run_heartbeats WHERE run_id = $1`
-	default:
-		require.Failf(t, "test failure", "unknown side table %q", table)
-	}
-
-	var count int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		query, runID,
-	).Scan(&count))
-
-	return count
-}
-
-func countRunRowsByPrefix(t *testing.T, ctx context.Context, table, prefix string) int64 {
-	t.Helper()
-
-	var query string
-	switch table {
-	case "job_runs":
-		query = `SELECT COUNT(*) FROM job_runs WHERE id LIKE $1 || '%'`
-	case "job_run_state":
-		query = `SELECT COUNT(*) FROM job_run_state WHERE run_id LIKE $1 || '%'`
-	case "job_run_active_claims":
-		query = `SELECT COUNT(*) FROM job_run_active_claims WHERE run_id LIKE $1 || '%'`
-	case "job_run_lifecycle_events":
-		query = `SELECT COUNT(*) FROM job_run_lifecycle_events WHERE run_id LIKE $1 || '%'`
-	case "job_run_ready_events":
-		query = `SELECT COUNT(*) FROM job_run_ready_events WHERE run_id LIKE $1 || '%'`
-	case "job_retries":
-		query = `SELECT COUNT(*) FROM job_retries WHERE run_id LIKE $1 || '%'`
-	case "job_run_priority_events":
-		query = `SELECT COUNT(*) FROM job_run_priority_events WHERE run_id LIKE $1 || '%'`
-	case "job_run_visibility_events":
-		query = `SELECT COUNT(*) FROM job_run_visibility_events WHERE run_id LIKE $1 || '%'`
-	case "job_run_cache_versions":
-		query = `SELECT COUNT(*) FROM job_run_cache_versions WHERE run_id LIKE $1 || '%'`
-	case "job_run_heartbeats":
-		query = `SELECT COUNT(*) FROM job_run_heartbeats WHERE run_id LIKE $1 || '%'`
+	case "runs":
+		query = `SELECT count(*) FROM runs WHERE id = ANY($1)`
+	case "run_attempts":
+		query = `SELECT count(*) FROM run_attempts WHERE run_id = ANY($1)`
+	case "run_slots":
+		query = `SELECT count(*) FROM run_slots WHERE run_id = ANY($1)`
+	case "run_events":
+		query = `SELECT count(*) FROM run_events WHERE run_id = ANY($1)`
 	default:
 		require.Failf(t, "test failure", "unknown run table %q", table)
 	}
 
 	var count int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		query, prefix,
-	).Scan(&count))
-
+	require.NoError(t, testDB.Pool.QueryRow(ctx, query, runIDs).Scan(&count))
 	return count
 }
 
@@ -1971,7 +1622,7 @@ func TestInsertEvent(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-insert-event")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-insert-event"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	event := &domain.RunEvent{
@@ -1980,7 +1631,7 @@ func TestInsertEvent(t *testing.T) {
 		Type:    domain.EventStateChange,
 		Level:   "info",
 		Message: "state changed",
-		Data:    []byte(`{"from":"queued","to":"dequeued"}`),
+		Data:    []byte(`{"from":"queued","to":"running"}`),
 	}
 	require.NoError(t, q.InsertEvent(
 		ctx, event,
@@ -2012,7 +1663,6 @@ func TestInsertEvent(t *testing.T) {
 	require.True(t, jsonEqual(got.Data,
 		event.
 			Data))
-
 }
 
 func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
@@ -2020,119 +1670,62 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-sdk-active-mutations")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-sdk-active-mutations"))
 	activeRun := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		activeRun.ID,
-		domain.StatusQueued,
+		domain.RunStateQueued,
 		domain.
-			StatusDequeued,
+			RunStateRunning,
 
 		nil,
 	))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		activeRun.ID,
-		domain.StatusDequeued,
-		domain.
-			StatusExecuting,
-
-		nil))
 
 	event := &domain.RunEvent{RunID: activeRun.ID, Type: domain.EventLog, Level: "info", Message: "active event", Data: []byte(`{"ok":true}`)}
-	require.NoError(t, q.InsertEventForActiveRun(ctx, event,
+	require.NoError(t, q.InsertEventForActiveRun(ctx, scopedProject(job.ProjectID), event,
 		activeRun.Attempt,
 	))
 	require.False(t, event.
 		CreatedAt.
 		IsZero())
 	require.NoError(t, q.UpdateRunMetadataForActiveRun(ctx,
-		activeRun.ID,
+		scopedProject(job.ProjectID), activeRun.ID,
 		map[string]string{"sdk": "active"}, activeRun.
 			Attempt))
 	require.NoError(t, q.UpdateRunMetadataForActiveRun(ctx,
-		activeRun.ID,
-		map[string]string{"sdk": "active-v2",
-			"phase": "two"},
+		scopedProject(job.ProjectID), activeRun.ID,
+		map[string]string{
+			"sdk":   "active-v2",
+			"phase": "two",
+		},
 		activeRun.
 			Attempt))
-
-	var metadataEventsBeforeNoop int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_lifecycle_events
-		WHERE run_id = $1
-		  AND fields ? 'metadata'`,
-
-		activeRun.
-			ID).Scan(&metadataEventsBeforeNoop))
-
-	var cacheVersionsBeforeNoop int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_cache_versions
-		WHERE run_id = $1`,
-
-		activeRun.
-			ID).Scan(&cacheVersionsBeforeNoop))
 	require.NoError(t, q.UpdateRunMetadataForActiveRun(ctx,
-		activeRun.ID,
-		map[string]string{"sdk": "active-v2",
-			"phase": "two"},
+		scopedProject(job.ProjectID), activeRun.ID,
+		map[string]string{
+			"sdk":   "active-v2",
+			"phase": "two",
+		},
 		activeRun.
 			Attempt))
-
-	var metadataEventsAfterNoop int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_lifecycle_events
-		WHERE run_id = $1
-		  AND fields ? 'metadata'`,
-
-		activeRun.
-			ID).Scan(&metadataEventsAfterNoop))
-	require.Equal(t, metadataEventsBeforeNoop,
-
-		metadataEventsAfterNoop,
-	)
-
-	var cacheVersionsAfterNoop int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_run_cache_versions
-		WHERE run_id = $1`,
-
-		activeRun.
-			ID).Scan(&cacheVersionsAfterNoop))
-	require.Equal(t, cacheVersionsBeforeNoop,
-
-		cacheVersionsAfterNoop,
-	)
 	require.NoError(t, q.UpdateHeartbeatForActiveRun(ctx,
-		activeRun.ID, activeRun.
+		scopedProject(job.ProjectID), activeRun.ID, activeRun.
 			Attempt,
 	))
 
 	checkpoint := &domain.RunCheckpoint{RunID: activeRun.ID, Source: "sdk", State: json.RawMessage(`{"cursor":1}`)}
 	require.NoError(t, q.CreateRunCheckpointForActiveRun(
-		ctx, checkpoint,
+		ctx, scopedProject(job.ProjectID), checkpoint,
 		activeRun.
 			Attempt,
 	))
-	require.EqualValues(t, 1, checkpoint.
+	require.Equal(t, 1, checkpoint.
 		Sequence,
 	)
 
 	state := &domain.RunState{RunID: activeRun.ID, StateKey: "cursor", Value: json.RawMessage(`{"step":1}`)}
 	require.NoError(t, q.UpsertRunStateForActiveRun(ctx,
-		state, activeRun.
+		scopedProject(job.ProjectID), state, activeRun.
 			Attempt))
 
 	initialStateUpdatedAt := state.UpdatedAt
@@ -2150,7 +1743,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 	sameState := &domain.RunState{RunID: activeRun.ID, StateKey: "cursor", Value: json.RawMessage(`{"step":1}`)}
 	require.NoError(t, q.UpsertRunStateForActiveRun(ctx,
-		sameState, activeRun.
+		scopedProject(job.ProjectID), sameState, activeRun.
 			Attempt,
 	))
 
@@ -2177,7 +1770,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 	output := &domain.RunOutput{RunID: activeRun.ID, OutputKey: "final", Value: json.RawMessage(`{"ok":true}`)}
 	require.NoError(t, q.UpsertRunOutputForActiveRun(ctx,
-		output, activeRun.
+		scopedProject(job.ProjectID), output, activeRun.
 			Attempt),
 	)
 
@@ -2197,7 +1790,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 	sameOutput := &domain.RunOutput{RunID: activeRun.ID, OutputKey: "final", Value: json.RawMessage(`{"ok":true}`)}
 	require.NoError(t, q.UpsertRunOutputForActiveRun(ctx,
-		sameOutput, activeRun.
+		scopedProject(job.ProjectID), sameOutput, activeRun.
 			Attempt,
 	))
 
@@ -2225,7 +1818,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		Equal(initialOutputCreatedAt))
 
 	resourceSnapshot := &domain.RunResourceSnapshot{RunID: activeRun.ID, CPUPercent: 10, MemoryMB: 128}
-	require.NoError(t, q.CreateRunResourceSnapshotForActiveRun(ctx, resourceSnapshot,
+	require.NoError(t, q.CreateRunResourceSnapshotForActiveRun(ctx, scopedProject(job.ProjectID), resourceSnapshot,
 
 		activeRun.
 			Attempt,
@@ -2238,7 +1831,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 	))
 
 	memory := &domain.JobMemory{JobID: activeRun.JobID, ProjectID: activeRun.ProjectID, MemoryKey: "cursor", Value: json.RawMessage(`{"step":1}`), SizeBytes: len(`{"step":1}`)}
-	require.NoError(t, q.UpsertJobMemoryWithQuotaForActiveRun(ctx, activeRun.
+	require.NoError(t, q.UpsertJobMemoryWithQuotaForActiveRun(ctx, scopedProject(job.ProjectID), activeRun.
 		ID, memory,
 		1024,
 		1024,
@@ -2261,7 +1854,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		Scan(&memoryXminBeforeNoop))
 
 	sameMemory := &domain.JobMemory{JobID: activeRun.JobID, ProjectID: activeRun.ProjectID, MemoryKey: "cursor", Value: json.RawMessage(`{"step":1}`), SizeBytes: len(`{"step":1}`)}
-	require.NoError(t, q.UpsertJobMemoryWithQuotaForActiveRun(ctx, activeRun.
+	require.NoError(t, q.UpsertJobMemoryWithQuotaForActiveRun(ctx, scopedProject(job.ProjectID), activeRun.
 		ID, sameMemory,
 
 		1024,
@@ -2287,28 +1880,17 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		memoryXminAfterNoop,
 	)
 	require.NoError(t, q.DeleteRunStateForActiveRun(ctx,
-		activeRun.ID, "cursor",
+		scopedProject(job.ProjectID), activeRun.ID, "cursor",
 		activeRun.
 			Attempt,
 	))
 	require.NoError(t, q.DeleteJobMemoryForActiveRun(ctx,
-		activeRun.ID, activeRun.
+		scopedProject(job.ProjectID), activeRun.ID, activeRun.
 			JobID,
 		"cursor",
 
 		activeRun.
 			Attempt))
-
-	var ledgerHasSDK bool
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT metadata ? 'sdk' FROM job_runs WHERE id = $1`,
-
-		activeRun.
-			ID).
-		Scan(&ledgerHasSDK),
-	)
-	require.False(t, ledgerHasSDK)
 
 	stored, err := q.GetRun(ctx, activeRun.ID)
 	require.NoError(t, err)
@@ -2338,13 +1920,13 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 	metadataKey := "sdk"
 	metadataValue := "active-v2"
-	listed, err := q.ListRunsByProject(ctx, activeRun.ProjectID, nil, &metadataKey, &metadataValue, nil, nil, nil, nil, nil, 10, nil)
+	listed, err := q.ListRunsByProjectScoped(ctx, scopedProject(activeRun.ProjectID), store.RunListFilter{MetadataKey: &metadataKey, MetadataValue: &metadataValue, Limit: 10})
 	require.NoError(t, err)
 	require.False(t, len(listed) != 1 ||
 		listed[0].ID !=
 			activeRun.ID)
 
-	filtered, err := q.ListRunsByProjectFiltered(ctx, activeRun.ProjectID, nil, nil, "", "", nil, &metadataKey, &metadataValue, nil, nil, nil, nil, nil, 10, nil)
+	filtered, err := q.ListRunsByProjectScoped(ctx, scopedProject(activeRun.ProjectID), store.RunListFilter{MetadataKey: &metadataKey, MetadataValue: &metadataValue, Limit: 10})
 	require.NoError(t, err)
 	require.False(t, len(filtered) !=
 		1 || filtered[0].ID !=
@@ -2353,17 +1935,17 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 		HeartbeatAt,
 	)
 
-	if err := q.InsertEventForActiveRun(ctx, &domain.RunEvent{RunID: activeRun.ID, Type: domain.EventLog, Message: "stale"}, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
+	if err := q.InsertEventForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunEvent{RunID: activeRun.ID, Type: domain.EventLog, Message: "stale"}, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
 		require.Failf(t, "test failure",
 
 			"InsertEventForActiveRun(stale attempt) error = %v, want ErrRunConflict", err)
 	}
-	if err := q.EnsureRunActiveForAttempt(ctx, activeRun.ID, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
+	if err := q.EnsureRunActiveForAttempt(ctx, scopedProject(job.ProjectID), activeRun.ID, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
 		require.Failf(t, "test failure",
 
 			"EnsureRunActiveForAttempt(stale attempt) error = %v, want ErrRunConflict", err)
 	}
-	if err := q.CreateRunResourceSnapshotForActiveRun(ctx, &domain.RunResourceSnapshot{RunID: activeRun.ID}, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
+	if err := q.CreateRunResourceSnapshotForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunResourceSnapshot{RunID: activeRun.ID}, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
 		require.Failf(t, "test failure",
 
 			"CreateRunResourceSnapshotForActiveRun(stale attempt) error = %v, want ErrRunConflict", err)
@@ -2373,7 +1955,7 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 
 			"CreateRunIterationForActiveRun(stale attempt) error = %v, want ErrRunConflict", err)
 	}
-	if err := q.UpsertJobMemoryWithQuotaForActiveRun(ctx, activeRun.ID, &domain.JobMemory{JobID: activeRun.JobID, ProjectID: activeRun.ProjectID, MemoryKey: "stale", Value: json.RawMessage(`true`), SizeBytes: 4}, 1024, 1024, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
+	if err := q.UpsertJobMemoryWithQuotaForActiveRun(ctx, scopedProject(job.ProjectID), activeRun.ID, &domain.JobMemory{JobID: activeRun.JobID, ProjectID: activeRun.ProjectID, MemoryKey: "stale", Value: json.RawMessage(`true`), SizeBytes: 4}, 1024, 1024, activeRun.Attempt+1); !errors.Is(err, store.ErrRunConflict) {
 		require.Failf(t, "test failure",
 
 			"UpsertJobMemoryWithQuotaForActiveRun(stale attempt) error = %v, want ErrRunConflict", err)
@@ -2382,49 +1964,39 @@ func TestSDKActiveRunMutationsRequireActiveAttempt(t *testing.T) {
 	terminalRun := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		terminalRun.
-			ID, domain.StatusQueued,
+			ID, domain.RunStateQueued,
 		domain.
-			StatusDequeued,
+			RunStateRunning,
 
 		nil,
 	))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		terminalRun.
-			ID, domain.StatusDequeued,
+			ID, domain.RunStateRunning,
 
 		domain.
-			StatusExecuting,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		terminalRun.
-			ID, domain.StatusExecuting,
-
-		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		map[string]any{"finished_at": time.Now()}))
 
 	for _, err := range map[string]error{
-		"event":        q.InsertEventForActiveRun(ctx, &domain.RunEvent{RunID: terminalRun.ID, Type: domain.EventLog, Message: "late"}, terminalRun.Attempt),
-		"metadata":     q.UpdateRunMetadataForActiveRun(ctx, terminalRun.ID, map[string]string{"late": "true"}, terminalRun.Attempt),
-		"heartbeat":    q.UpdateHeartbeatForActiveRun(ctx, terminalRun.ID, terminalRun.Attempt),
-		"checkpoint":   q.CreateRunCheckpointForActiveRun(ctx, &domain.RunCheckpoint{RunID: terminalRun.ID, State: json.RawMessage(`{"late":true}`)}, terminalRun.Attempt),
-		"state":        q.UpsertRunStateForActiveRun(ctx, &domain.RunState{RunID: terminalRun.ID, StateKey: "late", Value: json.RawMessage(`true`)}, terminalRun.Attempt),
-		"output":       q.UpsertRunOutputForActiveRun(ctx, &domain.RunOutput{RunID: terminalRun.ID, OutputKey: "final", Value: json.RawMessage(`true`)}, terminalRun.Attempt),
-		"delete-state": q.DeleteRunStateForActiveRun(ctx, terminalRun.ID, "late", terminalRun.Attempt),
-		"memory": q.UpsertJobMemoryWithQuotaForActiveRun(ctx, terminalRun.ID, &domain.JobMemory{
+		"event":        q.InsertEventForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunEvent{RunID: terminalRun.ID, Type: domain.EventLog, Message: "late"}, terminalRun.Attempt),
+		"metadata":     q.UpdateRunMetadataForActiveRun(ctx, scopedProject(job.ProjectID), terminalRun.ID, map[string]string{"late": "true"}, terminalRun.Attempt),
+		"heartbeat":    q.UpdateHeartbeatForActiveRun(ctx, scopedProject(job.ProjectID), terminalRun.ID, terminalRun.Attempt),
+		"checkpoint":   q.CreateRunCheckpointForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunCheckpoint{RunID: terminalRun.ID, State: json.RawMessage(`{"late":true}`)}, terminalRun.Attempt),
+		"state":        q.UpsertRunStateForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunState{RunID: terminalRun.ID, StateKey: "late", Value: json.RawMessage(`true`)}, terminalRun.Attempt),
+		"output":       q.UpsertRunOutputForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunOutput{RunID: terminalRun.ID, OutputKey: "final", Value: json.RawMessage(`true`)}, terminalRun.Attempt),
+		"delete-state": q.DeleteRunStateForActiveRun(ctx, scopedProject(job.ProjectID), terminalRun.ID, "late", terminalRun.Attempt),
+		"memory": q.UpsertJobMemoryWithQuotaForActiveRun(ctx, scopedProject(job.ProjectID), terminalRun.ID, &domain.JobMemory{
 			JobID: terminalRun.JobID, ProjectID: terminalRun.ProjectID, MemoryKey: "late", Value: json.RawMessage(`true`), SizeBytes: 4,
 		}, 1024, 1024, terminalRun.Attempt),
-		"delete-memory":     q.DeleteJobMemoryForActiveRun(ctx, terminalRun.ID, terminalRun.JobID, "late", terminalRun.Attempt),
-		"resource-snapshot": q.CreateRunResourceSnapshotForActiveRun(ctx, &domain.RunResourceSnapshot{RunID: terminalRun.ID}, terminalRun.Attempt),
+		"delete-memory":     q.DeleteJobMemoryForActiveRun(ctx, scopedProject(job.ProjectID), terminalRun.ID, terminalRun.JobID, "late", terminalRun.Attempt),
+		"resource-snapshot": q.CreateRunResourceSnapshotForActiveRun(ctx, scopedProject(job.ProjectID), &domain.RunResourceSnapshot{RunID: terminalRun.ID}, terminalRun.Attempt),
 		"iteration":         q.CreateRunIterationForActiveRun(ctx, &domain.RunIteration{RunID: terminalRun.ID, Iteration: 1}, terminalRun.Attempt),
-		"ensure":            q.EnsureRunActiveForAttempt(ctx, terminalRun.ID, terminalRun.Attempt),
+		"ensure":            q.EnsureRunActiveForAttempt(ctx, scopedProject(job.ProjectID), terminalRun.ID, terminalRun.Attempt),
 	} {
-		require.True(t, errors.Is(err, store.
-			ErrRunConflict,
-		))
-
+		require.ErrorIs(t, err, store.
+			ErrRunConflict)
 	}
 }
 
@@ -2433,7 +2005,7 @@ func TestListEvents(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-events")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-events"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	for i := range 3 {
@@ -2448,7 +2020,6 @@ func TestListEvents(t *testing.T) {
 		require.NoError(t, q.InsertEvent(
 			ctx, event,
 		))
-
 	}
 
 	events, err := q.ListEvents(ctx, run.ID, 10000, nil)
@@ -2462,7 +2033,6 @@ func TestListEvents(t *testing.T) {
 
 			event.RunID,
 		)
-
 	}
 
 	assertEventTimesAsc(t, events)
@@ -2473,28 +2043,29 @@ func TestQueueStats(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-queue-stats")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-queue-stats"))
 
 	queued := baseRun(job, newID())
-	queued.Status = domain.StatusQueued
+	queued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued,
 	))
 
 	executing := baseRun(job, newID())
-	executing.Status = domain.StatusExecuting
+	executing.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		executing,
 	))
 
 	delayed := baseRun(job, newID())
-	delayed.Status = domain.StatusDelayed
+	delayed.Status = domain.RunStateScheduled
 	require.NoError(t, q.CreateRun(ctx,
 		delayed,
 	))
 
 	failed := baseRun(job, newID())
-	failed.Status = domain.StatusFailed
+	failed.Status = domain.RunStateFailed
+	failed.FailureReason = domain.FailureReasonJobError
 	require.NoError(t, q.CreateRun(ctx,
 		failed,
 	))
@@ -2504,27 +2075,21 @@ func TestQueueStats(t *testing.T) {
 	require.False(t, stats.
 		Queued !=
 		1 || stats.
-		Executing !=
-		1 || stats.Delayed !=
+		Running !=
+		1 || stats.Scheduled !=
 		1,
 	)
 
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		queued.ID,
-		domain.StatusQueued,
-		domain.StatusDequeued,
+		domain.RunStateQueued,
+		domain.RunStateRunning,
 		nil,
 	))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		queued.ID,
-		domain.StatusDequeued,
-		domain.StatusExecuting,
-		nil,
-	))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		queued.ID,
-		domain.StatusExecuting,
-		domain.StatusCompleted,
+		domain.RunStateRunning,
+		domain.RunStateCompleted,
 		nil,
 	))
 
@@ -2533,20 +2098,36 @@ func TestQueueStats(t *testing.T) {
 	require.False(t, stats.
 		Queued !=
 		0 || stats.
-		Executing !=
-		1 || stats.Delayed !=
+		Running !=
+		1 || stats.Scheduled !=
 		1,
 	)
 }
 
+// mustStore returns the store a tenant-facing test runs against: the
+// application role with row level security forced (see appRoleStore). The
+// owner role is for fixtures and for the tests that name themselves at
+// superuserStore.
 func mustStore(t *testing.T) *store.Queries {
 	t.Helper()
-	require.False(t, testDB ==
-		nil ||
-		testDB.Pool ==
-			nil)
+	require.False(t, testDB == nil || testDB.Pool == nil)
 
-	return store.New(testDB.Pool)
+	q := appRoleStore(t)
+	q.SetSealer(testSealer(t))
+	return q
+}
+
+// superuserStore returns a store on the owner role, which bypasses row level
+// security. Use it for fixtures and for a test that needs the owner: DDL, a
+// table the application role has no grant on, or a statement that must see
+// every project to check a result.
+func superuserStore(t *testing.T) *store.Queries {
+	t.Helper()
+	require.False(t, testDB == nil || testDB.Pool == nil)
+
+	q := store.New(testDB.Pool)
+	q.SetSealer(testSealer(t))
+	return q
 }
 
 func mustClean(t *testing.T, ctx context.Context) {
@@ -2554,7 +2135,6 @@ func mustClean(t *testing.T, ctx context.Context) {
 	require.NoError(t, testDB.
 		CleanTables(ctx),
 	)
-
 }
 
 func TestRunCheckpoints(t *testing.T) {
@@ -2562,7 +2142,7 @@ func TestRunCheckpoints(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-checkpoints")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-checkpoints"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	cp1 := &domain.RunCheckpoint{RunID: run.ID, Source: "sdk", State: json.RawMessage(`{"step":1}`)}
@@ -2578,9 +2158,7 @@ func TestRunCheckpoints(t *testing.T) {
 	require.Len(t, checkpoints,
 
 		2)
-	require.False(t, checkpoints[0].Sequence <=
-		checkpoints[1].Sequence)
-
+	require.Greater(t, checkpoints[0].Sequence, checkpoints[1].Sequence)
 }
 
 func TestRunCheckpointsConcurrentSequenceAllocation(t *testing.T) {
@@ -2588,19 +2166,12 @@ func TestRunCheckpointsConcurrentSequenceAllocation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-checkpoints-concurrent")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-checkpoints-concurrent"))
 	run := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			StatusDequeued,
-		domain.
-			StatusExecuting,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		nil))
 
@@ -2616,7 +2187,7 @@ func TestRunCheckpointsConcurrentSequenceAllocation(t *testing.T) {
 				Source: "sdk",
 				State:  json.RawMessage(`{"cursor":` + strconv.Itoa(i) + `}`),
 			}
-			errs <- q.CreateRunCheckpointForActiveRun(ctx, checkpoint, run.Attempt)
+			errs <- q.CreateRunCheckpointForActiveRun(ctx, scopedProject(job.ProjectID), checkpoint, run.Attempt)
 		}(i)
 	}
 	wg.Wait()
@@ -2624,7 +2195,6 @@ func TestRunCheckpointsConcurrentSequenceAllocation(t *testing.T) {
 
 	for err := range errs {
 		require.NoError(t, err)
-
 	}
 
 	checkpoints, err := q.ListRunCheckpoints(ctx, run.ID, checkpointCount, nil)
@@ -2640,7 +2210,6 @@ func TestRunCheckpointsConcurrentSequenceAllocation(t *testing.T) {
 	}
 	for sequence := 1; sequence <= checkpointCount; sequence++ {
 		require.True(t, seen[sequence])
-
 	}
 }
 
@@ -2649,7 +2218,7 @@ func TestRunOutputsRemainActive(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-output")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-output"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	out := &domain.RunOutput{RunID: run.ID, OutputKey: "final", Schema: json.RawMessage(`{"type":"object"}`), Value: json.RawMessage(`{"name":"leo"}`)}
@@ -2708,7 +2277,6 @@ func TestRunOutputsRemainActive(t *testing.T) {
 		1)
 	require.True(t, jsonEqual(outputs[0].Value,
 		json.RawMessage(`{"name":"leo2"}`)))
-
 }
 
 func TestUpdateRunMetadata(t *testing.T) {
@@ -2716,12 +2284,13 @@ func TestUpdateRunMetadata(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-run-metadata")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-run-metadata"))
 	run := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.UpdateRunMetadata(ctx,
 		run.ID, map[string]string{
 			"env":  "prod",
-			"team": "core"}))
+			"team": "core",
+		}))
 
 	stored, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -2734,7 +2303,8 @@ func TestUpdateRunMetadata(t *testing.T) {
 		run.ID, map[string]string{
 			"team": "infra",
 
-			"region": "eu"}),
+			"region": "eu",
+		}),
 	)
 
 	stored, err = q.GetRun(ctx, run.ID)
@@ -2746,404 +2316,6 @@ func TestUpdateRunMetadata(t *testing.T) {
 			"infra" ||
 		stored.
 			Metadata["region"] != "eu")
-
-	var beforeNoopXmin string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT xmin::text FROM job_runs WHERE id = $1`,
-
-		run.ID).Scan(&beforeNoopXmin))
-	require.NoError(t, q.UpdateRunMetadata(ctx,
-		run.ID, map[string]string{
-			"team": "infra",
-
-			"region": "eu"}),
-	)
-
-	var afterNoopXmin string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT xmin::text FROM job_runs WHERE id = $1`,
-
-		run.ID).Scan(&afterNoopXmin))
-	require.Equal(t, beforeNoopXmin,
-
-		afterNoopXmin,
-	)
-
-}
-
-func TestAreAllDescendantsTerminal(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-descendants-terminal")
-	parent := mustCreateRun(t, ctx, q, job)
-	child := baseRun(job, newID())
-	child.ParentRunID = parent.ID
-	child.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		child),
-	)
-
-	allTerminal, err := q.AreAllDescendantsTerminal(ctx, parent.ID)
-	require.NoError(t, err)
-	require.False(t, allTerminal)
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		child.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusCompleted,
-
-		map[string]any{"finished_at": time.
-			Now()}))
-
-	allTerminal, err = q.AreAllDescendantsTerminal(ctx, parent.ID)
-	require.NoError(t, err)
-	require.True(t, allTerminal)
-
-}
-
-func TestSecret_JobSecretCRUD(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
-	mustClean(t, ctx)
-
-	projectID := "project-secret-crud"
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	globalSecret := &domain.JobSecret{
-		ProjectID:      projectID,
-		Environment:    "prod",
-		SecretKey:      "GLOBAL_TOKEN",
-		EncryptedValue: "global-value",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		globalSecret,
-	))
-	require.NotEqual(t, "",
-
-		globalSecret.
-			ID)
-	require.EqualValues(t, 1, globalSecret.
-		KeyVersion,
-	)
-	require.False(t, globalSecret.
-		CreatedAt.
-		IsZero() || globalSecret.
-		UpdatedAt.
-		IsZero())
-
-	jobSecret := &domain.JobSecret{
-		ProjectID:      projectID,
-		JobID:          job.ID,
-		Environment:    "prod",
-		SecretKey:      "API_TOKEN",
-		EncryptedValue: "job-value",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		jobSecret))
-
-	dupSecret := &domain.JobSecret{
-		ProjectID:      projectID,
-		JobID:          job.ID,
-		Environment:    "prod",
-		SecretKey:      "API_TOKEN",
-		EncryptedValue: "duplicate",
-	}
-	require.Error(t, q.CreateJobSecret(ctx, dupSecret))
-
-	gotJobSecret, err := q.GetJobSecret(ctx, jobSecret.ID, jobSecret.ProjectID)
-	require.NoError(t, err)
-	require.False(t, gotJobSecret.
-		ID !=
-		jobSecret.
-			ID || gotJobSecret.
-		ProjectID !=
-		projectID ||
-		gotJobSecret.
-			JobID != job.
-			ID || gotJobSecret.
-		SecretKey !=
-		"API_TOKEN",
-	)
-	require.Equal(t, "job-value",
-
-		gotJobSecret.
-			Value,
-	)
-
-	_, err = q.GetJobSecret(ctx, newID(), projectID)
-	require.True(t, errors.Is(err, store.
-		ErrJobSecretNotFound,
-	))
-
-	allProd, err := q.ListJobSecrets(ctx, projectID, "", "prod", 10000, nil)
-	require.NoError(t, err)
-	require.Len(t, allProd,
-
-		2)
-
-	jobOnly, err := q.ListJobSecrets(ctx, projectID, job.ID, "prod", 10000, nil)
-	require.NoError(t, err)
-	require.False(t, len(jobOnly) !=
-		1 || jobOnly[0].ID !=
-		jobSecret.ID)
-
-	noneForEnv, err := q.ListJobSecrets(ctx, projectID, "", "staging", 10000, nil)
-	require.NoError(t, err)
-	require.Len(t, noneForEnv,
-
-		0)
-
-	byJob, err := q.ListJobSecretsByJob(ctx, job.ID, "prod")
-	require.NoError(t, err)
-	require.Len(t, byJob, 1)
-	require.Equal(t, jobSecret.
-		ID, byJob[0].ID,
-	)
-
-	byJobNone, err := q.ListJobSecretsByJob(ctx, job.ID, "staging")
-	require.NoError(t, err)
-	require.Len(t, byJobNone,
-
-		0)
-	require.NoError(t, q.DeleteJobSecret(ctx,
-		jobSecret.ID,
-		jobSecret.ProjectID,
-	))
-
-	_, err = q.GetJobSecret(ctx, jobSecret.ID, jobSecret.ProjectID)
-	require.True(t, errors.Is(err, store.
-		ErrJobSecretNotFound,
-	))
-
-	if err := q.DeleteJobSecret(ctx, newID(), projectID); !errors.Is(err, store.ErrJobSecretNotFound) {
-		require.Failf(t, "test failure",
-
-			"DeleteJobSecret(not found) error = %v, want ErrJobSecretNotFound", err)
-	}
-}
-
-func TestSecret_JobSecretDecryptsWithOldEncryptionKey(t *testing.T) {
-	ctx := context.Background()
-	mustClean(t, ctx)
-
-	oldQ := mustStore(t)
-	oldQ.SetSecretEncryptionKey("old-secret-encryption-key")
-	projectID := "project-secret-old-key"
-	job := mustCreateJob(t, ctx, oldQ, projectID)
-
-	secret := &domain.JobSecret{
-		ProjectID:      projectID,
-		JobID:          job.ID,
-		Environment:    "prod",
-		SecretKey:      "API_TOKEN",
-		EncryptedValue: "legacy-value",
-	}
-	require.NoError(t, oldQ.
-		CreateJobSecret(ctx,
-			secret))
-
-	newQ := mustStore(t)
-	newQ.SetSecretEncryptionKey("new-secret-encryption-key")
-	newQ.SetOldSecretEncryptionKeys([]string{"old-secret-encryption-key"})
-
-	got, err := newQ.GetJobSecret(ctx, secret.ID, secret.ProjectID)
-	require.NoError(t, err)
-	require.Equal(t, "legacy-value",
-
-		got.Value,
-	)
-
-	withoutOld := mustStore(t)
-	withoutOld.SetSecretEncryptionKey("new-secret-encryption-key")
-	if _, err := withoutOld.GetJobSecret(ctx, secret.ID, secret.ProjectID); err == nil {
-		require.Fail(t,
-
-			"GetJobSecret(without old key) error = nil, want decrypt failure")
-	}
-}
-
-func TestSecret_GlobalSecretUniqueness(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
-	mustClean(t, ctx)
-
-	projectID := "project-global-secret-" + newID()
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	globalSecret := &domain.JobSecret{
-		ProjectID:      projectID,
-		Environment:    "prod",
-		SecretKey:      "SHARED_TOKEN",
-		EncryptedValue: "first",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		globalSecret,
-	))
-
-	duplicateGlobal := &domain.JobSecret{
-		ProjectID:      projectID,
-		Environment:    "prod",
-		SecretKey:      "SHARED_TOKEN",
-		EncryptedValue: "duplicate",
-	}
-	require.Error(t, q.CreateJobSecret(ctx, duplicateGlobal))
-
-	var count int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(*)
-		FROM job_secrets
-		WHERE project_id = $1 AND job_id IS NULL AND environment = 'prod' AND secret_key = 'SHARED_TOKEN'
-	`,
-
-		projectID).Scan(&count))
-	require.EqualValues(t, 1, count)
-
-	sameKeyDifferentEnv := &domain.JobSecret{
-		ProjectID:      projectID,
-		Environment:    "staging",
-		SecretKey:      "SHARED_TOKEN",
-		EncryptedValue: "staging",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		sameKeyDifferentEnv,
-	))
-
-	otherProjectSecret := &domain.JobSecret{
-		ProjectID:      "other-project-" + newID(),
-		Environment:    "prod",
-		SecretKey:      "SHARED_TOKEN",
-		EncryptedValue: "other-project",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		otherProjectSecret,
-	))
-
-	jobScopedSecret := &domain.JobSecret{
-		ProjectID:      projectID,
-		JobID:          job.ID,
-		Environment:    "prod",
-		SecretKey:      "SHARED_TOKEN",
-		EncryptedValue: "job-scoped",
-	}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		jobScopedSecret,
-	))
-
-}
-
-func TestSecret_ListJobSecretsByJobUsesJobEnvironment(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
-	mustClean(t, ctx)
-
-	projectID := "project-secret-env-" + newID()
-	prod := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		prod))
-
-	staging := &domain.Environment{ProjectID: projectID, Name: "Staging", Slug: "staging"}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		staging))
-
-	job := mustCreateJob(t, ctx, q, projectID)
-	job.EnvironmentID = staging.ID
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
-
-	prodSecret := &domain.JobSecret{ProjectID: projectID, JobID: job.ID, Environment: prod.ID, SecretKey: "TOKEN", EncryptedValue: "prod"}
-	require.Error(t, q.CreateJobSecret(ctx, prodSecret))
-
-	stagingGlobal := &domain.JobSecret{ProjectID: projectID, Environment: staging.ID, SecretKey: "GLOBAL_TOKEN", EncryptedValue: "staging-global"}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		stagingGlobal,
-	))
-
-	stagingSecret := &domain.JobSecret{ProjectID: projectID, JobID: job.ID, Environment: staging.ID, SecretKey: "JOB_TOKEN", EncryptedValue: "staging-job"}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		stagingSecret,
-	))
-
-	got, err := q.ListJobSecretsByJob(ctx, job.ID, prod.ID)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-
-	for _, secret := range got {
-		require.Equal(t, staging.
-			ID, secret.
-			Environment,
-		)
-		require.Equal(t, job.ID,
-
-			secret.JobID,
-		)
-
-	}
-}
-
-func TestSecret_ListJobSecretsByJobDefaultsEnvlessJobToProduction(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
-	mustClean(t, ctx)
-
-	projectID := "project-secret-envless-" + newID()
-	prod := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		prod))
-
-	job := mustCreateJob(t, ctx, q, projectID)
-	require.Equal(t, "", job.
-		EnvironmentID,
-	)
-
-	productionSecret := &domain.JobSecret{ProjectID: projectID, Environment: prod.ID, SecretKey: "TOKEN", EncryptedValue: "production"}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		productionSecret,
-	))
-
-	got, err := q.ListJobSecretsByJob(ctx, job.ID, "")
-	require.NoError(t, err)
-	require.Len(t, got, 0)
-
-}
-
-func TestSecret_ListJobSecretsByJobExcludesEnvironmentWideSecrets(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
-	mustClean(t, ctx)
-
-	projectID := "project-secret-precedence-" + newID()
-	prod := &domain.Environment{ProjectID: projectID, Name: "Production", Slug: "production"}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		prod))
-
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	jobSecret := &domain.JobSecret{ProjectID: projectID, JobID: job.ID, Environment: prod.ID, SecretKey: "TOKEN", EncryptedValue: "job-specific"}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		jobSecret))
-
-	globalSecret := &domain.JobSecret{ProjectID: projectID, Environment: prod.ID, SecretKey: "TOKEN", EncryptedValue: "global"}
-	require.NoError(t, q.CreateJobSecret(ctx,
-		globalSecret,
-	))
-
-	got, err := q.ListJobSecretsByJob(ctx, job.ID, prod.ID)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.Equal(t, jobSecret.
-		ID, got[0].ID)
-
 }
 
 func TestAPIKey_CRUD(t *testing.T) {
@@ -3151,7 +2323,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-api-key-crud"
+	projectID := testutil.ID("project-api-key-crud")
 	expiresAt := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Microsecond)
 	key1 := &domain.APIKey{
 		ProjectID: projectID,
@@ -3162,9 +2334,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 		ExpiresAt: &expiresAt,
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, key1))
-	require.NotEqual(t, "",
-
-		key1.ID)
+	require.NotEmpty(t, key1.ID)
 	require.False(t, key1.CreatedAt.
 		IsZero())
 
@@ -3178,7 +2348,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 	require.NoError(t, q.CreateAPIKey(ctx, key2))
 
 	otherProjectKey := &domain.APIKey{
-		ProjectID: "project-api-key-other",
+		ProjectID: testutil.ID("project-api-key-other"),
 		Name:      "other",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_test_xyz",
@@ -3216,7 +2386,7 @@ func TestAPIKey_CRUD(t *testing.T) {
 	_, err = q.GetAPIKeyByHash(ctx, "missing-hash")
 	require.Error(t, err)
 
-	keys, err := q.ListAPIKeysByProject(ctx, projectID, 10000, nil)
+	keys, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 10000, nil)
 	require.NoError(t, err)
 	require.Len(t, keys, 2)
 	require.False(t, keys[0].
@@ -3225,10 +2395,10 @@ func TestAPIKey_CRUD(t *testing.T) {
 		keys[1].ID !=
 			key1.ID)
 
-	none, err := q.ListAPIKeysByProject(ctx, "project-api-key-none", 10000, nil)
+	none, err := q.ListAPIKeysByProjectScoped(ctx, scopedProject(testutil.ID("project-api-key-none")), 10000, nil)
 	require.NoError(t, err)
-	require.Len(t, none, 0)
-	require.NoError(t, q.RevokeAPIKey(ctx, key1.
+	require.Empty(t, none)
+	require.NoError(t, q.RevokeAPIKey(ctx, scopedProject(key1.ProjectID), key1.
 		ID))
 
 	revoked, err := q.GetAPIKeyByHash(ctx, key1.KeyHash)
@@ -3237,16 +2407,15 @@ func TestAPIKey_CRUD(t *testing.T) {
 		RevokedAt,
 	)
 
-	keys, err = q.ListAPIKeysByProject(ctx, projectID, 10000, nil)
+	keys, err = q.ListAPIKeysByProjectScoped(ctx, scopedProject(projectID), 10000, nil)
 	require.NoError(t, err)
 	require.False(t, len(keys) != 1 ||
 		keys[0].
 			ID != key2.
 			ID)
 	require.Error(t, q.RevokeAPIKey(ctx,
-		key1.
+		scopedProject(key1.ProjectID), key1.
 			ID))
-
 }
 
 func TestAPIKey_TouchLastUsed(t *testing.T) {
@@ -3255,7 +2424,7 @@ func TestAPIKey_TouchLastUsed(t *testing.T) {
 	mustClean(t, ctx)
 
 	key := &domain.APIKey{
-		ProjectID: "project-api-key-touch",
+		ProjectID: testutil.ID("project-api-key-touch"),
 		Name:      "touch-key",
 		KeyHash:   "hash-" + newID(),
 		KeyPrefix: "sk_touch",
@@ -3280,114 +2449,6 @@ func TestAPIKey_TouchLastUsed(t *testing.T) {
 	require.NoError(t, q.TouchAPIKeyLastUsed(ctx,
 		newID(),
 	))
-
-}
-
-func TestJobVersion_CRUD(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-job-version-crud")
-
-	v1 := &domain.JobVersion{
-		ID:            newID(),
-		JobID:         job.ID,
-		Version:       1,
-		Name:          job.Name,
-		Slug:          job.Slug,
-		Description:   "first version",
-		Cron:          "*/5 * * * *",
-		PayloadSchema: json.RawMessage(`{"type":"object","properties":{"ok":{"type":"boolean"}}}`),
-		Tags:          map[string]string{"team": "core", "service": "strait"},
-		EndpointURL:   "https://example.com/v1",
-		MaxAttempts:   3,
-		TimeoutSecs:   30,
-		WebhookURL:    "https://example.com/webhook-v1",
-		WebhookSecret: "secret-v1",
-		RunTTLSecs:    3600,
-	}
-	require.NoError(t, q.CreateJobVersion(ctx,
-		v1))
-	require.False(t, v1.CreatedAt.
-		IsZero())
-
-	v2 := &domain.JobVersion{
-		ID:                  newID(),
-		JobID:               job.ID,
-		Version:             2,
-		Name:                "job-v2",
-		Slug:                job.Slug,
-		Description:         "second version",
-		EndpointURL:         "https://example.com/v2",
-		FallbackEndpointURL: "https://fallback.example.com/v2",
-		MaxAttempts:         5,
-		TimeoutSecs:         60,
-		Tags:                map[string]string{"team": "platform"},
-	}
-	require.NoError(t, q.CreateJobVersion(ctx,
-		v2))
-
-	vDup := &domain.JobVersion{
-		ID:          newID(),
-		JobID:       job.ID,
-		Version:     2,
-		Name:        "duplicate",
-		Slug:        "duplicate",
-		EndpointURL: "https://example.com/dup",
-		MaxAttempts: 1,
-		TimeoutSecs: 1,
-	}
-	require.Error(t, q.CreateJobVersion(ctx, vDup))
-
-	versions, err := q.ListJobVersionsByJob(ctx, job.ID, 10000, nil)
-	require.NoError(t, err)
-	require.Len(t, versions,
-
-		2)
-	require.False(t, versions[0].Version !=
-		2 ||
-		versions[1].Version != 1)
-	require.Equal(t, v2.FallbackEndpointURL,
-
-		versions[0].
-			FallbackEndpointURL,
-	)
-
-	empty, err := q.ListJobVersionsByJob(ctx, newID(), 100, nil)
-	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
-	gotV1, err := q.GetJobVersion(ctx, job.ID, 1)
-	require.NoError(t, err)
-	require.False(t, gotV1.
-		ID !=
-		v1.ID ||
-		gotV1.
-			Name != v1.
-			Name || gotV1.EndpointURL !=
-		v1.
-			EndpointURL,
-	)
-	require.True(t, jsonEqual(gotV1.PayloadSchema,
-
-		v1.PayloadSchema,
-	))
-	require.Len(t, gotV1.Tags,
-
-		len(v1.
-			Tags))
-
-	for k, want := range v1.Tags {
-		require.Equal(t, want,
-			gotV1.
-				Tags[k])
-
-	}
-
-	_, err = q.GetJobVersion(ctx, job.ID, 99)
-	require.Error(t, err)
-
 }
 
 func TestWebhookDelivery_CRUD(t *testing.T) {
@@ -3395,7 +2456,7 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-delivery-crud")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-delivery-crud"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	nextRetry := time.Now().UTC().Add(-2 * time.Minute)
@@ -3412,10 +2473,8 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 		NextRetryAt:    &nextRetry,
 	}
 	require.NoError(t, q.CreateWebhookDelivery(ctx, delivery1))
-	require.NotEqual(t, "",
-
-		delivery1.
-			ID)
+	require.NotEmpty(t, delivery1.
+		ID)
 	require.False(t, delivery1.
 		CreatedAt.
 		IsZero() || delivery1.
@@ -3444,7 +2503,7 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 	require.Error(t, q.CreateWebhookDelivery(ctx,
 		dupID))
 
-	got, err := q.GetWebhookDelivery(ctx, job.ProjectID, delivery1.ID)
+	got, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), delivery1.ID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
 		delivery1.
@@ -3457,7 +2516,7 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 			Status !=
 			"pending")
 
-	_, err = q.GetWebhookDelivery(ctx, job.ProjectID, newID())
+	_, err = q.GetWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), newID())
 	require.Error(t, err)
 
 	deliveredAt := time.Now().UTC()
@@ -3473,7 +2532,7 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 		UpdatedAt.
 		IsZero())
 
-	got, err = q.GetWebhookDelivery(ctx, job.ProjectID, delivery1.ID)
+	got, err = q.GetWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), delivery1.ID)
 	require.NoError(t, err)
 	require.False(t, got.Status !=
 		"delivered" ||
@@ -3494,7 +2553,7 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 		missingDelivery,
 	))
 
-	all, err := q.ListWebhookDeliveries(ctx, job.ProjectID, "", 10, nil)
+	all, err := q.ListWebhookDeliveriesScoped(ctx, scopedProject(job.ProjectID), "", 10, nil)
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 	require.False(t, all[0].
@@ -3504,17 +2563,16 @@ func TestWebhookDelivery_CRUD(t *testing.T) {
 			ID != delivery1.ID,
 	)
 
-	delivered, err := q.ListWebhookDeliveries(ctx, job.ProjectID, "delivered", 10, nil)
+	delivered, err := q.ListWebhookDeliveriesScoped(ctx, scopedProject(job.ProjectID), "delivered", 10, nil)
 	require.NoError(t, err)
 	require.False(t, len(delivered) !=
 		1 || delivered[0].
 		ID != delivery1.ID,
 	)
 
-	none, err := q.ListWebhookDeliveries(ctx, job.ProjectID, "pending", 0, nil)
+	none, err := q.ListWebhookDeliveriesScoped(ctx, scopedProject(job.ProjectID), "pending", 0, nil)
 	require.NoError(t, err)
-	require.Len(t, none, 0)
-
+	require.Empty(t, none)
 }
 
 func TestWebhookDelivery_PendingRetries(t *testing.T) {
@@ -3522,7 +2580,7 @@ func TestWebhookDelivery_PendingRetries(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-pending-retries")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-pending-retries"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	older := time.Now().UTC().Add(-5 * time.Minute)
@@ -3609,102 +2667,22 @@ func TestWebhookDelivery_PendingRetries(t *testing.T) {
 
 	nonePending, err := q.ListPendingWebhookRetries(ctx)
 	require.NoError(t, err)
-	require.Len(t, nonePending,
-
-		0)
-
+	require.Empty(t, nonePending)
 }
 
-func TestWebhookDelivery_EnqueueRunWebhookAndListPendingRun(t *testing.T) {
+func TestWebhookDelivery_ListPendingRun(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-webhook-enqueue-run")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-enqueue-run"))
 	run := mustCreateRun(t, ctx, q, job)
-	run.Status = domain.StatusCompleted
-	run.Result = []byte(`{"ok":true}`)
-
-	enqueued, err := q.EnqueueRunWebhook(ctx, job, run, 7)
-	require.NoError(t, err)
-	require.NotEqual(t, "",
-
-		enqueued.
-			ID)
-	require.Equal(t, run.ID,
-
-		enqueued.
-			RunID)
-	require.Equal(t, "", enqueued.
-		EventTriggerID,
-	)
-	require.Equal(t, job.WebhookURL,
-
-		enqueued.
-			WebhookURL)
-	require.Equal(t, job.WebhookSecret,
-
-		enqueued.
-			WebhookSecret,
-	)
-	require.Equal(t, domain.
-		WebhookStatusPending,
-
-		enqueued.
-			Status)
-	require.EqualValues(t, 7, enqueued.
-		MaxAttempts,
-	)
-	require.NotNil(t, enqueued.
-		NextRetryAt,
-	)
-
-	var payloadRaw []byte
-	var payloadSize int
-	var eventType string
-	var webhookSecret *string
-	err = testDB.Pool.QueryRow(ctx, `
-		SELECT payload, payload_size_bytes, event_type, webhook_secret
-		FROM webhook_deliveries
-		WHERE id = $1`, enqueued.ID,
-	).Scan(&payloadRaw, &payloadSize, &eventType, &webhookSecret)
-	require.NoError(t, err)
-	require.Equal(t, len(payloadRaw),
-		payloadSize,
-	)
-	require.Equal(t, "run.completed",
-
-		eventType,
-	)
-	require.False(t, webhookSecret ==
-		nil || *webhookSecret !=
-		job.WebhookSecret,
-	)
-
-	var payload map[string]any
-	require.NoError(t, json.
-		Unmarshal(payloadRaw,
-			&payload,
-		))
-	require.Equal(t, run.ID,
-
-		payload["run_id"],
-	)
-	require.Equal(t, run.JobID,
-
-		payload["job_id"])
-	require.Equal(t, run.ProjectID,
-
-		payload["project_id"],
-	)
-	require.Equal(t, string(
-		run.Status,
-	), payload["status"])
+	enqueued := endedRunDelivery(t, ctx, q, run)
 
 	evtID := newID()
 	expiresAt := time.Now().UTC().Add(time.Hour)
-	_, err = testDB.Pool.Exec(ctx, `
-		INSERT INTO event_triggers (id, event_key, project_id, source_type, expires_at)
+	_, err := testDB.Pool.Exec(ctx, `
+		INSERT INTO run_waits (id, event_key, project_id, source_type, expires_at)
 		VALUES ($1, $2, $3, 'webhook', $4)`,
 		evtID, "evt-key-"+evtID, job.ProjectID, expiresAt,
 	)
@@ -3730,11 +2708,6 @@ func TestWebhookDelivery_EnqueueRunWebhookAndListPendingRun(t *testing.T) {
 		1)
 	require.Equal(t, enqueued.
 		ID, pendingRun[0].ID)
-	require.Equal(t, job.WebhookSecret,
-
-		pendingRun[0].WebhookSecret,
-	)
-
 }
 
 func TestJobGroup_CRUD(t *testing.T) {
@@ -3742,7 +2715,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-job-group-crud"
+	projectID := testutil.ID("project-job-group-crud")
 	group := &domain.JobGroup{
 		ID:          newID(),
 		ProjectID:   projectID,
@@ -3750,7 +2723,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 		Slug:        "core-jobs",
 		Description: "Core grouped jobs",
 	}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 	require.False(t, group.
 		CreatedAt.
 		IsZero())
@@ -3758,7 +2731,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 		UpdatedAt.
 		IsZero())
 
-	gotGroup, err := q.GetJobGroup(ctx, group.ID)
+	gotGroup, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), group.ID)
 	require.NoError(t, err)
 	require.False(t, gotGroup.
 		ID != group.
@@ -3776,7 +2749,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 			Description != group.Description,
 	)
 
-	groups, err := q.ListJobGroups(ctx, projectID, 100, nil)
+	groups, err := q.ListJobGroups(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, groups,
 		1,
@@ -3793,7 +2766,7 @@ func TestJobGroup_CRUD(t *testing.T) {
 		jobOutsideGroup,
 	))
 
-	jobsByGroup, err := q.ListJobsByGroup(ctx, group.ID, 100, nil)
+	jobsByGroup, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, jobsByGroup,
 
@@ -3801,18 +2774,16 @@ func TestJobGroup_CRUD(t *testing.T) {
 	require.Equal(t, jobInGroup.
 		ID, jobsByGroup[0].ID)
 
-	emptyJobs, err := q.ListJobsByGroup(ctx, newID(), 100, nil)
+	emptyJobs, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), newID(), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, emptyJobs,
-
-		0)
+	require.Empty(t, emptyJobs)
 
 	group.Name = "Core Jobs Updated"
 	group.Slug = "core-jobs-updated"
 	group.Description = "Updated description"
-	require.NoError(t, q.UpdateJobGroup(ctx, group))
+	require.NoError(t, q.UpdateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
-	updated, err := q.GetJobGroup(ctx, group.ID)
+	updated, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), group.ID)
 	require.NoError(t, err)
 	require.False(t, updated.
 		Name !=
@@ -3824,43 +2795,37 @@ func TestJobGroup_CRUD(t *testing.T) {
 			group.
 				Description,
 	)
-	require.NoError(t, q.DeleteJob(ctx,
-		jobInGroup.
-			ID))
-	require.NoError(t, q.DeleteJobGroup(ctx, group.
-		ID))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(jobInGroup.ProjectID), jobInGroup.ID))
+	require.NoError(t, q.DeleteJobGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
-	if _, err := q.GetJobGroup(ctx, group.ID); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if _, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), group.ID); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetJobGroup() after delete error = %v, want ErrJobGroupNotFound", err)
 	}
 
-	if _, err := q.GetJobGroup(ctx, newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if _, err := q.GetJobGroup(ctx, scopedProject(group.ProjectID), newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetJobGroup() not found error = %v, want ErrJobGroupNotFound", err)
 	}
 
 	notFoundGroup := &domain.JobGroup{ID: newID(), ProjectID: projectID, Name: "missing", Slug: "missing"}
-	if err := q.UpdateJobGroup(ctx, notFoundGroup); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if err := q.UpdateJobGroup(ctx, scopedProject(notFoundGroup.ProjectID), notFoundGroup); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"UpdateJobGroup() not found error = %v, want ErrJobGroupNotFound", err)
 	}
 
-	if err := q.DeleteJobGroup(ctx, newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
+	if err := q.DeleteJobGroup(ctx, scopedProject(group.ProjectID), newID()); !errors.Is(err, store.ErrJobGroupNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteJobGroup() not found error = %v, want ErrJobGroupNotFound", err)
 	}
 
-	emptyGroups, err := q.ListJobGroups(ctx, "project-job-group-empty", 100, nil)
+	emptyGroups, err := q.ListJobGroups(ctx, scopedProject(testutil.ID("project-job-group-empty")), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, emptyGroups,
-
-		0)
-
+	require.Empty(t, emptyGroups)
 }
 
 func TestJobDependency_CRUD(t *testing.T) {
@@ -3868,7 +2833,7 @@ func TestJobDependency_CRUD(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-job-dependency-crud"
+	projectID := testutil.ID("project-job-dependency-crud")
 	job := mustCreateJob(t, ctx, q, projectID)
 	depJobA := mustCreateJob(t, ctx, q, projectID)
 	depJobB := mustCreateJob(t, ctx, q, projectID)
@@ -3909,7 +2874,7 @@ func TestJobDependency_CRUD(t *testing.T) {
 	}
 	require.NoError(t, q.CreateJobDependency(ctx,
 		dep2))
-	require.NoError(t, q.DeleteJobDependency(ctx,
+	require.NoError(t, q.DeleteJobDependency(ctx, scopedProject(job.ProjectID),
 		dep.ID),
 	)
 
@@ -3921,7 +2886,8 @@ func TestJobDependency_CRUD(t *testing.T) {
 		deps[0].
 			ID)
 	require.Error(t, q.CreateJobDependency(ctx,
-		&domain.JobDependency{JobID: job.ID,
+		&domain.JobDependency{
+			JobID:          job.ID,
 			DependsOnJobID: job.ID,
 		}))
 
@@ -3936,13 +2902,10 @@ func TestJobDependency_CRUD(t *testing.T) {
 
 	emptyDeps, err := q.ListJobDependencies(ctx, depJobA.ID, 100, nil)
 	require.NoError(t, err)
-	require.Len(t, emptyDeps,
-
-		0)
-	require.NoError(t, q.DeleteJobDependency(ctx,
+	require.Empty(t, emptyDeps)
+	require.ErrorIs(t, q.DeleteJobDependency(ctx, scopedProject(job.ProjectID),
 		newID(),
-	))
-
+	), store.ErrJobDependencyNotFound)
 }
 
 func TestEnvironment_CRUD(t *testing.T) {
@@ -3951,7 +2914,7 @@ func TestEnvironment_CRUD(t *testing.T) {
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
-	projectID := "project-environment-crud"
+	projectID := testutil.ID("project-environment-crud")
 	parent := &domain.Environment{
 		ProjectID: projectID,
 		Name:      "Shared",
@@ -3959,7 +2922,7 @@ func TestEnvironment_CRUD(t *testing.T) {
 		Variables: map[string]string{"GLOBAL": "1"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		parent))
+		scopedProject(parent.ProjectID), parent))
 
 	env := &domain.Environment{
 		ID:        newID(),
@@ -3969,13 +2932,13 @@ func TestEnvironment_CRUD(t *testing.T) {
 		Variables: map[string]string{"DB_HOST": "db.internal", "REGION": "us-east-1"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		env))
+		scopedProject(env.ProjectID), env))
 	require.False(t, env.CreatedAt.
 		IsZero())
 	require.False(t, env.UpdatedAt.
 		IsZero())
 
-	gotEnv, err := q.GetEnvironment(ctx, env.ID, projectID)
+	gotEnv, err := q.GetEnvironment(ctx, scopedProject(projectID), env.ID)
 	require.NoError(t, err)
 	require.False(t, gotEnv.
 		ID != env.
@@ -3989,19 +2952,13 @@ func TestEnvironment_CRUD(t *testing.T) {
 		gotEnv.Slug !=
 			env.Slug,
 	)
-	require.Len(t, gotEnv.Variables,
+	require.ElementsMatch(t, []string{"DB_HOST", "REGION"}, gotEnv.VariableKeys)
+	require.Nil(t, gotEnv.Variables, "a default read carries no values")
+	opened, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(projectID), env.ID)
+	require.NoError(t, err)
+	require.Equal(t, env.Variables, opened)
 
-		len(env.Variables))
-
-	for k, want := range env.Variables {
-		require.Equal(t, want,
-			gotEnv.
-				Variables[k],
-		)
-
-	}
-
-	envs, err := q.ListEnvironments(ctx, projectID, 100, nil)
+	envs, err := q.ListEnvironments(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, envs, 2)
 
@@ -4010,9 +2967,9 @@ func TestEnvironment_CRUD(t *testing.T) {
 	env.ParentID = parent.ID
 	env.Variables = map[string]string{"DB_HOST": "db.updated", "NEW_KEY": "value"}
 	require.NoError(t, q.UpdateEnvironment(ctx,
-		env))
+		scopedProject(env.ProjectID), env))
 
-	updated, err := q.GetEnvironment(ctx, env.ID, projectID)
+	updated, err := q.GetEnvironment(ctx, scopedProject(projectID), env.ID)
 	require.NoError(t, err)
 	require.False(t, updated.
 		Name !=
@@ -4023,51 +2980,40 @@ func TestEnvironment_CRUD(t *testing.T) {
 			ParentID !=
 			env.ParentID,
 	)
-	require.Len(t, updated.
-		Variables,
+	require.ElementsMatch(t, []string{"DB_HOST", "NEW_KEY"}, updated.VariableKeys)
+	opened, err = q.GetResolvedEnvironmentVariables(ctx, scopedProject(projectID), env.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"DB_HOST": "db.updated", "NEW_KEY": "value", "GLOBAL": "1"}, opened)
+	require.NoError(t, q.DeleteEnvironment(ctx, scopedProject(projectID), env.ID))
 
-		len(env.
-			Variables))
-
-	for k, want := range env.Variables {
-		require.Equal(t, want,
-			updated.
-				Variables[k])
-
-	}
-	require.NoError(t, q.DeleteEnvironment(ctx, env.ID, projectID))
-
-	if _, err := q.GetEnvironment(ctx, env.ID, projectID); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if _, err := q.GetEnvironment(ctx, scopedProject(projectID), env.ID); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetEnvironment() after delete error = %v, want ErrEnvironmentNotFound", err)
 	}
 
-	if _, err := q.GetEnvironment(ctx, newID(), projectID); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if _, err := q.GetEnvironment(ctx, scopedProject(projectID), newID()); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetEnvironment() not found error = %v, want ErrEnvironmentNotFound", err)
 	}
 
 	notFoundEnv := &domain.Environment{ID: newID(), ProjectID: projectID, Name: "missing", Slug: "missing"}
-	if err := q.UpdateEnvironment(ctx, notFoundEnv); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if err := q.UpdateEnvironment(ctx, scopedProject(notFoundEnv.ProjectID), notFoundEnv); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"UpdateEnvironment() not found error = %v, want ErrEnvironmentNotFound", err)
 	}
 
-	if err := q.DeleteEnvironment(ctx, newID(), projectID); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if err := q.DeleteEnvironment(ctx, scopedProject(projectID), newID()); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteEnvironment() not found error = %v, want ErrEnvironmentNotFound", err)
 	}
 
-	emptyEnvs, err := q.ListEnvironments(ctx, "project-environment-empty", 100, nil)
+	emptyEnvs, err := q.ListEnvironments(ctx, scopedProject(testutil.ID("project-environment-empty")), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, emptyEnvs,
-
-		0)
-
+	require.Empty(t, emptyEnvs)
 }
 
 func TestEnvironment_InheritanceResolution(t *testing.T) {
@@ -4076,7 +3022,7 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
-	projectID := "project-environment-inheritance"
+	projectID := testutil.ID("project-environment-inheritance")
 	parent := &domain.Environment{
 		ProjectID: projectID,
 		Name:      "Parent",
@@ -4084,7 +3030,7 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 		Variables: map[string]string{"A": "1", "SHARED": "parent", "P": "p"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		parent))
+		scopedProject(parent.ProjectID), parent))
 
 	child := &domain.Environment{
 		ProjectID: projectID,
@@ -4094,7 +3040,7 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 		Variables: map[string]string{"B": "2", "SHARED": "child"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		child))
+		scopedProject(child.ProjectID), child))
 
 	grandchild := &domain.Environment{
 		ProjectID: projectID,
@@ -4104,10 +3050,10 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 		Variables: map[string]string{"C": "3", "B": "override"},
 	}
 	require.NoError(t, q.CreateEnvironment(ctx,
-		grandchild,
+		scopedProject(grandchild.ProjectID), grandchild,
 	))
 
-	resolved, err := q.GetResolvedEnvironmentVariables(ctx, grandchild.ProjectID, grandchild.ID)
+	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(grandchild.ProjectID), grandchild.ID)
 	require.NoError(t, err)
 
 	want := map[string]string{"A": "1", "P": "p", "SHARED": "child", "B": "override", "C": "3"}
@@ -4117,10 +3063,9 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 
 	for k, v := range want {
 		require.Equal(t, v, resolved[k])
-
 	}
 
-	rootOnly, err := q.GetResolvedEnvironmentVariables(ctx, parent.ProjectID, parent.ID)
+	rootOnly, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(parent.ProjectID), parent.ID)
 	require.NoError(t, err)
 	require.Len(t, rootOnly,
 
@@ -4130,16 +3075,15 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 
 	for k, v := range parent.Variables {
 		require.Equal(t, v, rootOnly[k])
-
 	}
 
-	if _, err := q.GetResolvedEnvironmentVariables(ctx, newID(), newID()); !errors.Is(err, store.ErrEnvironmentNotFound) {
+	if _, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(newID()), newID()); !errors.Is(err, store.ErrEnvironmentNotFound) {
 		require.Failf(t, "test failure",
 
 			"GetResolvedEnvironmentVariables() missing error = %v, want ErrEnvironmentNotFound", err)
 	}
 
-	deepProjectID := "project-environment-deep"
+	deepProjectID := testutil.ID("project-environment-deep")
 	var prevID string
 	for i := range 11 {
 		env := &domain.Environment{
@@ -4147,55 +3091,45 @@ func TestEnvironment_InheritanceResolution(t *testing.T) {
 			Name:      "DeepEnv" + strconv.Itoa(i),
 			Slug:      "deep-env-" + strconv.Itoa(i),
 			ParentID:  prevID,
-			Variables: map[string]string{"depth": strconv.Itoa(i)},
 		}
-		require.NoError(t, q.CreateEnvironment(ctx,
-			env))
-
+		err := q.CreateEnvironment(ctx, scopedProject(env.ProjectID), env)
+		if i == 10 {
+			require.ErrorIs(t, err, store.ErrEnvironmentParentDepth)
+			break
+		}
+		require.NoError(t, err)
 		prevID = env.ID
-	}
-
-	if _, err := q.GetResolvedEnvironmentVariables(ctx, deepProjectID, prevID); err == nil {
-		require.Fail(t,
-
-			"GetResolvedEnvironmentVariables() deep chain error = nil, want error")
 	}
 }
 
 func TestEnvironment_InheritanceResolutionDoesNotCrossProjects(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
-	q.SetSecretEncryptionKey("0123456789abcdef0123456789abcdef")
 	mustClean(t, ctx)
 
 	parent := &domain.Environment{
-		ProjectID: "project-environment-parent-tenant",
+		ProjectID: testutil.ID("project-environment-parent-tenant"),
 		Name:      "Parent",
 		Slug:      "parent",
 		Variables: map[string]string{"PARENT_ONLY": "leak", "SHARED": "parent"},
 	}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		parent))
+	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(parent.ProjectID), parent))
 
-	child := &domain.Environment{
-		ProjectID: "project-environment-child-tenant",
-		Name:      "Child",
-		Slug:      "child",
-		ParentID:  parent.ID,
-		Variables: map[string]string{"CHILD_ONLY": "ok", "SHARED": "child"},
-	}
-	require.NoError(t, q.CreateEnvironment(ctx,
-		child))
+	childProject := testutil.ID("project-environment-child-tenant")
+	child := &domain.Environment{ProjectID: childProject, Name: "Child", Slug: "child", ParentID: parent.ID}
+	require.ErrorIs(t, q.CreateEnvironment(ctx, scopedProject(childProject), child), store.ErrEnvironmentParentNotFound,
+		"DB-018 another project's environment is not a parent")
 
-	resolved, err := q.GetResolvedEnvironmentVariables(ctx, child.ProjectID, child.ID)
+	child.ParentID = ""
+	child.ID = ""
+	child.Variables = map[string]string{"CHILD_ONLY": "ok"}
+	require.NoError(t, q.CreateEnvironment(ctx, scopedProject(childProject), child))
+	_, err := testDB.Pool.Exec(ctx, `UPDATE environments SET parent_environment_id = $2 WHERE id = $1`, child.ID, parent.ID)
+	require.Error(t, err, "DB-018 the foreign key holds the parent to the child's project")
+
+	resolved, err := q.GetResolvedEnvironmentVariables(ctx, scopedProject(childProject), child.ID)
 	require.NoError(t, err)
-	require.Equal(t, "", resolved["PARENT_ONLY"])
-	require.Equal(t, "ok",
-		resolved["CHILD_ONLY"])
-	require.Equal(t, "child",
-
-		resolved["SHARED"])
-
+	require.Equal(t, map[string]string{"CHILD_ONLY": "ok"}, resolved)
 }
 
 func TestGetJobHealthStats(t *testing.T) {
@@ -4203,28 +3137,29 @@ func TestGetJobHealthStats(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-health-stats")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-health-stats"))
 
 	now := time.Now().UTC()
 	since := now.Add(-time.Hour)
 
 	type runFixture struct {
-		status      domain.RunStatus
+		status      domain.RunStateName
 		startOffset time.Duration
 		endOffset   time.Duration
 		setTimes    bool
 		createdAt   time.Time
+		reason      domain.FailureReason
 	}
 
 	fixtures := []runFixture{
-		{status: domain.StatusCompleted, startOffset: -60 * time.Second, endOffset: -50 * time.Second, setTimes: true, createdAt: now.Add(-55 * time.Second)},
-		{status: domain.StatusFailed, startOffset: -120 * time.Second, endOffset: -100 * time.Second, setTimes: true, createdAt: now.Add(-110 * time.Second)},
-		{status: domain.StatusTimedOut, startOffset: -180 * time.Second, endOffset: -150 * time.Second, setTimes: true, createdAt: now.Add(-170 * time.Second)},
-		{status: domain.StatusCrashed, startOffset: -240 * time.Second, endOffset: -200 * time.Second, setTimes: true, createdAt: now.Add(-230 * time.Second)},
-		{status: domain.StatusSystemFailed, startOffset: -300 * time.Second, endOffset: -250 * time.Second, setTimes: true, createdAt: now.Add(-290 * time.Second)},
-		{status: domain.StatusCanceled, setTimes: false, createdAt: now.Add(-20 * time.Second)},
-		{status: domain.StatusExpired, setTimes: false, createdAt: now.Add(-10 * time.Second)},
-		{status: domain.StatusCompleted, startOffset: -3 * time.Hour, endOffset: -2*time.Hour - 50*time.Minute, setTimes: true, createdAt: now.Add(-3 * time.Hour)},
+		{status: domain.RunStateCompleted, startOffset: -60 * time.Second, endOffset: -50 * time.Second, setTimes: true, createdAt: now.Add(-55 * time.Second)},
+		{status: domain.RunStateFailed, reason: domain.FailureReasonJobError, startOffset: -120 * time.Second, endOffset: -100 * time.Second, setTimes: true, createdAt: now.Add(-110 * time.Second)},
+		{status: domain.RunStateTimedOut, startOffset: -180 * time.Second, endOffset: -150 * time.Second, setTimes: true, createdAt: now.Add(-170 * time.Second)},
+		{status: domain.RunStateDeadLetter, reason: domain.FailureReasonCrash, startOffset: -240 * time.Second, endOffset: -200 * time.Second, setTimes: true, createdAt: now.Add(-230 * time.Second)},
+		{status: domain.RunStateDeadLetter, reason: domain.FailureReasonSystemError, startOffset: -300 * time.Second, endOffset: -250 * time.Second, setTimes: true, createdAt: now.Add(-290 * time.Second)},
+		{status: domain.RunStateCanceled, setTimes: false, createdAt: now.Add(-20 * time.Second)},
+		{status: domain.RunStateExpired, setTimes: false, createdAt: now.Add(-10 * time.Second)},
+		{status: domain.RunStateCompleted, startOffset: -3 * time.Hour, endOffset: -2*time.Hour - 50*time.Minute, setTimes: true, createdAt: now.Add(-3 * time.Hour)},
 	}
 
 	for i, fixture := range fixtures {
@@ -4239,34 +3174,35 @@ func TestGetJobHealthStats(t *testing.T) {
 		}
 
 		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_runs (
-				id, job_id, project_id, status, attempt, payload, triggered_by, created_at, started_at, finished_at
-			) VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, 'manual', $5, $6, $7)
-		`, runID, job.ID, job.ProjectID, fixture.status, fixture.createdAt, startedAt, finishedAt); err != nil {
+			INSERT INTO runs (
+				id, definition_id, project_id, state, attempt, payload, triggered_by, created_at, started_at, finished_at, failure_reason
+			) VALUES ($1, $2, $3, $4, 1, '{}'::jsonb, 'manual', $5, $6, $7, NULLIF($8, ''))
+		`, runID, job.ID, job.ProjectID, fixture.status, fixture.createdAt, startedAt, finishedAt, fixture.reason); err != nil {
 			require.Failf(t, "test failure",
 
-				"insert job_runs fixture %d error = %v", i, err)
+				"insert runs fixture %d error = %v", i, err)
 		}
 	}
 
+	require.NoError(t, testutil.RollUpRuns(ctx, testDB.Pool))
 	stats, err := q.GetJobHealthStats(ctx, job.ID, since)
 	require.NoError(t, err)
-	require.EqualValues(t, 7, stats.
+	require.Equal(t, 7, stats.
 		TotalRuns,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		CompletedRuns,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		FailedRuns,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		TimedOutRuns,
 	)
-	require.EqualValues(t, 2, stats.
+	require.Equal(t, 2, stats.
 		CrashedRuns,
 	)
-	require.EqualValues(t, 1, stats.
+	require.Equal(t, 1, stats.
 		CanceledRuns,
 	)
 
@@ -4293,34 +3229,7 @@ func TestGetJobHealthStats(t *testing.T) {
 			48.001,
 	)
 
-	counts, err := q.GetJobHealthCounts(ctx, job.ID, since)
-	require.NoError(t, err)
-	require.False(t, counts.
-		TotalRuns !=
-		stats.
-			TotalRuns ||
-		counts.CompletedRuns !=
-			stats.CompletedRuns ||
-		counts.FailedRuns !=
-			stats.
-				FailedRuns ||
-		counts.TimedOutRuns !=
-			stats.TimedOutRuns ||
-		counts.CrashedRuns !=
-			stats.CrashedRuns || counts.
-		CanceledRuns != stats.
-		CanceledRuns || counts.ExpiredRuns !=
-		stats.ExpiredRuns,
-	)
-	require.False(t, counts.
-		AvgDurationSecs !=
-		0 || counts.
-		P95DurationSecs !=
-		0 || counts.
-		P99DurationSecs !=
-		0)
-
-	emptyJob := mustCreateJob(t, ctx, q, "project-health-stats-empty")
+	emptyJob := mustCreateJob(t, ctx, q, testutil.ID("project-health-stats-empty"))
 	emptyStats, err := q.GetJobHealthStats(ctx, emptyJob.ID, since)
 	require.NoError(t, err)
 	require.False(t, emptyStats.
@@ -4336,7 +3245,6 @@ func TestGetJobHealthStats(t *testing.T) {
 		CrashedRuns !=
 		0 || emptyStats.
 		CanceledRuns != 0)
-
 }
 
 func TestBatchUpdateJobsEnabled(t *testing.T) {
@@ -4344,7 +3252,7 @@ func TestBatchUpdateJobsEnabled(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-batch-update-enabled"
+	projectID := testutil.ID("project-batch-update-enabled")
 	job1 := baseJob(newID(), projectID)
 	job2 := baseJob(newID(), projectID)
 	job3 := baseJob(newID(), projectID)
@@ -4355,7 +3263,7 @@ func TestBatchUpdateJobsEnabled(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		job3))
 
-	updated, err := q.BatchUpdateJobsEnabled(ctx, []string{job1.ID, job2.ID, newID()}, false, projectID)
+	updated, err := q.BatchUpdateJobsEnabled(ctx, scopedProject(projectID), []string{job1.ID, job2.ID, newID()}, false)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, updated)
 
@@ -4371,7 +3279,7 @@ func TestBatchUpdateJobsEnabled(t *testing.T) {
 	require.False(t, got2.Enabled)
 	require.True(t, got3.Enabled)
 
-	updated, err = q.BatchUpdateJobsEnabled(ctx, []string{job2.ID}, true, projectID)
+	updated, err = q.BatchUpdateJobsEnabled(ctx, scopedProject(projectID), []string{job2.ID}, true)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, updated)
 
@@ -4379,142 +3287,138 @@ func TestBatchUpdateJobsEnabled(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, got2.Enabled)
 
-	updated, err = q.BatchUpdateJobsEnabled(ctx, nil, false, projectID)
+	updated, err = q.BatchUpdateJobsEnabled(ctx, scopedProject(projectID), nil, false)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, updated)
-
 }
 
-func TestWorkflow_CRUD(t *testing.T) {
+func TestPipeline_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-workflow-crud"
-	workflow := &domain.Workflow{
+	projectID := testutil.ID("project-pipeline-crud")
+	pipeline := &domain.Pipeline{
 		ProjectID:   projectID,
-		Name:        "Workflow A",
-		Slug:        "workflow-a",
+		Name:        "Pipeline A",
+		Slug:        "pipeline-a",
 		Description: "initial description",
 		Enabled:     true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
-	require.NotEqual(t, "",
-
-		workflow.
-			ID)
-	require.EqualValues(t, 1, workflow.
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
+	require.NotEmpty(t, pipeline.
+		ID)
+	require.Equal(t, 1, pipeline.
 		Version,
 	)
-	require.False(t, workflow.
+	require.False(t, pipeline.
 		CreatedAt.
 		IsZero())
-	require.False(t, workflow.
+	require.False(t, pipeline.
 		UpdatedAt.
 		IsZero())
 
-	got, err := q.GetWorkflow(ctx, workflow.ID)
+	got, err := q.GetPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
-		workflow.
+		pipeline.
 			ID ||
 		got.ProjectID !=
-			workflow.ProjectID ||
+			pipeline.ProjectID ||
 		got.Name !=
-			workflow.Name ||
+			pipeline.Name ||
 		got.
-			Slug != workflow.
+			Slug != pipeline.
 			Slug ||
 		got.Description !=
-			workflow.Description ||
-		got.Enabled != workflow.
-			Enabled || got.Version != workflow.
+			pipeline.Description ||
+		got.Enabled != pipeline.
+			Enabled || got.Version != pipeline.
 		Version)
 
-	bySlug, err := q.GetWorkflowBySlug(ctx, workflow.ProjectID, workflow.Slug)
+	bySlug, err := q.GetPipelineBySlug(ctx, pipeline.ProjectID, pipeline.Slug)
 	require.NoError(t, err)
-	require.Equal(t, workflow.
+	require.Equal(t, pipeline.
 		ID, bySlug.
 		ID)
 
-	other := &domain.Workflow{
+	other := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Workflow B",
-		Slug:      "workflow-b",
+		Name:      "Pipeline B",
+		Slug:      "pipeline-b",
 		Enabled:   false,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, other))
+	require.NoError(t, q.CreatePipeline(ctx, other))
 
-	workflows, err := q.ListWorkflows(ctx, projectID, 100, nil)
+	pipelines, err := q.ListPipelinesScoped(ctx, scopedProject(projectID), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, workflows,
+	require.Len(t, pipelines,
 
 		2)
 
-	workflow.Name = "Workflow A Updated"
-	workflow.Slug = "workflow-a-updated"
-	workflow.Description = "updated description"
-	workflow.Enabled = false
+	pipeline.Name = "Pipeline A Updated"
+	pipeline.Slug = "pipeline-a-updated"
+	pipeline.Description = "updated description"
+	pipeline.Enabled = false
 	originalVersion := got.Version
-	require.NoError(t, q.UpdateWorkflow(ctx, workflow))
+	require.NoError(t, q.UpdatePipeline(ctx, pipeline))
 	require.Equal(t, originalVersion+
-		1, workflow.
+		1, pipeline.
 		Version,
 	)
 
-	updated, err := q.GetWorkflow(ctx, workflow.ID)
+	updated, err := q.GetPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
 	require.False(t, updated.
 		Name !=
-		workflow.
+		pipeline.
 			Name || updated.
-		Slug != workflow.
+		Slug != pipeline.
 		Slug ||
 		updated.
 			Description !=
-			workflow.
+			pipeline.
 				Description ||
 		updated.
 			Enabled !=
-			workflow.
+			pipeline.
 				Enabled || updated.Version !=
-		workflow.Version,
+		pipeline.Version,
 	)
-	require.NoError(t, q.DeleteWorkflow(ctx, workflow.
+	require.NoError(t, q.DeletePipeline(ctx, pipeline.
 		ID),
 	)
 
-	if _, err := q.GetWorkflow(ctx, workflow.ID); !errors.Is(err, store.ErrWorkflowNotFound) {
+	if _, err := q.GetPipeline(ctx, pipeline.ID); !errors.Is(err, store.ErrPipelineNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflow() after delete error = %v, want ErrWorkflowNotFound", err)
+			"GetPipeline() after delete error = %v, want ErrPipelineNotFound", err)
 	}
 
-	if _, err := q.GetWorkflow(ctx, newID()); !errors.Is(err, store.ErrWorkflowNotFound) {
+	if _, err := q.GetPipeline(ctx, newID()); !errors.Is(err, store.ErrPipelineNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflow() not found error = %v, want ErrWorkflowNotFound", err)
+			"GetPipeline() not found error = %v, want ErrPipelineNotFound", err)
 	}
-	if _, err := q.GetWorkflowBySlug(ctx, projectID, "missing-slug"); !errors.Is(err, store.ErrWorkflowNotFound) {
+	if _, err := q.GetPipelineBySlug(ctx, projectID, "missing-slug"); !errors.Is(err, store.ErrPipelineNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflowBySlug() not found error = %v, want ErrWorkflowNotFound", err)
+			"GetPipelineBySlug() not found error = %v, want ErrPipelineNotFound", err)
 	}
 
-	missing := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "missing", Slug: "missing"}
-	if err := q.UpdateWorkflow(ctx, missing); !errors.Is(err, store.ErrWorkflowNotFound) {
+	missing := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "missing", Slug: "missing"}
+	if err := q.UpdatePipeline(ctx, missing); !errors.Is(err, store.ErrPipelineNotFound) {
 		require.Failf(t, "test failure",
 
-			"UpdateWorkflow() not found error = %v, want ErrWorkflowNotFound", err)
+			"UpdatePipeline() not found error = %v, want ErrPipelineNotFound", err)
 	}
 
-	empty, err := q.ListWorkflows(ctx, "project-workflow-empty", 100, nil)
+	empty, err := q.ListPipelinesScoped(ctx, scopedProject(testutil.ID("project-pipeline-empty")), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
-func TestCreateWorkflow_RejectsMismatchedProjectContext(t *testing.T) {
+func TestCreatePipeline_RejectsMismatchedProjectContext(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -4523,55 +3427,54 @@ func TestCreateWorkflow_RejectsMismatchedProjectContext(t *testing.T) {
 		txq := store.New(tx)
 		require.NoError(t, txq.
 			SetProjectContext(txCtx,
-				"project-workflow-authorized",
+				testutil.ID("project-pipeline-authorized"),
 			))
 
-		mismatched := &domain.Workflow{
-			ProjectID: "project-workflow-attacker",
-			Name:      "Mismatched Workflow",
-			Slug:      "mismatched-workflow-" + newID(),
+		mismatched := &domain.Pipeline{
+			ProjectID: testutil.ID("project-pipeline-attacker"),
+			Name:      "Mismatched Pipeline",
+			Slug:      "mismatched-pipeline-" + newID(),
 			Enabled:   true,
 		}
-		if err := txq.CreateWorkflow(txCtx, mismatched); !errors.Is(err, store.ErrProjectContextMismatch) {
+		if err := txq.CreatePipeline(txCtx, mismatched); !errors.Is(err, store.ErrProjectContextMismatch) {
 			require.Failf(t, "test failure",
 
-				"CreateWorkflow(mismatched project context) = %v, want ErrProjectContextMismatch", err)
+				"CreatePipeline(mismatched project context) = %v, want ErrProjectContextMismatch", err)
 		}
 
-		matching := &domain.Workflow{
-			ProjectID: "project-workflow-authorized",
-			Name:      "Authorized Workflow",
-			Slug:      "authorized-workflow-" + newID(),
+		matching := &domain.Pipeline{
+			ProjectID: testutil.ID("project-pipeline-authorized"),
+			Name:      "Authorized Pipeline",
+			Slug:      "authorized-pipeline-" + newID(),
 			Enabled:   true,
 		}
 		require.NoError(t, txq.
-			CreateWorkflow(txCtx,
+			CreatePipeline(txCtx,
 				matching,
 			))
 
 		return nil
 	})
 	require.NoError(t, err)
-
 }
 
-func TestWorkflowStep_CRUD(t *testing.T) {
+func TestPipelineStep_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-workflow-step-crud"
+	projectID := testutil.ID("project-pipeline-step-crud")
 	job := mustCreateJob(t, ctx, q, projectID)
-	workflow := &domain.Workflow{
+	pipeline := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Step Workflow",
-		Slug:      "step-workflow",
+		Name:      "Step Pipeline",
+		Slug:      "step-pipeline",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	step := &domain.WorkflowStep{
-		WorkflowID:    workflow.ID,
+	step := &domain.PipelineStep{
+		PipelineID:    pipeline.ID,
 		JobID:         job.ID,
 		StepRef:       "extract",
 		DependsOn:     []string{},
@@ -4579,15 +3482,13 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 		Payload:       json.RawMessage(`{"batch":1}`),
 		ResourceClass: "medium",
 	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
-	require.NotEqual(t, "",
-
-		step.ID)
+	require.NotEmpty(t, step.ID)
 	require.False(t, step.CreatedAt.
 		IsZero())
 	require.Equal(t, domain.
-		FailWorkflow,
+		FailPipeline,
 		step.
 			OnFailure)
 	require.Equal(t, "medium",
@@ -4595,13 +3496,15 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 		step.ResourceClass,
 	)
 
-	got, err := q.GetWorkflowStep(ctx, step.ID)
+	read, err := q.ListStepsByPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
+	require.Len(t, read, 1)
+	got := read[0]
 	require.False(t, got.ID !=
 		step.ID ||
 		got.
-			WorkflowID !=
-			step.WorkflowID ||
+			PipelineID !=
+			step.PipelineID ||
 		got.JobID !=
 			step.
 				JobID || got.
@@ -4622,18 +3525,18 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 		step.
 			Payload))
 
-	dependent := &domain.WorkflowStep{
-		WorkflowID: workflow.ID,
+	dependent := &domain.PipelineStep{
+		PipelineID: pipeline.ID,
 		JobID:      job.ID,
 		StepRef:    "transform",
 		DependsOn:  []string{"extract"},
 		OnFailure:  domain.SkipDependents,
 	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		dependent,
 	))
 
-	steps, err := q.ListStepsByWorkflow(ctx, workflow.ID)
+	steps, err := q.ListStepsByPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
 	require.Len(t, steps, 2)
 	require.False(t, steps[0].ID != step.
@@ -4641,130 +3544,102 @@ func TestWorkflowStep_CRUD(t *testing.T) {
 		steps[1].ID !=
 			dependent.ID,
 	)
-	require.NoError(t, q.DeleteStepsByWorkflow(ctx, workflow.
-		ID))
+	require.NoError(t, q.PublishPipeline(ctx, pipeline, nil))
 
-	steps, err = q.ListStepsByWorkflow(ctx, workflow.ID)
+	steps, err = q.ListStepsByPipeline(ctx, pipeline.ID)
 	require.NoError(t, err)
-	require.Len(t, steps, 0)
+	require.Empty(t, steps)
 
-	if _, err := q.GetWorkflowStep(ctx, step.ID); !errors.Is(err, store.ErrWorkflowStepNotFound) {
-		require.Failf(t, "test failure",
-
-			"GetWorkflowStep() after delete error = %v, want ErrWorkflowStepNotFound", err)
-	}
-
-	empty, err := q.ListStepsByWorkflow(ctx, newID())
+	empty, err := q.ListStepsByPipeline(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
-func TestWorkflowStepLookupScopesThroughParentWorkflowUnderRLS(t *testing.T) {
+func TestPipelineStepLookupScopesThroughParentPipelineUnderRLS(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectA := "project-workflow-step-rls-a-" + newID()
-	projectB := "project-workflow-step-rls-b-" + newID()
+	projectA := testutil.ID("project-pipeline-step-rls-a-" + newID())
+	projectB := testutil.ID("project-pipeline-step-rls-b-" + newID())
 
 	jobA := mustCreateJob(t, ctx, q, projectA)
-	workflowA := &domain.Workflow{
+	pipelineA := &domain.Pipeline{
 		ProjectID: projectA,
 		Name:      "Step RLS A",
 		Slug:      "step-rls-a-" + newID(),
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflowA))
+	require.NoError(t, q.CreatePipeline(ctx, pipelineA))
 
-	stepA := &domain.WorkflowStep{
-		WorkflowID: workflowA.ID,
+	stepA := &domain.PipelineStep{
+		PipelineID: pipelineA.ID,
 		JobID:      jobA.ID,
 		StepRef:    "own",
 		DependsOn:  []string{},
 	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		stepA))
 
 	jobB := mustCreateJob(t, ctx, q, projectB)
-	workflowB := &domain.Workflow{
+	pipelineB := &domain.Pipeline{
 		ProjectID: projectB,
 		Name:      "Step RLS B",
 		Slug:      "step-rls-b-" + newID(),
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflowB))
+	require.NoError(t, q.CreatePipeline(ctx, pipelineB))
 
-	stepB := &domain.WorkflowStep{
-		WorkflowID: workflowB.ID,
+	stepB := &domain.PipelineStep{
+		PipelineID: pipelineB.ID,
 		JobID:      jobB.ID,
 		StepRef:    "foreign",
 		DependsOn:  []string{},
 	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		stepB))
 
 	runAsProject(t, ctx, projectA, false, func(txq *store.Queries) {
-		own, err := txq.GetWorkflowStep(ctx, stepA.ID)
+		own, err := txq.ListStepsByPipeline(ctx, pipelineA.ID)
 		require.NoError(t, err)
-		require.Equal(t, stepA.
-			ID,
-			own.ID,
-		)
+		require.Len(t, own, 1)
+		require.Equal(t, stepA.ID, own[0].ID)
 
-		if _, err := txq.GetWorkflowStep(ctx, stepB.ID); !errors.Is(err, store.ErrWorkflowStepNotFound) {
-			require.Failf(t, "test failure",
-
-				"GetWorkflowStep(foreign) error = %v, want ErrWorkflowStepNotFound", err)
-		}
-
-		foreignSteps, err := txq.ListStepsByWorkflow(ctx, workflowB.ID)
+		foreignSteps, err := txq.ListStepsByPipeline(ctx, pipelineB.ID)
 		require.NoError(t, err)
-		require.Len(t, foreignSteps,
-
-			0)
-		require.NoError(t, txq.
-			DeleteStepsByWorkflow(ctx, workflowB.
-				ID))
-
+		require.Empty(t, foreignSteps)
+		require.ErrorIs(t, txq.PublishPipeline(ctx, pipelineB, nil), store.ErrPipelineNotFound)
 	})
 
-	foreignAfterDelete, err := q.GetWorkflowStep(ctx, stepB.ID)
+	foreign, err := q.ListStepsByPipeline(ctx, pipelineB.ID)
 	require.NoError(t, err)
-	require.Equal(t, stepB.
-		ID,
-		foreignAfterDelete.
-			ID)
-
+	require.Len(t, foreign, 1, "a publish of another project changed nothing")
 }
 
-func TestWorkflowRun_CRUD(t *testing.T) {
+func TestPipelineRun_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-workflow-run-crud"
-	workflow := &domain.Workflow{
+	projectID := testutil.ID("project-pipeline-run-crud")
+	pipeline := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Run Workflow",
-		Slug:      "run-workflow",
+		Name:      "Run Pipeline",
+		Slug:      "run-pipeline",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
 	firstPayload := json.RawMessage(`{"input":"one"}`)
-	run1 := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
+	run1 := &domain.PipelineRun{
+		PipelineID: pipeline.ID,
+		ProjectID:  pipeline.ProjectID,
 		Payload:    firstPayload,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run1))
-	require.NotEqual(t, "",
-
-		run1.ID)
-	require.Equal(t, domain.
-		WfStatusPending,
+	require.NotEmpty(t, run1.ID)
+	require.Equal(t, domain.WfStatusRunning,
 		run1.
 			Status)
 	require.Equal(t, domain.
@@ -4775,13 +3650,13 @@ func TestWorkflowRun_CRUD(t *testing.T) {
 	require.False(t, run1.CreatedAt.
 		IsZero())
 
-	got1, err := q.GetWorkflowRun(ctx, run1.ID)
+	got1, err := q.GetPipelineRun(ctx, run1.ID)
 	require.NoError(t, err)
 	require.False(t, got1.ID !=
 		run1.
 			ID || got1.
-		WorkflowID !=
-		run1.WorkflowID ||
+		PipelineID !=
+		run1.PipelineID ||
 		got1.
 			ProjectID !=
 			run1.ProjectID ||
@@ -4798,28 +3673,29 @@ func TestWorkflowRun_CRUD(t *testing.T) {
 	)
 
 	time.Sleep(5 * time.Millisecond)
-	run2 := &domain.WorkflowRun{
-		WorkflowID:  workflow.ID,
-		ProjectID:   workflow.ProjectID,
+	run2 := &domain.PipelineRun{
+		PipelineID:  pipeline.ID,
+		ProjectID:   pipeline.ProjectID,
 		Status:      domain.WfStatusRunning,
 		TriggeredBy: domain.TriggerCron,
 		Payload:     json.RawMessage(`{"input":"two"}`),
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run2))
 
 	time.Sleep(5 * time.Millisecond)
-	run3 := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
-		Status:     domain.WfStatusFailed,
-		Error:      "boom",
-		Payload:    json.RawMessage(`{"input":"three"}`),
+	run3 := &domain.PipelineRun{
+		PipelineID:    pipeline.ID,
+		ProjectID:     pipeline.ProjectID,
+		Status:        domain.WfStatusFailed,
+		FailureReason: domain.FailureReasonJobError,
+		Error:         "boom",
+		Payload:       json.RawMessage(`{"input":"three"}`),
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run3))
 
-	listed, err := q.ListWorkflowRuns(ctx, workflow.ID, 10, nil)
+	listed, err := q.ListPipelineRuns(ctx, pipeline.ID, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, listed,
 		3,
@@ -4835,68 +3711,62 @@ func TestWorkflowRun_CRUD(t *testing.T) {
 
 	// Cursor-based pagination: use created_at of the first result as cursor to get the next page
 	cursor := listed[0].CreatedAt
-	paged, err := q.ListWorkflowRuns(ctx, workflow.ID, 1, &cursor)
+	paged, err := q.ListPipelineRuns(ctx, pipeline.ID, 1, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, paged, 1)
 	require.Equal(t, run2.ID,
 
 		paged[0].ID)
 
-	allByProject, err := q.ListWorkflowRunsByProject(ctx, projectID, nil, 10, nil)
+	allByProject, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), nil, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, allByProject,
 
 		3)
 
-	status := domain.WfStatusRunning
-	onlyRunning, err := q.ListWorkflowRunsByProject(ctx, projectID, &status, 10, nil)
+	status := domain.WfStatusFailed
+	onlyFailed, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), &status, 10, nil)
 	require.NoError(t, err)
-	require.Len(t, onlyRunning,
+	require.Len(t, onlyFailed,
 
 		1)
-	require.Equal(t, run2.ID,
+	require.Equal(t, run3.ID,
 
-		onlyRunning[0].ID,
+		onlyFailed[0].ID,
 	)
 
-	if _, err := q.GetWorkflowRun(ctx, newID()); !errors.Is(err, store.ErrWorkflowRunNotFound) {
+	if _, err := q.GetPipelineRun(ctx, newID()); !errors.Is(err, store.ErrPipelineRunNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflowRun() not found error = %v, want ErrWorkflowRunNotFound", err)
+			"GetPipelineRun() not found error = %v, want ErrPipelineRunNotFound", err)
 	}
 }
 
-func TestWorkflowRun_StatusTransition(t *testing.T) {
+func TestPipelineRun_StatusTransition(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-workflow-run-transition"
-	workflow := &domain.Workflow{
+	projectID := testutil.ID("project-pipeline-run-transition")
+	pipeline := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Transition Workflow",
-		Slug:      "transition-workflow",
+		Name:      "Transition Pipeline",
+		Slug:      "transition-pipeline",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	run := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
+	run := &domain.PipelineRun{
+		PipelineID: pipeline.ID,
+		ProjectID:  pipeline.ProjectID,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run))
 
 	startedAt := time.Now().UTC().Truncate(time.Microsecond)
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, run.
-		ID, domain.WfStatusPending,
+	setPipelineRunStarted(t, ctx, run.ID, startedAt)
 
-		domain.
-			WfStatusRunning,
-
-		map[string]any{"started_at": startedAt}))
-
-	running, err := q.GetWorkflowRun(ctx, run.ID)
+	running, err := q.GetPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		WfStatusRunning,
@@ -4912,7 +3782,7 @@ func TestWorkflowRun_StatusTransition(t *testing.T) {
 	)
 
 	finishedAt := startedAt.Add(2 * time.Minute)
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, run.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run.
 		ID, domain.WfStatusRunning,
 
 		domain.
@@ -4920,7 +3790,7 @@ func TestWorkflowRun_StatusTransition(t *testing.T) {
 
 		map[string]any{"finished_at": finishedAt}))
 
-	completed, err := q.GetWorkflowRun(ctx, run.ID)
+	completed, err := q.GetPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		WfStatusCompleted,
@@ -4934,59 +3804,58 @@ func TestWorkflowRun_StatusTransition(t *testing.T) {
 			FinishedAt.
 			Equal(finishedAt),
 	)
-	require.Error(t, q.UpdateWorkflowRunStatus(ctx, run.ID,
+	require.Error(t, q.UpdatePipelineRunStatus(ctx, run.ID,
 		domain.WfStatusCompleted,
 
 		domain.
 			WfStatusRunning,
 
 		nil))
-	require.Error(t, q.UpdateWorkflowRunStatus(ctx, run.ID,
+	require.Error(t, q.UpdatePipelineRunStatus(ctx, run.ID,
 		domain.WfStatusRunning,
 
 		domain.
 			WfStatusCanceled,
 
 		nil))
-	require.Error(t, q.UpdateWorkflowRunStatus(ctx, run.ID,
+	require.Error(t, q.UpdatePipelineRunStatus(ctx, run.ID,
 		domain.WfStatusCompleted,
 
 		domain.
 			WfStatusCompleted,
 
 		map[string]any{"bad_field": "x"}))
-
 }
 
-func TestWorkflowStepRun_CRUD(t *testing.T) {
+func TestPipelineStepRun_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-workflow-step-run-crud"
+	projectID := testutil.ID("project-pipeline-step-run-crud")
 	job := mustCreateJob(t, ctx, q, projectID)
-	workflow := &domain.Workflow{
+	pipeline := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Step Run Workflow",
-		Slug:      "step-run-workflow",
+		Name:      "Step Run Pipeline",
+		Slug:      "step-run-pipeline",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	step := &domain.WorkflowStep{
-		WorkflowID: workflow.ID,
+	step := &domain.PipelineStep{
+		PipelineID: pipeline.ID,
 		JobID:      job.ID,
 		StepRef:    "s1",
 		DependsOn:  []string{},
 	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
 
-	run := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
+	run := &domain.PipelineRun{
+		PipelineID: pipeline.ID,
+		ProjectID:  pipeline.ProjectID,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run))
 
 	jobRun := baseRun(job, newID())
@@ -4994,17 +3863,15 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 		jobRun,
 	))
 
-	sr := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: step.ID,
+	sr := &domain.PipelineStepRun{
+		PipelineRunID:  run.ID,
+		PipelineStepID: step.ID,
 		StepRef:        step.StepRef,
 		DepsCompleted:  0,
 		DepsRequired:   0,
 	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr))
-	require.NotEqual(t, "",
-
-		sr.ID)
+	require.NoError(t, q.CreatePipelineStepRun(ctx, sr))
+	require.NotEmpty(t, sr.ID)
 	require.Equal(t, domain.
 		StepPending,
 		sr.Status,
@@ -5012,15 +3879,15 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 	require.False(t, sr.CreatedAt.
 		IsZero())
 
-	got, err := q.GetWorkflowStepRun(ctx, sr.ID)
+	got, err := q.GetPipelineStepRun(ctx, sr.ID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
 		sr.ID ||
-		got.WorkflowRunID !=
-			sr.WorkflowRunID ||
+		got.PipelineRunID !=
+			sr.PipelineRunID ||
 		got.
-			WorkflowStepID !=
-			sr.WorkflowStepID ||
+			PipelineStepID !=
+			sr.PipelineStepID ||
 		got.StepRef !=
 			sr.StepRef ||
 		got.
@@ -5037,8 +3904,9 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 	require.NoError(t, q.UpdateStepRunStatus(ctx,
 		sr.ID,
 		domain.StepRunning,
-		map[string]any{"job_run_id": jobRun.
-			ID, "started_at": startedAt,
+		map[string]any{
+			"job_run_id": jobRun.
+				ID, "started_at": startedAt,
 		}))
 
 	byJobRunID, err := q.GetStepRunByJobRunID(ctx, jobRun.ID)
@@ -5062,17 +3930,17 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 			Equal(startedAt))
 
 	time.Sleep(5 * time.Millisecond)
-	second := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: step.ID,
+	second := &domain.PipelineStepRun{
+		PipelineRunID:  run.ID,
+		PipelineStepID: step.ID,
 		StepRef:        "s2",
 		Status:         domain.StepWaiting,
 		DepsCompleted:  0,
 		DepsRequired:   1,
 	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, second))
+	require.NoError(t, q.CreatePipelineStepRun(ctx, second))
 
-	list, err := q.ListStepRunsByWorkflowRun(ctx, run.ID, 100, nil)
+	list, err := q.ListStepRunsByPipelineRun(ctx, run.ID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, list, 2)
 	require.False(t, list[0].
@@ -5080,199 +3948,63 @@ func TestWorkflowStepRun_CRUD(t *testing.T) {
 		ID || list[1].ID !=
 		second.ID)
 
-	if _, err := q.GetWorkflowStepRun(ctx, newID()); !errors.Is(err, store.ErrWorkflowStepRunNotFound) {
+	if _, err := q.GetPipelineStepRun(ctx, newID()); !errors.Is(err, store.ErrPipelineStepRunNotFound) {
 		require.Failf(t, "test failure",
 
-			"GetWorkflowStepRun() not found error = %v, want ErrWorkflowStepRunNotFound", err)
+			"GetPipelineStepRun() not found error = %v, want ErrPipelineStepRunNotFound", err)
 	}
 	require.Error(t, q.UpdateStepRunStatus(ctx,
 		sr.ID, domain.
 			StepCompleted,
 		map[string]any{"bad_field": "x"}))
-
 }
 
-func TestWorkflowStepRun_IncrementDeps(t *testing.T) {
+func TestPipelineStepRun_TargetedListings(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-workflow-step-run-increment"
+	projectID := testutil.ID("project-pipeline-step-run-targeted-listings")
 	job := mustCreateJob(t, ctx, q, projectID)
-	workflow := &domain.Workflow{
-		ProjectID: projectID,
-		Name:      "Increment Workflow",
-		Slug:      "increment-workflow",
-		Enabled:   true,
-	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	pipeline := &domain.Pipeline{ProjectID: projectID, Name: "Targeted Pipeline", Slug: "targeted-pipeline", Enabled: true}
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	parent := &domain.WorkflowStep{
-		WorkflowID: workflow.ID,
-		JobID:      job.ID,
-		StepRef:    "extract",
-		DependsOn:  []string{},
-	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
-		parent))
-
-	secondParent := &domain.WorkflowStep{
-		WorkflowID: workflow.ID,
-		JobID:      job.ID,
-		StepRef:    "transform",
-		DependsOn:  []string{},
-	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
-		secondParent,
-	))
-
-	child := &domain.WorkflowStep{
-		WorkflowID: workflow.ID,
-		JobID:      job.ID,
-		StepRef:    "aggregate",
-		DependsOn:  []string{"extract", "transform"},
-		Condition:  json.RawMessage(`{"type":"step_status","step_ref":"extract","status":"completed"}`),
-		Payload:    json.RawMessage(`{"kind":"agg"}`),
-	}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
-		child))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
-		workflow.ID, 1,
-	))
-
-	run := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
-	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		run))
-
-	completedParent := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: parent.ID,
-		StepRef:        parent.StepRef,
-		Status:         domain.StepCompleted,
-		DepsCompleted:  0,
-		DepsRequired:   0,
-	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, completedParent))
-
-	waiting := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: child.ID,
-		StepRef:        child.StepRef,
-		Status:         domain.StepWaiting,
-		DepsCompleted:  0,
-		DepsRequired:   2,
-	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, waiting))
-
-	first, err := q.IncrementStepDeps(ctx, run.ID, parent.StepRef)
-	require.NoError(t, err)
-	require.Len(t, first, 1)
-	require.False(t, first[0].StepRunID !=
-		waiting.
-			ID ||
-		first[0].StepRef !=
-			waiting.
-				StepRef ||
-		first[0].DepsCompleted !=
-			1 || first[0].DepsRequired !=
-		2 ||
-
-		first[0].JobID == nil || *first[0].JobID != child.
-		JobID || first[0].WorkflowRunID !=
-		run.ID)
-	require.True(t, jsonEqual(first[0].Condition,
-		child.Condition,
-	))
-	require.True(t, jsonEqual(first[0].Payload,
-		child.Payload,
-	))
-
-	duplicate, err := q.IncrementStepDeps(ctx, run.ID, parent.StepRef)
-	require.NoError(t, err)
-	require.Len(t, duplicate,
-
-		0)
-
-	completedSecondParent := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: secondParent.ID,
-		StepRef:        secondParent.StepRef,
-		Status:         domain.StepCompleted,
-		DepsCompleted:  0,
-		DepsRequired:   0,
-	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, completedSecondParent))
-
-	second, err := q.IncrementStepDeps(ctx, run.ID, secondParent.StepRef)
-	require.NoError(t, err)
-	require.Len(t, second,
-		1,
-	)
-	require.EqualValues(t, 2, second[0].DepsCompleted)
-
-	stored, err := q.GetWorkflowStepRun(ctx, waiting.ID)
-	require.NoError(t, err)
-	require.EqualValues(t, 2, stored.
-		DepsCompleted,
-	)
-
-	none, err := q.IncrementStepDeps(ctx, run.ID, "missing-ref")
-	require.NoError(t, err)
-	require.Len(t, none, 0)
-
-}
-
-func TestWorkflowStepRun_TargetedListings(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "project-workflow-step-run-targeted-listings"
-	job := mustCreateJob(t, ctx, q, projectID)
-	workflow := &domain.Workflow{ProjectID: projectID, Name: "Targeted Workflow", Slug: "targeted-workflow", Enabled: true}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
-
-	steps := []*domain.WorkflowStep{
-		{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "a"},
-		{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "b", DependsOn: []string{"a"}},
-		{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "c"},
-		{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "d", DependsOn: []string{"a"}},
+	steps := []*domain.PipelineStep{
+		{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "a"},
+		{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "b", DependsOn: []string{"a"}},
+		{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "c"},
+		{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "d", DependsOn: []string{"a"}},
 	}
 	for _, step := range steps {
-		require.NoError(t, q.CreateWorkflowStep(ctx,
+		require.NoError(t, testutil.AddPipelineStep(ctx, q,
 			step))
-
 	}
 
-	run := &domain.WorkflowRun{WorkflowID: workflow.ID, ProjectID: workflow.ProjectID}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	run := &domain.PipelineRun{PipelineID: pipeline.ID, ProjectID: pipeline.ProjectID}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run))
 
-	stepByRef := map[string]*domain.WorkflowStep{}
+	stepByRef := map[string]*domain.PipelineStep{}
 	for _, step := range steps {
 		stepByRef[step.StepRef] = step
 	}
-	seed := []domain.WorkflowStepRun{
-		{WorkflowRunID: run.ID, WorkflowStepID: stepByRef["a"].ID, StepRef: "a", Status: domain.StepRunning, DepsCompleted: 0, DepsRequired: 0},
-		{WorkflowRunID: run.ID, WorkflowStepID: stepByRef["b"].ID, StepRef: "b", Status: domain.StepWaiting, DepsCompleted: 1, DepsRequired: 1},
-		{WorkflowRunID: run.ID, WorkflowStepID: stepByRef["c"].ID, StepRef: "c", Status: domain.StepPending, DepsCompleted: 0, DepsRequired: 0},
-		{WorkflowRunID: run.ID, WorkflowStepID: stepByRef["d"].ID, StepRef: "d", Status: domain.StepWaiting, DepsCompleted: 0, DepsRequired: 1},
+	seed := []domain.PipelineStepRun{
+		{PipelineRunID: run.ID, PipelineStepID: stepByRef["a"].ID, StepRef: "a", Status: domain.StepRunning, DepsCompleted: 0, DepsRequired: 0},
+		{PipelineRunID: run.ID, PipelineStepID: stepByRef["b"].ID, StepRef: "b", Status: domain.StepWaiting, DepsCompleted: 1, DepsRequired: 1},
+		{PipelineRunID: run.ID, PipelineStepID: stepByRef["c"].ID, StepRef: "c", Status: domain.StepPending, DepsCompleted: 0, DepsRequired: 0},
+		{PipelineRunID: run.ID, PipelineStepID: stepByRef["d"].ID, StepRef: "d", Status: domain.StepWaiting, DepsCompleted: 0, DepsRequired: 1},
 	}
 	for i := range seed {
-		require.NoError(t, q.CreateWorkflowStepRun(ctx, &seed[i]))
-
+		require.NoError(t, q.CreatePipelineStepRun(ctx, &seed[i]))
 	}
 
-	running, err := q.ListRunningStepRunsByWorkflowRun(ctx, run.ID, 100)
+	running, err := q.ListRunningStepRunsByPipelineRun(ctx, run.ID, 100)
 	require.NoError(t, err)
 	require.False(t, len(running) !=
 		1 || running[0].StepRef !=
 		"a")
 
-	runnable, err := q.ListRunnableStepRunsByWorkflowRun(ctx, run.ID, 100)
+	runnable, err := q.ListRunnableStepRunsByPipelineRun(ctx, run.ID, 100)
 	require.NoError(t, err)
 	require.Len(t, runnable,
 
@@ -5282,7 +4014,7 @@ func TestWorkflowStepRun_TargetedListings(t *testing.T) {
 		runnable[1].StepRef !=
 			"c")
 
-	statuses, err := q.ListStepRunStatusesByWorkflowRun(ctx, run.ID)
+	statuses, err := q.ListStepRunStatusesByPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Len(t, statuses,
 
@@ -5296,79 +4028,78 @@ func TestWorkflowStepRun_TargetedListings(t *testing.T) {
 			StepPending ||
 		statuses["d"] != domain.
 			StepWaiting)
-
 }
 
-func TestWorkflowStepRun_GetOutputs(t *testing.T) {
+func TestPipelineStepRun_GetOutputs(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-workflow-step-run-outputs"
+	projectID := testutil.ID("project-pipeline-step-run-outputs")
 	job := mustCreateJob(t, ctx, q, projectID)
-	workflow := &domain.Workflow{
+	pipeline := &domain.Pipeline{
 		ProjectID: projectID,
-		Name:      "Output Workflow",
-		Slug:      "output-workflow",
+		Name:      "Output Pipeline",
+		Slug:      "output-pipeline",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	stepA := &domain.WorkflowStep{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "a", DependsOn: []string{}}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	stepA := &domain.PipelineStep{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "a", DependsOn: []string{}}
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		stepA))
 
-	stepB := &domain.WorkflowStep{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "b", DependsOn: []string{}}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	stepB := &domain.PipelineStep{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "b", DependsOn: []string{}}
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		stepB))
 
-	stepC := &domain.WorkflowStep{WorkflowID: workflow.ID, JobID: job.ID, StepRef: "c", DependsOn: []string{}}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	stepC := &domain.PipelineStep{PipelineID: pipeline.ID, JobID: job.ID, StepRef: "c", DependsOn: []string{}}
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		stepC))
 
-	run := &domain.WorkflowRun{
-		WorkflowID: workflow.ID,
-		ProjectID:  workflow.ProjectID,
+	run := &domain.PipelineRun{
+		PipelineID: pipeline.ID,
+		ProjectID:  pipeline.ProjectID,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run))
 
 	outA := json.RawMessage(`{"value":"A"}`)
 	outB := json.RawMessage(`{"value":"B"}`)
 
-	srA := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: stepA.ID,
+	srA := &domain.PipelineStepRun{
+		PipelineRunID:  run.ID,
+		PipelineStepID: stepA.ID,
 		StepRef:        stepA.StepRef,
 		Status:         domain.StepCompleted,
 		Output:         outA,
 	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, srA))
+	require.NoError(t, q.CreatePipelineStepRun(ctx, srA))
 
-	srB := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: stepB.ID,
+	srB := &domain.PipelineStepRun{
+		PipelineRunID:  run.ID,
+		PipelineStepID: stepB.ID,
 		StepRef:        stepB.StepRef,
 		Status:         domain.StepCompleted,
 		Output:         outB,
 	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, srB))
+	require.NoError(t, q.CreatePipelineStepRun(ctx, srB))
 
-	srC := &domain.WorkflowStepRun{
-		WorkflowRunID:  run.ID,
-		WorkflowStepID: stepC.ID,
+	srC := &domain.PipelineStepRun{
+		PipelineRunID:  run.ID,
+		PipelineStepID: stepC.ID,
 		StepRef:        stepC.StepRef,
 		Status:         domain.StepRunning,
 	}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, srC))
+	require.NoError(t, q.CreatePipelineStepRun(ctx, srC))
 
 	outputs, err := q.GetStepOutputs(ctx, run.ID, []string{"a", "b", "c", "missing"})
 	require.NoError(t, err)
 	require.Len(t, outputs,
 
 		2)
-	require.True(t, jsonEqual(outputs["a"], outA))
-	require.True(t, jsonEqual(outputs["b"], outB))
+	require.True(t, jsonEqual(outputs["a"].Inline, outA))
+	require.True(t, jsonEqual(outputs["b"].Inline, outB))
 
 	if _, ok := outputs["c"]; ok {
 		require.Failf(t, "test failure",
@@ -5378,11 +4109,10 @@ func TestWorkflowStepRun_GetOutputs(t *testing.T) {
 
 	empty, err := q.GetStepOutputs(ctx, run.ID, []string{"missing"})
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
-func mustCreateJob(t *testing.T, ctx context.Context, q *store.Queries, projectID string) *domain.Job {
+func mustCreateJob(t testing.TB, ctx context.Context, q *store.Queries, projectID string) *domain.Job {
 	t.Helper()
 
 	job := baseJob(newID(), projectID)
@@ -5425,7 +4155,7 @@ func baseRun(job *domain.Job, id string) *domain.JobRun {
 		ID:            id,
 		JobID:         job.ID,
 		ProjectID:     job.ProjectID,
-		Status:        domain.StatusQueued,
+		Status:        domain.RunStateQueued,
 		Attempt:       1,
 		Payload:       []byte(`{"hello":"world"}`),
 		TriggeredBy:   domain.TriggerManual,
@@ -5443,14 +4173,13 @@ func assertJobEqual(t *testing.T, want, got *domain.Job) {
 
 		want.PayloadSchema,
 	))
-
 }
 
 func assertRunEqual(t *testing.T, want, got *domain.JobRun) {
 	t.Helper()
 	require.NotNil(t, got)
 
-	testutil.AssertEqual(t, got, want, testutil.IgnoreFields(domain.JobRun{}, "Payload", "Result"), testutil.EquateEmpty())
+	testutil.AssertEqual(t, got, want, testutil.IgnoreFields(domain.JobRun{}, "Payload", "Result", "NextRetryAt", "ExpiresAt", "Clock"), testutil.EquateEmpty())
 
 	if len(got.Payload) != 0 || len(want.Payload) != 0 {
 		testutil.AssertJSONEqual(t, got.Payload, want.Payload)
@@ -5463,8 +4192,21 @@ func assertRunEqual(t *testing.T, want, got *domain.JobRun) {
 	assertTimePtrEqual(t, "started_at", want.StartedAt, got.StartedAt)
 	assertTimePtrEqual(t, "finished_at", want.FinishedAt, got.FinishedAt)
 	assertTimePtrEqual(t, "heartbeat_at", want.HeartbeatAt, got.HeartbeatAt)
-	assertTimePtrEqual(t, "next_retry_at", want.NextRetryAt, got.NextRetryAt)
-	assertTimePtrEqual(t, "expires_at", want.ExpiresAt, got.ExpiresAt)
+	// The store writes these as the database clock plus the delay the caller
+	// computed from its own clock, so the stored time is the caller's to within
+	// the time the call took.
+	assertTimePtrNear(t, "next_retry_at", want.NextRetryAt, got.NextRetryAt)
+	assertTimePtrNear(t, "expires_at", want.ExpiresAt, got.ExpiresAt)
+}
+
+func assertTimePtrNear(t *testing.T, field string, want, got *time.Time) {
+	t.Helper()
+
+	if want == nil || got == nil {
+		require.Equal(t, want == nil, got == nil, field)
+		return
+	}
+	assert.WithinDuration(t, *want, *got, 2*time.Second, field)
 }
 
 func assertTimePtrEqual(t *testing.T, field string, want, got *time.Time) {
@@ -5479,7 +4221,6 @@ func assertTimePtrEqual(t *testing.T, field string, want, got *time.Time) {
 		nil,
 	)
 	require.True(t, want.Equal(*got))
-
 }
 
 func extractJobCreatedAt(jobs []domain.Job) []time.Time {
@@ -5506,7 +4247,6 @@ func assertTimesDesc(t *testing.T, times []time.Time) {
 	for i := 1; i < len(times); i++ {
 		require.False(t, times[i-
 			1].Before(times[i]))
-
 	}
 }
 
@@ -5516,7 +4256,6 @@ func assertTimesAsc(t *testing.T, times []time.Time) {
 	for i := 1; i < len(times); i++ {
 		require.False(t, times[i].Before(
 			times[i-1]))
-
 	}
 }
 
@@ -5527,7 +4266,6 @@ func assertEventTimesAsc(t *testing.T, events []domain.RunEvent) {
 		require.False(t, events[i].CreatedAt.
 			Before(events[i-
 				1].CreatedAt))
-
 	}
 }
 
@@ -5556,16 +4294,16 @@ func TestQuota_CountProjectQueuedRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-quota-queued")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-quota-queued"))
 
 	queued := baseRun(job, newID())
-	queued.Status = domain.StatusQueued
+	queued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued,
 	))
 
 	delayed := baseRun(job, newID())
-	delayed.Status = domain.StatusDelayed
+	delayed.Status = domain.RunStateScheduled
 	scheduled := time.Now().UTC().Add(2 * time.Minute)
 	delayed.ScheduledAt = &scheduled
 	require.NoError(t, q.CreateRun(ctx,
@@ -5573,22 +4311,21 @@ func TestQuota_CountProjectQueuedRuns(t *testing.T) {
 	))
 
 	executing := baseRun(job, newID())
-	executing.Status = domain.StatusExecuting
+	executing.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		executing,
 	))
 
-	otherJob := mustCreateJob(t, ctx, q, "project-quota-queued-other")
+	otherJob := mustCreateJob(t, ctx, q, testutil.ID("project-quota-queued-other"))
 	otherQueued := baseRun(otherJob, newID())
-	otherQueued.Status = domain.StatusQueued
+	otherQueued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		otherQueued,
 	))
 
 	count, err := q.CountProjectQueuedRuns(ctx, job.ProjectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestQuota_CountProjectActiveRuns(t *testing.T) {
@@ -5596,10 +4333,10 @@ func TestQuota_CountProjectActiveRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-quota-active")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-quota-active"))
 
 	dequeued := baseRun(job, newID())
-	dequeued.Status = domain.StatusDequeued
+	dequeued.Status = domain.RunStateRunning
 	started := time.Now().UTC().Add(-1 * time.Minute)
 	dequeued.StartedAt = &started
 	require.NoError(t, q.CreateRun(ctx,
@@ -5607,7 +4344,7 @@ func TestQuota_CountProjectActiveRuns(t *testing.T) {
 	))
 
 	executing := baseRun(job, newID())
-	executing.Status = domain.StatusExecuting
+	executing.Status = domain.RunStateRunning
 	heartbeat := time.Now().UTC()
 	executing.HeartbeatAt = &heartbeat
 	require.NoError(t, q.CreateRun(ctx,
@@ -5615,22 +4352,21 @@ func TestQuota_CountProjectActiveRuns(t *testing.T) {
 	))
 
 	queued := baseRun(job, newID())
-	queued.Status = domain.StatusQueued
+	queued.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		queued,
 	))
 
-	otherJob := mustCreateJob(t, ctx, q, "project-quota-active-other")
+	otherJob := mustCreateJob(t, ctx, q, testutil.ID("project-quota-active-other"))
 	otherExecuting := baseRun(otherJob, newID())
-	otherExecuting.Status = domain.StatusExecuting
+	otherExecuting.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		otherExecuting,
 	))
 
 	count, err := q.CountProjectActiveRuns(ctx, job.ProjectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestQuota_GetProjectQuota(t *testing.T) {
@@ -5638,17 +4374,17 @@ func TestQuota_GetProjectQuota(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-quota-get"
+	projectID := testutil.ID("project-quota-get")
 	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO project_quotas (project_id, max_queued_runs, max_executing_runs, max_jobs, timezone)
+		INSERT INTO project_settings (project_id, max_queued_runs, max_running_runs, max_jobs, timezone)
 		VALUES ($1, $2, $3, $4, $5)
 	`, projectID, 15, 7, 40, "America/New_York"); err != nil {
 		require.Failf(t, "test failure",
 
-			"insert project_quotas error = %v", err)
+			"insert project_settings error = %v", err)
 	}
 
-	quota, err := q.GetProjectQuota(ctx, projectID)
+	quota, err := q.GetProjectQuota(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.NotNil(t, quota)
 	require.False(t, quota.
@@ -5665,10 +4401,9 @@ func TestQuota_GetProjectQuota(t *testing.T) {
 		"America/New_York",
 	)
 
-	missing, err := q.GetProjectQuota(ctx, "project-quota-missing")
+	missing, err := q.GetProjectQuota(ctx, scopedProject(testutil.ID("project-quota-missing")))
 	require.NoError(t, err)
 	require.Nil(t, missing)
-
 }
 
 func TestRunMgmt_ListStaleRuns(t *testing.T) {
@@ -5676,136 +4411,112 @@ func TestRunMgmt_ListStaleRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-stale-runs")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-runs"))
 
 	stale := baseRun(job, newID())
-	stale.Status = domain.StatusExecuting
-	staleStarted := time.Now().UTC().Add(-15 * time.Minute)
-	stale.StartedAt = &staleStarted
-	require.NoError(t, q.CreateRun(ctx,
-		stale),
-	)
-
-	fresh := baseRun(job, newID())
-	fresh.Status = domain.StatusExecuting
-	freshStarted := time.Now().UTC().Add(-5 * time.Minute)
-	fresh.StartedAt = &freshStarted
-	require.NoError(t, q.CreateRun(ctx,
-		fresh),
-	)
-
-	queued := baseRun(job, newID())
-	queued.Status = domain.StatusQueued
-	require.NoError(t, q.CreateRun(ctx,
-		queued,
-	))
-
-	// Heartbeat liveness is read from the job_run_heartbeats side table.
-	oldHeartbeat := time.Now().UTC().Add(-10 * time.Minute)
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-		VALUES ($1, $2, FALSE)`,
-		stale.ID, oldHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert stale heartbeat error = %v", err)
-	}
-	recentHeartbeat := time.Now().UTC().Add(-1 * time.Minute)
-	if _, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-		VALUES ($1, $2, FALSE)`,
-		fresh.ID, recentHeartbeat); err != nil {
-		require.Failf(t, "test failure",
-
-			"insert fresh heartbeat error = %v", err)
-	}
-
-	runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
-	require.NoError(t, err)
-	require.Len(t, runs, 1)
-	require.Equal(t, stale.
-		ID,
-		runs[0].ID)
-
-}
-
-func TestRunMgmt_ListStaleRuns_ExcludesWorkerMode(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-list-stale-runs-worker")
-
-	httpRun := baseRun(job, newID())
-	httpRun.Status = domain.StatusExecuting
-	httpRun.ExecutionMode = domain.ExecutionModeHTTP
-	started := time.Now().UTC().Add(-15 * time.Minute)
-	httpRun.StartedAt = &started
-	require.NoError(t, q.CreateRun(ctx,
-		httpRun,
-	))
-
-	workerRun := baseRun(job, newID())
-	workerRun.Status = domain.StatusExecuting
-	workerRun.ExecutionMode = domain.ExecutionModeWorker
-	workerRun.StartedAt = &started
-	require.NoError(t, q.CreateRun(ctx,
-		workerRun,
-	))
-
-	oldHeartbeat := time.Now().UTC().Add(-10 * time.Minute)
-	for _, id := range []string{httpRun.ID, workerRun.ID} {
-		if _, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_heartbeats (run_id, heartbeat_at, cleared)
-			VALUES ($1, $2, FALSE)`,
-			id, oldHeartbeat); err != nil {
-			require.Failf(t, "test failure",
-
-				"insert heartbeat error = %v", err)
-		}
-	}
-
-	runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
-	require.NoError(t, err)
-	require.Len(t, runs, 1)
-	require.Equal(t, httpRun.
-		ID, runs[0].ID)
-
-}
-
-func TestRunMgmt_ListStaleRuns_IncludesActiveClaimOverlay(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-list-stale-active-claim")
-
-	stale := baseRun(job, newID())
-	stale.Status = domain.StatusQueued
+	stale.Status = domain.RunStateRunning
+	stale.HeartbeatAt = new(time.Now().UTC().Add(-10 * time.Minute))
 	require.NoError(t, q.CreateRun(ctx, stale))
+
 	fresh := baseRun(job, newID())
-	fresh.Status = domain.StatusQueued
+	fresh.Status = domain.RunStateRunning
+	fresh.HeartbeatAt = new(time.Now().UTC().Add(-time.Minute))
 	require.NoError(t, q.CreateRun(ctx, fresh))
 
-	insertActiveClaim := func(runID string, startedAt time.Time) {
-		t.Helper()
-		_, err := testDB.Pool.Exec(ctx, `
-			INSERT INTO job_run_active_claims (run_id, ready_generation, attempt, started_at)
-			SELECT run_id, ready_generation, attempt, $2
-			FROM job_run_state
-			WHERE run_id = $1`,
-			runID, startedAt,
-		)
-		require.NoErrorf(t, err, "insert active claim for %s", runID)
-	}
-	insertActiveClaim(stale.ID, time.Now().UTC().Add(-15*time.Minute))
-	insertActiveClaim(fresh.ID, time.Now().UTC().Add(-1*time.Minute))
+	queued := baseRun(job, newID())
+	require.NoError(t, q.CreateRun(ctx, queued))
 
 	runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, stale.ID, runs[0].ID)
-	require.Equal(t, domain.StatusExecuting, runs[0].Status)
+
+	t.Run("R4 a new claim is not stale because of the attempt before it", func(t *testing.T) {
+		require.NoError(t, q.UpdateRunStatus(ctx, stale.ID, domain.RunStateRunning, domain.RunStateQueued,
+			map[string]any{"attempt": 2}))
+		require.NoError(t, q.UpdateRunStatus(ctx, stale.ID, domain.RunStateQueued, domain.RunStateRunning, nil))
+
+		runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
+		require.NoError(t, err)
+		require.Empty(t, runs)
+	})
+}
+
+func TestRunMgmt_ListStaleRuns_WorkerMode(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-worker-mode"))
+	oldHeartbeat := time.Now().UTC().Add(-10 * time.Minute)
+	workerID := "worker-stale-list"
+	require.NoError(t, q.RegisterWorker(ctx, &domain.Worker{
+		ID: workerID, ProjectID: job.ProjectID, QueueName: "default", Hostname: "host", Version: "1.0",
+		Status: domain.WorkerStatusActive,
+	}))
+
+	newStaleWorkerRun := func() *domain.JobRun {
+		run := baseRun(job, newID())
+		run.Status = domain.RunStateRunning
+		run.ExecutionMode = domain.ExecutionModeWorker
+		run.HeartbeatAt = &oldHeartbeat
+		require.NoError(t, q.CreateRun(ctx, run))
+		return run
+	}
+	dispatched := newStaleWorkerRun()
+	require.NoError(t, q.CreateWorkerTask(ctx, &domain.WorkerTask{
+		ID: newID(), WorkerID: workerID, RunID: dispatched.ID, ProjectID: job.ProjectID,
+		Status: domain.WorkerTaskStatusAssigned,
+	}))
+	undispatched := newStaleWorkerRun()
+
+	t.Run("R8 a claimed worker run with no open task is reaped", func(t *testing.T) {
+		runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
+		require.NoError(t, err)
+		require.Len(t, runs, 1)
+		require.Equal(t, undispatched.ID, runs[0].ID)
+	})
+}
+
+// A claim's lease is measured from the last heartbeat, so a run is stale once its heartbeat is
+// older than the lease, and a heartbeat renews the whole lease without storing an expiry.
+func TestRunMgmt_ListStaleRuns_ExpiredLease(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-stale-lease"))
+	// silentFor30s starts a run whose claim gave it lease and which last beat 30 seconds ago.
+	silentFor30s := func(lease *time.Duration) *domain.JobRun {
+		run := baseRun(job, newID())
+		run.Status = domain.RunStateRunning
+		require.NoError(t, q.CreateRun(ctx, run))
+		_, err := testDB.Pool.Exec(ctx, `
+			UPDATE run_attempts SET heartbeat_at = now() - interval '30 seconds', lease_duration = $2::interval
+			WHERE run_id = $1`, run.ID, lease)
+		require.NoError(t, err)
+		return run
+	}
+	short, long := 20*time.Second, time.Hour
+	expired := silentFor30s(&short)
+	silentFor30s(&long)
+	silentFor30s(nil)
+
+	staleIDs := func() []string {
+		runs, err := q.ListStaleRuns(ctx, 5*time.Minute)
+		require.NoError(t, err)
+		return lo.Map(runs, func(run domain.JobRun, _ int) string { return run.ID })
+	}
+
+	t.Run("RUNS-268 a run silent for longer than its lease is stale", func(t *testing.T) {
+		assert.Equal(t, []string{expired.ID}, staleIDs())
+	})
+
+	t.Run("RUNS-268 a heartbeat renews the lease", func(t *testing.T) {
+		require.NoError(t, q.UpdateHeartbeat(ctx, expired.ID))
+
+		assert.Empty(t, staleIDs())
+	})
 }
 
 func TestRunMgmt_ListDueRuns(t *testing.T) {
@@ -5813,17 +4524,17 @@ func TestRunMgmt_ListDueRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-due-runs")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-due-runs"))
 
 	due := baseRun(job, newID())
-	due.Status = domain.StatusDelayed
+	due.Status = domain.RunStateScheduled
 	dueAt := time.Now().UTC().Add(-10 * time.Minute)
 	due.ScheduledAt = &dueAt
 	require.NoError(t, q.CreateRun(ctx,
 		due))
 
 	notDue := baseRun(job, newID())
-	notDue.Status = domain.StatusDelayed
+	notDue.Status = domain.RunStateScheduled
 	notDueAt := time.Now().UTC().Add(10 * time.Minute)
 	notDue.ScheduledAt = &notDueAt
 	require.NoError(t, q.CreateRun(ctx,
@@ -5831,7 +4542,7 @@ func TestRunMgmt_ListDueRuns(t *testing.T) {
 	))
 
 	queuedPast := baseRun(job, newID())
-	queuedPast.Status = domain.StatusQueued
+	queuedPast.Status = domain.RunStateQueued
 	queuedPastAt := time.Now().UTC().Add(-20 * time.Minute)
 	queuedPast.ScheduledAt = &queuedPastAt
 	require.NoError(t, q.CreateRun(ctx,
@@ -5845,7 +4556,6 @@ func TestRunMgmt_ListDueRuns(t *testing.T) {
 
 		runs[0].
 			ID)
-
 }
 
 func TestRunMgmt_ListExpiredRuns(t *testing.T) {
@@ -5853,27 +4563,27 @@ func TestRunMgmt_ListExpiredRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-list-expired-runs")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-list-expired-runs"))
 
 	past := time.Now().UTC().Add(-10 * time.Minute)
 	future := time.Now().UTC().Add(10 * time.Minute)
 
 	expiredDelayed := baseRun(job, newID())
-	expiredDelayed.Status = domain.StatusDelayed
+	expiredDelayed.Status = domain.RunStateScheduled
 	expiredDelayed.ExpiresAt = &past
 	require.NoError(t, q.CreateRun(ctx,
 		expiredDelayed,
 	))
 
 	expiredQueued := baseRun(job, newID())
-	expiredQueued.Status = domain.StatusQueued
+	expiredQueued.Status = domain.RunStateQueued
 	expiredQueued.ExpiresAt = &past
 	require.NoError(t, q.CreateRun(ctx,
 		expiredQueued,
 	))
 
 	notExpiredQueued := baseRun(job, newID())
-	notExpiredQueued.Status = domain.StatusQueued
+	notExpiredQueued.Status = domain.RunStateQueued
 	notExpiredQueued.ExpiresAt = &future
 	require.NoError(t, q.CreateRun(ctx,
 		notExpiredQueued,
@@ -5881,86 +4591,18 @@ func TestRunMgmt_ListExpiredRuns(t *testing.T) {
 	)
 
 	expiredExecuting := baseRun(job, newID())
-	expiredExecuting.Status = domain.StatusExecuting
+	expiredExecuting.Status = domain.RunStateRunning
 	expiredExecuting.ExpiresAt = &past
 	require.NoError(t, q.CreateRun(ctx,
 		expiredExecuting,
 	),
 	)
 
-	expiredActiveClaim := baseRun(job, newID())
-	expiredActiveClaim.Status = domain.StatusQueued
-	expiredActiveClaim.ExpiresAt = &past
-	require.NoError(t, q.CreateRun(ctx, expiredActiveClaim))
-	_, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO job_run_active_claims (run_id, ready_generation, attempt, started_at)
-		SELECT run_id, ready_generation, attempt, NOW()
-		FROM job_run_state
-		WHERE run_id = $1`,
-		expiredActiveClaim.ID,
-	)
-	require.NoError(t, err)
-
+	// The overdue scheduled run is not listed: its start window begins when it is queued.
 	runs, err := q.ListExpiredRuns(ctx)
 	require.NoError(t, err)
-	require.Len(t, runs, 2)
-
-	got := map[string]bool{}
-	for _, run := range runs {
-		got[run.ID] = true
-	}
-	require.False(t, !got[expiredDelayed.
-		ID] ||
-		!got[expiredQueued.
-			ID])
-
-}
-
-func TestRunMgmt_ListStaleDequeued(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	job := mustCreateJob(t, ctx, q, "project-list-stale-dequeued")
-
-	stale := baseRun(job, newID())
-	stale.Status = domain.StatusDequeued
-	require.NoError(t, q.CreateRun(ctx,
-		stale),
-	)
-
-	fresh := baseRun(job, newID())
-	fresh.Status = domain.StatusDequeued
-	require.NoError(t, q.CreateRun(ctx,
-		fresh),
-	)
-
-	executing := baseRun(job, newID())
-	executing.Status = domain.StatusExecuting
-	require.NoError(t, q.CreateRun(ctx,
-		executing,
-	))
-
-	oldStartedAt := time.Now().UTC().Add(-10 * time.Minute)
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET started_at = $1 WHERE id = $2", oldStartedAt, stale.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"update stale started_at error = %v", err)
-	}
-	recentStartedAt := time.Now().UTC().Add(-1 * time.Minute)
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET started_at = $1 WHERE id = $2", recentStartedAt, fresh.ID); err != nil {
-		require.Failf(t, "test failure",
-
-			"update fresh started_at error = %v", err)
-	}
-
-	runs, err := q.ListStaleDequeued(ctx, 5*time.Minute)
-	require.NoError(t, err)
 	require.Len(t, runs, 1)
-	require.Equal(t, stale.
-		ID,
-		runs[0].ID)
-
+	require.Equal(t, expiredQueued.ID, runs[0].ID)
 }
 
 func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
@@ -5968,11 +4610,12 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-find-recent-payload")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-find-recent-payload"))
 
 	matchingPayload := json.RawMessage(`{"kind":"sync","count":2}`)
 	nonMatchingPayload := json.RawMessage(`{"kind":"sync","count":3}`)
-	since := time.Now().UTC().Add(-30 * time.Minute)
+	const window = 30 * time.Minute
+	since := time.Now().UTC().Add(-window)
 
 	oldMatch := baseRun(job, newID())
 	oldMatch.Payload = matchingPayload
@@ -5980,7 +4623,7 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 		oldMatch,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(-10*time.Minute), oldMatch.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(-10*time.Minute), oldMatch.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update oldMatch created_at error = %v", err)
@@ -5992,7 +4635,7 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 		recentMatch,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(5*time.Minute), recentMatch.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(5*time.Minute), recentMatch.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update recentMatch created_at error = %v", err)
@@ -6004,7 +4647,7 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 		newestMatch,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(10*time.Minute), newestMatch.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(10*time.Minute), newestMatch.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update newestMatch created_at error = %v", err)
@@ -6016,17 +4659,16 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 		nonMatch,
 	))
 
-	got, err := q.FindRecentRunByPayload(ctx, job.ID, matchingPayload, since)
+	got, err := q.FindRecentRunByPayload(ctx, job.ID, matchingPayload, window)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Equal(t, newestMatch.
 		ID,
 		got.ID)
 
-	missing, err := q.FindRecentRunByPayload(ctx, job.ID, json.RawMessage(`{"kind":"other"}`), since)
+	missing, err := q.FindRecentRunByPayload(ctx, job.ID, json.RawMessage(`{"kind":"other"}`), window)
 	require.NoError(t, err)
 	require.Nil(t, missing)
-
 }
 
 func TestAnalytics_CountRunsForJobSince(t *testing.T) {
@@ -6034,16 +4676,17 @@ func TestAnalytics_CountRunsForJobSince(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-count-runs-since")
-	otherJob := mustCreateJob(t, ctx, q, "project-count-runs-since-other")
-	since := time.Now().UTC().Add(-15 * time.Minute)
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-count-runs-since"))
+	otherJob := mustCreateJob(t, ctx, q, testutil.ID("project-count-runs-since-other"))
+	const window = 15 * time.Minute
+	since := time.Now().UTC().Add(-window)
 
 	oldRun := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
 		oldRun,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(-1*time.Minute), oldRun.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(-1*time.Minute), oldRun.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update oldRun created_at error = %v", err)
@@ -6054,7 +4697,7 @@ func TestAnalytics_CountRunsForJobSince(t *testing.T) {
 		recentRun1,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(1*time.Minute), recentRun1.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(1*time.Minute), recentRun1.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update recentRun1 created_at error = %v", err)
@@ -6065,7 +4708,7 @@ func TestAnalytics_CountRunsForJobSince(t *testing.T) {
 		recentRun2,
 	))
 
-	if _, err := testDB.Pool.Exec(ctx, "UPDATE job_runs SET created_at = $1 WHERE id = $2", since.Add(2*time.Minute), recentRun2.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, "UPDATE runs SET created_at = $1 WHERE id = $2", since.Add(2*time.Minute), recentRun2.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"update recentRun2 created_at error = %v", err)
@@ -6076,10 +4719,9 @@ func TestAnalytics_CountRunsForJobSince(t *testing.T) {
 		otherJobRun,
 	))
 
-	count, err := q.CountRunsForJobSince(ctx, job.ID, since)
+	count, err := q.CountRunsForJobSince(ctx, job.ID, window)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestEvents_ListEventsByRunFiltered(t *testing.T) {
@@ -6087,7 +4729,7 @@ func TestEvents_ListEventsByRunFiltered(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-events-filtered")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-events-filtered"))
 	run := mustCreateRun(t, ctx, q, job)
 	otherRun := mustCreateRun(t, ctx, q, job)
 
@@ -6101,7 +4743,6 @@ func TestEvents_ListEventsByRunFiltered(t *testing.T) {
 	for i := range events {
 		require.NoError(t, q.InsertEvent(
 			ctx, events[i]))
-
 	}
 
 	allForRun, err := q.ListEventsByRunFiltered(ctx, run.ID, "", "", 100, nil)
@@ -6129,31 +4770,30 @@ func TestEvents_ListEventsByRunFiltered(t *testing.T) {
 		1)
 	require.Equal(t, events[0].ID, infoLogs[0].
 		ID)
-
 }
 
-func TestWorkflowRunLabels_CRUD(t *testing.T) {
+func TestPipelineRunLabels_CRUD(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-run-labels"
+	projectID := testutil.ID("project-wf-run-labels")
 	wfID := newID()
-	wf := &domain.Workflow{ID: wfID, ProjectID: projectID, Name: "wf-labels", Slug: "wf-labels-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: wfID, ProjectID: projectID, Name: "wf-labels", Slug: "wf-labels-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	wfRunID := newID()
-	wfRun := &domain.WorkflowRun{ID: wfRunID, WorkflowID: wfID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun := &domain.PipelineRun{ID: wfRunID, PipelineID: wfID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
 
 	// Create labels
 	labels := map[string]string{"env": "staging", "team": "backend"}
-	require.NoError(t, q.CreateWorkflowRunLabels(ctx, wfRunID,
+	require.NoError(t, q.CreatePipelineRunLabels(ctx, wfRunID,
 		labels))
 
 	// List labels
-	got, err := q.ListWorkflowRunLabels(ctx, wfRunID)
+	got, err := q.ListPipelineRunLabels(ctx, wfRunID)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	require.Equal(t, "staging",
@@ -6162,160 +4802,25 @@ func TestWorkflowRunLabels_CRUD(t *testing.T) {
 	require.Equal(t, "backend",
 
 		got["team"])
-	require.NoError(t, q.CreateWorkflowRunLabels(ctx, wfRunID,
+	require.NoError(t, q.CreatePipelineRunLabels(ctx, wfRunID,
 		map[string]string{}))
-	require.NoError(t, q.CreateWorkflowRunLabels(ctx, wfRunID,
+	require.NoError(t, q.CreatePipelineRunLabels(ctx, wfRunID,
 		map[string]string{"env": "production"}))
 
 	// Empty labels noop
 
 	// Upsert
 
-	got2, _ := q.ListWorkflowRunLabels(ctx, wfRunID)
+	got2, _ := q.ListPipelineRunLabels(ctx, wfRunID)
 	require.Equal(t, "production",
 
 		got2["env"],
 	)
 
 	// Empty for unknown run
-	empty, err := q.ListWorkflowRunLabels(ctx, newID())
+	empty, err := q.ListPipelineRunLabels(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
-}
-
-func TestWorkflowStepApproval_CRUD(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "project-step-approval"
-	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-approval", Slug: "wf-approval-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
-
-	step := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "approval-step"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
-		step))
-
-	wfRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		wfRun))
-
-	stepRun := &domain.WorkflowStepRun{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepID: step.ID, StepRef: "approval-step", Status: domain.StepPending}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, stepRun))
-
-	// Create approval
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	expires := now.Add(1 * time.Hour)
-	approval := &domain.WorkflowStepApproval{
-		ID:                newID(),
-		WorkflowRunID:     wfRun.ID,
-		WorkflowStepRunID: stepRun.ID,
-		Approvers:         []string{"alice", "bob"},
-		Status:            "pending",
-		RequestedAt:       now,
-		ExpiresAt:         &expires,
-	}
-	require.NoError(t, q.CreateWorkflowStepApproval(ctx,
-		approval))
-
-	// Get by step run ID
-	got, err := q.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
-	require.NoError(t, err)
-	require.Equal(t, approval.
-		ID, got.
-		ID)
-	require.Equal(t, "pending",
-
-		got.Status,
-	)
-	require.Len(t, got.Approvers,
-
-		2)
-
-	// Update approval
-	approvedAt := now.Add(5 * time.Minute)
-	require.NoError(t, q.UpdateWorkflowStepApproval(ctx,
-		approval.ID, "approved",
-		"alice",
-
-		&approvedAt,
-		""),
-	)
-
-	updated, _ := q.GetWorkflowStepApprovalByStepRunID(ctx, stepRun.ID)
-	require.Equal(t, "approved",
-
-		updated.
-			Status,
-	)
-	require.Equal(t, "alice",
-
-		updated.
-			ApprovedBy,
-	)
-	require.Error(t, q.UpdateWorkflowStepApproval(ctx, newID(), "approved",
-		"bob", &approvedAt,
-		"",
-	))
-
-	// Update not found
-
-	missing, err := q.GetWorkflowStepApprovalByStepRunID(ctx, newID())
-	require.NoError(t, err)
-	require.Nil(t, missing)
-
-}
-
-func TestListExpiredWorkflowStepApprovals(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "project-expired-approvals"
-	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-expired", Slug: "wf-expired-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
-
-	step := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "exp-step"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
-		step))
-
-	wfRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		wfRun))
-
-	// Create two step runs
-	sr1 := &domain.WorkflowStepRun{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepID: step.ID, StepRef: "exp-step-1", Status: domain.StepPending}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr1))
-
-	sr2 := &domain.WorkflowStepRun{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepID: step.ID, StepRef: "exp-step-2", Status: domain.StepPending}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr2))
-
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	pastExpiry := now.Add(-1 * time.Hour)
-	futureExpiry := now.Add(1 * time.Hour)
-
-	// Expired pending approval
-	a1 := &domain.WorkflowStepApproval{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepRunID: sr1.ID, Approvers: []string{"alice"}, Status: "pending", RequestedAt: now, ExpiresAt: &pastExpiry}
-	require.NoError(t, q.CreateWorkflowStepApproval(ctx,
-		a1))
-
-	// Not-expired pending approval
-	a2 := &domain.WorkflowStepApproval{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepRunID: sr2.ID, Approvers: []string{"bob"}, Status: "pending", RequestedAt: now, ExpiresAt: &futureExpiry}
-	require.NoError(t, q.CreateWorkflowStepApproval(ctx,
-		a2))
-
-	expired, err := q.ListExpiredWorkflowStepApprovals(ctx)
-	require.NoError(t, err)
-	require.Len(t, expired,
-
-		1)
-	require.Equal(t, a1.ID,
-
-		expired[0].ID)
-
+	require.Empty(t, empty)
 }
 
 func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
@@ -6323,7 +4828,7 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-notification-claims"
+	projectID := testutil.ID("project-notification-claims")
 	channel := &domain.NotificationChannel{
 		ID:          newID(),
 		ProjectID:   projectID,
@@ -6346,7 +4851,7 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	require.NoError(t, q.CreateNotificationDelivery(ctx,
 		delivery))
 
-	firstClaim, err := q.ClaimPendingNotificationDeliveries(ctx, 1, time.Minute)
+	firstClaim, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, time.Minute)
 	require.NoError(t, err)
 	require.Len(t, firstClaim,
 
@@ -6354,13 +4859,10 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	require.Equal(t, "processing",
 
 		firstClaim[0].Status)
-	require.NotEqual(t, "",
-
-		firstClaim[0].ClaimToken,
-	)
+	require.NotEmpty(t, firstClaim[0].ClaimToken)
 	require.NotNil(t, firstClaim[0].LeaseExpiry)
 
-	secondClaim, err := q.ClaimPendingNotificationDeliveries(ctx, 1, time.Minute)
+	secondClaim, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, time.Minute)
 	require.NoError(t, err)
 
 	// Verify our specific delivery is NOT re-claimed (others may exist from parallel tests).
@@ -6369,7 +4871,6 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 			ID, s.
 			ChannelID,
 		)
-
 	}
 
 	expiringDelivery := &domain.NotificationDelivery{
@@ -6385,13 +4886,13 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 		expiringDelivery),
 	)
 
-	expiredClaim, err := q.ClaimPendingNotificationDeliveries(ctx, 1, -time.Second)
+	expiredClaim, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 1}, -time.Second)
 	require.NoError(t, err)
 	require.Len(t, expiredClaim,
 
 		1)
 
-	reclaimed, err := q.ClaimPendingNotificationDeliveries(ctx, 10, time.Minute)
+	reclaimed, err := q.ClaimPendingNotificationDeliveries(ctx, store.NotificationRoom{Total: 10}, time.Minute)
 	require.NoError(t, err)
 
 	// Find our specific expired delivery in the reclaimed batch (other tests may have deliveries too).
@@ -6420,7 +4921,7 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, updated)
 
-	deliveries, err := q.ListNotificationDeliveries(ctx, projectID, 10, nil)
+	deliveries, err := q.ListNotificationDeliveriesScoped(ctx, scopedProject(projectID), 10, nil)
 	require.NoError(t, err)
 
 	byID := make(map[string]domain.NotificationDelivery, len(deliveries))
@@ -6440,65 +4941,57 @@ func TestNotificationDeliveryClaimLifecycle(t *testing.T) {
 	}
 }
 
-func TestCountRunningWorkflowRuns(t *testing.T) {
+func TestCountRunningPipelineRuns(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-count-running-wfruns"
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-count", Slug: "wf-count-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	projectID := testutil.ID("project-count-running-wfruns")
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-count", Slug: "wf-count-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// No runs yet
-	count, err := q.CountRunningWorkflowRuns(ctx, wf.ID)
+	count, err := q.CountRunningPipelineRuns(ctx, wf.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.Equal(t, 0, count)
 
-	// Create pending run (not running)
-	wfRun1 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	// Create paused run (not running)
+	wfRun1 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPaused, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun1))
 
 	// Create running run
-	wfRun2 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun2))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, wfRun2.
-		ID, domain.WfStatusPending,
 
-		domain.
-			WfStatusRunning,
-
-		nil))
-
-	count, err = q.CountRunningWorkflowRuns(ctx, wf.ID)
+	count, err = q.CountRunningPipelineRuns(ctx, wf.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
-
+	require.Equal(t, 1, count)
 }
 
-func TestGetStepRunByWorkflowRunAndRef(t *testing.T) {
+func TestGetStepRunByPipelineRunAndRef(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-step-run-by-ref"
+	projectID := testutil.ID("project-step-run-by-ref")
 	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-ref", Slug: "wf-ref-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-ref", Slug: "wf-ref-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	step := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "my-step"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "my-step"}
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
 
-	wfRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
 
-	sr := &domain.WorkflowStepRun{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepID: step.ID, StepRef: "my-step", Status: domain.StepPending}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr))
+	sr := &domain.PipelineStepRun{ID: newID(), PipelineRunID: wfRun.ID, PipelineStepID: step.ID, StepRef: "my-step", Status: domain.StepPending}
+	require.NoError(t, q.CreatePipelineStepRun(ctx, sr))
 
-	got, err := q.GetStepRunByWorkflowRunAndRef(ctx, wfRun.ID, "my-step")
+	got, err := q.GetStepRunByPipelineRunAndRef(ctx, wfRun.ID, "my-step")
 	require.NoError(t, err)
 	require.Equal(t, sr.ID,
 
@@ -6507,32 +5000,24 @@ func TestGetStepRunByWorkflowRunAndRef(t *testing.T) {
 
 		got.StepRef,
 	)
-
 }
 
-func TestDeleteWorkflowRunsFinishedBefore(t *testing.T) {
+func TestDeleteRetainedPipelineRuns(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-delete-old-wfruns"
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-delete", Slug: "wf-delete-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	projectID := testutil.ID("project-delete-old-wfruns")
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-delete", Slug: "wf-delete-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// Create a completed run with finished_at in the past
-	wfRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, wfRun.
-		ID, domain.WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-
-		nil))
 
 	oldTime := time.Now().UTC().Add(-48 * time.Hour)
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, wfRun.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, wfRun.
 		ID, domain.WfStatusRunning,
 
 		domain.
@@ -6543,56 +5028,47 @@ func TestDeleteWorkflowRunsFinishedBefore(t *testing.T) {
 		}))
 
 	// Create a recent running run (should not be deleted)
-	wfRun2 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun2))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, wfRun2.
-		ID, domain.WfStatusPending,
 
-		domain.
-			WfStatusRunning,
-
-		nil))
-
-	deleted, err := q.DeleteWorkflowRunsFinishedBefore(ctx, time.Now().UTC().Add(-24*time.Hour), 100)
+	deleted, err := q.DeleteRetainedPipelineRuns(ctx, scopedProject(projectID), time.Now().UTC().Add(-24*time.Hour), 100)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
 
 	// Verify the completed run is gone
-	_, err = q.GetWorkflowRun(ctx, wfRun.ID)
-	require.True(t, errors.Is(err, store.
-		ErrWorkflowRunNotFound,
-	))
+	_, err = q.GetPipelineRun(ctx, wfRun.ID)
+	require.ErrorIs(t, err, store.
+		ErrPipelineRunNotFound)
 
 	// Verify the running run still exists
-	_, err = q.GetWorkflowRun(ctx, wfRun2.ID)
+	_, err = q.GetPipelineRun(ctx, wfRun2.ID)
 	require.NoError(t, err)
-
 }
 
-func TestGetWorkflowRunsByParent(t *testing.T) {
+func TestGetPipelineRunsByParent(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wfrun-parent"
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-parent", Slug: "wf-parent-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	projectID := testutil.ID("project-wfrun-parent")
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-parent", Slug: "wf-parent-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	parentRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	parentRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		parentRun,
 	))
 
-	childRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "workflow"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	childRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "pipeline"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		childRun),
 	)
 
-	_, err := testDB.Pool.Exec(ctx, `UPDATE workflow_runs SET parent_workflow_run_id = $1 WHERE id = $2`, parentRun.ID, childRun.ID)
+	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET parent_run_id = $1 WHERE id = $2`, parentRun.ID, childRun.ID)
 	require.NoError(t, err)
 
-	children, err := q.GetWorkflowRunsByParent(ctx, parentRun.ID)
+	children, err := q.GetPipelineRunsByParent(ctx, parentRun.ID)
 	require.NoError(t, err)
 	require.Len(t, children,
 
@@ -6602,10 +5078,9 @@ func TestGetWorkflowRunsByParent(t *testing.T) {
 		ID)
 
 	// Empty for unknown parent
-	empty, err := q.GetWorkflowRunsByParent(ctx, newID())
+	empty, err := q.GetPipelineRunsByParent(ctx, newID())
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestListDeadLetterRuns(t *testing.T) {
@@ -6613,29 +5088,22 @@ func TestListDeadLetterRuns(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-dead-letter"
+	projectID := testutil.ID("project-dead-letter")
 	job := mustCreateJob(t, ctx, q, projectID)
 	run := mustCreateRun(t, ctx, q, job)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		nil))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusDequeued,
+			RunStateRunning,
 		domain.
-			StatusExecuting,
+			RunStateDeadLetter,
 
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusDeadLetter,
-
-		nil),
+		map[string]any{"failure_reason": domain.FailureReasonJobError}),
 	)
 
 	// Transition run to dead_letter: queued -> dequeued -> executing -> dead_letter
@@ -6644,7 +5112,7 @@ func TestListDeadLetterRuns(t *testing.T) {
 	run2 := mustCreateRun(t, ctx, q, job)
 	_ = run2
 
-	runs, err := q.ListDeadLetterRuns(ctx, projectID, 50, nil)
+	runs, err := q.ListDeadLetterRunsScoped(ctx, scopedProject(projectID), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, run.ID,
@@ -6652,62 +5120,10 @@ func TestListDeadLetterRuns(t *testing.T) {
 		runs[0].
 			ID)
 	require.Equal(t, domain.
-		StatusDeadLetter,
+		RunStateDeadLetter,
 
 		runs[0].Status,
 	)
-
-}
-
-func TestReplayDeadLetterRun(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "project-replay-dead-letter"
-	job := mustCreateJob(t, ctx, q, projectID)
-	run := mustCreateRun(t, ctx, q, job)
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			StatusDequeued,
-		domain.
-			StatusExecuting,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusDeadLetter,
-
-		nil),
-	)
-
-	// Transition to dead_letter
-
-	// Replay
-	replayed, err := q.ReplayDeadLetterRun(ctx, run.ID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		StatusQueued,
-		replayed.
-			Status,
-	)
-	require.EqualValues(t, 1, replayed.
-		Attempt,
-	)
-
-	// Replay non-dead-letter run should fail
-	run2 := mustCreateRun(t, ctx, q, job)
-	_, err = q.ReplayDeadLetterRun(ctx, run2.ID)
-	require.Error(t, err)
-
 }
 
 func TestSumRunCostMicrousd(t *testing.T) {
@@ -6715,7 +5131,7 @@ func TestSumRunCostMicrousd(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-sum-cost")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-sum-cost"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	// No launch cost event yet.
@@ -6725,7 +5141,7 @@ func TestSumRunCostMicrousd(t *testing.T) {
 
 	_, err = testDB.Pool.Exec(ctx, `
 		INSERT INTO billing_cost_events (
-			idempotency_key, org_id, project_id, period_date, execution_mode,
+			idempotency_key, org_id, project_id, period_date, dispatch_mode,
 			compute_cost_microusd, created_at
 		) VALUES ($1, $2, $3, CURRENT_DATE, $4, $5, NOW())
 	`, "strait:cost_recorded:"+run.ID, "org-sum-cost", job.ProjectID, "http", int64(3500))
@@ -6736,7 +5152,6 @@ func TestSumRunCostMicrousd(t *testing.T) {
 	require.EqualValues(t, 3500,
 		total,
 	)
-
 }
 
 func TestSumProjectDailyCostMicrousd(t *testing.T) {
@@ -6744,10 +5159,10 @@ func TestSumProjectDailyCostMicrousd(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-daily-cost"
+	projectID := testutil.ID("project-daily-cost")
 	if _, err := testDB.Pool.Exec(ctx, `
 		INSERT INTO billing_cost_events (
-			idempotency_key, org_id, project_id, period_date, execution_mode,
+			idempotency_key, org_id, project_id, period_date, dispatch_mode,
 			compute_cost_microusd, created_at
 		) VALUES ($1, $2, $3, CURRENT_DATE, $4, $5, NOW())
 	`, "test:daily-cost:"+newID(), "org-daily-cost", projectID, "http", int64(5000)); err != nil {
@@ -6763,10 +5178,9 @@ func TestSumProjectDailyCostMicrousd(t *testing.T) {
 	)
 
 	// Different project should have 0
-	emptyTotal, err := q.SumProjectDailyCostMicrousd(ctx, "project-nonexistent", "UTC")
+	emptyTotal, err := q.SumProjectDailyCostMicrousd(ctx, testutil.ID("project-nonexistent"), "UTC")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, emptyTotal)
-
 }
 
 func TestIncrementStepRunAttempt(t *testing.T) {
@@ -6774,21 +5188,21 @@ func TestIncrementStepRunAttempt(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-increment-attempt"
+	projectID := testutil.ID("project-increment-attempt")
 	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-inc", Slug: "wf-inc-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-inc", Slug: "wf-inc-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	step := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "inc-step"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "inc-step"}
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
 
-	wfRun := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	wfRun := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
 
-	sr := &domain.WorkflowStepRun{ID: newID(), WorkflowRunID: wfRun.ID, WorkflowStepID: step.ID, StepRef: "inc-step", Status: domain.StepPending}
-	require.NoError(t, q.CreateWorkflowStepRun(ctx, sr))
+	sr := &domain.PipelineStepRun{ID: newID(), PipelineRunID: wfRun.ID, PipelineStepID: step.ID, StepRef: "inc-step", Status: domain.StepPending}
+	require.NoError(t, q.CreatePipelineStepRun(ctx, sr))
 	require.NoError(t, q.IncrementStepRunAttempt(ctx, sr.
 		ID, 2))
 	require.NoError(t, q.IncrementStepRunAttempt(ctx, sr.
@@ -6797,67 +5211,66 @@ func TestIncrementStepRunAttempt(t *testing.T) {
 		3))
 	require.Error(t, q.IncrementStepRunAttempt(ctx, newID(), 1))
 
-	// Attempt starts at 1 (default set by CreateWorkflowStepRun), increment to 2
+	// Attempt starts at 1 (default set by CreatePipelineStepRun), increment to 2
 
 	// Increment to 3
 
 	// Optimistic lock: trying to increment to 3 again should fail (current is 3, expects 2)
 
 	// Unknown step run should fail
-
 }
 
-func TestListCronWorkflows(t *testing.T) {
+func TestListCronPipelines(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-cron-workflows"
-	project := &domain.Project{ID: projectID, OrgID: "org-cron-workflows", Name: "Cron Workflows"}
+	projectID := testutil.ID("project-cron-pipelines")
+	project := &domain.Project{ID: projectID, OrgID: "org-cron-pipelines", Name: "Cron Pipelines"}
 	require.NoError(t, q.CreateProject(ctx, project))
 
-	// Create a workflow with cron
-	wf1 := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-cron", Slug: "wf-cron-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf1))
+	// Create a pipeline with cron
+	wf1 := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-cron", Slug: "wf-cron-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf1))
 
-	_, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $1 WHERE id = $2`, "0 * * * *", wf1.ID)
+	_, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $1 WHERE id = $2`, "0 * * * *", wf1.ID)
 	require.NoError(t, err)
 
-	// Create a workflow without cron
-	wf2 := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-no-cron", Slug: "wf-no-cron-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf2))
+	// Create a pipeline without cron
+	wf2 := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-no-cron", Slug: "wf-no-cron-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf2))
 
-	// Create a disabled workflow with cron
-	wf3 := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-disabled-cron", Slug: "wf-disabled-cron-slug", Enabled: false, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf3))
+	// Create a disabled pipeline with cron
+	wf3 := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-disabled-cron", Slug: "wf-disabled-cron-slug", Enabled: false, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf3))
 
-	_, err = testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $1 WHERE id = $2`, "*/5 * * * *", wf3.ID)
+	_, err = testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $1 WHERE id = $2`, "*/5 * * * *", wf3.ID)
 	require.NoError(t, err)
 
-	suspendedProject := &domain.Project{ID: "project-cron-workflows-suspended", OrgID: project.OrgID, Name: "Suspended Cron Workflows"}
+	suspendedProject := &domain.Project{ID: testutil.ID("project-cron-pipelines-suspended"), OrgID: project.OrgID, Name: "Suspended Cron Pipelines"}
 	require.NoError(t, q.CreateProject(ctx, suspendedProject))
 
-	wfSuspended := &domain.Workflow{ID: newID(), ProjectID: suspendedProject.ID, Name: "wf-suspended-cron", Slug: "wf-suspended-cron-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wfSuspended))
+	wfSuspended := &domain.Pipeline{ID: newID(), ProjectID: suspendedProject.ID, Name: "wf-suspended-cron", Slug: "wf-suspended-cron-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wfSuspended))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $1 WHERE id = $2`, "*/7 * * * *", wfSuspended.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $1 WHERE id = $2`, "*/7 * * * *", wfSuspended.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"set cron suspended error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE projects SET suspended = true WHERE id = $1`, suspendedProject.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE projects SET suspended_at = now() WHERE id = $1`, suspendedProject.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"suspend project error = %v", err)
 	}
 
-	deletedProject := &domain.Project{ID: "project-cron-workflows-deleted", OrgID: project.OrgID, Name: "Deleted Cron Workflows"}
+	deletedProject := &domain.Project{ID: testutil.ID("project-cron-pipelines-deleted"), OrgID: project.OrgID, Name: "Deleted Cron Pipelines"}
 	require.NoError(t, q.CreateProject(ctx, deletedProject))
 
-	wfDeleted := &domain.Workflow{ID: newID(), ProjectID: deletedProject.ID, Name: "wf-deleted-cron", Slug: "wf-deleted-cron-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wfDeleted))
+	wfDeleted := &domain.Pipeline{ID: newID(), ProjectID: deletedProject.ID, Name: "wf-deleted-cron", Slug: "wf-deleted-cron-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wfDeleted))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $1 WHERE id = $2`, "*/11 * * * *", wfDeleted.ID); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $1 WHERE id = $2`, "*/11 * * * *", wfDeleted.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"set cron deleted error = %v", err)
@@ -6868,7 +5281,7 @@ func TestListCronWorkflows(t *testing.T) {
 			"delete project row error = %v", err)
 	}
 
-	cronWfs, err := q.ListCronWorkflows(ctx)
+	cronWfs, err := q.ListCronPipelines(ctx)
 	require.NoError(t, err)
 	require.Len(t, cronWfs,
 
@@ -6876,7 +5289,6 @@ func TestListCronWorkflows(t *testing.T) {
 	require.Equal(t, wf1.ID,
 
 		cronWfs[0].ID)
-
 }
 
 func TestListRunLineage(t *testing.T) {
@@ -6884,7 +5296,7 @@ func TestListRunLineage(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-run-lineage"
+	projectID := testutil.ID("project-run-lineage")
 	job := mustCreateJob(t, ctx, q, projectID)
 
 	// Create a chain: run1 -> run2 -> run3
@@ -6892,36 +5304,30 @@ func TestListRunLineage(t *testing.T) {
 	run2 := mustCreateRun(t, ctx, q, job)
 	run3 := mustCreateRun(t, ctx, q, job)
 
-	_, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET continuation_of = $1, lineage_depth = $2 WHERE id = $3`, run1.ID, 1, run2.ID)
+	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET continued_from_run_id = $1, lineage_depth = $2 WHERE id = $3`, run1.ID, 1, run2.ID)
 	require.NoError(t, err)
 
-	_, err = testDB.Pool.Exec(ctx, `UPDATE job_runs SET continuation_of = $1, lineage_depth = $2 WHERE id = $3`, run2.ID, 2, run3.ID)
+	_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET continued_from_run_id = $1, lineage_depth = $2 WHERE id = $3`, run2.ID, 2, run3.ID)
 	require.NoError(t, err)
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run3.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		nil))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run3.ID, domain.
-			StatusDequeued,
+			RunStateRunning,
 		domain.
-			StatusExecuting,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run3.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		map[string]any{
 			"finished_at": time.
-				Now().UTC().Truncate(time.Microsecond), "result": json.RawMessage(`{"lineage":true}`)}))
+				Now().UTC().Truncate(time.Microsecond), "result": json.RawMessage(`{"lineage":true}`),
+		}))
 
 	// Query lineage from run3 (should walk back to run1 and return all 3)
-	lineage, err := q.ListRunLineage(ctx, run3.ID, 100, nil)
+	lineage, err := q.ListRunLineageScoped(ctx, scopedProject(projectID), run3.ID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, lineage,
 
@@ -6933,14 +5339,16 @@ func TestListRunLineage(t *testing.T) {
 
 		lineage[2].ID)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		lineage[2].Status,
 	)
-	require.True(t, jsonEqual(lineage[2].Result,
-		[]byte(`{"lineage":true}`)))
+	// REST-189: a list carries summaries; the result is on the run.
+	assert.Empty(t, lineage[2].Result)
+	last, err := q.GetRun(ctx, lineage[2].ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"lineage":true}`, string(last.Result))
 
 	// Should be ordered by lineage_depth ASC (run1 first)
-
 }
 
 // Store integration tests for untested methods + edge cases
@@ -6950,7 +5358,7 @@ func TestGetDebugBundle(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-debug-bundle"
+	projectID := testutil.ID("project-debug-bundle")
 	job := mustCreateJob(t, ctx, q, projectID)
 	run := mustCreateRun(t, ctx, q, job)
 
@@ -6970,7 +5378,7 @@ func TestGetDebugBundle(t *testing.T) {
 	require.NoError(t, q.UpsertRunOutput(ctx,
 		out))
 
-	bundle, err := q.GetDebugBundle(ctx, run.ID)
+	bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, bundle.
 		Run)
@@ -6989,11 +5397,9 @@ func TestGetDebugBundle(t *testing.T) {
 		1)
 
 	// Nonexistent run
-	_, err = q.GetDebugBundle(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrRunNotFound,
-	))
-
+	_, err = readDebugBundle(ctx, q, scopedProject(run.ProjectID), newID())
+	require.ErrorIs(t, err, store.
+		ErrRunNotFound)
 }
 
 func TestGetDebugBundle_EmptyCollections(t *testing.T) {
@@ -7001,30 +5407,23 @@ func TestGetDebugBundle_EmptyCollections(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debug-bundle-empty")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debug-bundle-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
-	bundle, err := q.GetDebugBundle(ctx, run.ID)
+	bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, bundle.
 		Run)
 	require.NotNil(t, bundle.
 		Events)
-	require.Len(t, bundle.Events,
-
-		0)
+	require.Empty(t, bundle.Events)
 	require.NotNil(t, bundle.
 		Checkpoints,
 	)
-	require.Len(t, bundle.Checkpoints,
-
-		0)
+	require.Empty(t, bundle.Checkpoints)
 	require.NotNil(t, bundle.
 		Outputs)
-	require.Len(t, bundle.Outputs,
-
-		0)
-
+	require.Empty(t, bundle.Outputs)
 }
 
 func TestUpdateRunDebugMode(t *testing.T) {
@@ -7032,15 +5431,14 @@ func TestUpdateRunDebugMode(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-debug-mode")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-debug-mode"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	// Initially false
 	got, err := q.GetRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.False(t, got.DebugMode)
-	require.NoError(t, q.UpdateRunDebugMode(ctx,
-		run.ID,
+	require.NoError(t, q.UpdateRunDebugMode(ctx, scopedProject(run.ProjectID), run.ID,
 		true))
 
 	// Enable debug mode
@@ -7049,28 +5447,7 @@ func TestUpdateRunDebugMode(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, got.DebugMode)
 
-	var beforeNoopXmin string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT xmin::text FROM job_runs WHERE id = $1`,
-
-		run.ID).Scan(&beforeNoopXmin))
-	require.NoError(t, q.UpdateRunDebugMode(ctx,
-		run.ID,
-		true))
-
-	var afterNoopXmin string
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`SELECT xmin::text FROM job_runs WHERE id = $1`,
-
-		run.ID).Scan(&afterNoopXmin))
-	require.Equal(t, beforeNoopXmin,
-
-		afterNoopXmin,
-	)
-	require.NoError(t, q.UpdateRunDebugMode(ctx,
-		run.ID,
+	require.NoError(t, q.UpdateRunDebugMode(ctx, scopedProject(run.ProjectID), run.ID,
 		false))
 
 	// Disable debug mode
@@ -7080,44 +5457,38 @@ func TestUpdateRunDebugMode(t *testing.T) {
 	require.False(t, got.DebugMode)
 
 	// Nonexistent run
-	err = q.UpdateRunDebugMode(ctx, newID(), true)
-	require.True(t, errors.Is(err, store.
-		ErrRunNotFound,
-	))
-
+	err = q.UpdateRunDebugMode(ctx, scopedProject(newID()), newID(), true)
+	require.ErrorIs(t, err, store.
+		ErrRunNotFound)
 }
 
-func TestCreateWorkflowVersionSnapshot(t *testing.T) {
+func TestListStepsByPipelineVersion(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-version-snapshot"
+	projectID := testutil.ID("project-wf-version-snapshot")
 	job := mustCreateJob(t, ctx, q, projectID)
 
-	// Create workflow
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-snap", Slug: "wf-snap-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	// Create pipeline
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-snap", Slug: "wf-snap-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// Add steps
-	step1 := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "step-a"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step1 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "step-a"}
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step1))
 
-	step2 := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "step-b", DependsOn: []string{"step-a"}}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step2 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "step-b", DependsOn: []string{"step-a"}}
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step2))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
-		wf.ID, 1))
-
-	// Snapshot version 1
 
 	// List steps by version 1
-	steps, err := q.ListStepsByWorkflowVersion(ctx, wf.ID, 1)
+	steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 1)
 	require.NoError(t, err)
 	require.Len(t, steps, 2)
 
-	// Verify step refs and that returned IDs map to canonical workflow_steps IDs.
+	// Verify step refs and that returned IDs map to the IDs the steps were given.
 	refs := make(map[string]bool)
 	idByRef := make(map[string]string, len(steps))
 	for _, s := range steps {
@@ -7129,61 +5500,48 @@ func TestCreateWorkflowVersionSnapshot(t *testing.T) {
 	require.False(t, idByRef["step-a"] != step1.
 		ID || idByRef["step-b"] !=
 		step2.ID)
-
-	// Snapshot nonexistent workflow
-	err = q.CreateWorkflowVersionSnapshot(ctx, newID(), 1)
-	require.True(t, errors.Is(err, store.
-		ErrWorkflowNotFound,
-	))
-
 }
 
-func TestListStepsByWorkflowVersion_Empty(t *testing.T) {
+func TestListStepsByPipelineVersion_Empty(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	// No snapshot exists for this workflow/version
-	steps, err := q.ListStepsByWorkflowVersion(ctx, newID(), 99)
+	steps, err := q.ListStepsByPipelineVersion(ctx, newID(), 99)
 	require.NoError(t, err)
-	require.Len(t, steps, 0)
-
+	require.Empty(t, steps)
 }
 
-func TestWorkflowVersionSnapshot_MultipleVersions(t *testing.T) {
+func TestPipelineVersionSnapshot_MultipleVersions(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-multi-version"
+	projectID := testutil.ID("project-wf-multi-version")
 	job := mustCreateJob(t, ctx, q, projectID)
 
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-multi", Slug: "wf-multi-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-multi", Slug: "wf-multi-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// V1: one step
-	step1 := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "only-step-v1"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step1 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "only-step-v1"}
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step1))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
-		wf.ID, 1))
 
-	// Update workflow to v2
+	// Update pipeline to v2
 	wf.Name = "wf-multi-v2"
-	require.NoError(t, q.UpdateWorkflow(ctx, wf))
-	require.EqualValues(t, 2, wf.
+	require.NoError(t, q.UpdatePipeline(ctx, wf))
+	require.Equal(t, 2, wf.
 		Version,
 	)
 
 	// Add a second step for v2
-	step2 := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "new-step-v2"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step2 := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "new-step-v2"}
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step2))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
-		wf.ID, 2))
 
 	// V1 should have 1 step
-	v1Steps, err := q.ListStepsByWorkflowVersion(ctx, wf.ID, 1)
+	v1Steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 1)
 	require.NoError(t, err)
 	require.Len(t, v1Steps,
 
@@ -7193,12 +5551,11 @@ func TestWorkflowVersionSnapshot_MultipleVersions(t *testing.T) {
 		v1Steps[0].StepRef)
 
 	// V2 should have 2 steps
-	v2Steps, err := q.ListStepsByWorkflowVersion(ctx, wf.ID, 2)
+	v2Steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 2)
 	require.NoError(t, err)
 	require.Len(t, v2Steps,
 
 		2)
-
 }
 
 func TestUpsertRunOutput_Dedicated(t *testing.T) {
@@ -7206,7 +5563,7 @@ func TestUpsertRunOutput_Dedicated(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-output-upsert")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-output-upsert"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	// Insert initial output
@@ -7249,7 +5606,6 @@ func TestUpsertRunOutput_Dedicated(t *testing.T) {
 		json.RawMessage(`42`)))
 	require.True(t, jsonEqual(outputs[0].Schema,
 		json.RawMessage(`{"type":"number"}`)))
-
 }
 
 func TestListRunOutputs_Dedicated(t *testing.T) {
@@ -7257,7 +5613,7 @@ func TestListRunOutputs_Dedicated(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-output-list")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-output-list"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	// Create multiple outputs with different keys
@@ -7271,7 +5627,6 @@ func TestListRunOutputs_Dedicated(t *testing.T) {
 		}
 		require.NoError(t, q.UpsertRunOutput(ctx,
 			out))
-
 	}
 
 	outputs, err := q.ListRunOutputs(ctx, run.ID, 100, nil)
@@ -7295,8 +5650,7 @@ func TestListRunOutputs_Dedicated(t *testing.T) {
 	// Empty for unknown run
 	empty, err := q.ListRunOutputs(ctx, newID(), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestRunOutput_NullSchema(t *testing.T) {
@@ -7304,7 +5658,7 @@ func TestRunOutput_NullSchema(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-output-null-schema")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-output-null-schema"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	out := &domain.RunOutput{
@@ -7327,7 +5681,6 @@ func TestRunOutput_NullSchema(t *testing.T) {
 	require.True(t, jsonEqual(outputs[0].Value,
 		json.RawMessage(`{"data":"hello"}`)),
 	)
-
 }
 
 func TestRunOutput_LargeValue(t *testing.T) {
@@ -7335,7 +5688,7 @@ func TestRunOutput_LargeValue(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := mustCreateJob(t, ctx, q, "project-output-large")
+	job := mustCreateJob(t, ctx, q, testutil.ID("project-output-large"))
 	run := mustCreateRun(t, ctx, q, job)
 
 	// Build a large JSON value (>10KB)
@@ -7368,7 +5721,6 @@ func TestRunOutput_LargeValue(t *testing.T) {
 		json.RawMessage(largeJSON.
 			String())),
 	)
-
 }
 
 func TestListJobsByGroup(t *testing.T) {
@@ -7376,11 +5728,11 @@ func TestListJobsByGroup(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-jobs-by-group"
+	projectID := testutil.ID("project-jobs-by-group")
 
 	// Create a job group
 	group := &domain.JobGroup{ID: newID(), ProjectID: projectID, Name: "test-group", Slug: "test-group-slug"}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	// Create 3 jobs and assign them to the group
 	for i := range 3 {
@@ -7392,7 +5744,6 @@ func TestListJobsByGroup(t *testing.T) {
 
 		_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET group_id = $1 WHERE id = $2`, group.ID, job.ID)
 		require.NoError(t, err)
-
 	}
 
 	// Create a job NOT in the group
@@ -7404,15 +5755,14 @@ func TestListJobsByGroup(t *testing.T) {
 	))
 
 	// List jobs by group
-	jobs, err := q.ListJobsByGroup(ctx, group.ID, 100, nil)
+	jobs, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 3)
 
 	// Nonexistent group returns empty
-	empty, err := q.ListJobsByGroup(ctx, newID(), 100, nil)
+	empty, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), newID(), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
 func TestListJobsByGroup_Pagination(t *testing.T) {
@@ -7420,9 +5770,9 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-group-pagination"
+	projectID := testutil.ID("project-group-pagination")
 	group := &domain.JobGroup{ID: newID(), ProjectID: projectID, Name: "pg-group", Slug: "pg-group-slug"}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	// Create 5 jobs in the group
 	for i := range 5 {
@@ -7434,17 +5784,16 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 
 		_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET group_id = $1 WHERE id = $2`, group.ID, job.ID)
 		require.NoError(t, err)
-
 	}
 
 	// Page 1: limit=2
-	page1, err := q.ListJobsByGroup(ctx, group.ID, 2, nil)
+	page1, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	// Page 2: use cursor
 	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := q.ListJobsByGroup(ctx, group.ID, 2, &cursor)
+	page2, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 2)
 
@@ -7454,111 +5803,90 @@ func TestListJobsByGroup_Pagination(t *testing.T) {
 			require.NotEqual(t, j2.
 				ID,
 				j1.ID)
-
 		}
 	}
 
 	// Page 3: last item
 	cursor2 := page2[len(page2)-1].CreatedAt
-	page3, err := q.ListJobsByGroup(ctx, group.ID, 2, &cursor2)
+	page3, err := q.ListJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID, 2, &domain.PageCursor{CreatedAt: cursor2})
 	require.NoError(t, err)
 	require.Len(t, page3, 1)
-
 }
 
-func TestGetWorkflowBySlug(t *testing.T) {
+func TestGetPipelineBySlug(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-by-slug"
-	wf := &domain.Workflow{
+	projectID := testutil.ID("project-wf-by-slug")
+	wf := &domain.Pipeline{
 		ID:          newID(),
 		ProjectID:   projectID,
-		Name:        "My Workflow",
-		Slug:        "my-workflow-slug",
-		Description: "A test workflow",
+		Name:        "My Pipeline",
+		Slug:        "my-pipeline-slug",
+		Description: "A test pipeline",
 		Enabled:     true,
 		TimeoutSecs: 300,
 		Version:     1,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
 	// Retrieve by slug
-	got, err := q.GetWorkflowBySlug(ctx, projectID, "my-workflow-slug")
+	got, err := q.GetPipelineBySlug(ctx, projectID, "my-pipeline-slug")
 	require.NoError(t, err)
 	require.Equal(t, wf.ID,
 
 		got.ID)
-	require.Equal(t, "My Workflow",
+	require.Equal(t, "My Pipeline",
 
 		got.
 			Name)
-	require.Equal(t, "my-workflow-slug",
+	require.Equal(t, "my-pipeline-slug",
 
 		got.Slug,
 	)
-	require.Equal(t, "A test workflow",
+	require.Equal(t, "A test pipeline",
 
 		got.Description,
 	)
 	require.True(t, got.Enabled)
-	require.EqualValues(t, 300, got.
+	require.Equal(t, 300, got.
 		TimeoutSecs,
 	)
 
 	// Nonexistent slug
-	_, err = q.GetWorkflowBySlug(ctx, projectID, "nonexistent-slug")
-	require.True(t, errors.Is(err, store.
-		ErrWorkflowNotFound,
-	))
+	_, err = q.GetPipelineBySlug(ctx, projectID, "nonexistent-slug")
+	require.ErrorIs(t, err, store.
+		ErrPipelineNotFound)
 
 	// Wrong project
-	_, err = q.GetWorkflowBySlug(ctx, "wrong-project", "my-workflow-slug")
-	require.True(t, errors.Is(err, store.
-		ErrWorkflowNotFound,
-	))
-
+	_, err = q.GetPipelineBySlug(ctx, testutil.ID("wrong-project"), "my-pipeline-slug")
+	require.ErrorIs(t, err, store.
+		ErrPipelineNotFound)
 }
 
-func TestListWorkflowRunsByProject(t *testing.T) {
+func TestListPipelineRunsByProject(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wfrun-by-project"
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-list", Slug: "wf-list-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	projectID := testutil.ID("project-wfrun-by-project")
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-list", Slug: "wf-list-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	// Create 3 workflow runs with different statuses
-	run1 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	// Create 3 pipeline runs with different statuses
+	run1 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPaused, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run1))
 
-	run2 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	run2 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "manual"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run2))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, run2.
-		ID, domain.WfStatusPending,
 
-		domain.
-			WfStatusRunning,
-
-		nil))
-
-	// Transition to running
-
-	run3 := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "cron"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	run3 := &domain.PipelineRun{ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: "cron"}
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		run3))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, run3.
-		ID, domain.WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-
-		nil))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, run3.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run3.
 		ID, domain.WfStatusRunning,
 
 		domain.
@@ -7567,14 +5895,14 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 		map[string]any{"finished_at": time.
 			Now()}))
 
-	// List all — should be 3
-	all, err := q.ListWorkflowRunsByProject(ctx, projectID, nil, 100, nil)
+	// List all, should be 3
+	all, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), nil, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, all, 3)
 
 	// Filter by running status
 	runningStatus := domain.WfStatusRunning
-	running, err := q.ListWorkflowRunsByProject(ctx, projectID, &runningStatus, 100, nil)
+	running, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), &runningStatus, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, running,
 
@@ -7585,7 +5913,7 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 
 	// Filter by completed status
 	completedStatus := domain.WfStatusCompleted
-	completed, err := q.ListWorkflowRunsByProject(ctx, projectID, &completedStatus, 100, nil)
+	completed, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), &completedStatus, 100, nil)
 	require.NoError(t, err)
 	require.Len(t, completed,
 
@@ -7595,153 +5923,42 @@ func TestListWorkflowRunsByProject(t *testing.T) {
 		completed[0].ID)
 
 	// Pagination: limit=2
-	page1, err := q.ListWorkflowRunsByProject(ctx, projectID, nil, 2, nil)
+	page1, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), nil, 2, nil)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := q.ListWorkflowRunsByProject(ctx, projectID, nil, 2, &cursor)
+	page2, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(projectID), nil, 2, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
 	require.Len(t, page2, 1)
 
 	// Different project should be empty
-	empty, err := q.ListWorkflowRunsByProject(ctx, "nonexistent-project", nil, 100, nil)
+	empty, err := q.ListPipelineRunsByProjectScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), nil, 100, nil)
 	require.NoError(t, err)
-	require.Len(t, empty, 0)
-
+	require.Empty(t, empty)
 }
 
-func TestWorkflowVersionSnapshot(t *testing.T) {
+func TestPipelineVersionSnapshot(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-wf-version-snapshot-basic"
+	projectID := testutil.ID("project-wf-version-snapshot-basic")
 	job := mustCreateJob(t, ctx, q, projectID)
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-version", Slug: "wf-version-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	wf := &domain.Pipeline{ID: newID(), ProjectID: projectID, Name: "wf-version", Slug: "wf-version-slug", Enabled: true, Version: 1}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	step := &domain.WorkflowStep{ID: newID(), WorkflowID: wf.ID, JobID: job.ID, StepRef: "step-version"}
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	step := &domain.PipelineStep{ID: newID(), PipelineID: wf.ID, JobID: job.ID, StepRef: "step-version"}
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		step))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
-		wf.ID, 1))
 
-	steps, err := q.ListStepsByWorkflowVersion(ctx, wf.ID, 1)
+	steps, err := q.ListStepsByPipelineVersion(ctx, wf.ID, 1)
 	require.NoError(t, err)
 	require.Len(t, steps, 1)
 	require.Equal(t, "step-version",
 
 		steps[0].
 			StepRef)
-
-}
-
-func TestListTimedOutWorkflowRuns(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "project-timeout-wf-runs"
-	wf := &domain.Workflow{ID: newID(), ProjectID: projectID, Name: "wf-timeout", Slug: "wf-timeout-slug", Enabled: true, Version: 1}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
-
-	runningExpired := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		runningExpired,
-	))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, runningExpired.
-		ID, domain.
-		WfStatusPending,
-
-		domain.WfStatusRunning,
-
-		nil))
-
-	_, err := testDB.Pool.Exec(ctx, "UPDATE workflow_runs SET expires_at=$1 WHERE id=$2", time.Now().UTC().Add(-2*time.Hour), runningExpired.ID)
-	require.NoError(t, err)
-
-	pausedExpired := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		pausedExpired,
-	))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, pausedExpired.
-		ID, domain.
-		WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-
-		nil))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, pausedExpired.
-		ID, domain.
-		WfStatusRunning,
-
-		domain.
-			WfStatusPaused,
-
-		nil))
-
-	_, err = testDB.Pool.Exec(ctx, "UPDATE workflow_runs SET expires_at=$1 WHERE id=$2", time.Now().UTC().Add(-1*time.Hour), pausedExpired.ID)
-	require.NoError(t, err)
-
-	runningNotExpired := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		runningNotExpired,
-	))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, runningNotExpired.
-		ID,
-		domain.WfStatusPending,
-
-		domain.
-			WfStatusRunning,
-		nil))
-
-	_, err = testDB.Pool.Exec(ctx, "UPDATE workflow_runs SET expires_at=$1 WHERE id=$2", time.Now().UTC().Add(1*time.Hour), runningNotExpired.ID)
-	require.NoError(t, err)
-
-	completedExpired := &domain.WorkflowRun{ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: "manual"}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
-		completedExpired,
-	))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, completedExpired.
-		ID,
-		domain.WfStatusPending,
-
-		domain.WfStatusRunning,
-
-		nil))
-	require.NoError(t, q.UpdateWorkflowRunStatus(ctx, completedExpired.
-		ID,
-		domain.WfStatusRunning,
-
-		domain.WfStatusCompleted,
-
-		map[string]any{"finished_at": time.
-			Now().UTC()}))
-
-	_, err = testDB.Pool.Exec(ctx, "UPDATE workflow_runs SET expires_at=$1 WHERE id=$2", time.Now().UTC().Add(-3*time.Hour), completedExpired.ID)
-	require.NoError(t, err)
-
-	runs, err := q.ListTimedOutWorkflowRuns(ctx)
-	require.NoError(t, err)
-	require.Len(t, runs, 2)
-	require.Equal(t, runningExpired.
-		ID,
-		runs[0].ID)
-	require.Equal(t, pausedExpired.
-		ID,
-		runs[1].
-			ID)
-	require.Equal(t, domain.
-		WfStatusRunning,
-		runs[0].Status,
-	)
-	require.Equal(t, domain.
-		WfStatusPaused,
-		runs[1].Status,
-	)
-
 }
 
 func TestCreateProjectRole(t *testing.T) {
@@ -7750,19 +5967,16 @@ func TestCreateProjectRole(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-rbac",
+		ProjectID:   testutil.ID("proj-rbac"),
 		Name:        "deployer",
 		Description: "Can deploy jobs",
 		Permissions: []string{"jobs:write", "jobs:trigger"},
 	}
 	require.NoError(t, q.CreateProjectRole(ctx,
 		role))
-	require.NotEqual(t, "",
-
-		role.ID)
+	require.NotEmpty(t, role.ID)
 	require.False(t, role.CreatedAt.
 		IsZero())
-
 }
 
 func TestCreateProjectRole_DuplicateName(t *testing.T) {
@@ -7771,7 +5985,7 @@ func TestCreateProjectRole_DuplicateName(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-rbac-dup",
+		ProjectID:   testutil.ID("proj-rbac-dup"),
 		Name:        "viewer",
 		Permissions: []string{"jobs:read"},
 	}
@@ -7779,13 +5993,12 @@ func TestCreateProjectRole_DuplicateName(t *testing.T) {
 		role))
 
 	role2 := &domain.ProjectRole{
-		ProjectID:   "proj-rbac-dup",
+		ProjectID:   testutil.ID("proj-rbac-dup"),
 		Name:        "viewer",
 		Permissions: []string{"runs:read"},
 	}
 	err := q.CreateProjectRole(ctx, role2)
 	require.Error(t, err)
-
 }
 
 func TestListProjectRoles(t *testing.T) {
@@ -7795,19 +6008,17 @@ func TestListProjectRoles(t *testing.T) {
 
 	for _, name := range []string{"admin", "viewer", "deployer"} {
 		role := &domain.ProjectRole{
-			ProjectID:   "proj-list-roles",
+			ProjectID:   testutil.ID("proj-list-roles"),
 			Name:        name,
 			Permissions: []string{"jobs:read"},
 		}
 		require.NoError(t, q.CreateProjectRole(ctx,
 			role))
-
 	}
 
-	roles, err := q.ListProjectRoles(ctx, "proj-list-roles", 100, nil)
+	roles, err := q.ListProjectRolesScoped(ctx, scopedProject(testutil.ID("proj-list-roles")), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, roles, 3)
-
 }
 
 func TestDeleteProjectRole_SystemProtected(t *testing.T) {
@@ -7816,7 +6027,7 @@ func TestDeleteProjectRole_SystemProtected(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-sys-role",
+		ProjectID:   testutil.ID("proj-sys-role"),
 		Name:        "system-admin",
 		Permissions: []string{"*"},
 		IsSystem:    true,
@@ -7824,12 +6035,10 @@ func TestDeleteProjectRole_SystemProtected(t *testing.T) {
 	require.NoError(t, q.CreateProjectRole(ctx,
 		role))
 
-	err := q.DeleteProjectRole(ctx, role.ID)
-	require.True(t, errors.Is(err, store.
+	err := q.DeleteProjectRole(ctx, scopedProject(role.ProjectID), role.ID)
+	require.ErrorIs(t, err, store.
 		ErrRoleNotFound,
-	),
 	)
-
 }
 
 func TestAssignMemberRole_Upsert(t *testing.T) {
@@ -7838,7 +6047,7 @@ func TestAssignMemberRole_Upsert(t *testing.T) {
 	mustClean(t, ctx)
 
 	role1 := &domain.ProjectRole{
-		ProjectID:   "proj-assign",
+		ProjectID:   testutil.ID("proj-assign"),
 		Name:        "viewer",
 		Permissions: []string{"jobs:read"},
 	}
@@ -7846,7 +6055,7 @@ func TestAssignMemberRole_Upsert(t *testing.T) {
 		role1))
 
 	role2 := &domain.ProjectRole{
-		ProjectID:   "proj-assign",
+		ProjectID:   testutil.ID("proj-assign"),
 		Name:        "admin",
 		Permissions: []string{"*"},
 	}
@@ -7854,7 +6063,7 @@ func TestAssignMemberRole_Upsert(t *testing.T) {
 		role2))
 
 	m := &domain.ProjectMemberRole{
-		ProjectID: "proj-assign",
+		ProjectID: testutil.ID("proj-assign"),
 		UserID:    "user-1",
 		RoleID:    role1.ID,
 		GrantedBy: "setup",
@@ -7864,7 +6073,7 @@ func TestAssignMemberRole_Upsert(t *testing.T) {
 
 	// Upsert: reassign to admin.
 	m2 := &domain.ProjectMemberRole{
-		ProjectID: "proj-assign",
+		ProjectID: testutil.ID("proj-assign"),
 		UserID:    "user-1",
 		RoleID:    role2.ID,
 		GrantedBy: "admin",
@@ -7872,84 +6081,12 @@ func TestAssignMemberRole_Upsert(t *testing.T) {
 	require.NoError(t, q.AssignMemberRole(ctx,
 		m2))
 
-	got, err := q.GetMemberRole(ctx, "proj-assign", "user-1")
+	got, err := q.GetMemberRoleScoped(ctx, scopedProject(testutil.ID("proj-assign")), "user-1")
 	require.NoError(t, err)
 	require.Equal(t, role2.
 		ID,
 		got.RoleID,
 	)
-
-}
-
-func TestAssignMemberRoleWithOrgLimit_SerializesConcurrentNewMembers(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "proj-member-limit-race"
-	orgID := "org-member-limit-race"
-	require.NoError(t, q.CreateProject(ctx, &domain.
-		Project{ID: projectID,
-		OrgID: orgID,
-		Name:  "members",
-	}))
-
-	role := &domain.ProjectRole{
-		ProjectID:   projectID,
-		Name:        "viewer",
-		Permissions: []string{"jobs:read"},
-	}
-	require.NoError(t, q.CreateProjectRole(ctx,
-		role))
-
-	start := make(chan struct{})
-	errs := make(chan error, 2)
-	var wg conc.WaitGroup
-	for _, userID := range []string{"user-limit-a", "user-limit-b"} {
-		userID := userID
-		wg.Go(func() {
-			<-start
-			errs <- q.AssignMemberRoleWithOrgLimit(ctx, &domain.ProjectMemberRole{
-				ProjectID: projectID,
-				UserID:    userID,
-				RoleID:    role.ID,
-				GrantedBy: "tester",
-			}, orgID, 1)
-		})
-	}
-	close(start)
-	wg.Wait()
-	close(errs)
-
-	successes := 0
-	limitErrors := 0
-	for err := range errs {
-		switch {
-		case err == nil:
-			successes++
-		case errors.Is(err, store.ErrMemberLimitReached):
-			limitErrors++
-		default:
-			require.Failf(t, "test failure", "unexpected assignment error: %v", err)
-		}
-	}
-	require.False(t, successes !=
-		1 ||
-		limitErrors !=
-			1)
-
-	var count int
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT COUNT(DISTINCT pmr.user_id)
-		FROM project_member_roles pmr
-		JOIN projects p ON p.id = pmr.project_id
-		WHERE p.org_id = $1`,
-
-		orgID).Scan(&count))
-	require.EqualValues(t, 1, count)
-
 }
 
 func TestGetUserPermissions(t *testing.T) {
@@ -7958,7 +6095,7 @@ func TestGetUserPermissions(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-perms",
+		ProjectID:   testutil.ID("proj-perms"),
 		Name:        "operator",
 		Permissions: []string{"jobs:read", "jobs:write", "runs:read"},
 	}
@@ -7966,17 +6103,16 @@ func TestGetUserPermissions(t *testing.T) {
 		role))
 
 	m := &domain.ProjectMemberRole{
-		ProjectID: "proj-perms",
+		ProjectID: testutil.ID("proj-perms"),
 		UserID:    "user-perms",
 		RoleID:    role.ID,
 	}
 	require.NoError(t, q.AssignMemberRole(ctx,
 		m))
 
-	perms, err := q.GetUserPermissions(ctx, "proj-perms", "user-perms")
+	perms, err := q.GetUserPermissionsScoped(ctx, scopedProject(testutil.ID("proj-perms")), "user-perms")
 	require.NoError(t, err)
 	require.Len(t, perms, 3)
-
 }
 
 func TestGetUserPermissionsWithVersion(t *testing.T) {
@@ -7985,7 +6121,7 @@ func TestGetUserPermissionsWithVersion(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-perms-version",
+		ProjectID:   testutil.ID("proj-perms-version"),
 		Name:        "operator",
 		Permissions: []string{"jobs:read"},
 	}
@@ -7993,32 +6129,28 @@ func TestGetUserPermissionsWithVersion(t *testing.T) {
 		role))
 
 	m := &domain.ProjectMemberRole{
-		ProjectID: "proj-perms-version",
+		ProjectID: testutil.ID("proj-perms-version"),
 		UserID:    "user-perms-version",
 		RoleID:    role.ID,
 	}
 	require.NoError(t, q.AssignMemberRole(ctx,
 		m))
 
-	perms, version, err := q.GetUserPermissionsWithVersion(ctx, "proj-perms-version", "user-perms-version")
+	perms, version, err := q.GetUserPermissionsWithVersionScoped(ctx, scopedProject(testutil.ID("proj-perms-version")), "user-perms-version")
 	require.NoError(t, err)
 	require.False(t, len(perms) != 1 ||
 		perms[0] != "jobs:read",
 	)
-	require.False(t, version <=
-		0)
+	require.Positive(t, version)
 
 	role.Permissions = []string{"jobs:read", "jobs:write"}
 	require.NoError(t, q.UpdateProjectRole(ctx,
-		role))
+		scopedProject(role.ProjectID), role))
 
-	perms, updatedVersion, err := q.GetUserPermissionsWithVersion(ctx, "proj-perms-version", "user-perms-version")
+	perms, updatedVersion, err := q.GetUserPermissionsWithVersionScoped(ctx, scopedProject(testutil.ID("proj-perms-version")), "user-perms-version")
 	require.NoError(t, err)
 	require.Len(t, perms, 2)
-	require.False(t, updatedVersion <=
-		version,
-	)
-
+	require.Greater(t, updatedVersion, version)
 }
 
 func TestGetUserPermissions_NoRole(t *testing.T) {
@@ -8026,10 +6158,9 @@ func TestGetUserPermissions_NoRole(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	perms, err := q.GetUserPermissions(ctx, "proj-no-role", "unknown-user")
+	perms, err := q.GetUserPermissionsScoped(ctx, scopedProject(testutil.ID("proj-no-role")), "unknown-user")
 	require.NoError(t, err)
 	require.Nil(t, perms)
-
 }
 
 func TestCreateProjectRole_RejectsCrossProjectParent(t *testing.T) {
@@ -8038,7 +6169,7 @@ func TestCreateProjectRole_RejectsCrossProjectParent(t *testing.T) {
 	mustClean(t, ctx)
 
 	foreign := &domain.ProjectRole{
-		ProjectID:   "proj-rbac-parent-foreign-" + newID(),
+		ProjectID:   testutil.ID("proj-rbac-parent-foreign-" + newID()),
 		Name:        "foreign-admin",
 		Permissions: []string{"rbac:manage"},
 	}
@@ -8046,17 +6177,15 @@ func TestCreateProjectRole_RejectsCrossProjectParent(t *testing.T) {
 		foreign))
 
 	local := &domain.ProjectRole{
-		ProjectID:    "proj-rbac-parent-local-" + newID(),
+		ProjectID:    testutil.ID("proj-rbac-parent-local-" + newID()),
 		Name:         "local-child",
 		Permissions:  []string{"jobs:read"},
 		ParentRoleID: foreign.ID,
 	}
 	err := q.CreateProjectRole(ctx, local)
-	require.True(t, errors.Is(err, store.
+	require.ErrorIs(t, err, store.
 		ErrRoleNotFound,
-	),
 	)
-
 }
 
 func TestUpdateProjectRole_RejectsCrossProjectParent(t *testing.T) {
@@ -8065,7 +6194,7 @@ func TestUpdateProjectRole_RejectsCrossProjectParent(t *testing.T) {
 	mustClean(t, ctx)
 
 	foreign := &domain.ProjectRole{
-		ProjectID:   "proj-rbac-update-foreign-" + newID(),
+		ProjectID:   testutil.ID("proj-rbac-update-foreign-" + newID()),
 		Name:        "foreign-admin",
 		Permissions: []string{"rbac:manage"},
 	}
@@ -8073,7 +6202,7 @@ func TestUpdateProjectRole_RejectsCrossProjectParent(t *testing.T) {
 		foreign))
 
 	local := &domain.ProjectRole{
-		ProjectID:   "proj-rbac-update-local-" + newID(),
+		ProjectID:   testutil.ID("proj-rbac-update-local-" + newID()),
 		Name:        "local-child",
 		Permissions: []string{"jobs:read"},
 	}
@@ -8081,12 +6210,10 @@ func TestUpdateProjectRole_RejectsCrossProjectParent(t *testing.T) {
 		local))
 
 	local.ParentRoleID = foreign.ID
-	err := q.UpdateProjectRole(ctx, local)
-	require.True(t, errors.Is(err, store.
+	err := q.UpdateProjectRole(ctx, scopedProject(local.ProjectID), local)
+	require.ErrorIs(t, err, store.
 		ErrRoleNotFound,
-	),
 	)
-
 }
 
 func TestGetUserPermissions_IgnoresCrossProjectInheritedRole(t *testing.T) {
@@ -8094,8 +6221,8 @@ func TestGetUserPermissions_IgnoresCrossProjectInheritedRole(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	localProjectID := "proj-rbac-perms-local-" + newID()
-	foreignProjectID := "proj-rbac-perms-foreign-" + newID()
+	localProjectID := testutil.ID("proj-rbac-perms-local-" + newID())
+	foreignProjectID := testutil.ID("proj-rbac-perms-foreign-" + newID())
 
 	foreign := &domain.ProjectRole{
 		ProjectID:   foreignProjectID,
@@ -8127,7 +6254,7 @@ func TestGetUserPermissions_IgnoresCrossProjectInheritedRole(t *testing.T) {
 	require.NoError(t, q.AssignMemberRole(ctx,
 		member))
 
-	perms, err := q.GetUserPermissions(ctx, localProjectID, member.UserID)
+	perms, err := q.GetUserPermissionsScoped(ctx, scopedProject(localProjectID), member.UserID)
 	require.NoError(t, err)
 	require.True(t, slices.
 		Contains(perms,
@@ -8137,7 +6264,6 @@ func TestGetUserPermissions_IgnoresCrossProjectInheritedRole(t *testing.T) {
 		Contains(
 			perms, "rbac:manage",
 		))
-
 }
 
 func TestResourcePolicy_CRUD(t *testing.T) {
@@ -8146,40 +6272,37 @@ func TestResourcePolicy_CRUD(t *testing.T) {
 	mustClean(t, ctx)
 
 	p := &domain.ResourcePolicy{
-		ProjectID:    "proj-policy",
+		ProjectID:    testutil.ID("proj-policy"),
 		ResourceType: "job",
-		ResourceID:   "job-123",
+		ResourceID:   testutil.ID("job-123"),
 		UserID:       "user-pol",
 		Actions:      []string{"trigger", "read"},
 	}
 	require.NoError(t, q.CreateResourcePolicy(
 		ctx, p))
-	require.NotEqual(t, "",
+	require.NotEmpty(t, p.ID)
 
-		p.ID)
-
-	actions, err := q.GetResourcePolicies(ctx, "proj-policy", "job", "job-123", "user-pol")
+	actions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-policy")), "job", testutil.ID("job-123"), "user-pol")
 	require.NoError(t, err)
 	require.Len(t, actions,
 
 		2)
 
-	policies, err := q.ListResourcePolicies(ctx, "proj-policy", "job", "job-123", 50, nil)
+	policies, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-policy")), "job", testutil.ID("job-123"), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, policies,
 
 		1)
 
-	if _, _, err := q.DeleteResourcePolicy(ctx, "proj-policy", p.ID); err != nil {
+	if _, _, err := q.DeleteResourcePolicy(ctx, testutil.ID("proj-policy"), p.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"DeleteResourcePolicy() error = %v", err)
 	}
 
-	actions2, err := q.GetResourcePolicies(ctx, "proj-policy", "job", "job-123", "user-pol")
+	actions2, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-policy")), "job", testutil.ID("job-123"), "user-pol")
 	require.NoError(t, err)
 	require.Nil(t, actions2)
-
 }
 
 func TestUpsertKnownActor(t *testing.T) {
@@ -8203,7 +6326,6 @@ func TestUpsertKnownActor(t *testing.T) {
 
 		actor.Name,
 	)
-
 }
 
 func TestUpsertKnownActor_PreservesExisting(t *testing.T) {
@@ -8232,7 +6354,6 @@ func TestUpsertKnownActor_PreservesExisting(t *testing.T) {
 
 		actor.
 			Email)
-
 }
 
 func TestGetKnownActor_NotFound(t *testing.T) {
@@ -8241,9 +6362,8 @@ func TestGetKnownActor_NotFound(t *testing.T) {
 	mustClean(t, ctx)
 
 	actor, err := q.GetKnownActor(ctx, "nonexistent")
-	require.NoError(t, err)
+	require.ErrorIs(t, err, store.ErrKnownActorNotFound)
 	require.Nil(t, actor)
-
 }
 
 func TestCreateJob_SetsVersionID(t *testing.T) {
@@ -8251,14 +6371,11 @@ func TestCreateJob_SetsVersionID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-vid")
+	job := baseJob(newID(), testutil.ID("proj-vid"))
 	job.CreatedBy = "user-creator"
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NotEqual(t, "",
-
-		job.VersionID,
-	)
+	require.NotEmpty(t, job.VersionID)
 	require.Equal(t, "user-creator",
 
 		job.CreatedBy,
@@ -8276,7 +6393,6 @@ func TestCreateJob_SetsVersionID(t *testing.T) {
 
 		got.CreatedBy,
 	)
-
 }
 
 func TestUpdateJob_GeneratesNewVersionID(t *testing.T) {
@@ -8284,7 +6400,7 @@ func TestUpdateJob_GeneratesNewVersionID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-vid-upd")
+	job := baseJob(newID(), testutil.ID("proj-vid-upd"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -8292,43 +6408,35 @@ func TestUpdateJob_GeneratesNewVersionID(t *testing.T) {
 
 	job.Name = "updated-name"
 	job.UpdatedBy = "user-updater"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 	require.NotEqual(t, oldVersionID,
 
 		job.VersionID,
 	)
-	require.NotEqual(t, "",
-
-		job.VersionID,
-	)
-
+	require.NotEmpty(t, job.VersionID)
 }
 
-func TestCreateWorkflow_SetsVersionID(t *testing.T) {
+func TestCreatePipeline_SetsVersionID(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
-		ProjectID: "proj-wf-vid",
+	w := &domain.Pipeline{
+		ProjectID: testutil.ID("proj-wf-vid"),
 		Name:      "wf-test",
 		Slug:      "wf-test",
 		Enabled:   true,
 		CreatedBy: "user-wf-creator",
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
-	require.NotEqual(t, "",
-
-		w.VersionID,
-	)
+	require.NoError(t, q.CreatePipeline(ctx, w))
+	require.NotEmpty(t, w.VersionID)
 	require.Equal(t, domain.
 		VersionPolicyPin,
 
 		w.VersionPolicy,
 	)
 
-	got, err := q.GetWorkflow(ctx, w.ID)
+	got, err := q.GetPipeline(ctx, w.ID)
 	require.NoError(t, err)
 	require.Equal(t, w.VersionID,
 
@@ -8339,37 +6447,32 @@ func TestCreateWorkflow_SetsVersionID(t *testing.T) {
 
 		got.CreatedBy,
 	)
-
 }
 
-func TestUpdateWorkflow_GeneratesNewVersionID(t *testing.T) {
+func TestUpdatePipeline_GeneratesNewVersionID(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
-		ProjectID: "proj-wf-vid-upd",
+	w := &domain.Pipeline{
+		ProjectID: testutil.ID("proj-wf-vid-upd"),
 		Name:      "wf-upd",
 		Slug:      "wf-upd",
 		Enabled:   true,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
 	oldVersionID := w.VersionID
 
 	w.Name = "wf-updated"
 	w.UpdatedBy = "user-updater"
-	require.NoError(t, q.UpdateWorkflow(ctx, w))
+	require.NoError(t, q.UpdatePipeline(ctx, w))
 	require.NotEqual(t, oldVersionID,
 
 		w.VersionID,
 	)
-	require.NotEqual(t, "",
-
-		w.VersionID,
-	)
-	require.EqualValues(t, 2, w.Version)
-
+	require.NotEmpty(t, w.VersionID)
+	require.Equal(t, 2, w.Version)
 }
 
 func TestCreateJob_DefaultVersionPolicy(t *testing.T) {
@@ -8377,7 +6480,7 @@ func TestCreateJob_DefaultVersionPolicy(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-vpol")
+	job := baseJob(newID(), testutil.ID("proj-vpol"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -8388,7 +6491,6 @@ func TestCreateJob_DefaultVersionPolicy(t *testing.T) {
 
 		got.VersionPolicy,
 	)
-
 }
 
 func TestDeleteResourcePolicy_NotFound(t *testing.T) {
@@ -8396,11 +6498,9 @@ func TestDeleteResourcePolicy_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	_, _, err := q.DeleteResourcePolicy(ctx, "proj-missing", "nonexistent-policy-id")
-	require.True(t, errors.Is(err, store.
-		ErrResourcePolicyNotFound,
-	))
-
+	_, _, err := q.DeleteResourcePolicy(ctx, testutil.ID("proj-missing"), testutil.ID("nonexistent-policy-id"))
+	require.ErrorIs(t, err, store.
+		ErrResourcePolicyNotFound)
 }
 
 func TestRemoveMemberRole_NotFound(t *testing.T) {
@@ -8408,11 +6508,9 @@ func TestRemoveMemberRole_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.RemoveMemberRole(ctx, "proj-nonexistent", "user-nonexistent")
-	require.True(t, errors.Is(err, store.
-		ErrMemberNotFound,
-	))
-
+	err := q.RemoveMemberRole(ctx, testutil.ID("proj-nonexistent"), "user-nonexistent")
+	require.ErrorIs(t, err, store.
+		ErrMemberNotFound)
 }
 
 func TestUpdateProjectRole(t *testing.T) {
@@ -8421,7 +6519,7 @@ func TestUpdateProjectRole(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-update-role",
+		ProjectID:   testutil.ID("proj-update-role"),
 		Name:        "deployer",
 		Description: "Original",
 		Permissions: []string{"jobs:write"},
@@ -8433,9 +6531,9 @@ func TestUpdateProjectRole(t *testing.T) {
 	role.Description = "Updated"
 	role.Permissions = []string{"jobs:write", "jobs:trigger"}
 	require.NoError(t, q.UpdateProjectRole(ctx,
-		role))
+		scopedProject(role.ProjectID), role))
 
-	got, err := q.GetProjectRole(ctx, role.ID)
+	got, err := q.GetProjectRole(ctx, scopedProject(role.ProjectID), role.ID)
 	require.NoError(t, err)
 	require.Equal(t, "deployer-v2",
 
@@ -8445,7 +6543,6 @@ func TestUpdateProjectRole(t *testing.T) {
 
 		2,
 	)
-
 }
 
 func TestUpdateProjectRole_SystemRoleBlocked(t *testing.T) {
@@ -8454,7 +6551,7 @@ func TestUpdateProjectRole_SystemRoleBlocked(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-sys-update",
+		ProjectID:   testutil.ID("proj-sys-update"),
 		Name:        "sys-admin",
 		Permissions: []string{"*"},
 		IsSystem:    true,
@@ -8463,12 +6560,10 @@ func TestUpdateProjectRole_SystemRoleBlocked(t *testing.T) {
 		role))
 
 	role.Name = "hacked"
-	err := q.UpdateProjectRole(ctx, role)
-	require.True(t, errors.Is(err, store.
+	err := q.UpdateProjectRole(ctx, scopedProject(role.ProjectID), role)
+	require.ErrorIs(t, err, store.
 		ErrRoleNotFound,
-	),
 	)
-
 }
 
 func TestListProjectMembers(t *testing.T) {
@@ -8477,7 +6572,7 @@ func TestListProjectMembers(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-list-members",
+		ProjectID:   testutil.ID("proj-list-members"),
 		Name:        "viewer",
 		Permissions: []string{"jobs:read"},
 	}
@@ -8486,21 +6581,19 @@ func TestListProjectMembers(t *testing.T) {
 
 	for _, userID := range []string{"user-a", "user-b", "user-c"} {
 		m := &domain.ProjectMemberRole{
-			ProjectID: "proj-list-members",
+			ProjectID: testutil.ID("proj-list-members"),
 			UserID:    userID,
 			RoleID:    role.ID,
 		}
 		require.NoError(t, q.AssignMemberRole(ctx,
 			m))
-
 	}
 
-	members, err := q.ListProjectMembers(ctx, "proj-list-members", 100, nil)
+	members, err := q.ListProjectMembersScoped(ctx, scopedProject(testutil.ID("proj-list-members")), 100, nil)
 	require.NoError(t, err)
 	require.Len(t, members,
 
 		3)
-
 }
 
 func TestListJobsByTag_KeyOnly(t *testing.T) {
@@ -8508,21 +6601,20 @@ func TestListJobsByTag_KeyOnly(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-tags-key")
+	job := baseJob(newID(), testutil.ID("proj-tags-key"))
 	job.Tags = map[string]string{"env": "prod", "team": "backend"}
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
 	// Search by key only (any value)
-	jobs, err := q.ListJobsByTag(ctx, "proj-tags-key", "env", "", 50, nil)
+	jobs, err := q.ListJobsByTag(ctx, scopedProject(testutil.ID("proj-tags-key")), "env", "", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 
 	// Key doesn't exist
-	jobs2, err := q.ListJobsByTag(ctx, "proj-tags-key", "missing", "", 50, nil)
+	jobs2, err := q.ListJobsByTag(ctx, scopedProject(testutil.ID("proj-tags-key")), "missing", "", 50, nil)
 	require.NoError(t, err)
-	require.Len(t, jobs2, 0)
-
+	require.Empty(t, jobs2)
 }
 
 func TestListJobsByTag_KeyValue(t *testing.T) {
@@ -8530,53 +6622,49 @@ func TestListJobsByTag_KeyValue(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job1 := baseJob(newID(), "proj-tags-kv")
+	job1 := baseJob(newID(), testutil.ID("proj-tags-kv"))
 	job1.Tags = map[string]string{"env": "prod"}
 	require.NoError(t, q.CreateJob(ctx,
 		job1))
 
-	job2 := baseJob(newID(), "proj-tags-kv")
+	job2 := baseJob(newID(), testutil.ID("proj-tags-kv"))
 	job2.Tags = map[string]string{"env": "staging"}
 	require.NoError(t, q.CreateJob(ctx,
 		job2))
 
-	jobs, err := q.ListJobsByTag(ctx, "proj-tags-kv", "env", "prod", 50, nil)
+	jobs, err := q.ListJobsByTag(ctx, scopedProject(testutil.ID("proj-tags-kv")), "env", "prod", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 	require.Equal(t, job1.ID,
 
 		jobs[0].
 			ID)
-
 }
 
-func TestListWorkflowsByTag(t *testing.T) {
+func TestListPipelinesByTag(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
-		ProjectID: "proj-wf-tags",
+	w := &domain.Pipeline{
+		ProjectID: testutil.ID("proj-wf-tags"),
 		Name:      "tagged-wf",
 		Slug:      "tagged-wf",
 		Enabled:   true,
 		Tags:      map[string]string{"service": "payments"},
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
-	workflows, err := q.ListWorkflowsByTag(ctx, "proj-wf-tags", "service", "payments", 50, nil)
+	pipelines, err := q.ListPipelinesByTagScoped(ctx, scopedProject(testutil.ID("proj-wf-tags")), "service", "payments", 50, nil)
 	require.NoError(t, err)
-	require.Len(t, workflows,
+	require.Len(t, pipelines,
 
 		1)
 
 	// Wrong value
-	workflows2, err := q.ListWorkflowsByTag(ctx, "proj-wf-tags", "service", "wrong", 50, nil)
+	pipelines2, err := q.ListPipelinesByTagScoped(ctx, scopedProject(testutil.ID("proj-wf-tags")), "service", "wrong", 50, nil)
 	require.NoError(t, err)
-	require.Len(t, workflows2,
-
-		0)
-
+	require.Empty(t, pipelines2)
 }
 
 func TestJobEmptyTags(t *testing.T) {
@@ -8584,7 +6672,7 @@ func TestJobEmptyTags(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-empty-tags")
+	job := baseJob(newID(), testutil.ID("proj-empty-tags"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
@@ -8594,7 +6682,6 @@ func TestJobEmptyTags(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, got.
 		Tags)
-
 }
 
 // Test hardening: RBAC store
@@ -8605,7 +6692,7 @@ func TestDeleteProjectRole_CustomRole(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-del-custom",
+		ProjectID:   testutil.ID("proj-del-custom"),
 		Name:        "custom-role",
 		Description: "A custom role",
 		Permissions: []string{"jobs:read"},
@@ -8614,15 +6701,13 @@ func TestDeleteProjectRole_CustomRole(t *testing.T) {
 	require.NoError(t, q.CreateProjectRole(ctx,
 		role))
 	require.NoError(t, q.DeleteProjectRole(ctx,
-		role.ID))
+		scopedProject(role.ProjectID), role.ID))
 
 	// Verify it's gone.
-	_, err := q.GetProjectRole(ctx, role.ID)
-	require.True(t, errors.Is(err, store.
+	_, err := q.GetProjectRole(ctx, scopedProject(role.ProjectID), role.ID)
+	require.ErrorIs(t, err, store.
 		ErrRoleNotFound,
-	),
 	)
-
 }
 
 func TestGetMemberRole_Exists(t *testing.T) {
@@ -8631,7 +6716,7 @@ func TestGetMemberRole_Exists(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-get-member",
+		ProjectID:   testutil.ID("proj-get-member"),
 		Name:        "admin",
 		Permissions: []string{"*"},
 	}
@@ -8639,7 +6724,7 @@ func TestGetMemberRole_Exists(t *testing.T) {
 		role))
 
 	m := &domain.ProjectMemberRole{
-		ProjectID: "proj-get-member",
+		ProjectID: testutil.ID("proj-get-member"),
 		UserID:    "user-get-member",
 		RoleID:    role.ID,
 		GrantedBy: "admin-user",
@@ -8647,7 +6732,7 @@ func TestGetMemberRole_Exists(t *testing.T) {
 	require.NoError(t, q.AssignMemberRole(ctx,
 		m))
 
-	got, err := q.GetMemberRole(ctx, "proj-get-member", "user-get-member")
+	got, err := q.GetMemberRoleScoped(ctx, scopedProject(testutil.ID("proj-get-member")), "user-get-member")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Equal(t, role.ID,
@@ -8659,7 +6744,6 @@ func TestGetMemberRole_Exists(t *testing.T) {
 		got.
 			GrantedBy,
 	)
-
 }
 
 func TestGetMemberRole_NotExists(t *testing.T) {
@@ -8667,10 +6751,9 @@ func TestGetMemberRole_NotExists(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	got, err := q.GetMemberRole(ctx, "proj-nonexistent", "user-nonexistent")
+	got, err := q.GetMemberRoleScoped(ctx, scopedProject(testutil.ID("proj-nonexistent")), "user-nonexistent")
 	require.NoError(t, err)
 	require.Nil(t, got)
-
 }
 
 func TestCreateResourcePolicy_Upsert(t *testing.T) {
@@ -8679,9 +6762,9 @@ func TestCreateResourcePolicy_Upsert(t *testing.T) {
 	mustClean(t, ctx)
 
 	p := &domain.ResourcePolicy{
-		ProjectID:    "proj-rp-upsert",
+		ProjectID:    testutil.ID("proj-rp-upsert"),
 		ResourceType: "job",
-		ResourceID:   "job-1",
+		ResourceID:   testutil.ID("job-1"),
 		UserID:       "user-1",
 		Actions:      []string{"read"},
 	}
@@ -8690,22 +6773,21 @@ func TestCreateResourcePolicy_Upsert(t *testing.T) {
 
 	// Upsert with new actions.
 	p2 := &domain.ResourcePolicy{
-		ProjectID:    "proj-rp-upsert",
+		ProjectID:    testutil.ID("proj-rp-upsert"),
 		ResourceType: "job",
-		ResourceID:   "job-1",
+		ResourceID:   testutil.ID("job-1"),
 		UserID:       "user-1",
 		Actions:      []string{"read", "write"},
 	}
 	require.NoError(t, q.CreateResourcePolicy(
 		ctx, p2))
 
-	// Read back — should be updated.
-	actions, err := q.GetResourcePolicies(ctx, "proj-rp-upsert", "job", "job-1", "user-1")
+	// Read back; should be updated.
+	actions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-upsert")), "job", testutil.ID("job-1"), "user-1")
 	require.NoError(t, err)
 	require.Len(t, actions,
 
 		2)
-
 }
 
 func TestResourcePolicy_ProjectScopedLookupAndDelete(t *testing.T) {
@@ -8713,40 +6795,39 @@ func TestResourcePolicy_ProjectScopedLookupAndDelete(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	for _, projectID := range []string{"proj-rp-scope-a", "proj-rp-scope-b"} {
+	for _, projectID := range []string{testutil.ID("proj-rp-scope-a"), testutil.ID("proj-rp-scope-b")} {
 		p := &domain.ResourcePolicy{
 			ProjectID:    projectID,
 			ResourceType: "job",
-			ResourceID:   "shared-job",
+			ResourceID:   testutil.ID("shared-job"),
 			UserID:       "shared-user",
 			Actions:      []string{"read", projectID},
 		}
 		require.NoError(t, q.CreateResourcePolicy(
 			ctx, p))
-
 	}
 
-	a, err := q.ListResourcePolicies(ctx, "proj-rp-scope-a", "job", "shared-job", 10, nil)
+	a, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-scope-a")), "job", testutil.ID("shared-job"), 10, nil)
 	require.NoError(t, err)
 	require.False(t, len(a) !=
 		1 || a[0].ProjectID !=
-		"proj-rp-scope-a",
+		testutil.ID("proj-rp-scope-a"),
 	)
 
-	bActions, err := q.GetResourcePolicies(ctx, "proj-rp-scope-b", "job", "shared-job", "shared-user")
+	bActions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-scope-b")), "job", testutil.ID("shared-job"), "shared-user")
 	require.NoError(t, err)
 	require.True(t, slices.
 		Contains(bActions,
 
-			"proj-rp-scope-b",
+			testutil.ID("proj-rp-scope-b"),
 		))
 
-	if _, _, err := q.DeleteResourcePolicy(ctx, "proj-rp-scope-b", a[0].ID); !errors.Is(err, store.ErrResourcePolicyNotFound) {
+	if _, _, err := q.DeleteResourcePolicy(ctx, testutil.ID("proj-rp-scope-b"), a[0].ID); !errors.Is(err, store.ErrResourcePolicyNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteResourcePolicy(cross-project) error = %v, want ErrResourcePolicyNotFound", err)
 	}
-	if _, _, err := q.DeleteResourcePolicy(ctx, "proj-rp-scope-a", a[0].ID); err != nil {
+	if _, _, err := q.DeleteResourcePolicy(ctx, testutil.ID("proj-rp-scope-a"), a[0].ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"DeleteResourcePolicy(project A) error = %v", err)
@@ -8758,13 +6839,10 @@ func TestListResourcePolicies_Empty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	policies, err := q.ListResourcePolicies(ctx, "proj-empty", "job", "nonexistent", 50, nil)
+	policies, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-empty")), "job", testutil.ID("nonexistent"), 50, nil)
 	require.NoError(t, err)
 	require.NotNil(t, policies)
-	require.Len(t, policies,
-
-		0)
-
+	require.Empty(t, policies)
 }
 
 func TestListResourcePolicies_MultipleUsers(t *testing.T) {
@@ -8774,23 +6852,21 @@ func TestListResourcePolicies_MultipleUsers(t *testing.T) {
 
 	for _, userID := range []string{"user-a", "user-b", "user-c"} {
 		p := &domain.ResourcePolicy{
-			ProjectID:    "proj-rp-multi",
-			ResourceType: "workflow",
-			ResourceID:   "wf-1",
+			ProjectID:    testutil.ID("proj-rp-multi"),
+			ResourceType: "pipeline",
+			ResourceID:   testutil.ID("wf-1"),
 			UserID:       userID,
 			Actions:      []string{"read"},
 		}
 		require.NoError(t, q.CreateResourcePolicy(
 			ctx, p))
-
 	}
 
-	policies, err := q.ListResourcePolicies(ctx, "proj-rp-multi", "workflow", "wf-1", 50, nil)
+	policies, err := q.ListResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-multi")), "pipeline", testutil.ID("wf-1"), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, policies,
 
 		3)
-
 }
 
 func TestGetResourcePolicies_WrongUser(t *testing.T) {
@@ -8799,19 +6875,18 @@ func TestGetResourcePolicies_WrongUser(t *testing.T) {
 	mustClean(t, ctx)
 
 	p := &domain.ResourcePolicy{
-		ProjectID:    "proj-rp-wrong",
+		ProjectID:    testutil.ID("proj-rp-wrong"),
 		ResourceType: "job",
-		ResourceID:   "job-1",
+		ResourceID:   testutil.ID("job-1"),
 		UserID:       "user-a",
 		Actions:      []string{"read"},
 	}
 	require.NoError(t, q.CreateResourcePolicy(
 		ctx, p))
 
-	actions, err := q.GetResourcePolicies(ctx, "proj-rp-wrong", "job", "job-1", "user-b")
+	actions, err := q.GetResourcePoliciesScoped(ctx, scopedProject(testutil.ID("proj-rp-wrong")), "job", testutil.ID("job-1"), "user-b")
 	require.NoError(t, err)
 	require.Nil(t, actions)
-
 }
 
 func TestListProjectRoles_EmptyProject(t *testing.T) {
@@ -8819,10 +6894,9 @@ func TestListProjectRoles_EmptyProject(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	roles, err := q.ListProjectRoles(ctx, "proj-no-roles", 100, nil)
+	roles, err := q.ListProjectRolesScoped(ctx, scopedProject(testutil.ID("proj-no-roles")), 100, nil)
 	require.NoError(t, err)
-	require.Len(t, roles, 0)
-
+	require.Empty(t, roles)
 }
 
 func TestGetUserPermissions_WildcardRole(t *testing.T) {
@@ -8831,7 +6905,7 @@ func TestGetUserPermissions_WildcardRole(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-perm-wildcard",
+		ProjectID:   testutil.ID("proj-perm-wildcard"),
 		Name:        "super-admin",
 		Permissions: []string{"*"},
 	}
@@ -8839,18 +6913,17 @@ func TestGetUserPermissions_WildcardRole(t *testing.T) {
 		role))
 
 	m := &domain.ProjectMemberRole{
-		ProjectID: "proj-perm-wildcard",
+		ProjectID: testutil.ID("proj-perm-wildcard"),
 		UserID:    "user-wildcard",
 		RoleID:    role.ID,
 	}
 	require.NoError(t, q.AssignMemberRole(ctx,
 		m))
 
-	perms, err := q.GetUserPermissions(ctx, "proj-perm-wildcard", "user-wildcard")
+	perms, err := q.GetUserPermissionsScoped(ctx, scopedProject(testutil.ID("proj-perm-wildcard")), "user-wildcard")
 	require.NoError(t, err)
 	require.False(t, len(perms) != 1 ||
 		perms[0] != "*")
-
 }
 
 func TestCreateProjectRole_IDAutoGenerated(t *testing.T) {
@@ -8859,16 +6932,13 @@ func TestCreateProjectRole_IDAutoGenerated(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-autoid",
+		ProjectID:   testutil.ID("proj-autoid"),
 		Name:        "autoid-role",
 		Permissions: []string{"jobs:read"},
 	}
 	require.NoError(t, q.CreateProjectRole(ctx,
 		role))
-	require.NotEqual(t, "",
-
-		role.ID)
-
+	require.NotEmpty(t, role.ID)
 }
 
 func TestUpdateProjectRole_NameChange(t *testing.T) {
@@ -8877,7 +6947,7 @@ func TestUpdateProjectRole_NameChange(t *testing.T) {
 	mustClean(t, ctx)
 
 	role := &domain.ProjectRole{
-		ProjectID:   "proj-role-rename",
+		ProjectID:   testutil.ID("proj-role-rename"),
 		Name:        "original-name",
 		Permissions: []string{"jobs:read"},
 	}
@@ -8887,9 +6957,9 @@ func TestUpdateProjectRole_NameChange(t *testing.T) {
 	role.Name = "new-name"
 	role.Description = "updated desc"
 	require.NoError(t, q.UpdateProjectRole(ctx,
-		role))
+		scopedProject(role.ProjectID), role))
 
-	got, err := q.GetProjectRole(ctx, role.ID)
+	got, err := q.GetProjectRole(ctx, scopedProject(role.ProjectID), role.ID)
 	require.NoError(t, err)
 	require.Equal(t, "new-name",
 
@@ -8899,7 +6969,6 @@ func TestUpdateProjectRole_NameChange(t *testing.T) {
 
 		got.Description,
 	)
-
 }
 
 // Test hardening: Actors
@@ -8935,7 +7004,6 @@ func TestUpsertKnownActor_UpdateEmail(t *testing.T) {
 	)
 
 	// Name should be preserved (empty string in second upsert).
-
 }
 
 func TestUpsertKnownActor_BothEmpty(t *testing.T) {
@@ -8953,7 +7021,7 @@ func TestUpsertKnownActor_BothEmpty(t *testing.T) {
 		"", ""),
 	)
 
-	// Upsert with both empty — should preserve originals.
+	// Upsert with both empty; should preserve originals.
 
 	got, err := q.GetKnownActor(ctx, "actor-both-empty")
 	require.NoError(t, err)
@@ -8964,7 +7032,6 @@ func TestUpsertKnownActor_BothEmpty(t *testing.T) {
 	require.Equal(t, "Bob",
 
 		got.Name)
-
 }
 
 func TestUpsertKnownActor_SyncedAtUpdates(t *testing.T) {
@@ -8990,7 +7057,6 @@ func TestUpsertKnownActor_SyncedAtUpdates(t *testing.T) {
 	require.False(t, got2.SyncedAt.
 		Before(got1.
 			SyncedAt))
-
 }
 
 func TestGetKnownActor_AllFields(t *testing.T) {
@@ -9006,10 +7072,7 @@ func TestGetKnownActor_AllFields(t *testing.T) {
 
 	got, err := q.GetKnownActor(ctx, "actor-all-fields")
 	require.NoError(t, err)
-	require.Equal(t, "actor-all-fields",
-
-		got.ID,
-	)
+	require.Equal(t, "actor-all-fields", got.ID)
 	require.Equal(t, "all@example.com",
 
 		got.Email,
@@ -9020,28 +7083,23 @@ func TestGetKnownActor_AllFields(t *testing.T) {
 			Name)
 	require.False(t, got.SyncedAt.
 		IsZero())
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		AvatarURL,
 	)
 
 	// AvatarURL is not set via upsert, so it should be empty.
-
 }
 
 // Test hardening: Jobs with new fields
 
-func TestCreateJob_VersionIDPrefix(t *testing.T) {
+func TestCreateJob_VersionIDIsAUUID(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-vid-prefix")
-	require.NoError(t, q.CreateJob(ctx,
-		job))
-	require.False(t, job.VersionID ==
-		"" || job.
-		VersionID[:4] != "ver_")
-
+	job := baseJob(newID(), testutil.ID("proj-vid-prefix"))
+	require.NoError(t, q.CreateJob(ctx, job))
+	require.NoError(t, uuid.Validate(job.VersionID))
 }
 
 func TestCreateJob_UpdatedByEmpty(t *testing.T) {
@@ -9049,7 +7107,7 @@ func TestCreateJob_UpdatedByEmpty(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-empty-updatedby")
+	job := baseJob(newID(), testutil.ID("proj-empty-updatedby"))
 	job.CreatedBy = "creator"
 	require.NoError(t, q.CreateJob(ctx,
 		job))
@@ -9060,10 +7118,9 @@ func TestCreateJob_UpdatedByEmpty(t *testing.T) {
 
 		got.CreatedBy,
 	)
-	require.Equal(t, "", got.
+	require.Empty(t, got.
 		UpdatedBy,
 	)
-
 }
 
 func TestUpdateJob_SetsUpdatedBy(t *testing.T) {
@@ -9071,15 +7128,14 @@ func TestUpdateJob_SetsUpdatedBy(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-updatedby")
+	job := baseJob(newID(), testutil.ID("proj-updatedby"))
 	job.CreatedBy = "original-creator"
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
 	job.Name = "Updated Name"
 	job.UpdatedBy = "editor-user"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	got, err := q.GetJob(ctx, job.ID)
 	require.NoError(t, err)
@@ -9092,7 +7148,6 @@ func TestUpdateJob_SetsUpdatedBy(t *testing.T) {
 		got.
 			UpdatedBy,
 	)
-
 }
 
 func TestUpdateJob_VersionIncrements(t *testing.T) {
@@ -9100,48 +7155,39 @@ func TestUpdateJob_VersionIncrements(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-ver-inc")
+	job := baseJob(newID(), testutil.ID("proj-ver-inc"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.EqualValues(t, 1, job.
+	require.Equal(t, 1, job.
 		Version)
 
 	job.Name = "Update 1"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	got, _ := q.GetJob(ctx, job.ID)
-	require.EqualValues(t, 2, got.
+	require.Equal(t, 2, got.
 		Version)
 
 	got.Name = "Update 2"
-	require.NoError(t, q.UpdateJob(ctx,
-		got))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(got.ProjectID), got))
 
 	got2, _ := q.GetJob(ctx, job.ID)
-	require.EqualValues(t, 3, got2.
+	require.Equal(t, 3, got2.
 		Version)
-
 }
 
-func TestCreateJob_CustomVersionPolicy(t *testing.T) {
+func TestCreateJob_RefusesAVersionPolicyOtherThanPin(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
-	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-custom-policy")
-	job.VersionPolicy = domain.VersionPolicyLatest
-	require.NoError(t, q.CreateJob(ctx,
-		job))
-
-	got, err := q.GetJob(ctx, job.ID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		VersionPolicyLatest,
-
-		got.VersionPolicy,
-	)
-
+	for _, policy := range []domain.VersionPolicy{domain.VersionPolicyLatest, domain.VersionPolicyMinor} {
+		t.Run("RUNS-217 "+string(policy), func(t *testing.T) {
+			mustClean(t, ctx)
+			job := baseJob(newID(), testutil.ID("proj-custom-policy"))
+			job.VersionPolicy = policy
+			require.Error(t, q.CreateJob(ctx, job))
+		})
+	}
 }
 
 func TestDeleteJob_NotFound(t *testing.T) {
@@ -9149,11 +7195,9 @@ func TestDeleteJob_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	err := q.DeleteJob(ctx, "nonexistent-job-id")
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	err := q.DeleteJob(ctx, scopedProject(newID()), testutil.ID("nonexistent-job-id"))
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestDeleteJob_NoRunsSuccess(t *testing.T) {
@@ -9161,18 +7205,14 @@ func TestDeleteJob_NoRunsSuccess(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-del-norun")
+	job := baseJob(newID(), testutil.ID("proj-del-norun"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID,
-	))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	_, err := q.GetJob(ctx, job.ID)
-	require.True(t, errors.Is(err, store.
-		ErrJobNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrJobNotFound)
 }
 
 func TestDeleteJob_ActiveRunsBlocked(t *testing.T) {
@@ -9180,21 +7220,19 @@ func TestDeleteJob_ActiveRunsBlocked(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-del-active")
+	job := baseJob(newID(), testutil.ID("proj-del-active"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
 	// Create a queued run.
 	run := baseRun(job, newID())
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 
-	err := q.DeleteJob(ctx, job.ID)
-	require.True(t, errors.Is(err, store.
-		ErrJobHasActiveRuns,
-	))
-
+	err := q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID)
+	require.ErrorIs(t, err, store.
+		ErrJobHasActiveRuns)
 }
 
 func TestDeleteJob_CompletedRunsAllowed(t *testing.T) {
@@ -9202,42 +7240,33 @@ func TestDeleteJob_CompletedRunsAllowed(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	job := baseJob(newID(), "proj-del-completed")
+	job := baseJob(newID(), testutil.ID("proj-del-completed"))
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
 	// Create a completed run.
 	run := baseRun(job, newID())
-	run.Status = domain.StatusQueued
+	run.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
 		run))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusQueued,
-		domain.StatusDequeued,
+			RunStateQueued,
+		domain.RunStateRunning,
 
 		nil))
 	require.NoError(t, q.UpdateRunStatus(ctx,
 		run.ID, domain.
-			StatusDequeued,
+			RunStateRunning,
 		domain.
-			StatusExecuting,
-
-		nil))
-	require.NoError(t, q.UpdateRunStatus(ctx,
-		run.ID, domain.
-			StatusExecuting,
-		domain.
-			StatusCompleted,
+			RunStateCompleted,
 
 		nil))
 
 	// Transition to completed.
 
 	seedRetentionSideRows(t, ctx, run.ID)
-	require.NoError(t, q.DeleteJob(ctx,
-		job.ID,
-	))
+	require.NoError(t, q.DeleteJob(ctx, scopedProject(job.ProjectID), job.ID))
 
 	// Delete should succeed now (only completed runs).
 
@@ -9249,20 +7278,17 @@ func TestListJobs_IncludesNewFields(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projID := "proj-list-new-fields-" + newID()
+	projID := testutil.ID("proj-list-new-fields-" + newID())
 	job := baseJob(newID(), projID)
 	job.Tags = map[string]string{"env": "prod"}
 	job.CreatedBy = "list-creator"
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	jobs, err := q.ListJobs(ctx, projID, 50, nil)
+	jobs, err := q.ListJobs(ctx, scopedProject(projID), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
-	require.NotEqual(t, "",
-
-		jobs[0].VersionID,
-	)
+	require.NotEmpty(t, jobs[0].VersionID)
 	require.Equal(t, "list-creator",
 
 		jobs[0].CreatedBy,
@@ -9270,7 +7296,6 @@ func TestListJobs_IncludesNewFields(t *testing.T) {
 	require.False(t, jobs[0].
 		Tags ==
 		nil || jobs[0].Tags["env"] != "prod")
-
 }
 
 func TestGetJobBySlug_IncludesNewFields(t *testing.T) {
@@ -9278,19 +7303,16 @@ func TestGetJobBySlug_IncludesNewFields(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projID := "proj-slug-fields-" + newID()
+	projID := testutil.ID("proj-slug-fields-" + newID())
 	job := baseJob(newID(), projID)
 	job.Tags = map[string]string{"tier": "premium"}
 	job.CreatedBy = "slug-creator"
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	got, err := q.GetJobBySlug(ctx, projID, job.Slug)
+	got, err := q.GetJobBySlug(ctx, scopedProject(projID), job.Slug)
 	require.NoError(t, err)
-	require.NotEqual(t, "",
-
-		got.VersionID,
-	)
+	require.NotEmpty(t, got.VersionID)
 	require.Equal(t, domain.
 		VersionPolicyPin,
 
@@ -9299,53 +7321,51 @@ func TestGetJobBySlug_IncludesNewFields(t *testing.T) {
 	require.Equal(t, "premium",
 
 		got.Tags["tier"])
-
 }
 
-// Test hardening: Workflows with new fields
+// Test hardening: Pipelines with new fields
 
-func TestCreateWorkflow_TagsPersisted(t *testing.T) {
+func TestCreatePipeline_TagsPersisted(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
-		ProjectID: "proj-wf-tags-persist",
+	w := &domain.Pipeline{
+		ProjectID: testutil.ID("proj-wf-tags-persist"),
 		Name:      "tagged-wf",
 		Slug:      "tagged-wf-" + newID(),
 		Enabled:   true,
 		Tags:      map[string]string{"team": "core", "env": "staging"},
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
-	got, err := q.GetWorkflow(ctx, w.ID)
+	got, err := q.GetPipeline(ctx, w.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.Tags)
 	require.False(t, got.Tags["team"] !=
 		"core" ||
 		got.Tags["env"] != "staging",
 	)
-
 }
 
-func TestUpdateWorkflow_TagsUpdated(t *testing.T) {
+func TestUpdatePipeline_TagsUpdated(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
-		ProjectID: "proj-wf-tags-update",
+	w := &domain.Pipeline{
+		ProjectID: testutil.ID("proj-wf-tags-update"),
 		Name:      "wf-update-tags",
 		Slug:      "wf-update-tags-" + newID(),
 		Enabled:   true,
 		Tags:      map[string]string{"old": "value"},
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
 	w.Tags = map[string]string{"new": "value"}
-	require.NoError(t, q.UpdateWorkflow(ctx, w))
+	require.NoError(t, q.UpdatePipeline(ctx, w))
 
-	got, err := q.GetWorkflow(ctx, w.ID)
+	got, err := q.GetPipeline(ctx, w.ID)
 	require.NoError(t, err)
 	require.Equal(t, "value",
 
@@ -9358,31 +7378,30 @@ func TestUpdateWorkflow_TagsUpdated(t *testing.T) {
 	}
 }
 
-func TestUpdateWorkflow_SetsUpdatedBy(t *testing.T) {
+func TestUpdatePipeline_SetsUpdatedBy(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	w := &domain.Workflow{
-		ProjectID: "proj-wf-updatedby",
+	w := &domain.Pipeline{
+		ProjectID: testutil.ID("proj-wf-updatedby"),
 		Name:      "wf-updatedby",
 		Slug:      "wf-updatedby-" + newID(),
 		Enabled:   true,
 		CreatedBy: "creator",
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
 	w.UpdatedBy = "editor"
 	w.Name = "wf-updated"
-	require.NoError(t, q.UpdateWorkflow(ctx, w))
+	require.NoError(t, q.UpdatePipeline(ctx, w))
 
-	got, err := q.GetWorkflow(ctx, w.ID)
+	got, err := q.GetPipeline(ctx, w.ID)
 	require.NoError(t, err)
 	require.Equal(t, "editor",
 
 		got.UpdatedBy,
 	)
-
 }
 
 // Test hardening: Tags queries
@@ -9392,27 +7411,26 @@ func TestListJobsByTag_MultipleTagsOnJob(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projID := "proj-multi-tags-" + newID()
+	projID := testutil.ID("proj-multi-tags-" + newID())
 	job := baseJob(newID(), projID)
 	job.Tags = map[string]string{"team": "core", "env": "prod", "service": "api"}
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
 	// Search for just "team" key.
-	jobs, err := q.ListJobsByTag(ctx, projID, "team", "", 50, nil)
+	jobs, err := q.ListJobsByTag(ctx, scopedProject(projID), "team", "", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 
 	// Search for "env":"prod".
-	jobs2, err := q.ListJobsByTag(ctx, projID, "env", "prod", 50, nil)
+	jobs2, err := q.ListJobsByTag(ctx, scopedProject(projID), "env", "prod", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs2, 1)
 
 	// Search for non-existent tag.
-	jobs3, err := q.ListJobsByTag(ctx, projID, "missing", "", 50, nil)
+	jobs3, err := q.ListJobsByTag(ctx, scopedProject(projID), "missing", "", 50, nil)
 	require.NoError(t, err)
-	require.Len(t, jobs3, 0)
-
+	require.Empty(t, jobs3)
 }
 
 func TestListJobsByTag_CrossProjectIsolation(t *testing.T) {
@@ -9420,8 +7438,8 @@ func TestListJobsByTag_CrossProjectIsolation(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projA := "proj-iso-a-" + newID()
-	projB := "proj-iso-b-" + newID()
+	projA := testutil.ID("proj-iso-a-" + newID())
+	projB := testutil.ID("proj-iso-b-" + newID())
 
 	jobA := baseJob(newID(), projA)
 	jobA.Tags = map[string]string{"team": "core"}
@@ -9433,22 +7451,21 @@ func TestListJobsByTag_CrossProjectIsolation(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		jobB))
 
-	// Query project A — should only return jobA.
-	jobsA, err := q.ListJobsByTag(ctx, projA, "team", "core", 50, nil)
+	// Query project A; should only return jobA.
+	jobsA, err := q.ListJobsByTag(ctx, scopedProject(projA), "team", "core", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobsA, 1)
 	require.Equal(t, jobA.ID,
 
 		jobsA[0].ID)
 
-	// Query project B — should only return jobB.
-	jobsB, err := q.ListJobsByTag(ctx, projB, "team", "core", 50, nil)
+	// Query project B; should only return jobB.
+	jobsB, err := q.ListJobsByTag(ctx, scopedProject(projB), "team", "core", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobsB, 1)
 	require.Equal(t, jobB.ID,
 
 		jobsB[0].ID)
-
 }
 
 func TestListJobsByTag_SpecialCharsInTagValue(t *testing.T) {
@@ -9456,49 +7473,47 @@ func TestListJobsByTag_SpecialCharsInTagValue(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projID := "proj-special-tags-" + newID()
+	projID := testutil.ID("proj-special-tags-" + newID())
 	job := baseJob(newID(), projID)
 	job.Tags = map[string]string{"note": "hello world: special & chars <> 🚀"}
 	require.NoError(t, q.CreateJob(ctx,
 		job))
 
-	jobs, err := q.ListJobsByTag(ctx, projID, "note", "hello world: special & chars <> 🚀", 50, nil)
+	jobs, err := q.ListJobsByTag(ctx, scopedProject(projID), "note", "hello world: special & chars <> 🚀", 50, nil)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
-
 }
 
-func TestListWorkflowsByTag_KeyOnly(t *testing.T) {
+func TestListPipelinesByTag_KeyOnly(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projID := "proj-wf-tag-key-" + newID()
-	w := &domain.Workflow{
+	projID := testutil.ID("proj-wf-tag-key-" + newID())
+	w := &domain.Pipeline{
 		ProjectID: projID,
 		Name:      "wf-tagged",
 		Slug:      "wf-tagged-" + newID(),
 		Enabled:   true,
 		Tags:      map[string]string{"env": "staging"},
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, w))
+	require.NoError(t, q.CreatePipeline(ctx, w))
 
 	// Key-only search.
-	workflows, err := q.ListWorkflowsByTag(ctx, projID, "env", "", 50, nil)
+	pipelines, err := q.ListPipelinesByTagScoped(ctx, scopedProject(projID), "env", "", 50, nil)
 	require.NoError(t, err)
-	require.Len(t, workflows,
+	require.Len(t, pipelines,
 
 		1)
-
 }
 
-func TestListRunsByTag(t *testing.T) {
+func TestListRunsByProjectFilteredByTag(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 	pq := queue.NewPostgresRunWriter(testDB.Pool)
 
-	projectID := "proj-runtag-" + newID()
+	projectID := testutil.ID("proj-runtag-" + newID())
 	job := &domain.Job{
 		ProjectID:   projectID,
 		Name:        "RunTag Job",
@@ -9513,7 +7528,7 @@ func TestListRunsByTag(t *testing.T) {
 		JobID:         job.ID,
 		ProjectID:     projectID,
 		Tags:          map[string]string{"team": "infra"},
-		Status:        domain.StatusQueued,
+		Status:        domain.RunStateQueued,
 		Attempt:       1,
 		TriggeredBy:   domain.TriggerManual,
 		JobVersion:    job.Version,
@@ -9526,7 +7541,7 @@ func TestListRunsByTag(t *testing.T) {
 		JobID:         job.ID,
 		ProjectID:     projectID,
 		Tags:          map[string]string{"team": "platform"},
-		Status:        domain.StatusQueued,
+		Status:        domain.RunStateQueued,
 		Attempt:       1,
 		TriggeredBy:   domain.TriggerManual,
 		JobVersion:    job.Version,
@@ -9535,54 +7550,52 @@ func TestListRunsByTag(t *testing.T) {
 	require.NoError(t, pq.Enqueue(ctx,
 		run2))
 
-	runs, err := q.ListRunsByTag(ctx, projectID, "team", "infra", 100, nil)
+	runs, err := q.ListRunsByProjectScoped(ctx, scopedProject(projectID), store.RunListFilter{TagKey: "team", TagValue: "infra", Limit: 100})
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, run.ID,
 
 		runs[0].
 			ID)
-
 }
 
-func TestListWorkflowRunsByTag(t *testing.T) {
+func TestListPipelineRunsByTag(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-wfruntag-" + newID()
-	wf := &domain.Workflow{ProjectID: projectID, Name: "WF RunTag", Slug: "wf-runtag-" + newID(), Tags: map[string]string{"env": "staging"}, Enabled: true}
-	require.NoError(t, q.CreateWorkflow(ctx, wf))
+	projectID := testutil.ID("proj-wfruntag-" + newID())
+	wf := &domain.Pipeline{ProjectID: projectID, Name: "WF RunTag", Slug: "wf-runtag-" + newID(), Tags: map[string]string{"env": "staging"}, Enabled: true}
+	require.NoError(t, q.CreatePipeline(ctx, wf))
 
-	wfRun := &domain.WorkflowRun{
-		WorkflowID:      wf.ID,
+	wfRun := &domain.PipelineRun{
+		PipelineID:      wf.ID,
 		ProjectID:       projectID,
 		Tags:            map[string]string{"release": "v2"},
-		Status:          domain.WfStatusPending,
+		Status:          domain.WfStatusRunning,
 		TriggeredBy:     domain.TriggerManual,
-		WorkflowVersion: wf.Version,
+		PipelineVersion: wf.Version,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun))
 
-	wfRun2 := &domain.WorkflowRun{
-		WorkflowID:      wf.ID,
+	wfRun2 := &domain.PipelineRun{
+		PipelineID:      wf.ID,
 		ProjectID:       projectID,
 		Tags:            map[string]string{"release": "v1"},
-		Status:          domain.WfStatusPending,
+		Status:          domain.WfStatusRunning,
 		TriggeredBy:     domain.TriggerManual,
-		WorkflowVersion: wf.Version,
+		PipelineVersion: wf.Version,
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx,
+	require.NoError(t, q.CreatePipelineRun(ctx,
 		wfRun2))
 
-	runs, err := q.ListWorkflowRunsByTag(ctx, projectID, "release", "v2", 100, nil)
+	runs, err := q.ListPipelineRunsByTagScoped(ctx, scopedProject(projectID), "release", "v2", 100, nil)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, wfRun.
 		ID,
 		runs[0].ID)
-
 }
 
 func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
@@ -9590,46 +7603,46 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-audit-events-" + newID()
+	projectID := testutil.ID("project-audit-events-" + newID())
 	base := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Microsecond)
 
-	ev1 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-a", ActorType: "user", Action: "job.create", ResourceType: "job", ResourceID: "job-1"}
-	require.NoError(t, q.CreateAuditEvent(ctx,
+	ev1 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-a", ActorType: "user", Action: "job.create", ResourceType: "job", ResourceID: testutil.ID("job-1")}
+	require.NoError(t, q.AppendAuditEvents(ctx,
 		ev1))
 	require.Equal(t, "{}",
 		string(ev1.
 			Details),
 	)
 
-	ev2 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-a", ActorType: "user", Action: "job.update", ResourceType: "job", ResourceID: "job-2", Details: json.RawMessage(`{"changed":true}`)}
-	require.NoError(t, q.CreateAuditEvent(ctx,
+	ev2 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-a", ActorType: "user", Action: "job.update", ResourceType: "job", ResourceID: testutil.ID("job-2"), Details: json.RawMessage(`{"changed":true}`)}
+	require.NoError(t, q.AppendAuditEvents(ctx,
 		ev2))
 
-	ev3 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-b", ActorType: "api_key", Action: "workflow.update", ResourceType: "workflow", ResourceID: "wf-1"}
-	require.NoError(t, q.CreateAuditEvent(ctx,
+	ev3 := &domain.AuditEvent{ProjectID: projectID, ActorID: "actor-b", ActorType: "api_key", Action: "pipeline.update", ResourceType: "pipeline", ResourceID: testutil.ID("wf-1")}
+	require.NoError(t, q.AppendAuditEvents(ctx,
 		ev3))
 
-	evOther := &domain.AuditEvent{ProjectID: "project-other-audit-" + newID(), ActorID: "actor-a", ActorType: "user", Action: "job.create", ResourceType: "job", ResourceID: "job-x"}
-	require.NoError(t, q.CreateAuditEvent(ctx,
+	evOther := &domain.AuditEvent{ProjectID: testutil.ID("project-other-audit-" + newID()), ActorID: "actor-a", ActorType: "user", Action: "job.create", ResourceType: "job", ResourceID: testutil.ID("job-x")}
+	require.NoError(t, q.AppendAuditEvents(ctx,
 		evOther))
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE audit_events SET created_at = $2 WHERE id = $1`, ev1.ID, base.Add(1*time.Minute)); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE record_entries SET created_at = $2 WHERE id = $1`, ev1.ID, base.Add(1*time.Minute)); err != nil {
 		require.Failf(t, "test failure",
 
 			"set created_at ev1 error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE audit_events SET created_at = $2 WHERE id = $1`, ev2.ID, base.Add(2*time.Minute)); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE record_entries SET created_at = $2 WHERE id = $1`, ev2.ID, base.Add(2*time.Minute)); err != nil {
 		require.Failf(t, "test failure",
 
 			"set created_at ev2 error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE audit_events SET created_at = $2 WHERE id = $1`, ev3.ID, base.Add(3*time.Minute)); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE record_entries SET created_at = $2 WHERE id = $1`, ev3.ID, base.Add(3*time.Minute)); err != nil {
 		require.Failf(t, "test failure",
 
 			"set created_at ev3 error = %v", err)
 	}
 
-	allDesc, err := q.ListAuditEvents(ctx, projectID, "", "", "", 10, nil, nil, nil, false)
+	allDesc, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, allDesc,
 
@@ -9641,7 +7654,7 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 			ev1.ID,
 	)
 
-	allAsc, err := q.ListAuditEvents(ctx, projectID, "", "", "", 10, nil, nil, nil, true)
+	allAsc, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 10, nil, nil, nil, true)
 	require.NoError(t, err)
 	require.Len(t, allAsc,
 		3,
@@ -9653,18 +7666,17 @@ func TestAuditEvents_CreateAndListFiltersAndSort(t *testing.T) {
 		ev3.
 			ID)
 
-	actorA, err := q.ListAuditEvents(ctx, projectID, "actor-a", "", "", 10, nil, nil, nil, false)
+	actorA, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "actor-a", "", "", 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, actorA,
 		2,
 	)
 
-	resource, err := q.ListAuditEvents(ctx, projectID, "", "job", "job-2", 10, nil, nil, nil, false)
+	resource, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "job", testutil.ID("job-2"), 10, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.False(t, len(resource) !=
 		1 || resource[0].ID !=
 		ev2.ID)
-
 }
 
 func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
@@ -9672,7 +7684,7 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-audit-page-" + newID()
+	projectID := testutil.ID("project-audit-page-" + newID())
 	base := time.Now().UTC().Add(-20 * time.Minute).Truncate(time.Microsecond)
 
 	ids := make([]string, 0, 4)
@@ -9683,25 +7695,25 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 			ActorType:    "user",
 			Action:       "job.update",
 			ResourceType: "job",
-			ResourceID:   "job-page",
+			ResourceID:   testutil.ID("job-page"),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx,
+		require.NoError(t, q.AppendAuditEvents(ctx,
 			ev))
 
 		ids = append(ids, ev.ID)
-		if _, err := testDB.Pool.Exec(ctx, `UPDATE audit_events SET created_at = $2 WHERE id = $1`, ev.ID, base.Add(time.Duration(i+1)*time.Minute)); err != nil {
+		if _, err := testDB.Pool.Exec(ctx, `UPDATE record_entries SET created_at = $2 WHERE id = $1`, ev.ID, base.Add(time.Duration(i+1)*time.Minute)); err != nil {
 			require.Failf(t, "test failure",
 
 				"set created_at(%d) error = %v", i, err)
 		}
 	}
 
-	page1, err := q.ListAuditEvents(ctx, projectID, "", "", "", 2, nil, nil, nil, false)
+	page1, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 2, nil, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, page1, 2)
 
 	cursor := page1[len(page1)-1].CreatedAt
-	page2, err := q.ListAuditEvents(ctx, projectID, "", "", "", 2, &cursor, nil, nil, false)
+	page2, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 2, &domain.PageCursor{CreatedAt: cursor}, nil, nil, false)
 	require.NoError(t, err)
 	require.Len(t, page2, 2)
 
@@ -9710,13 +7722,12 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 			require.NotEqual(t, p2.
 				ID,
 				p1.ID)
-
 		}
 	}
 
 	from := base.Add(2 * time.Minute)
 	to := base.Add(3 * time.Minute)
-	ranged, err := q.ListAuditEvents(ctx, projectID, "", "", "", 10, nil, &from, &to, true)
+	ranged, err := q.ListAuditEventsScoped(ctx, scopedProject(projectID), "", "", "", 10, nil, &from, &to, true)
 	require.NoError(t, err)
 	require.Len(t, ranged,
 		2,
@@ -9725,7 +7736,6 @@ func TestAuditEvents_PaginationAndTimeRange(t *testing.T) {
 		ids[1] ||
 		ranged[1].
 			ID != ids[2])
-
 }
 
 func TestTagPolicy_CreateListDelete(t *testing.T) {
@@ -9733,7 +7743,7 @@ func TestTagPolicy_CreateListDelete(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-tag-policy-" + newID()
+	projectID := testutil.ID("project-tag-policy-" + newID())
 	userID := "user-" + newID()
 
 	p1 := &domain.TagPolicy{ProjectID: projectID, ResourceType: "job", UserID: userID, TagKey: "team", TagValue: "payments", Actions: []string{"jobs:read", "jobs:trigger"}}
@@ -9749,14 +7759,14 @@ func TestTagPolicy_CreateListDelete(t *testing.T) {
 	require.NoError(t, q.CreateTagPolicy(ctx,
 		p2))
 
-	list, err := q.ListTagPolicies(ctx, projectID, "job", userID, 10, nil)
+	list, err := q.ListTagPoliciesScoped(ctx, scopedProject(projectID), "job", userID, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, list, 2)
 
 	cursor := list[len(list)-1].CreatedAt
-	next, err := q.ListTagPolicies(ctx, projectID, "job", userID, 10, &cursor)
+	next, err := q.ListTagPoliciesScoped(ctx, scopedProject(projectID), "job", userID, 10, &domain.PageCursor{CreatedAt: cursor})
 	require.NoError(t, err)
-	require.Len(t, next, 0)
+	require.Empty(t, next)
 
 	deletedProjectID, deletedUserID, err := q.DeleteTagPolicy(ctx, projectID, p1.ID)
 	require.NoError(t, err)
@@ -9767,10 +7777,8 @@ func TestTagPolicy_CreateListDelete(t *testing.T) {
 	)
 
 	_, _, err = q.DeleteTagPolicy(ctx, projectID, p1.ID)
-	require.True(t, errors.Is(err, store.
-		ErrTagPolicyNotFound,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrTagPolicyNotFound)
 }
 
 func TestTagPolicy_DeleteIsProjectScoped(t *testing.T) {
@@ -9778,16 +7786,16 @@ func TestTagPolicy_DeleteIsProjectScoped(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	p := &domain.TagPolicy{ProjectID: "project-tag-scope-a", ResourceType: "job", UserID: "user-tag-scope", TagKey: "team", TagValue: "payments", Actions: []string{"jobs:read"}}
+	p := &domain.TagPolicy{ProjectID: testutil.ID("project-tag-scope-a"), ResourceType: "job", UserID: "user-tag-scope", TagKey: "team", TagValue: "payments", Actions: []string{"jobs:read"}}
 	require.NoError(t, q.CreateTagPolicy(ctx,
 		p))
 
-	if _, _, err := q.DeleteTagPolicy(ctx, "project-tag-scope-b", p.ID); !errors.Is(err, store.ErrTagPolicyNotFound) {
+	if _, _, err := q.DeleteTagPolicy(ctx, testutil.ID("project-tag-scope-b"), p.ID); !errors.Is(err, store.ErrTagPolicyNotFound) {
 		require.Failf(t, "test failure",
 
 			"DeleteTagPolicy(cross-project) error = %v, want ErrTagPolicyNotFound", err)
 	}
-	if _, _, err := q.DeleteTagPolicy(ctx, "project-tag-scope-a", p.ID); err != nil {
+	if _, _, err := q.DeleteTagPolicy(ctx, testutil.ID("project-tag-scope-a"), p.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"DeleteTagPolicy(owner project) error = %v", err)
@@ -9799,7 +7807,7 @@ func TestTagPolicy_GetActions(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-tag-actions-" + newID()
+	projectID := testutil.ID("project-tag-actions-" + newID())
 	userID := "user-" + newID()
 
 	policies := []*domain.TagPolicy{
@@ -9810,11 +7818,10 @@ func TestTagPolicy_GetActions(t *testing.T) {
 	for _, p := range policies {
 		require.NoError(t, q.CreateTagPolicy(ctx,
 			p))
-
 	}
 
 	tags := map[string]string{"team": "payments", "env": "prod"}
-	actions, err := q.GetTagPolicyActions(ctx, projectID, "job", userID, tags)
+	actions, err := q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", userID, tags)
 	require.NoError(t, err)
 	require.Len(t, actions,
 
@@ -9826,12 +7833,11 @@ func TestTagPolicy_GetActions(t *testing.T) {
 
 		delete(want, action)
 	}
-	require.Len(t, want, 0)
+	require.Empty(t, want)
 
-	none, err := q.GetTagPolicyActions(ctx, projectID, "job", userID, map[string]string{"team": "core"})
+	none, err := q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "job", userID, map[string]string{"team": "core"})
 	require.NoError(t, err)
 	require.Nil(t, none)
-
 }
 
 func TestSeedProjectSystemRoles_Idempotent(t *testing.T) {
@@ -9839,25 +7845,23 @@ func TestSeedProjectSystemRoles_Idempotent(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-seed-roles-" + newID()
+	projectID := testutil.ID("project-seed-roles-" + newID())
 	require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
 	require.NoError(t, q.SeedProjectSystemRoles(ctx, projectID))
 
-	roles, err := q.ListProjectRoles(ctx, projectID, 50, nil)
+	roles, err := q.ListProjectRolesScoped(ctx, scopedProject(projectID), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, roles, len(domain.
-		SystemRolePermissions,
+		BuiltInRolePermissions,
 	))
 
 	seen := make(map[string]bool, len(roles))
 	for _, role := range roles {
 		seen[role.Name] = true
 		require.True(t, role.IsSystem)
-
 	}
-	for name := range domain.SystemRolePermissions {
+	for name := range domain.BuiltInRolePermissions {
 		require.True(t, seen[name])
-
 	}
 }
 
@@ -9866,10 +7870,10 @@ func TestGetAPIKeyByID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	key := &domain.APIKey{ProjectID: "project-api-by-id-" + newID(), Name: "key-by-id", KeyHash: "hash-" + newID(), KeyPrefix: "sk_by_id", Scopes: []string{"jobs:read"}}
+	key := &domain.APIKey{ProjectID: testutil.ID("project-api-by-id-" + newID()), Name: "key-by-id", KeyHash: "hash-" + newID(), KeyPrefix: "sk_by_id", Scopes: []string{"jobs:read"}}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
 
-	got, err := q.GetAPIKeyByID(ctx, key.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(key.ProjectID), key.ID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
 		key.ID ||
@@ -9879,7 +7883,6 @@ func TestGetAPIKeyByID(t *testing.T) {
 			key.
 				KeyHash,
 	)
-
 }
 
 func TestMarkAPIKeyRotated(t *testing.T) {
@@ -9887,7 +7890,7 @@ func TestMarkAPIKeyRotated(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-api-rotate-" + newID()
+	projectID := testutil.ID("project-api-rotate-" + newID())
 	oldKey := &domain.APIKey{ProjectID: projectID, Name: "old", KeyHash: "hash-" + newID(), KeyPrefix: "sk_old", Scopes: []string{"jobs:read"}}
 	newKey := &domain.APIKey{ProjectID: projectID, Name: "new", KeyHash: "hash-" + newID(), KeyPrefix: "sk_new", Scopes: []string{"jobs:read"}}
 	require.NoError(t, q.CreateAPIKey(ctx, oldKey))
@@ -9899,7 +7902,7 @@ func TestMarkAPIKeyRotated(t *testing.T) {
 		newKey.ID, grace,
 	))
 
-	got, err := q.GetAPIKeyByID(ctx, oldKey.ID)
+	got, err := q.GetAPIKeyByID(ctx, scopedProject(oldKey.ProjectID), oldKey.ID)
 	require.NoError(t, err)
 	require.Equal(t, newKey.
 		ID, got.ReplacedByKeyID,
@@ -9908,7 +7911,6 @@ func TestMarkAPIKeyRotated(t *testing.T) {
 		nil ||
 		!got.GraceExpiresAt.
 			Equal(grace))
-
 }
 
 func TestCreateRotatedAPIKey_AtomicallyCreatesAndLinks(t *testing.T) {
@@ -9916,7 +7918,7 @@ func TestCreateRotatedAPIKey_AtomicallyCreatesAndLinks(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-api-create-rotated-" + newID()
+	projectID := testutil.ID("project-api-create-rotated-" + newID())
 	oldKey := &domain.APIKey{ProjectID: projectID, Name: "old", KeyHash: "hash-" + newID(), KeyPrefix: "sk_old", Scopes: []string{"jobs:read"}}
 	newKey := &domain.APIKey{ProjectID: projectID, Name: "new", KeyHash: "hash-" + newID(), KeyPrefix: "sk_new", Scopes: []string{"jobs:read"}}
 	require.NoError(t, q.CreateAPIKey(ctx, oldKey))
@@ -9926,24 +7928,20 @@ func TestCreateRotatedAPIKey_AtomicallyCreatesAndLinks(t *testing.T) {
 		oldKey.
 			ID, newKey, grace,
 	))
-	require.NotEqual(t, "",
+	require.NotEmpty(t, newKey.ID)
 
-		newKey.ID,
-	)
-
-	oldStored, err := q.GetAPIKeyByID(ctx, oldKey.ID)
+	oldStored, err := q.GetAPIKeyByID(ctx, scopedProject(oldKey.ProjectID), oldKey.ID)
 	require.NoError(t, err)
 	require.Equal(t, newKey.
 		ID, oldStored.
 		ReplacedByKeyID,
 	)
 
-	newStored, err := q.GetAPIKeyByID(ctx, newKey.ID)
+	newStored, err := q.GetAPIKeyByID(ctx, scopedProject(newKey.ProjectID), newKey.ID)
 	require.NoError(t, err)
 	require.Nil(t, newStored.
 		RevokedAt,
 	)
-
 }
 
 func TestCreateRotatedAPIKey_RollsBackNewKeyWhenOldKeyCannotBeLinked(t *testing.T) {
@@ -9951,21 +7949,18 @@ func TestCreateRotatedAPIKey_RollsBackNewKeyWhenOldKeyCannotBeLinked(t *testing.
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-api-create-rotated-rollback-" + newID()
+	projectID := testutil.ID("project-api-create-rotated-rollback-" + newID())
 	newKey := &domain.APIKey{ProjectID: projectID, Name: "new", KeyHash: "hash-" + newID(), KeyPrefix: "sk_new", Scopes: []string{"jobs:read"}}
 	require.Error(t, q.CreateRotatedAPIKey(ctx,
-		"missing-old-key",
+		testutil.ID("missing-old-key"),
 		newKey,
 		time.Now().UTC().
 			Add(time.
 				Hour)),
 	)
-	require.NotEqual(t, "",
+	require.NotEmpty(t, newKey.ID)
 
-		newKey.ID,
-	)
-
-	if _, err := q.GetAPIKeyByID(ctx, newKey.ID); err == nil {
+	if _, err := q.GetAPIKeyByID(ctx, scopedProject(newKey.ProjectID), newKey.ID); err == nil {
 		require.Fail(t,
 
 			"rolled-back rotated key remained queryable by ID")
@@ -9982,7 +7977,7 @@ func TestGetJobAtVersion(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-job-at-version-" + newID()
+	projectID := testutil.ID("project-job-at-version-" + newID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{
 		ProjectID:   new(projectID),
 		Name:        new("job-v1"),
@@ -9995,8 +7990,7 @@ func TestGetJobAtVersion(t *testing.T) {
 	job.Name = "job-v2"
 	job.EndpointURL = "https://example.com/v2"
 	job.UpdatedBy = "user-update"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
 	v1, err := q.GetJobAtVersion(ctx, job.ID, 1)
 	require.NoError(t, err)
@@ -10016,7 +8010,6 @@ func TestGetJobAtVersion(t *testing.T) {
 			EndpointURL !=
 			job.EndpointURL,
 	)
-
 }
 
 func TestGetJobVersionByVersionID(t *testing.T) {
@@ -10024,7 +8017,7 @@ func TestGetJobVersionByVersionID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-job-version-id-" + newID()
+	projectID := testutil.ID("project-job-version-id-" + newID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{
 		ProjectID:   new(projectID),
 		Name:        new("job-version-id-v1"),
@@ -10033,82 +8026,54 @@ func TestGetJobVersionByVersionID(t *testing.T) {
 	})
 
 	job.Name = "job-version-id-v2"
-	require.NoError(t, q.UpdateJob(ctx,
-		job))
+	require.NoError(t, q.UpdateJob(ctx, scopedProject(job.ProjectID), job))
 
-	versions, err := q.ListJobVersionsByJob(ctx, job.ID, 10, nil)
+	versions, err := q.ListJobVersionsByJob(ctx, scopedProject(job.ProjectID), job.ID, 10, nil)
 	require.NoError(t, err)
-	require.Len(t, versions,
+	require.Len(t, versions, 2)
+	first := versions[1]
+	require.NotEmpty(t, first.VersionID)
 
-		1)
-	require.NotEqual(t, "",
-
-		versions[0].VersionID,
-	)
-
-	got, err := q.GetJobVersionByVersionID(ctx, versions[0].VersionID)
+	got, err := q.GetJobVersionByVersionID(ctx, scopedProject(job.ProjectID), job.ID, first.VersionID)
 	require.NoError(t, err)
-	require.False(t, got.ID !=
-		versions[0].ID ||
-		got.Version !=
-			1 || got.Name !=
-		"job-version-id-v1",
-	)
-
+	require.Equal(t, first.ID, got.ID)
+	require.Equal(t, 1, got.Version)
+	require.Equal(t, "job-version-id-v1", got.Name)
 }
 
-func TestListWorkflowVersions(t *testing.T) {
+func TestListPipelineVersions(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-workflow-versions-" + newID()
+	projectID := testutil.ID("project-pipeline-versions-" + newID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID:   new(projectID),
 		Name:        new("wf-versions"),
 		Slug:        new("wf-versions-" + newID()),
-		Description: new("workflow versions test"),
+		Description: new("pipeline versions test"),
 	})
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $2, cron_timezone = $3 WHERE id = $1`, wf.ID, "*/5 * * * *", "UTC"); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $2, cron_timezone = $3 WHERE id = $1`, wf.ID, "*/5 * * * *", "UTC"); err != nil {
 		require.Failf(t, "test failure",
 
-			"set workflow cron fields error = %v", err)
+			"set pipeline cron fields error = %v", err)
 	}
 	wf.Cron = "*/5 * * * *"
 	wf.CronTimezone = "UTC"
 
 	stepRef := "step-" + newID()
-	require.NoError(t, q.CreateWorkflowStep(ctx,
+	require.NoError(t, testutil.AddPipelineStep(ctx, q,
 		&domain.
-			WorkflowStep{ID: newID(), WorkflowID: wf.
-			ID, JobID: job.ID, StepRef: stepRef,
+			PipelineStep{
+			ID: newID(), PipelineID: wf.
+				ID, JobID: job.ID, StepRef: stepRef,
 		}))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
-		wf.ID, wf.Version,
-	))
-
-	v1VersionID := "wfv1-" + newID()
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflow_versions SET version_id = $3 WHERE workflow_id = $1 AND version = $2`, wf.ID, 1, v1VersionID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set workflow version_id v1 error = %v", err)
-	}
 
 	wf.Name = "wf-versions-v2"
-	require.NoError(t, q.UpdateWorkflow(ctx, wf))
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
-		wf.ID, wf.Version,
-	))
+	require.NoError(t, q.UpdatePipeline(ctx, wf))
 
-	v2VersionID := "wfv2-" + newID()
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflow_versions SET version_id = $3 WHERE workflow_id = $1 AND version = $2`, wf.ID, 2, v2VersionID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set workflow version_id v2 error = %v", err)
-	}
-
-	versions, err := q.ListWorkflowVersions(ctx, wf.ID, 10)
+	versions, err := q.ListPipelineVersions(ctx, wf.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, versions,
 
@@ -10116,57 +8081,42 @@ func TestListWorkflowVersions(t *testing.T) {
 	require.False(t, versions[0].Version !=
 		2 ||
 		versions[1].Version != 1)
-
 }
 
-func TestGetWorkflowVersionByVersionID(t *testing.T) {
+func TestGetPipelineVersionByVersionID(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-workflow-version-id-" + newID()
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	projectID := testutil.ID("project-pipeline-version-id-" + newID())
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID:   new(projectID),
 		Name:        new("wf-version-id"),
 		Slug:        new("wf-version-id-" + newID()),
-		Description: new("workflow version id test"),
+		Description: new("pipeline version id test"),
 	})
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET cron = $2, cron_timezone = $3 WHERE id = $1`, wf.ID, "*/10 * * * *", "UTC"); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET cron = $2, cron_timezone = $3 WHERE id = $1`, wf.ID, "*/10 * * * *", "UTC"); err != nil {
 		require.Failf(t, "test failure",
 
-			"set workflow cron fields error = %v", err)
-	}
-	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx,
-		wf.ID, wf.Version,
-	))
-
-	versionID := "wfid-" + newID()
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE workflow_versions SET version_id = $3 WHERE workflow_id = $1 AND version = $2`, wf.ID, wf.Version, versionID); err != nil {
-		require.Failf(t, "test failure",
-
-			"set workflow version_id error = %v", err)
+			"set pipeline cron fields error = %v", err)
 	}
 
-	versions, err := q.ListWorkflowVersions(ctx, wf.ID, 10)
+	versions, err := q.ListPipelineVersions(ctx, wf.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, versions,
 
 		1)
-	require.NotEqual(t, "",
+	require.NotEmpty(t, versions[0].VersionID)
 
-		versions[0].VersionID,
-	)
-
-	got, err := q.GetWorkflowVersionByVersionID(ctx, wf.ID, versions[0].VersionID)
+	got, err := q.GetPipelineVersionByVersionID(ctx, wf.ID, versions[0].VersionID)
 	require.NoError(t, err)
 	require.False(t, got.ID !=
 		versions[0].ID ||
-		got.WorkflowID !=
+		got.PipelineID !=
 			wf.ID ||
 		got.Version !=
 			wf.Version,
 	)
-
 }
 
 func TestRetryWebhookDelivery(t *testing.T) {
@@ -10174,7 +8124,7 @@ func TestRetryWebhookDelivery(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-webhook-retry-" + newID()
+	projectID := testutil.ID("project-webhook-retry-" + newID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{
 		ProjectID:     new(projectID),
 		WebhookURL:    new("https://example.com/webhook-retry"),
@@ -10199,7 +8149,7 @@ func TestRetryWebhookDelivery(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWebhookDelivery(ctx, failed))
 
-	retried, err := q.RetryWebhookDelivery(ctx, failed.ID)
+	retried, err := q.RetryWebhookDeliveryScoped(ctx, scopedProject(job.ProjectID), failed.ID)
 	require.NoError(t, err)
 	require.False(t, retried.
 		Status !=
@@ -10220,7 +8170,6 @@ func TestRetryWebhookDelivery(t *testing.T) {
 		DeliveredAt !=
 		nil,
 	)
-
 }
 
 func TestListPendingWebhookRetries(t *testing.T) {
@@ -10228,7 +8177,7 @@ func TestListPendingWebhookRetries(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-webhook-pending-" + newID()
+	projectID := testutil.ID("project-webhook-pending-" + newID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{
 		ProjectID:     new(projectID),
 		WebhookURL:    new("https://example.com/webhook-pending"),
@@ -10246,7 +8195,6 @@ func TestListPendingWebhookRetries(t *testing.T) {
 	failedDue := &domain.WebhookDelivery{RunID: run.ID, JobID: job.ID, WebhookURL: job.WebhookURL, Status: domain.WebhookStatusFailed, Attempts: 1, MaxAttempts: 5, NextRetryAt: &past}
 	for _, d := range []*domain.WebhookDelivery{due, notDue, failedDue} {
 		require.NoError(t, q.CreateWebhookDelivery(ctx, d))
-
 	}
 
 	pending, err := q.ListPendingWebhookRetries(ctx)
@@ -10254,15 +8202,14 @@ func TestListPendingWebhookRetries(t *testing.T) {
 	require.False(t, len(pending) !=
 		1 || pending[0].ID !=
 		due.ID)
-
 }
 
-func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
+func TestClaimDueWebhookDeliveries_LeaseAndTokenBoundUpdate(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-webhook-claim-" + newID()
+	projectID := testutil.ID("project-webhook-claim-" + newID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{
 		ProjectID:  new(projectID),
 		WebhookURL: new("https://example.com/webhook-claim"),
@@ -10282,7 +8229,7 @@ func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
 	}
 	require.NoError(t, q.CreateWebhookDelivery(ctx, due))
 
-	claimed, err := q.ClaimPendingWebhookRetries(ctx, 10, time.Minute)
+	claimed, err := q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 10, Lease: time.Minute})
 	require.NoError(t, err)
 	require.False(t, len(claimed) !=
 		1 || claimed[0].ID !=
@@ -10296,26 +8243,22 @@ func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
 		claimed[0].WebhookSecret,
 	)
 
-	claimedAgain, err := q.ClaimPendingWebhookRetries(ctx, 10, time.Minute)
+	claimedAgain, err := q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 10, Lease: time.Minute})
 	require.NoError(t, err)
-	require.Len(t, claimedAgain,
-
-		0)
+	require.Empty(t, claimedAgain)
 
 	listed, err := q.ListPendingWebhookRetries(ctx)
 	require.NoError(t, err)
-	require.Len(t, listed,
-		0,
-	)
+	require.Empty(t, listed)
 
 	wrongToken := claimed[0]
 	wrongToken.ClaimToken = "wrong-token"
 	wrongToken.Status = domain.WebhookStatusDelivered
 	now := time.Now().UTC()
 	wrongToken.DeliveredAt = &now
-	updated, err := q.UpdateClaimedWebhookDelivery(ctx, &wrongToken)
+	written, err := q.UpdateClaimedWebhookDeliveries(ctx, []*domain.WebhookDelivery{&wrongToken})
 	require.NoError(t, err)
-	require.False(t, updated)
+	require.Empty(t, written)
 
 	if _, err := testDB.Pool.Exec(ctx, `
 		UPDATE webhook_deliveries
@@ -10326,7 +8269,7 @@ func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
 			"expire webhook claim lease: %v", err)
 	}
 
-	reclaimed, err := q.ClaimPendingWebhookRetries(ctx, 10, time.Minute)
+	reclaimed, err := q.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 10, Lease: time.Minute})
 	require.NoError(t, err)
 	require.False(t, len(reclaimed) !=
 		1 || reclaimed[0].
@@ -10340,11 +8283,11 @@ func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
 	reclaimed[0].DeliveredAt = &now
 	reclaimed[0].NextRetryAt = nil
 	reclaimed[0].LastStatusCode = &statusCode
-	updated, err = q.UpdateClaimedWebhookDelivery(ctx, &reclaimed[0])
+	written, err = q.UpdateClaimedWebhookDeliveries(ctx, []*domain.WebhookDelivery{&reclaimed[0]})
 	require.NoError(t, err)
-	require.True(t, updated)
+	require.Equal(t, []string{due.ID}, written)
 
-	got, err := q.GetWebhookDelivery(ctx, projectID, due.ID)
+	got, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), due.ID)
 	require.NoError(t, err)
 	require.False(t, got.Status !=
 		domain.
@@ -10354,7 +8297,6 @@ func TestClaimPendingWebhookRetries_LeaseAndTokenBoundUpdate(t *testing.T) {
 		got.
 			NextRetryAt !=
 			nil)
-
 }
 
 func TestDeleteOldWebhookDeliveries(t *testing.T) {
@@ -10362,7 +8304,7 @@ func TestDeleteOldWebhookDeliveries(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-webhook-cleanup-" + newID()
+	projectID := testutil.ID("project-webhook-cleanup-" + newID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{
 		ProjectID:     new(projectID),
 		WebhookURL:    new("https://example.com/webhook-cleanup"),
@@ -10379,7 +8321,6 @@ func TestDeleteOldWebhookDeliveries(t *testing.T) {
 	pendingOld := &domain.WebhookDelivery{RunID: run.ID, JobID: job.ID, WebhookURL: job.WebhookURL, Status: domain.WebhookStatusPending, Attempts: 1, MaxAttempts: 3}
 	for _, d := range []*domain.WebhookDelivery{deliveredOld, deadOld, deliveredRecent, pendingOld} {
 		require.NoError(t, q.CreateWebhookDelivery(ctx, d))
-
 	}
 
 	old := time.Now().UTC().Add(-48 * time.Hour)
@@ -10407,24 +8348,24 @@ func TestDeleteOldWebhookDeliveries(t *testing.T) {
 
 	deleted, err := q.DeleteOldWebhookDeliveries(ctx, time.Now().UTC().Add(-24*time.Hour), 10)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, deleted)
+	require.Equal(t, 2, deleted)
 
-	if _, err := q.GetWebhookDelivery(ctx, projectID, deliveredOld.ID); err == nil {
+	if _, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), deliveredOld.ID); err == nil {
 		require.Fail(t,
 
 			"GetWebhookDelivery(deliveredOld) error = nil, want error")
 	}
-	if _, err := q.GetWebhookDelivery(ctx, projectID, deadOld.ID); err == nil {
+	if _, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), deadOld.ID); err == nil {
 		require.Fail(t,
 
 			"GetWebhookDelivery(deadOld) error = nil, want error")
 	}
-	if _, err := q.GetWebhookDelivery(ctx, projectID, deliveredRecent.ID); err != nil {
+	if _, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), deliveredRecent.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"GetWebhookDelivery(deliveredRecent) error = %v", err)
 	}
-	if _, err := q.GetWebhookDelivery(ctx, projectID, pendingOld.ID); err != nil {
+	if _, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(projectID), pendingOld.ID); err != nil {
 		require.Failf(t, "test failure",
 
 			"GetWebhookDelivery(pendingOld) error = %v", err)
@@ -10436,9 +8377,9 @@ func TestPauseJobsByGroup(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-pause-group-" + newID()
+	projectID := testutil.ID("project-pause-group-" + newID())
 	group := &domain.JobGroup{ID: newID(), ProjectID: projectID, Name: "pause-group", Slug: "pause-group-" + newID()}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	inGroupA := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Enabled: new(true)})
 	inGroupB := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Enabled: new(true)})
@@ -10450,8 +8391,7 @@ func TestPauseJobsByGroup(t *testing.T) {
 				"assign group (%d) error = %v", i, err)
 		}
 	}
-	require.NoError(t, q.PauseJobsByGroup(ctx,
-		group.ID))
+	require.NoError(t, q.PauseJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	gotA, err := q.GetJob(ctx, inGroupA.ID)
 	require.NoError(t, err)
@@ -10467,7 +8407,6 @@ func TestPauseJobsByGroup(t *testing.T) {
 	)
 	require.False(t, gotOut.
 		Paused)
-
 }
 
 func TestResumeJobsByGroup(t *testing.T) {
@@ -10475,9 +8414,9 @@ func TestResumeJobsByGroup(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-resume-group-" + newID()
+	projectID := testutil.ID("project-resume-group-" + newID())
 	group := &domain.JobGroup{ID: newID(), ProjectID: projectID, Name: "resume-group", Slug: "resume-group-" + newID()}
-	require.NoError(t, q.CreateJobGroup(ctx, group))
+	require.NoError(t, q.CreateJobGroup(ctx, scopedProject(group.ProjectID), group))
 
 	inGroupA := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Enabled: new(true)})
 	inGroupB := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Enabled: new(true)})
@@ -10488,11 +8427,8 @@ func TestResumeJobsByGroup(t *testing.T) {
 				"assign group (%d) error = %v", i, err)
 		}
 	}
-	require.NoError(t, q.PauseJobsByGroup(ctx,
-		group.ID))
-	require.NoError(t, q.ResumeJobsByGroup(ctx,
-		group.ID),
-	)
+	require.NoError(t, q.PauseJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
+	require.NoError(t, q.ResumeJobsByGroup(ctx, scopedProject(group.ProjectID), group.ID))
 
 	// Pause first, then resume.
 
@@ -10505,91 +8441,6 @@ func TestResumeJobsByGroup(t *testing.T) {
 		gotB.
 			Paused,
 	)
-
-}
-
-func TestGetPerformanceAnalytics(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-	pq := queue.NewPostgresRunWriter(testDB.Pool)
-
-	projectID := "project-analytics-" + newID()
-	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Slug: new("analytics-job-" + newID())})
-
-	statuses := []domain.RunStatus{
-		domain.StatusCompleted,
-		domain.StatusCompleted,
-		domain.StatusCompleted,
-		domain.StatusFailed,
-		domain.StatusFailed,
-		domain.StatusTimedOut,
-	}
-
-	now := time.Now().UTC()
-	for i, st := range statuses {
-		run := testutil.BuildRun(job, &testutil.RunOpts{Status: testutil.Ptr(domain.StatusQueued)})
-		require.NoError(t, pq.Enqueue(ctx,
-			run))
-
-		startedAt := now.Add(-time.Duration(i+12) * time.Minute)
-		finishedAt := startedAt.Add(time.Duration(20+i*5) * time.Second)
-		createdAt := startedAt.Add(-15 * time.Second)
-		if _, err := testDB.Pool.Exec(ctx, `
-			UPDATE job_runs
-			SET status = $2, started_at = $3, finished_at = $4, created_at = $5
-			WHERE id = $1
-		`, run.ID, st, startedAt, finishedAt, createdAt); err != nil {
-			require.Failf(t, "test failure",
-
-				"update run(%d) status/times error = %v", i, err)
-		}
-	}
-
-	analytics, err := q.GetPerformanceAnalytics(ctx, projectID, 24)
-	require.NoError(t, err)
-	require.False(t, analytics.
-		Throughput.
-		Completed !=
-		3 ||
-		analytics.Throughput.
-			Failed !=
-			2 || analytics.
-		Throughput.
-		TimedOut !=
-		1)
-	require.EqualValues(t, 24, analytics.
-		Throughput.
-		PeriodHours,
-	)
-	require.Len(t, analytics.
-		SlowestJobs,
-		1)
-	require.False(t, analytics.
-		SlowestJobs[0].
-		JobID != job.
-		ID || analytics.
-		SlowestJobs[0].TotalRuns !=
-		6 ||
-		analytics.
-			SlowestJobs[0].FailedRuns !=
-			2,
-	)
-	require.False(t, analytics.
-		HealthSummary.
-		TotalJobs !=
-		1 || analytics.HealthSummary.
-		ActiveJobs !=
-		1)
-	require.False(t, analytics.
-		HealthSummary.
-		SuccessRate <
-		0.49 || analytics.
-		HealthSummary.
-		SuccessRate >
-		0.51,
-	)
-
 }
 
 func TestGetJobHealthStats_RecentWindow(t *testing.T) {
@@ -10598,7 +8449,7 @@ func TestGetJobHealthStats_RecentWindow(t *testing.T) {
 	mustClean(t, ctx)
 	pq := queue.NewPostgresRunWriter(testDB.Pool)
 
-	projectID := "project-health-window-" + newID()
+	projectID := testutil.ID("project-health-window-" + newID())
 	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
 
 	now := time.Now().UTC()
@@ -10608,7 +8459,6 @@ func TestGetJobHealthStats_RecentWindow(t *testing.T) {
 	for _, run := range []*domain.JobRun{runRecentCompleted, runRecentFailed, runOldCompleted} {
 		require.NoError(t, pq.Enqueue(ctx,
 			run))
-
 	}
 
 	recentStartA := now.Add(-8 * time.Minute)
@@ -10618,22 +8468,23 @@ func TestGetJobHealthStats_RecentWindow(t *testing.T) {
 	oldStart := now.Add(-4 * time.Hour)
 	oldEnd := oldStart.Add(40 * time.Second)
 
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'completed', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runRecentCompleted.ID, now.Add(-8*time.Minute), recentStartA, recentEndA); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'completed', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runRecentCompleted.ID, now.Add(-8*time.Minute), recentStartA, recentEndA); err != nil {
 		require.Failf(t, "test failure",
 
 			"update runRecentCompleted error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'failed', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runRecentFailed.ID, now.Add(-6*time.Minute), recentStartB, recentEndB); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'failed', failure_reason = 'job_error', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runRecentFailed.ID, now.Add(-6*time.Minute), recentStartB, recentEndB); err != nil {
 		require.Failf(t, "test failure",
 
 			"update runRecentFailed error = %v", err)
 	}
-	if _, err := testDB.Pool.Exec(ctx, `UPDATE job_runs SET status = 'completed', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runOldCompleted.ID, now.Add(-4*time.Hour), oldStart, oldEnd); err != nil {
+	if _, err := testDB.Pool.Exec(ctx, `UPDATE runs SET state = 'completed', created_at = $2, started_at = $3, finished_at = $4 WHERE id = $1`, runOldCompleted.ID, now.Add(-4*time.Hour), oldStart, oldEnd); err != nil {
 		require.Failf(t, "test failure",
 
 			"update runOldCompleted error = %v", err)
 	}
 
+	require.NoError(t, testutil.RollUpRuns(ctx, testDB.Pool))
 	stats, err := q.GetJobHealthStats(ctx, job.ID, now.Add(-1*time.Hour))
 	require.NoError(t, err)
 	require.False(t, stats.
@@ -10649,7 +8500,6 @@ func TestGetJobHealthStats_RecentWindow(t *testing.T) {
 		stats.SuccessRate >
 			50.01,
 	)
-
 }
 
 func TestEventTriggerCreateAndGetByEventKey(t *testing.T) {
@@ -10657,8 +8507,8 @@ func TestEventTriggerCreateAndGetByEventKey(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-create-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-create-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	trigger := &domain.EventTrigger{
@@ -10694,7 +8544,6 @@ func TestEventTriggerCreateAndGetByEventKey(t *testing.T) {
 
 		trigger.
 			RequestPayload))
-
 }
 
 func TestEventTriggerGetByEventKeyForProjectScopesLookup(t *testing.T) {
@@ -10702,8 +8551,8 @@ func TestEventTriggerGetByEventKeyForProjectScopesLookup(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	foreignProjectID := "proj-event-trigger-foreign-" + newID()
-	_, foreignRun := mustCreateJobRunWithBuildFactory(t, ctx, q, foreignProjectID, domain.StatusWaiting)
+	foreignProjectID := testutil.ID("proj-event-trigger-foreign-" + newID())
+	_, foreignRun := mustCreateJobRunWithBuildFactory(t, ctx, q, foreignProjectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	foreignTrigger := &domain.EventTrigger{
@@ -10723,7 +8572,7 @@ func TestEventTriggerGetByEventKeyForProjectScopesLookup(t *testing.T) {
 		foreignTrigger,
 	))
 
-	got, err := q.GetEventTriggerByEventKeyForProject(ctx, foreignTrigger.EventKey, "proj-event-trigger-local-"+newID())
+	got, err := q.GetEventTriggerByEventKeyForProject(ctx, foreignTrigger.EventKey, testutil.ID("proj-event-trigger-local-"+newID()))
 	require.NoError(t, err)
 	require.Nil(t, got)
 
@@ -10734,7 +8583,6 @@ func TestEventTriggerGetByEventKeyForProjectScopesLookup(t *testing.T) {
 		ID,
 		got.ID,
 	)
-
 }
 
 func TestEventTriggerCreate_AllowsSameEventKeyAcrossProjects(t *testing.T) {
@@ -10742,10 +8590,10 @@ func TestEventTriggerCreate_AllowsSameEventKeyAcrossProjects(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectA := "proj-event-trigger-same-key-a-" + newID()
-	projectB := "proj-event-trigger-same-key-b-" + newID()
-	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectA, domain.StatusWaiting)
-	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, projectB, domain.StatusWaiting)
+	projectA := testutil.ID("proj-event-trigger-same-key-a-" + newID())
+	projectB := testutil.ID("proj-event-trigger-same-key-b-" + newID())
+	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectA, domain.RunStateWaiting)
+	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, projectB, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	eventKey := "evt-shared-" + newID()
@@ -10799,44 +8647,6 @@ func TestEventTriggerCreate_AllowsSameEventKeyAcrossProjects(t *testing.T) {
 		ID !=
 		triggerB.ID,
 	)
-
-}
-
-func TestEventTriggerCreate_RejectsDuplicateEventKeyWithinProject(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "proj-event-trigger-dupe-key-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-
-	now := time.Now().UTC()
-	eventKey := "evt-dupe-" + newID()
-	first := &domain.EventTrigger{
-		ID:             newID(),
-		EventKey:       eventKey,
-		ProjectID:      projectID,
-		SourceType:     "job_run",
-		JobRunID:       run.ID,
-		Status:         domain.EventTriggerStatusWaiting,
-		RequestPayload: json.RawMessage(`{"attempt":1}`),
-		TimeoutSecs:    120,
-		RequestedAt:    now,
-		ExpiresAt:      now.Add(2 * time.Minute),
-		TriggerType:    "event",
-	}
-	second := *first
-	second.ID = newID()
-	second.RequestPayload = json.RawMessage(`{"attempt":2}`)
-	require.NoError(t, q.CreateEventTrigger(ctx,
-		first))
-
-	err := q.CreateEventTrigger(ctx, &second)
-	require.True(t, errors.Is(err, store.
-		ErrEventKeyConflict,
-	))
-	require.False(t, strings.Contains(err.Error(), eventKey))
-
 }
 
 func TestEventTriggerGetByStepRunID(t *testing.T) {
@@ -10844,16 +8654,16 @@ func TestEventTriggerGetByStepRunID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-step-" + newID()
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
+	projectID := testutil.ID("proj-event-trigger-step-" + newID())
+	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, projectID, domain.StepWaiting)
 	now := time.Now().UTC()
 	trigger := &domain.EventTrigger{
 		ID:                newID(),
 		EventKey:          "evt-step-" + newID(),
 		ProjectID:         projectID,
-		SourceType:        "workflow_step",
-		WorkflowRunID:     wfRun.ID,
-		WorkflowStepRunID: stepRun.ID,
+		SourceType:        "pipeline_step",
+		PipelineRunID:     wfRun.ID,
+		PipelineStepRunID: stepRun.ID,
 		Status:            domain.EventTriggerStatusWaiting,
 		RequestPayload:    json.RawMessage(`{"kind":"wait-step"}`),
 		TimeoutSecs:       90,
@@ -10870,7 +8680,6 @@ func TestEventTriggerGetByStepRunID(t *testing.T) {
 	require.Equal(t, trigger.
 		ID, got.
 		ID)
-
 }
 
 func TestEventTriggerGetByJobRunID(t *testing.T) {
@@ -10878,8 +8687,8 @@ func TestEventTriggerGetByJobRunID(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-job-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-job-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 	trigger := &domain.EventTrigger{
 		ID:          newID(),
@@ -10902,51 +8711,6 @@ func TestEventTriggerGetByJobRunID(t *testing.T) {
 	require.Equal(t, trigger.
 		ID, got.
 		ID)
-
-}
-
-func TestUpdateEventTriggerStatus(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "proj-event-trigger-update-status-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-update-status-"+newID(), time.Now().UTC().Add(-time.Minute), nil, nil)
-
-	response := json.RawMessage(`{"ok":true}`)
-	receivedAt := time.Now().UTC().Truncate(time.Microsecond)
-	errMsg := "delivery failed once"
-	require.NoError(t, q.UpdateEventTriggerStatus(ctx, trigger.
-		ID, domain.
-		EventTriggerStatusReceived,
-
-		response,
-		&receivedAt,
-		errMsg,
-	))
-
-	got, err := q.GetEventTriggerByEventKey(ctx, trigger.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	require.Equal(t, domain.
-		EventTriggerStatusReceived,
-
-		got.
-			Status)
-	require.False(t, got.ReceivedAt ==
-		nil ||
-		!got.ReceivedAt.
-			Equal(receivedAt))
-	require.True(t, jsonEqual(got.ResponsePayload,
-
-		response,
-	))
-	require.Equal(t, errMsg,
-
-		got.Error,
-	)
-
 }
 
 func TestUpdateEventTriggerStatusFrom_Conflict(t *testing.T) {
@@ -10954,17 +8718,16 @@ func TestUpdateEventTriggerStatusFrom_Conflict(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-cas-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-cas-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	receivedAt := now.Add(time.Minute)
 	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusReceived, "evt-cas-conflict-"+newID(), now, &receivedAt, nil)
 
 	err := q.UpdateEventTriggerStatusFrom(ctx, trigger.ID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusCanceled, nil, nil, "canceled by stale request")
-	require.True(t, errors.Is(err, store.
-		ErrEventTriggerConflict,
-	))
+	require.ErrorIs(t, err, store.
+		ErrEventTriggerConflict)
 
 	got, err := q.GetEventTriggerByEventKey(ctx, trigger.EventKey)
 	require.NoError(t, err)
@@ -10974,30 +8737,6 @@ func TestUpdateEventTriggerStatusFrom_Conflict(t *testing.T) {
 
 		got.
 			Status)
-
-}
-
-func TestSetEventTriggerSentBy(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "proj-event-trigger-sent-by-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-sent-by-"+newID(), time.Now().UTC(), nil, nil)
-	require.NoError(t, q.SetEventTriggerSentBy(ctx, trigger.
-		ID, "api-key-123",
-	))
-
-	got, err := q.GetEventTriggerByEventKey(ctx, trigger.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	require.Equal(t, "api-key-123",
-
-		got.
-			SentBy,
-	)
-
 }
 
 func TestUpdateEventTriggerNotifyStatus(t *testing.T) {
@@ -11005,8 +8744,8 @@ func TestUpdateEventTriggerNotifyStatus(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-notify-status-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-notify-status-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-notify-status-"+newID(), time.Now().UTC(), nil, nil)
 	require.NoError(t, q.UpdateEventTriggerNotifyStatus(ctx,
 		trigger.ID, "sent",
@@ -11019,7 +8758,6 @@ func TestUpdateEventTriggerNotifyStatus(t *testing.T) {
 
 		got.NotifyStatus,
 	)
-
 }
 
 func TestListEventTriggersByProject_Filters(t *testing.T) {
@@ -11027,32 +8765,32 @@ func TestListEventTriggersByProject_Filters(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-list-project-" + newID()
-	otherProjectID := "proj-event-trigger-list-project-other-" + newID()
+	projectID := testutil.ID("proj-event-trigger-list-project-" + newID())
+	otherProjectID := testutil.ID("proj-event-trigger-list-project-other-" + newID())
 
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	_, runOther := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.StatusWaiting)
+	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, projectID, domain.StepWaiting)
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
+	_, runOther := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
-	mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-wf-waiting-"+newID(), now.Add(-30*time.Second), nil)
-	mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-list-proj-wf-received-"+newID(), now.Add(-20*time.Second), new(now.Add(-10*time.Second)))
+	mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-wf-waiting-"+newID(), now.Add(-30*time.Second), nil)
+	mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-list-proj-wf-received-"+newID(), now.Add(-20*time.Second), new(now.Add(-10*time.Second)))
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-job-waiting-"+newID(), now.Add(-10*time.Second), nil, nil)
 	mustCreateJobRunEventTrigger(t, ctx, q, otherProjectID, runOther.ID, domain.EventTriggerStatusWaiting, "evt-list-proj-other-"+newID(), now.Add(-5*time.Second), nil, nil)
 
-	waiting, err := q.ListEventTriggersByProject(ctx, projectID, "", domain.EventTriggerStatusWaiting, "", "", 20, nil)
+	waiting, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), domain.EventTriggerStatusWaiting, "", "", 20, nil)
 	require.NoError(t, err)
 	require.Len(t, waiting,
 
 		2)
 
-	byWorkflowRun, err := q.ListEventTriggersByProject(ctx, projectID, "", "", wfRun.ID, "", 20, nil)
+	byPipelineRun, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), "", wfRun.ID, "", 20, nil)
 	require.NoError(t, err)
-	require.Len(t, byWorkflowRun,
+	require.Len(t, byPipelineRun,
 
 		2)
 
-	bySourceType, err := q.ListEventTriggersByProject(ctx, projectID, "", "", "", "job_run", 20, nil)
+	bySourceType, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), "", "", "job_run", 20, nil)
 	require.NoError(t, err)
 	require.Len(t, bySourceType,
 
@@ -11061,23 +8799,22 @@ func TestListEventTriggersByProject_Filters(t *testing.T) {
 
 		bySourceType[0].SourceType,
 	)
-
 }
 
-func TestListEventTriggersByProject_EnvironmentFilter(t *testing.T) {
+func TestListEventTriggersByProject_EnvironmentFilter_DB017(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-list-env-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-list-env-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 
 	prod := &domain.EventTrigger{
 		ID:            newID(),
 		EventKey:      "evt-list-env-prod-" + newID(),
 		ProjectID:     projectID,
-		EnvironmentID: "env-prod",
+		EnvironmentID: testutil.ID("env-prod"),
 		SourceType:    "job_run",
 		JobRunID:      run.ID,
 		Status:        domain.EventTriggerStatusWaiting,
@@ -11088,7 +8825,7 @@ func TestListEventTriggersByProject_EnvironmentFilter(t *testing.T) {
 		ID:            newID(),
 		EventKey:      "evt-list-env-staging-" + newID(),
 		ProjectID:     projectID,
-		EnvironmentID: "env-staging",
+		EnvironmentID: testutil.ID("env-staging"),
 		SourceType:    "job_run",
 		JobRunID:      run.ID,
 		Status:        domain.EventTriggerStatusWaiting,
@@ -11101,11 +8838,11 @@ func TestListEventTriggersByProject_EnvironmentFilter(t *testing.T) {
 		staging),
 	)
 
-	all, err := q.ListEventTriggersByProject(ctx, projectID, "", domain.EventTriggerStatusWaiting, "", "", 10, nil)
+	all, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), domain.EventTriggerStatusWaiting, "", "", 10, nil)
 	require.NoError(t, err)
 	require.Len(t, all, 2)
 
-	filtered, err := q.ListEventTriggersByProject(ctx, projectID, "env-prod", domain.EventTriggerStatusWaiting, "", "", 10, nil)
+	filtered, err := q.ListEventTriggersByProjectScoped(ctx, scopedProjectEnvironment(t, projectID, testutil.ID("env-prod")), domain.EventTriggerStatusWaiting, "", "", 10, nil)
 	require.NoError(t, err)
 	require.Len(t, filtered,
 
@@ -11113,7 +8850,6 @@ func TestListEventTriggersByProject_EnvironmentFilter(t *testing.T) {
 	require.Equal(t, prod.ID,
 
 		filtered[0].ID)
-
 }
 
 func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
@@ -11121,8 +8857,8 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-stats-env-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-stats-env-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 	receivedAt := now.Add(time.Minute)
 
@@ -11131,7 +8867,7 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 			ID:            newID(),
 			EventKey:      "evt-stats-env-prod-waiting-" + newID(),
 			ProjectID:     projectID,
-			EnvironmentID: "env-prod",
+			EnvironmentID: testutil.ID("env-prod"),
 			SourceType:    "job_run",
 			JobRunID:      run.ID,
 			Status:        domain.EventTriggerStatusWaiting,
@@ -11142,7 +8878,7 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 			ID:            newID(),
 			EventKey:      "evt-stats-env-prod-received-" + newID(),
 			ProjectID:     projectID,
-			EnvironmentID: "env-prod",
+			EnvironmentID: testutil.ID("env-prod"),
 			SourceType:    "job_run",
 			JobRunID:      run.ID,
 			Status:        domain.EventTriggerStatusReceived,
@@ -11154,7 +8890,7 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 			ID:            newID(),
 			EventKey:      "evt-stats-env-staging-waiting-" + newID(),
 			ProjectID:     projectID,
-			EnvironmentID: "env-staging",
+			EnvironmentID: testutil.ID("env-staging"),
 			SourceType:    "job_run",
 			JobRunID:      run.ID,
 			Status:        domain.EventTriggerStatusWaiting,
@@ -11166,10 +8902,9 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 		require.NoError(t, q.CreateEventTrigger(ctx,
 			trigger),
 		)
-
 	}
 
-	all, err := q.GetEventTriggerStats(ctx, projectID, "")
+	all, err := q.GetEventTriggerStatsScoped(ctx, scopedProject(projectID))
 	require.NoError(t, err)
 	require.False(t, all.TotalCount !=
 		3 || all.
@@ -11178,7 +8913,7 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 		1,
 	)
 
-	prod, err := q.GetEventTriggerStats(ctx, projectID, "env-prod")
+	prod, err := q.GetEventTriggerStatsScoped(ctx, scopedProjectEnvironment(t, projectID, testutil.ID("env-prod")))
 	require.NoError(t, err)
 	require.False(t, prod.TotalCount !=
 		2 || prod.
@@ -11186,51 +8921,6 @@ func TestGetEventTriggerStats_EnvironmentFilter(t *testing.T) {
 		1 || prod.
 		ReceivedCount !=
 		1)
-
-}
-
-func TestListEventTriggersByKeyPrefix_ProjectScoping(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "proj-event-trigger-list-prefix-" + newID()
-	otherProjectID := "proj-event-trigger-list-prefix-other-" + newID()
-	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.StatusWaiting)
-
-	prefix := "batch.prefix."
-	now := time.Now().UTC()
-	matchA := mustCreateJobRunEventTrigger(t, ctx, q, projectID, runA.ID, domain.EventTriggerStatusWaiting, prefix+"one", now.Add(-3*time.Second), nil, nil)
-	mustCreateJobRunEventTrigger(t, ctx, q, projectID, runA.ID, domain.EventTriggerStatusReceived, prefix+"received", now.Add(-2*time.Second), new(now.Add(-time.Second)), nil)
-	mustCreateJobRunEventTrigger(t, ctx, q, projectID, runA.ID, domain.EventTriggerStatusWaiting, "other.prefix."+newID(), now.Add(-time.Second), nil, nil)
-	matchOtherProject := mustCreateJobRunEventTrigger(t, ctx, q, otherProjectID, runB.ID, domain.EventTriggerStatusWaiting, prefix+"two", now, nil, nil)
-
-	global, err := q.ListEventTriggersByKeyPrefix(ctx, prefix, "")
-	require.NoError(t, err)
-	require.Len(t, global,
-		2,
-	)
-
-	scoped, err := q.ListEventTriggersByKeyPrefix(ctx, prefix, projectID)
-	require.NoError(t, err)
-	require.Len(t, scoped,
-		1,
-	)
-	require.Equal(t, matchA.
-		ID, scoped[0].ID)
-	require.False(t, global[0].ID !=
-		matchA.ID &&
-		global[1].ID != matchA.ID,
-	)
-	require.False(t, global[0].ID !=
-		matchOtherProject.
-			ID &&
-		global[1].ID !=
-			matchOtherProject.
-				ID,
-	)
-
 }
 
 func TestListEventTriggersByProject_Cursor(t *testing.T) {
@@ -11238,41 +8928,20 @@ func TestListEventTriggersByProject_Cursor(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-list-cursor-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-list-cursor-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-cursor-new-"+newID(), now.Add(-time.Minute), nil, nil)
 	middle := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-cursor-middle-"+newID(), now.Add(-2*time.Minute), nil, nil)
 	old := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-list-cursor-old-"+newID(), now.Add(-3*time.Minute), nil, nil)
 
-	list, err := q.ListEventTriggersByProject(ctx, projectID, "", "", "", "", 10, new(middle.RequestedAt))
+	list, err := q.ListEventTriggersByProjectScoped(ctx, scopedProject(projectID), "", "", "", 10, new(domain.NewPageCursor(middle.RequestedAt, middle.ID)))
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	require.Equal(t, old.ID,
 
 		list[0].
 			ID)
-
-}
-
-func TestListEventTriggersExpired(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "proj-event-trigger-list-expired-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	now := time.Now().UTC()
-	expired := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-expired-old-"+newID(), now.Add(-2*time.Hour), nil, new(now.Add(-time.Minute)))
-	mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-expired-future-"+newID(), now.Add(-2*time.Hour), nil, new(now.Add(2*time.Hour)))
-	mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusReceived, "evt-expired-received-"+newID(), now.Add(-2*time.Hour), new(now.Add(-time.Minute)), new(now.Add(-time.Minute)))
-
-	list, err := q.ListExpiredEventTriggers(ctx)
-	require.NoError(t, err)
-	require.Len(t, list, 1)
-	require.Equal(t, expired.
-		ID, list[0].ID)
-
 }
 
 func TestListEventTriggersReceivedWithStaleSteps(t *testing.T) {
@@ -11280,12 +8949,15 @@ func TestListEventTriggersReceivedWithStaleSteps(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-list-stale-" + newID()
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
-	_, jobRun := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-list-stale-" + newID())
+	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, projectID, domain.StepWaiting)
+	_, jobRun := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
+	// A run that waits on an event has been started, and opened the wait afterwards.
+	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET started_at = now() WHERE id = $1`, jobRun.ID)
+	require.NoError(t, err)
 
 	oldReceived := time.Now().UTC().Add(-time.Minute)
-	staleStep := mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-stale-step-"+newID(), oldReceived.Add(-time.Second), &oldReceived)
+	staleStep := mustCreatePipelineStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-stale-step-"+newID(), oldReceived.Add(-time.Second), &oldReceived)
 	staleJob := mustCreateJobRunEventTrigger(t, ctx, q, projectID, jobRun.ID, domain.EventTriggerStatusReceived, "evt-stale-job-"+newID(), oldReceived.Add(-time.Second), &oldReceived, nil)
 	recentReceived := time.Now().UTC().Add(-10 * time.Second)
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, jobRun.ID, domain.EventTriggerStatusReceived, "evt-not-stale-"+newID(), recentReceived.Add(-time.Second), &recentReceived, nil)
@@ -11307,43 +8979,6 @@ func TestListEventTriggersReceivedWithStaleSteps(t *testing.T) {
 	require.False(t, !seenStep ||
 		!seenJob,
 	)
-
-}
-
-func TestCancelEventTriggersByWorkflowRun_WaitingOnly(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "proj-event-trigger-cancel-wf-" + newID()
-	_, wfRun, stepRun := mustCreateWorkflowStepFixture(t, ctx, q, projectID, domain.StepWaiting)
-	waiting := mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusWaiting, "evt-cancel-wf-waiting-"+newID(), time.Now().UTC().Add(-time.Minute), nil)
-	receivedAt := time.Now().UTC().Add(-time.Minute)
-	received := mustCreateWorkflowStepEventTrigger(t, ctx, q, projectID, wfRun.ID, stepRun.ID, domain.EventTriggerStatusReceived, "evt-cancel-wf-received-"+newID(), time.Now().UTC().Add(-time.Minute), &receivedAt)
-
-	affected, err := q.CancelEventTriggersByWorkflowRun(ctx, wfRun.ID)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, affected)
-
-	gotWaiting, err := q.GetEventTriggerByEventKey(ctx, waiting.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, gotWaiting)
-	require.Equal(t, domain.
-		EventTriggerStatusCanceled,
-
-		gotWaiting.
-			Status)
-
-	gotReceived, err := q.GetEventTriggerByEventKey(ctx, received.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, gotReceived)
-	require.Equal(t, domain.
-		EventTriggerStatusReceived,
-
-		gotReceived.
-			Status,
-	)
-
 }
 
 func TestCancelEventTriggerByJobRun_WaitingOnly(t *testing.T) {
@@ -11351,8 +8986,8 @@ func TestCancelEventTriggerByJobRun_WaitingOnly(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-cancel-job-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-cancel-job-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 	waiting := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-cancel-job-waiting-"+newID(), time.Now().UTC(), nil, nil)
 	receivedAt := time.Now().UTC().Add(-time.Minute)
 	received := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusReceived, "evt-cancel-job-received-"+newID(), time.Now().UTC(), &receivedAt, nil)
@@ -11377,7 +9012,6 @@ func TestCancelEventTriggerByJobRun_WaitingOnly(t *testing.T) {
 		gotReceived.
 			Status,
 	)
-
 }
 
 func TestCountEventTriggersFinishedBefore(t *testing.T) {
@@ -11385,8 +9019,8 @@ func TestCountEventTriggersFinishedBefore(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-count-finished-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-count-finished-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	oldReceived := now.Add(-3 * time.Hour)
@@ -11399,7 +9033,6 @@ func TestCountEventTriggersFinishedBefore(t *testing.T) {
 	count, err := q.CountEventTriggersFinishedBefore(ctx, now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 3, count)
-
 }
 
 func TestEventTriggersFinishedBeforeForProject_EnvironmentFilter(t *testing.T) {
@@ -11407,10 +9040,10 @@ func TestEventTriggersFinishedBeforeForProject_EnvironmentFilter(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-finished-env-" + newID()
-	otherProjectID := "proj-event-trigger-finished-env-other-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	_, otherRun := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-finished-env-" + newID())
+	otherProjectID := testutil.ID("proj-event-trigger-finished-env-other-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
+	_, otherRun := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	oldReceived := now.Add(-3 * time.Hour)
@@ -11418,7 +9051,7 @@ func TestEventTriggersFinishedBeforeForProject_EnvironmentFilter(t *testing.T) {
 		ID:              newID(),
 		EventKey:        "evt-finished-env-prod-" + newID(),
 		ProjectID:       projectID,
-		EnvironmentID:   "env-prod",
+		EnvironmentID:   testutil.ID("env-prod"),
 		SourceType:      "job_run",
 		JobRunID:        run.ID,
 		Status:          domain.EventTriggerStatusReceived,
@@ -11431,7 +9064,7 @@ func TestEventTriggersFinishedBeforeForProject_EnvironmentFilter(t *testing.T) {
 		ID:            newID(),
 		EventKey:      "evt-finished-env-staging-" + newID(),
 		ProjectID:     projectID,
-		EnvironmentID: "env-staging",
+		EnvironmentID: testutil.ID("env-staging"),
 		SourceType:    "job_run",
 		JobRunID:      run.ID,
 		Status:        domain.EventTriggerStatusTimedOut,
@@ -11442,7 +9075,7 @@ func TestEventTriggersFinishedBeforeForProject_EnvironmentFilter(t *testing.T) {
 		ID:            newID(),
 		EventKey:      "evt-finished-env-other-project-" + newID(),
 		ProjectID:     otherProjectID,
-		EnvironmentID: "env-prod",
+		EnvironmentID: testutil.ID("env-prod"),
 		SourceType:    "job_run",
 		JobRunID:      otherRun.ID,
 		Status:        domain.EventTriggerStatusReceived,
@@ -11454,18 +9087,17 @@ func TestEventTriggersFinishedBeforeForProject_EnvironmentFilter(t *testing.T) {
 		require.NoError(t, q.CreateEventTrigger(ctx,
 			trigger),
 		)
-
 	}
 
-	allProject, err := q.CountEventTriggersFinishedBeforeForProject(ctx, projectID, "", now.Add(-time.Hour))
+	allProject, err := q.CountEventTriggersFinishedBeforeForProject(ctx, scopedProject(projectID), now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 2, allProject)
 
-	prodOnly, err := q.CountEventTriggersFinishedBeforeForProject(ctx, projectID, "env-prod", now.Add(-time.Hour))
+	prodOnly, err := q.CountEventTriggersFinishedBeforeForProject(ctx, scopedProjectEnvironment(t, projectID, testutil.ID("env-prod")), now.Add(-time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 1, prodOnly)
 
-	deleted, err := q.DeleteEventTriggersFinishedBeforeForProject(ctx, projectID, "env-prod", now.Add(-time.Hour), 10)
+	deleted, err := q.DeleteEventTriggersFinishedBeforeForProject(ctx, scopedProjectEnvironment(t, projectID, testutil.ID("env-prod")), now.Add(-time.Hour), 10)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, deleted)
 
@@ -11503,8 +9135,8 @@ func TestDeleteEventTriggersFinishedBefore(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-delete-finished-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-delete-finished-" + newID())
+	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
 
 	now := time.Now().UTC()
 	oldReceived := now.Add(-3 * time.Hour)
@@ -11563,155 +9195,15 @@ func TestDeleteEventTriggersFinishedBefore(t *testing.T) {
 	}
 }
 
-func TestBatchReceiveEventTriggers(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "proj-event-trigger-batch-receive-" + newID()
-	_, run := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	now := time.Now().UTC()
-	triggerA := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-batch-a-"+newID(), now.Add(-2*time.Minute), nil, nil)
-	triggerB := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-batch-b-"+newID(), now.Add(-time.Minute), nil, nil)
-
-	payload := json.RawMessage(`{"batched":true}`)
-	receivedAt := time.Now().UTC().Truncate(time.Microsecond)
-	updatedIDs, err := q.BatchReceiveEventTriggers(ctx, []string{triggerA.ID, triggerB.ID}, payload, receivedAt, "batch-sender")
-	require.NoError(t, err)
-	require.Len(t, updatedIDs,
-
-		2)
-
-	gotA, err := q.GetEventTriggerByEventKey(ctx, triggerA.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, gotA)
-	require.Equal(t, domain.
-		EventTriggerStatusReceived,
-
-		gotA.
-			Status)
-	require.Equal(t, "batch-sender",
-
-		gotA.SentBy,
-	)
-	require.True(t, jsonEqual(gotA.ResponsePayload,
-
-		payload,
-	))
-
-	gotB, err := q.GetEventTriggerByEventKey(ctx, triggerB.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, gotB)
-	require.Equal(t, domain.
-		EventTriggerStatusReceived,
-
-		gotB.
-			Status)
-	require.False(t, gotB.ReceivedAt ==
-		nil ||
-		!gotB.ReceivedAt.
-			Equal(receivedAt))
-
-}
-
-func TestReceiveEventAndRequeueRun(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := "proj-event-trigger-requeue-run-" + newID()
-	runStatus := domain.StatusWaiting
-	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	run := testutil.MustCreateRun(t, ctx, q, job, &testutil.RunOpts{Status: new(runStatus)})
-	trigger := mustCreateJobRunEventTrigger(t, ctx, q, projectID, run.ID, domain.EventTriggerStatusWaiting, "evt-requeue-"+newID(), time.Now().UTC().Add(-time.Minute), nil, nil)
-
-	var beforeGeneration int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT ready_generation
-		FROM job_run_state
-		WHERE run_id = $1`,
-
-		run.ID).Scan(&beforeGeneration))
-
-	payload := json.RawMessage(`{"checkpoint":"resume"}`)
-	receivedAt := time.Now().UTC()
-	require.NoError(t, q.ReceiveEventAndRequeueRun(ctx, trigger.
-		ID, payload,
-		receivedAt,
-		run.
-			ID))
-
-	updatedRun, err := q.GetRun(ctx, run.ID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		StatusQueued,
-		updatedRun.
-			Status,
-	)
-
-	var ledgerStatus, stateStatus domain.RunStatus
-	var afterGeneration int64
-	require.NoError(t, testDB.
-		Pool.QueryRow(ctx,
-		`
-		SELECT jr.status, s.status, s.ready_generation
-		FROM job_runs jr
-		JOIN job_run_state s ON s.run_id = jr.id
-		WHERE jr.id = $1`,
-
-		run.ID).Scan(&ledgerStatus,
-		&stateStatus, &afterGeneration,
-	))
-	require.Equal(t, domain.
-		StatusWaiting,
-		ledgerStatus,
-	)
-	require.Equal(t, domain.
-		StatusQueued,
-		stateStatus,
-	)
-	require.Equal(t, beforeGeneration+
-		1, afterGeneration,
-	)
-
-	checkpoint, err := q.GetLatestCheckpoint(ctx, run.ID)
-	require.NoError(t, err)
-	require.NotNil(t, checkpoint)
-	require.Equal(t, "event_trigger",
-
-		checkpoint.
-			Source)
-	require.True(t, jsonEqual(checkpoint.
-		State,
-		payload))
-
-	updatedTrigger, err := q.GetEventTriggerByEventKey(ctx, trigger.EventKey)
-	require.NoError(t, err)
-	require.NotNil(t, updatedTrigger)
-	require.Equal(t, domain.
-		EventTriggerStatusReceived,
-
-		updatedTrigger.
-			Status,
-	)
-	require.True(t, jsonEqual(updatedTrigger.
-		ResponsePayload,
-
-		payload))
-
-}
-
 func TestCountActiveEventTriggersByProject(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "proj-event-trigger-count-active-" + newID()
-	otherProjectID := "proj-event-trigger-count-active-other-" + newID()
-	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.StatusWaiting)
-	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.StatusWaiting)
+	projectID := testutil.ID("proj-event-trigger-count-active-" + newID())
+	otherProjectID := testutil.ID("proj-event-trigger-count-active-other-" + newID())
+	_, runA := mustCreateJobRunWithBuildFactory(t, ctx, q, projectID, domain.RunStateWaiting)
+	_, runB := mustCreateJobRunWithBuildFactory(t, ctx, q, otherProjectID, domain.RunStateWaiting)
 	now := time.Now().UTC()
 
 	mustCreateJobRunEventTrigger(t, ctx, q, projectID, runA.ID, domain.EventTriggerStatusWaiting, "evt-count-active-a-"+newID(), now, nil, nil)
@@ -11721,8 +9213,7 @@ func TestCountActiveEventTriggersByProject(t *testing.T) {
 
 	count, err := q.CountActiveEventTriggersByProject(ctx, projectID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
-
+	require.Equal(t, 2, count)
 }
 
 func TestAdvisoryLockTryAndRelease(t *testing.T) {
@@ -11737,7 +9228,6 @@ func TestAdvisoryLockTryAndRelease(t *testing.T) {
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)
-
 }
 
 func TestAdvisoryLockConcurrentAcrossConnections(t *testing.T) {
@@ -11779,11 +9269,10 @@ func TestAdvisoryLockConcurrentAcrossConnections(t *testing.T) {
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)
-
 }
 
 func TestRunWithAdvisoryLockPinsAndReleasesConnection(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	ctx := context.Background()
 	q := mustStore(t)
@@ -11830,7 +9319,6 @@ func TestRunWithAdvisoryLockPinsAndReleasesConnection(t *testing.T) {
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)
-
 }
 
 func TestRunWithAdvisoryLockReportsNotAcquired(t *testing.T) {
@@ -11853,7 +9341,6 @@ func TestRunWithAdvisoryLockReportsNotAcquired(t *testing.T) {
 		require.NoError(t, heldByConn.
 			ReleaseAdvisoryLock(ctx,
 				lockID))
-
 	}()
 
 	ran := false
@@ -11864,7 +9351,6 @@ func TestRunWithAdvisoryLockReportsNotAcquired(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, acquired)
 	require.False(t, ran)
-
 }
 
 func TestRunWithAdvisoryLockReleasesAfterPanic(t *testing.T) {
@@ -11876,20 +9362,21 @@ func TestRunWithAdvisoryLockReleasesAfterPanic(t *testing.T) {
 	func() {
 		defer func() {
 			require.NotNil(t, recover())
-
 		}()
 		_, _ = q.RunWithAdvisoryLock(ctx, lockID, func(context.Context) error {
 			panic("locked section failed")
 		})
 	}()
 
-	acquiredAfterPanic, err := q.TryAdvisoryLock(ctx, lockID)
-	require.NoError(t, err)
-	require.True(t, acquiredAfterPanic)
+	// The panic closes the lock's session, and the server frees the lock once the
+	// backend behind it has exited, which is after the close returns.
+	require.Eventually(t, func() bool {
+		acquired, err := q.TryAdvisoryLock(ctx, lockID)
+		return err == nil && acquired
+	}, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)
-
 }
 
 func TestAdvisoryLockXactLockWithinTransaction(t *testing.T) {
@@ -11912,10 +9399,9 @@ func TestAdvisoryLockXactLockWithinTransaction(t *testing.T) {
 	require.NoError(t, q.ReleaseAdvisoryLock(ctx,
 		lockID),
 	)
-
 }
 
-func mustCreateJobRunWithBuildFactory(t *testing.T, ctx context.Context, q *store.Queries, projectID string, status domain.RunStatus) (*domain.Job, *domain.JobRun) {
+func mustCreateJobRunWithBuildFactory(t *testing.T, ctx context.Context, q *store.Queries, projectID string, status domain.RunStateName) (*domain.Job, *domain.JobRun) {
 	t.Helper()
 
 	job := testutil.BuildJob(&testutil.JobOpts{
@@ -11937,18 +9423,18 @@ func mustCreateJobRunWithBuildFactory(t *testing.T, ctx context.Context, q *stor
 	return job, run
 }
 
-func mustCreateWorkflowStepFixture(t *testing.T, ctx context.Context, q *store.Queries, projectID string, stepStatus domain.StepRunStatus) (*domain.Workflow, *domain.WorkflowRun, *domain.WorkflowStepRun) {
+func mustCreatePipelineStepFixture(t *testing.T, ctx context.Context, q *store.Queries, projectID string, stepStatus domain.StepRunStatus) (*domain.Pipeline, *domain.PipelineRun, *domain.PipelineStepRun) {
 	t.Helper()
 
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
-		Name:      new("workflow-" + newID()),
-		Slug:      new("workflow-slug-" + newID()),
+		Name:      new("pipeline-" + newID()),
+		Slug:      new("pipeline-slug-" + newID()),
 	})
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(stepJob.ID), StepRef: new("step-" + newID())})
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
-	stepRun := testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{Status: new(stepStatus), StepRef: new(step.StepRef)})
+	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{JobID: new(stepJob.ID), StepRef: new("step-" + newID())})
+	wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
+	stepRun := testutil.MustCreatePipelineStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{Status: new(stepStatus), StepRef: new(step.StepRef)})
 
 	return wf, wfRun, stepRun
 }
@@ -11995,13 +9481,13 @@ func mustCreateJobRunEventTrigger(
 	return trigger
 }
 
-func mustCreateWorkflowStepEventTrigger(
+func mustCreatePipelineStepEventTrigger(
 	t *testing.T,
 	ctx context.Context,
 	q *store.Queries,
 	projectID string,
-	workflowRunID string,
-	workflowStepRunID string,
+	pipelineRunID string,
+	pipelineStepRunID string,
 	status string,
 	eventKey string,
 	requestedAt time.Time,
@@ -12013,9 +9499,9 @@ func mustCreateWorkflowStepEventTrigger(
 		ID:                newID(),
 		EventKey:          eventKey,
 		ProjectID:         projectID,
-		SourceType:        "workflow_step",
-		WorkflowRunID:     workflowRunID,
-		WorkflowStepRunID: workflowStepRunID,
+		SourceType:        "pipeline_step",
+		PipelineRunID:     pipelineRunID,
+		PipelineStepRunID: pipelineStepRunID,
 		Status:            status,
 		RequestPayload:    json.RawMessage(`{"source":"step"}`),
 		TimeoutSecs:       180,

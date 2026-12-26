@@ -1,3 +1,4 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (
@@ -9,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	orcstore "strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 // TestCompletion_HugeResultPayload verifies that handleSuccess does not panic
@@ -31,13 +32,13 @@ func TestCompletion_HugeResultPayload(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
 	// Build a ~10MB result payload.
 	bigResult := json.RawMessage(`{"data":"` + strings.Repeat("x", 10*1024*1024) + `"}`)
 
-	exec.handleSuccess(context.Background(), run, job, bigResult)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, bigResult))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
@@ -61,10 +62,10 @@ func TestCompletion_NullResultPayload(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
-	exec.handleSuccess(context.Background(), run, job, nil)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
@@ -91,11 +92,11 @@ func TestCompletion_ResultWithNullBytes(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
 	result := json.RawMessage(`{"data":"hello\u0000world"}`)
-	exec.handleSuccess(context.Background(), run, job, result)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, result))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
@@ -122,17 +123,17 @@ func TestCompletion_ConcurrentCompletionAndTimeout(t *testing.T) {
 	job := testJob("http://localhost", 3, 30)
 	policy := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	wg.Go(func() {
 		run := testRun(1)
-		run.Status = domain.StatusExecuting
-		exec.handleSuccess(context.Background(), run, job, nil)
+		run.Status = domain.RunStateRunning
+		require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 	})
 
 	wg.Go(func() {
 		run := testRun(1)
-		run.Status = domain.StatusExecuting
+		run.Status = domain.RunStateRunning
 		exec.handleTimeout(context.Background(), run, job, policy, nil)
 	})
 
@@ -143,23 +144,24 @@ func TestCompletion_ConcurrentCompletionAndTimeout(t *testing.T) {
 	require.NotEmpty(t, events)
 }
 
-// TestCompletion_WebhookCallbackFailure verifies that when the webhook path
-// fails (tx begin error), the error is propagated and the run is not silently
-// marked completed.
+// TestCompletion_WebhookCallbackFailure verifies that when the write that holds
+// the webhook delivery fails, the error is propagated and the run is not
+// silently marked completed by another path.
 func TestCompletion_WebhookCallbackFailure(t *testing.T) {
 	t.Parallel()
 
 	store := &mockExecutorStore{}
-	txPool := &mockTxBeginner{
-		beginErr: context.DeadlineExceeded,
-	}
-	exec := newCompletionTestExecutor(t, store, txPool)
+	completions := &fakeCompletionStore{batchErr: context.DeadlineExceeded}
+	exec := newCompletionTestExecutor(t, store, completions)
 
-	run := &domain.JobRun{ID: "run-wh-fail", Status: domain.StatusExecuting}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-wh-fail", JobID: "job-1", Status: domain.RunStateRunning}
 	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/hook"}
 
-	err := exec.completeRunWithWebhook(context.Background(), run, job,
-		domain.StatusCompleted, map[string]any{"finished_at": time.Now()})
+	// The completion write is retried until its context ends.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := exec.completeRunWithWebhook(ctx, run, job,
+		domain.RunStateCompleted, &orcstore.RunFields{FinishedAt: orcstore.WriteTime(time.Now())})
 	require.Error(t,
 		err)
 
@@ -183,13 +185,13 @@ func TestCompletion_MetricsOverflow(t *testing.T) {
 	t.Cleanup(func() { close(exec.eventCh) })
 
 	run := testRun(1)
-	run.Status = domain.StatusExecuting
+	run.Status = domain.RunStateRunning
 	// Set StartedAt to a very old time to produce a huge duration.
 	old := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
 	run.StartedAt = &old
 	job := testJob("http://localhost", 3, 30)
 
-	exec.handleSuccess(context.Background(), run, job, nil)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 
 	events := getEvents()
 	require.NotEmpty(t, events)
@@ -207,7 +209,7 @@ func TestSnooze_NegativeDuration(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	pastTime := time.Now().Add(-1 * time.Hour)
 	exec.snoozeRun(context.Background(), run, "negative duration test", &pastTime)
 
@@ -217,10 +219,10 @@ func TestSnooze_NegativeDuration(t *testing.T) {
 	require.False(t,
 		calls[0].from !=
 			domain.
-				StatusDequeued ||
+				RunStateRunning ||
 			calls[0].to !=
 				domain.
-					StatusQueued)
+					RunStateWaiting)
 }
 
 // TestSnooze_PastTimestamp verifies that a snooze with an explicitly past
@@ -232,7 +234,7 @@ func TestSnooze_PastTimestamp(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	pastTime := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	exec.snoozeRun(context.Background(), run, "past timestamp test", &pastTime)
 
@@ -250,7 +252,7 @@ func TestSnooze_MaxTimestamp(t *testing.T) {
 	exec := newSnoozeTestExecutor(t, store, 0)
 
 	run := testRun(1)
-	run.Status = domain.StatusDequeued
+	run.Status = domain.RunStateRunning
 	farFuture := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
 	exec.snoozeRun(context.Background(), run, "max timestamp test", &farFuture)
 
@@ -258,32 +260,26 @@ func TestSnooze_MaxTimestamp(t *testing.T) {
 	require.Len(t, calls,
 		1)
 
-	if _, ok := calls[0].fields["next_retry_at"]; ok {
-		require.Failf(t, "test failure",
-
-			"next_retry_at must not be in fields map; retry schedule lives in job_retries")
-	}
 	scheduled := store.scheduleRetries()
 	require.Len(t, scheduled,
 		1)
-	require.True(t,
-		scheduled[0].at.Equal(farFuture))
+	require.WithinDuration(t, time.Now().Add(maxSnoozeDelay), scheduled[0].at, time.Minute)
 }
 
-// TestSnooze_ConcurrentSnoozeAndResume verifies that concurrent snooze and
+// TestSnooze_ConcurrentSnoozeAndResume_RUNS172 verifies that concurrent snooze and
 // resume (re-queue) operations do not cause data races.
-func TestSnooze_ConcurrentSnoozeAndResume(t *testing.T) {
+func TestSnooze_ConcurrentSnoozeAndResume_RUNS172(t *testing.T) {
 	t.Parallel()
 
 	store := &mockExecutorStore{}
 	exec := newSnoozeTestExecutor(t, store, 0)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range 20 {
 		wg.Go(func() {
 			run := testRun(1)
 			run.ID = "run-" + string(rune('A'+i%26))
-			run.Status = domain.StatusDequeued
+			run.Status = domain.RunStateRunning
 			retryAt := time.Now().Add(time.Duration(i) * time.Second)
 			exec.snoozeRun(context.Background(), run, "concurrent test", &retryAt)
 		})
@@ -313,8 +309,8 @@ func TestMiddleware_EmptyChain(t *testing.T) {
 func TestMiddleware_PanicInHandler(t *testing.T) {
 	t.Parallel()
 
-	panicMW := func(next ExecutionHandler) ExecutionHandler {
-		return func(ctx context.Context, ec *ExecutionContext) {
+	panicMW := func(_ ExecutionHandler) ExecutionHandler {
+		return func(_ context.Context, _ *ExecutionContext) {
 			panic("middleware exploded")
 			// next is never called.
 		}
@@ -338,7 +334,7 @@ func TestMiddleware_PanicInHandler(t *testing.T) {
 	}()
 
 	Chain(panicMW)(handler)(context.Background(), &ExecutionContext{
-		Run: &domain.JobRun{ID: "run-1"},
+		Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 }
 
@@ -357,7 +353,7 @@ func TestMiddleware_NilMiddleware(t *testing.T) {
 
 	// A nil ExecutionMiddleware will panic when called.
 	Chain(nil)(handler)(context.Background(), &ExecutionContext{
-		Run: &domain.JobRun{ID: "run-1"},
+		Run: &domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
 	})
 }
 
@@ -376,12 +372,12 @@ func TestMiddleware_ConcurrentExecution(t *testing.T) {
 
 	handler := Chain(countMW)(func(_ context.Context, _ *ExecutionContext) {})
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	const goroutines = 100
 	for i := range goroutines {
 		wg.Go(func() {
 			ec := &ExecutionContext{
-				Run:   &domain.JobRun{ID: "run-" + string(rune('0'+i%10))},
+				Run:   &domain.JobRun{ProjectID: testProjectID, ID: "run-" + string(rune('0'+i%10))},
 				Start: time.Now(),
 			}
 			handler(context.Background(), ec)
@@ -435,7 +431,7 @@ func FuzzMiddlewareChain(f *testing.F) {
 		}
 
 		Chain(middlewares...)(handler)(context.Background(), &ExecutionContext{
-			Run:   &domain.JobRun{ID: "fuzz-run"},
+			Run:   &domain.JobRun{ProjectID: testProjectID, ID: "fuzz-run"},
 			Start: time.Now(),
 		})
 		require.False(t,

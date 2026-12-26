@@ -12,6 +12,7 @@
 package migrationlint
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,11 @@ import (
 	"sort"
 	"strings"
 )
+
+// BaselineCutoff is the number of the last baseline migration. The baseline files create every
+// table from zero on an empty database, where no statement can block a running process, so the
+// rules do not apply to them. Every migration numbered above it must lint clean.
+const BaselineCutoff = 10
 
 // Rule identifies a single lint rule.
 type Rule string
@@ -46,11 +52,17 @@ type Violation struct {
 	Rule    Rule
 	Message string
 	Snippet string
+	// AnyNumber marks a finding about the resulting schema, which is reported
+	// for a baseline file too.
+	AnyNumber bool
 }
 
 func (v Violation) String() string {
 	return fmt.Sprintf("%s:%d [%s] %s\n    %s", v.File, v.Line, v.Rule, v.Message, v.Snippet)
 }
+
+// snippetLength is how much of an offending statement a violation quotes.
+const snippetLength = 140
 
 // LintFile runs all rules against a single .up.sql file and returns any
 // violations. `file` is the path (absolute or repo-relative); `content`
@@ -59,79 +71,67 @@ func LintFile(file string, content []byte) []Violation {
 	lines := splitLines(string(content))
 	var out []Violation
 
-	// First pass: collect every table created in this file. CREATE INDEX
-	// on a table that was created in the same migration is safe because
-	// the table cannot have concurrent readers yet.
-	newTables := collectNewTables(content)
-
 	// Walk statements (semicolon-terminated, respecting $$ dollar quotes).
 	statements := splitStatements(content)
+	// CREATE INDEX on a table that was created in the same migration is safe because
+	// the table cannot have concurrent readers yet.
+	newTables := fileShape(statements).created
 	for _, stmt := range statements {
 		// Check safety-ok against the raw text (which still contains
 		// comments) so reviewers can annotate via inline comment.
 		if isSafetyAllowlisted(stmt.text) {
 			continue
 		}
-		// Strip comments line-by-line BEFORE normalizing. Removing them
-		// from the fully-normalized single-line string would eat the
-		// rest of the statement because `--` would then be at position 0
-		// after a leading comment.
-		stripped := stripCommentsMultiLine(stmt.text)
-		ruleInput := normalize(stripped)
+		ruleInput := v2Normalize(stmt.text)
 		for _, rule := range allRules {
-			if !rule.match(ruleInput) {
+			if !rule.match(ruleInput) || indexesNewTable(rule.id, ruleInput, newTables) {
 				continue
 			}
-			// If this is an index rule and the target table was created
-			// in the same file, skip.
-			if isIndexRule(rule.id) {
-				if target := extractIndexTarget(ruleInput); target != "" {
-					if _, ok := newTables[target]; ok {
-						continue
-					}
-				}
-			}
-			// Start of statement may be leading whitespace after the
-			// previous semicolon; advance to the first non-space char.
-			startOffset := stmt.offset
-			for startOffset < len(content) && (content[startOffset] == ' ' || content[startOffset] == '\t' || content[startOffset] == '\n' || content[startOffset] == '\r') {
-				startOffset++
-			}
-			line := findStatementLine(lines, startOffset, content)
+			line := findStatementLine(lines, skipSpace(content, stmt.offset), content)
 			out = append(out, Violation{
 				File:    file,
 				Line:    line,
 				Rule:    rule.id,
 				Message: rule.message,
-				Snippet: truncate(ruleInput, 140),
+				Snippet: truncate(ruleInput, snippetLength),
 			})
 		}
 	}
 	return out
 }
 
-// collectNewTables scans for CREATE TABLE statements and returns the set
-// of lowercased, unqualified table names created in the file.
-var createTableRE = regexp.MustCompile(`(?is)\bCREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([A-Za-z_][A-Za-z0-9_]*)"?`)
-
-func collectNewTables(content []byte) map[string]struct{} {
-	out := map[string]struct{}{}
-	for _, m := range createTableRE.FindAllSubmatch(content, -1) {
-		out[strings.ToLower(string(m[1]))] = struct{}{}
+// indexesNewTable reports whether an index rule matched an index on a table the
+// same file creates.
+func indexesNewTable(id Rule, ruleInput string, newTables map[string]bool) bool {
+	if !isIndexRule(id) {
+		return false
 	}
-	return out
+	target := extractIndexTarget(ruleInput)
+	if target == "" {
+		return false
+	}
+	return newTables[target]
 }
 
-// extractIndexTarget pulls the target table from a CREATE INDEX statement.
-// Returns the empty string on parse failure.
-var indexTargetRE = regexp.MustCompile(`(?is)\bON\s+(?:ONLY\s+)?"?([A-Za-z_][A-Za-z0-9_]*)"?`)
+// skipSpace returns the offset of the first non-space character at or after
+// offset: a statement begins with the white space that follows the previous one.
+func skipSpace(content []byte, offset int) int {
+	for offset < len(content) && strings.IndexByte(" \t\r\n", content[offset]) >= 0 {
+		offset++
+	}
+	return offset
+}
 
+// indexTargetRE finds the table of a CREATE INDEX statement.
+var indexTargetRE = regexp.MustCompile(`(?i)\bON\s+(?:ONLY\s+)?` + tableName)
+
+// extractIndexTarget returns the table of a CREATE INDEX statement, or the empty string.
 func extractIndexTarget(stmt string) string {
 	m := indexTargetRE.FindStringSubmatch(stmt)
 	if len(m) != 2 {
 		return ""
 	}
-	return strings.ToLower(m[1])
+	return bareName(m[1])
 }
 
 func isIndexRule(r Rule) bool {
@@ -173,7 +173,7 @@ func LintDir(dir string) ([]Violation, error) {
 		}
 		out = append(out, LintFile(path, content)...)
 	}
-	return out, nil
+	return withV2Rules(dir, out)
 }
 
 // LintPairs walks `dir` and returns one violation per orphaned migration:
@@ -249,6 +249,9 @@ func (r rule) match(stmt string) bool {
 	return true
 }
 
+// startsStatement matches the place before a statement, also one in the body of a DO block or a function.
+const startsStatement = `(?:^|;|\b(?:BEGIN|THEN|ELSE|LOOP)\b)\s*`
+
 // allRules enumerates every active lint rule. Keep this list short and
 // lexical so the linter stays fast and understandable.
 var allRules = []rule{
@@ -289,18 +292,18 @@ var allRules = []rule{
 	},
 	{
 		id:      RuleVacuumFull,
-		re:      regexp.MustCompile(`(?is)\bVACUUM\s+FULL\b`),
+		re:      regexp.MustCompile(`(?is)\bVACUUM\s*(?:\([^)]*)?\bFULL\b`),
 		message: "VACUUM FULL takes ACCESS EXCLUSIVE lock; use pg_repack or scheduled maintenance windows",
 	},
 	{
 		id:      RuleReindexNonConcurrent,
-		re:      regexp.MustCompile(`(?is)\bREINDEX\s+(TABLE|INDEX|SCHEMA|DATABASE)\b`),
+		re:      regexp.MustCompile(`(?is)\bREINDEX\s*(?:\([^)]*\)\s*)?(TABLE|INDEX|SCHEMA|DATABASE|SYSTEM)\b`),
 		negRe:   regexp.MustCompile(`(?is)\bCONCURRENTLY\b`),
 		message: "REINDEX without CONCURRENTLY locks the target; use REINDEX ... CONCURRENTLY (PG 12+)",
 	},
 	{
 		id:      RuleLockTable,
-		re:      regexp.MustCompile(`(?is)\bLOCK\s+TABLE\b`),
+		re:      regexp.MustCompile(`(?is)\bLOCK\s+TABLE\b|` + startsStatement + `LOCK\s`),
 		message: "LOCK TABLE blocks concurrent access; avoid outside emergency procedures",
 	},
 	{
@@ -336,36 +339,20 @@ func splitStatements(content []byte) []statement {
 	var offset int
 	start := 0
 
+	flush := func() {
+		if s := strings.TrimSpace(buf.String()); s != "" {
+			out = append(out, statement{text: s, offset: start})
+		}
+	}
 	for offset < len(content) {
-		if offset+2 <= len(content) && content[offset] == '$' && content[offset+1] == '$' {
-			// Find matching $$
-			end := offset + 2
-			for end+2 <= len(content) {
-				if content[end] == '$' && content[end+1] == '$' {
-					end += 2
-					break
-				}
-				end++
-			}
+		if end, ok := verbatimEnd(content, offset); ok {
 			buf.Write(content[offset:end])
 			offset = end
 			continue
 		}
 		b := content[offset]
-		if b == '-' && offset+1 < len(content) && content[offset+1] == '-' {
-			// Line comment: skip to end of line but preserve it in buf so
-			// safety-ok detection works.
-			for offset < len(content) && content[offset] != '\n' {
-				buf.WriteByte(content[offset])
-				offset++
-			}
-			continue
-		}
 		if b == ';' {
-			s := strings.TrimSpace(buf.String())
-			if s != "" {
-				out = append(out, statement{text: s, offset: start})
-			}
+			flush()
 			buf.Reset()
 			offset++
 			start = offset
@@ -374,10 +361,36 @@ func splitStatements(content []byte) []statement {
 		buf.WriteByte(b)
 		offset++
 	}
-	if s := strings.TrimSpace(buf.String()); s != "" {
-		out = append(out, statement{text: s, offset: start})
-	}
+	flush()
 	return out
+}
+
+// verbatimEnd reports where the dollar-quoted block or the comment that starts
+// at offset ends. A semicolon inside either does not end a statement, and the
+// text is kept so the safety-ok comment is still found.
+func verbatimEnd(content []byte, offset int) (int, bool) {
+	rest := content[offset:]
+	switch {
+	case bytes.HasPrefix(rest, []byte("$$")):
+		// An unclosed block runs to the last byte but one, as the scan for its
+		// closing pair does.
+		if i := bytes.Index(rest[2:], []byte("$$")); i >= 0 {
+			return offset + 2 + i + 2, true
+		}
+		return max(offset+2, len(content)-1), true
+	case bytes.HasPrefix(rest, []byte("--")):
+		if i := bytes.IndexByte(rest, '\n'); i >= 0 {
+			return offset + i, true
+		}
+		return len(content), true
+	case bytes.HasPrefix(rest, []byte("/*")):
+		if i := bytes.Index(rest, []byte("*/")); i >= 0 {
+			return offset + i + 2, true
+		}
+		return len(content), true
+	default:
+		return 0, false
+	}
 }
 
 // normalize collapses whitespace in a statement so multi-line SQL matches
@@ -406,6 +419,7 @@ func findStatementLine(_ []string, offset int, content []byte) int {
 	}
 	line := 1
 	for i := range offset {
+		//nolint:nilaway // contents has every path
 		if content[i] == '\n' {
 			line++
 		}

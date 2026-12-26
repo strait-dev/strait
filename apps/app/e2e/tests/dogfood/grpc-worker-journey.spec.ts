@@ -32,7 +32,10 @@ test.describe("Dogfood gRPC worker journey", () => {
       await page.getByRole("option", { name: "gRPC worker" }).click();
       await page.getByLabel("Queue name").fill(queueName);
       await page.getByLabel("Timeout seconds").fill("10");
-      await page.getByRole("button", { name: "Create job" }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Create job" })
+        .click();
 
       await page.getByLabel("Search").fill(jobName);
       await expect(page.getByText(jobName).first()).toBeVisible({
@@ -47,12 +50,12 @@ test.describe("Dogfood gRPC worker journey", () => {
       await api.waitForRunStatus(runId, ["completed"], 60_000);
 
       await page.goto(`/app/runs/${runId}`, { waitUntil: "domcontentloaded" });
-      await expect(page.getByRole("heading", { name: runId })).toBeVisible();
+      await expect(page.getByText(runId, { exact: true })).toBeVisible();
       await expect(page.getByText("completed").first()).toBeVisible();
     } finally {
       stopWorker(worker);
       await api.revokeApiKey(apiKey.id).catch(() => undefined);
-      const jobs = await api.listJobs({ search: jobName, limit: 100 });
+      const jobs = await api.listJobs({ search: jobName });
       await Promise.all(
         jobs.data
           .filter((job) => job.name === jobName)
@@ -72,7 +75,11 @@ async function openCreateDialog(
   await expect(button).toBeVisible({ timeout: 15_000 });
   for (let attempt = 0; attempt < 3; attempt++) {
     await button.click();
-    if (await heading.isVisible({ timeout: 3000 }).catch(() => false)) {
+    const opened = await expect(heading)
+      .toBeVisible({ timeout: 3000 })
+      .then(() => true)
+      .catch(() => false);
+    if (opened) {
       return;
     }
   }
@@ -134,7 +141,7 @@ async function waitForWorker(api: ApiHelper, workerId: string) {
 async function waitForJobIdByName(api: ApiHelper, name: string) {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const jobs = await api.listJobs({ search: name, limit: 100 });
+    const jobs = await api.listJobs({ search: name });
     const match = jobs.data.find((job) => job.name === name);
     if (match?.id) {
       return match.id;
@@ -170,7 +177,7 @@ async function waitForLatestJobRunId(
 ) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    const runs = await api.listRuns({ job_id: jobId, limit: 10 });
+    const runs = await api.listRuns({ target_id: jobId, limit: 10 });
     const runId = runs.data[0]?.id;
     if (runId) {
       return runId;

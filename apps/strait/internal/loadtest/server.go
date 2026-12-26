@@ -4,16 +4,21 @@ package loadtest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
+
+	"strait/internal/publicid"
 )
 
 // TestServer provides HTTP endpoints that simulate real job targets.
@@ -27,7 +32,18 @@ type TestServer struct {
 	maxBodyBytes int64
 	stats        ServerStats
 	started      time.Time
-	wg           conc.WaitGroup
+	serving      *tick.Scope // nil before Start
+
+	// ledger counts deliveries per run ID while a chaos scenario runs. It is
+	// nil outside a scenario so long endurance runs do not grow a map without
+	// bound.
+	ledger atomic.Pointer[dispatchLedger]
+}
+
+// dispatchLedger counts how many times each run was delivered to the endpoint.
+type dispatchLedger struct {
+	mu     sync.Mutex
+	counts map[string]int64
 }
 
 type TestServerOption func(*TestServer)
@@ -105,10 +121,11 @@ func NewTestServer(port int, opts ...TestServerOption) *TestServer {
 // Start begins serving requests in a background goroutine.
 // If the configured port is in use, it falls back to an OS-assigned port.
 func (ts *TestServer) Start() error {
-	ln, err := net.Listen("tcp", ts.addr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", ts.addr)
 	if err != nil {
 		// Port in use - try OS-assigned port
-		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		ln, err = lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 		if err != nil {
 			return fmt.Errorf("test server failed to listen: %w", err)
 		}
@@ -118,18 +135,25 @@ func (ts *TestServer) Start() error {
 	actualAddr := ln.Addr().String()
 	ts.addr = actualAddr
 
-	ts.wg.Go(func() {
-		_ = ts.srv.Serve(ln)
+	ts.serving = tick.Open(context.Background(), 1)
+	ts.serving.Go("test server", func(context.Context) (tick.None, error) {
+		if err := ts.srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			return tick.None{}, fmt.Errorf("test server stopped: %w", err)
+		}
+		return tick.None{}, nil
 	})
 
 	return nil
 }
 
-// Close shuts down the test server.
+// Close shuts down the test server. It also returns the error of a server that stopped
+// before, because the runs it did not answer look like failures of Strait.
 func (ts *TestServer) Close() error {
 	err := ts.srv.Close()
-	ts.wg.Wait()
-	return err
+	if ts.serving == nil {
+		return err
+	}
+	return errors.Join(err, ts.serving.Close(context.Background()))
 }
 
 // Addr returns the server listen address.
@@ -142,32 +166,28 @@ func (ts *TestServer) URL(path string) string {
 	return fmt.Sprintf("http://%s%s", ts.addr, path)
 }
 
-func (ts *TestServer) requireDispatchSignature(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ts.hmacSecret == "" {
-			if ts.unsigned {
-				next.ServeHTTP(w, r)
-				return
-			}
-			http.Error(w, "dispatch signature verification not configured", http.StatusInternalServerError)
-			return
-		}
-		if ts.unsigned {
-			next.ServeHTTP(w, r)
-			return
-		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, ts.maxBodyBytes))
-		if err != nil {
-			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
-			return
-		}
-		if err := VerifyStraitDispatchSignature(ts.hmacSecret, body, r); err != nil {
-			http.Error(w, "invalid dispatch signature", http.StatusUnauthorized)
-			return
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		next.ServeHTTP(w, r)
-	})
+// StartDispatchLedger begins counting deliveries per run ID, dropping any
+// earlier counts. Deliveries are keyed by the X-Run-ID header Strait sets on
+// every HTTP dispatch.
+func (ts *TestServer) StartDispatchLedger() {
+	ts.ledger.Store(&dispatchLedger{counts: make(map[string]int64)})
+}
+
+// StopDispatchLedger stops counting deliveries and drops the counts.
+func (ts *TestServer) StopDispatchLedger() {
+	ts.ledger.Store(nil)
+}
+
+// DispatchCount reports how many times the run was delivered while the ledger
+// was running. A count above one means the engine delivered the run again.
+func (ts *TestServer) DispatchCount(runID string) int64 {
+	l := ts.ledger.Load()
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.counts[runID]
 }
 
 // Snapshot returns a point-in-time copy of server stats.
@@ -182,6 +202,51 @@ func (ts *TestServer) Snapshot() ServerStatsSnapshot {
 		CostReporter:  ts.stats.CostReporter.Load(),
 		Total:         ts.stats.Total.Load(),
 	}
+}
+
+func (ts *TestServer) recordDispatch(r *http.Request) {
+	l := ts.ledger.Load()
+	if l == nil {
+		return
+	}
+	runID := publicid.UUID(r.Header.Get("X-Run-Id"))
+	if runID == "" {
+		return
+	}
+	l.mu.Lock()
+	l.counts[runID]++
+	l.mu.Unlock()
+}
+
+func (ts *TestServer) requireDispatchSignature(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ts.hmacSecret == "" {
+			if ts.unsigned {
+				ts.recordDispatch(r)
+				next.ServeHTTP(w, r)
+				return
+			}
+			http.Error(w, "dispatch signature verification not configured", http.StatusInternalServerError)
+			return
+		}
+		if ts.unsigned {
+			ts.recordDispatch(r)
+			next.ServeHTTP(w, r)
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, ts.maxBodyBytes))
+		if err != nil {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		if err := VerifyStraitDispatchSignature(ts.hmacSecret, body, r); err != nil {
+			http.Error(w, "invalid dispatch signature", http.StatusUnauthorized)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		ts.recordDispatch(r)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // handleFastEcho responds immediately with the received payload.
@@ -209,7 +274,7 @@ func (ts *TestServer) handleSlowProcess(w http.ResponseWriter, _ *http.Request) 
 	ts.stats.SlowProcess.Add(1)
 	ts.stats.Total.Add(1)
 
-	delay := time.Duration(1+rand.IntN(4)) * time.Second //nolint:gosec // non-cryptographic use for load test simulation
+	delay := time.Duration(1+rand.IntN(4)) * time.Second
 	time.Sleep(delay)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -226,14 +291,14 @@ func (ts *TestServer) handleVariableLoad(w http.ResponseWriter, _ *http.Request)
 	ts.stats.Total.Add(1)
 
 	// Simulate variable processing time (100ms-2s)
-	delay := time.Duration(100+rand.IntN(1900)) * time.Millisecond //nolint:gosec // non-cryptographic use for load test simulation
+	delay := time.Duration(100+rand.IntN(1900)) * time.Millisecond
 	start := time.Now()
 
 	// Do some actual work during the delay
 	iterations := 0
 	for time.Since(start) < delay {
 		// Busy-wait with real computation
-		_ = rand.IntN(1000) * rand.IntN(1000) //nolint:gosec // non-cryptographic use for load test simulation
+		_ = rand.IntN(1000) * rand.IntN(1000)
 		iterations++
 	}
 
@@ -249,12 +314,12 @@ func (ts *TestServer) handleFlaky(w http.ResponseWriter, _ *http.Request) {
 	ts.stats.Flaky.Add(1)
 	ts.stats.Total.Add(1)
 
-	if rand.IntN(5) == 0 { //nolint:gosec // non-cryptographic use for load test simulation
+	if rand.IntN(5) == 0 {
 		http.Error(w, "simulated failure", http.StatusInternalServerError)
 		return
 	}
 
-	time.Sleep(time.Duration(50+rand.IntN(200)) * time.Millisecond) //nolint:gosec // non-cryptographic use for load test simulation
+	time.Sleep(time.Duration(50+rand.IntN(200)) * time.Millisecond)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
@@ -267,8 +332,11 @@ func (ts *TestServer) handleErrorScenario(w http.ResponseWriter, r *http.Request
 	ts.stats.ErrorScenario.Add(1)
 	ts.stats.Total.Add(1)
 
+	// Strait sends the run's payload as the body. The scenario may also sit under "payload", as
+	// a caller that wraps it sends it.
 	var body struct {
-		Payload struct {
+		Scenario string `json:"scenario"`
+		Payload  struct {
 			Scenario string `json:"scenario"`
 		} `json:"payload"`
 	}
@@ -276,12 +344,62 @@ func (ts *TestServer) handleErrorScenario(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if body.Payload.Scenario == "clean_exit" {
+	if body.Scenario == "" {
+		body.Scenario = body.Payload.Scenario
+	}
+	switch ErrorScenarioAnswer(body.Scenario) {
+	case ErrorAnswerSuccess:
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
-		return
+	case ErrorAnswerHang:
+		// The job's attempt timeout ends the call.
+		<-r.Context().Done()
+	case ErrorAnswerDrop:
+		// A process that dies mid-call: the connection closes with no answer.
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		panic(http.ErrAbortHandler)
+	default:
+		http.Error(w, "simulated "+body.Scenario, http.StatusInternalServerError)
 	}
-	http.Error(w, "simulated "+body.Payload.Scenario, http.StatusInternalServerError)
+}
+
+// ErrorAnswer is how the error scenario endpoint answers a scenario.
+type ErrorAnswer string
+
+const (
+	// ErrorAnswerSuccess answers 200.
+	ErrorAnswerSuccess ErrorAnswer = "success"
+	// ErrorAnswerFail answers 500.
+	ErrorAnswerFail ErrorAnswer = "fail"
+	// ErrorAnswerHang never answers.
+	ErrorAnswerHang ErrorAnswer = "hang"
+	// ErrorAnswerDrop closes the connection without an answer.
+	ErrorAnswerDrop ErrorAnswer = "drop"
+)
+
+// ErrorScenarioTimeoutSecs is the attempt timeout of the error scenario job, which ends the
+// scenarios that hang.
+const ErrorScenarioTimeoutSecs = 5
+
+// ErrorScenarioAnswer is how the endpoint answers each of the 12 error scenarios. An HTTP job
+// sees only the answer, so a crash, a kill and an error of the code all reach Strait as a failed
+// call.
+func ErrorScenarioAnswer(scenario string) ErrorAnswer {
+	switch scenario {
+	case "clean_exit":
+		return ErrorAnswerSuccess
+	case "infinite_loop", "sdk_timeout":
+		return ErrorAnswerHang
+	case "segfault", "exit_code_137":
+		return ErrorAnswerDrop
+	default:
+		return ErrorAnswerFail
+	}
 }
 
 // handleMemoryHeavy allocates memory to simulate heavy responses.
@@ -295,7 +413,7 @@ func (ts *TestServer) handleMemoryHeavy(w http.ResponseWriter, _ *http.Request) 
 		items[i] = map[string]any{
 			"id":    i,
 			"value": fmt.Sprintf("item-%d-data-padding-for-size", i),
-			"score": rand.Float64() * 100, //nolint:gosec // non-cryptographic use for load test simulation
+			"score": rand.Float64() * 100,
 		}
 	}
 
@@ -311,15 +429,15 @@ func (ts *TestServer) handleCostReporter(w http.ResponseWriter, _ *http.Request)
 	ts.stats.CostReporter.Add(1)
 	ts.stats.Total.Add(1)
 
-	time.Sleep(time.Duration(200+rand.IntN(300)) * time.Millisecond) //nolint:gosec // non-cryptographic use for load test simulation
+	time.Sleep(time.Duration(200+rand.IntN(300)) * time.Millisecond)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"cost": map[string]any{
 			"provider":       "external_api",
 			"operation":      "document_parse",
-			"units":          800 + rand.IntN(500),       //nolint:gosec // non-cryptographic use for load test simulation
-			"total_cost_usd": 0.01 + rand.Float64()*0.05, //nolint:gosec // non-cryptographic use for load test simulation
+			"units":          800 + rand.IntN(500),
+			"total_cost_usd": 0.01 + rand.Float64()*0.05,
 		},
 		"result": "processed",
 	})

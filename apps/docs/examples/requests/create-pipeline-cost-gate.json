@@ -1,0 +1,18 @@
+{
+  "name": "Nightly model training",
+  "slug": "nightly-training",
+  "steps": [
+    {
+      "step_ref": "prepare",
+      "job_id": "job_01ma47ahe7fhfrztc0j3r8me8g"
+    },
+    {
+      "step_ref": "train",
+      "job_id": "job_01ma47ahe9f5y8f1eydvgg26r8",
+      "depends_on": ["prepare"],
+      "cost_gate_threshold_microusd": 5000000,
+      "cost_gate_timeout_secs": 7200,
+      "cost_gate_default_action": "reject"
+    }
+  ]
+}

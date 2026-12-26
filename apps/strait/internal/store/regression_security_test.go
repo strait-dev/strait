@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 // Regression guards: column allowlists in dynamic UPDATE builders.
@@ -102,7 +102,7 @@ func TestRegression_RunStatusAllowlist(t *testing.T) {
 			err := q.UpdateRunStatus(
 				t.Context(),
 				"run-1",
-				domain.StatusQueued, domain.StatusDequeued,
+				domain.RunStateQueued, domain.RunStateRunning,
 				map[string]any{col: "injected"},
 			)
 			assertFieldError(t, err, col)
@@ -118,7 +118,7 @@ func TestRegression_StepRunAllowlist(t *testing.T) {
 	q := &Queries{}
 	badColumns := []string{
 		"id",
-		"workflow_run_id",
+		"pipeline_run_id",
 		"step_id",
 		"created_at",
 	}
@@ -136,25 +136,25 @@ func TestRegression_StepRunAllowlist(t *testing.T) {
 	}
 }
 
-// TestRegression_WorkflowRunAllowlist verifies UpdateWorkflowRunStatus has an
+// TestRegression_PipelineRunAllowlist verifies UpdatePipelineRunStatus has an
 // allowedColumns map and rejects unknown fields.
-func TestRegression_WorkflowRunAllowlist(t *testing.T) {
+func TestRegression_PipelineRunAllowlist(t *testing.T) {
 	t.Parallel()
 
 	q := &Queries{}
 	badColumns := []string{
 		"id",
-		"workflow_id",
+		"pipeline_id",
 		"project_id",
 		"created_at",
 	}
 	for _, col := range badColumns {
 		t.Run(col, func(t *testing.T) {
 			t.Parallel()
-			err := q.UpdateWorkflowRunStatus(
+			err := q.UpdatePipelineRunStatus(
 				t.Context(),
 				"wfrun-1",
-				domain.WfStatusPending, domain.WfStatusRunning,
+				domain.WfStatusPaused, domain.WfStatusRunning,
 				map[string]any{col: "injected"},
 			)
 			assertFieldError(t, err, col)
@@ -241,7 +241,7 @@ func TestRegression_NoRawSQLInterpolation(t *testing.T) {
 			// Reject %s in SQL context. Parameterized queries use $1, $2, etc.
 			// Allow %s for known safe patterns:
 			//   - SET %s = $%d (column from allowlist)
-			//   - '%s' (SQL string literal from typed constant, e.g. domain.StatusQueued)
+			//   - '%s' (SQL string literal from typed constant, e.g. domain.RunStateQueued)
 			//   - %s WHERE / SET %s (dynamic column building)
 			if strings.Contains(format, "%s") {
 				pos := fset.Position(call.Pos())
@@ -273,9 +273,9 @@ func TestRegression_NoRawSQLInterpolation(t *testing.T) {
 }
 
 // truncate shortens a string for display.
-func truncate(s string, max int) string {
-	if len(s) <= max {
+func truncate(s string, limit int) string {
+	if len(s) <= limit {
 		return s
 	}
-	return s[:max] + "..."
+	return s[:limit] + "..."
 }

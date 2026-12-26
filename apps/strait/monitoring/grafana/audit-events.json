@@ -1,7 +1,7 @@
 {
   "dashboard": {
     "uid": "strait-audit-events",
-    "title": "Strait — Audit Events",
+    "title": "Strait: Audit Events",
     "description": "Observability for the audit event pipeline: emit, deadletter reclaim, retention, SIEM forward, and chain verification.",
     "tags": ["strait", "audit", "soc2", "security"],
     "schemaVersion": 39,
@@ -235,7 +235,7 @@
         }
       },
       {
-        "title": "Retention deletions per project (hourly)",
+        "title": "Retention deletions (hourly)",
         "description": "Sum of retention reaper deletions per project, aggregated at 1h.",
         "type": "timeseries",
         "gridPos": {
@@ -247,8 +247,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (project_id) (rate(strait_audit_retention_deleted_total[$interval]))",
-            "legendFormat": "{{project_id}}",
+            "expr": "sum(rate(strait_audit_retention_deleted_total[$interval]))",
+            "legendFormat": "total",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"
@@ -430,8 +430,8 @@
         "targets": [
           {
             "refId": "A",
-            "expr": "sum by (project_id) (increase(strait_audit_events_export_capped_total[24h]))",
-            "legendFormat": "{{project_id}}",
+            "expr": "sum(increase(strait_audit_events_export_capped_total[24h]))",
+            "legendFormat": "total",
             "datasource": {
               "type": "prometheus",
               "uid": "${datasource}"

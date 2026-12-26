@@ -1,7 +1,9 @@
 import type { ApiHelper } from "../../fixtures";
 import { expect, test } from "../../fixtures";
 import { gotoAndExpect } from "../../support/navigation";
+import { chooseRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow } from "../../support/webhooks";
 
 test.describe("Dogfood operations journeys", () => {
   test.describe.configure({ timeout: 180_000 });
@@ -15,12 +17,13 @@ test.describe("Dogfood operations journeys", () => {
     let webhookId: string | null = null;
 
     try {
+      const existing = await webhookIds(api);
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
       await page.getByRole("button", { name: "Create webhook" }).click();
       await page.getByLabel("URL").fill(webhookUrl);
-      await page.getByText("Run completed").click();
+      await page.getByText("Run completed", { exact: true }).click();
       await expect(
-        page.getByRole("checkbox", { name: "Run completed" })
+        page.getByRole("checkbox", { name: /^Run completed/ })
       ).toBeChecked();
       await page.getByRole("button", { name: "Create webhook" }).last().click();
 
@@ -29,18 +32,19 @@ test.describe("Dogfood operations journeys", () => {
       ).toBeVisible({
         timeout: 15_000,
       });
-      webhookId = await waitForWebhookIdByUrl(api, webhookUrl);
+      const createdId = await waitForNewWebhookId(api, webhookUrl, existing);
+      webhookId = createdId;
 
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-      await page.getByLabel("Search").fill(webhookName);
-      const row = page.getByRole("row", { name: new RegExp(webhookName) });
+      await page.getByLabel("Search").fill(api.shownURL(webhookUrl));
+      const row = webhookRow(page, createdId);
       await expect(row).toBeVisible({ timeout: 15_000 });
       await expect(row).toContainText("run.completed");
 
       await row.getByRole("link", { name: /View webhook/ }).click();
       await expect(page).toHaveURL(new RegExp(`/app/webhooks/${webhookId}`));
       await expect(
-        page.locator("main").getByText(webhookUrl).first()
+        page.locator("main").getByText(api.shownURL(webhookUrl)).first()
       ).toBeVisible();
 
       await api.clearFakeEndpointRequests();
@@ -58,23 +62,17 @@ test.describe("Dogfood operations journeys", () => {
         .toMatchObject({ type: "webhook.test" });
 
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-      await page.getByLabel("Search").fill(webhookName);
-      const deleteRow = page.getByRole("row", {
-        name: new RegExp(webhookName),
-      });
-      const deleteButton = deleteRow.getByRole("button", { name: "Delete" });
-      await expect(deleteButton).toBeEnabled();
-      await deleteButton.click();
+      await page.getByLabel("Search").fill(api.shownURL(webhookUrl));
+      const deleteRow = webhookRow(page, createdId);
+      await chooseRowAction(deleteRow, "Delete");
       await page
         .getByRole("alertdialog")
         .getByRole("button", { name: "Delete" })
         .click();
 
       await expect
-        .poll(
-          async () => (await api.listWebhooks({ search: webhookName })).data
-        )
-        .toHaveLength(0);
+        .poll(async () => (await webhookIds(api)).has(createdId))
+        .toBe(false);
       webhookId = null;
     } finally {
       if (webhookId) {
@@ -83,7 +81,7 @@ test.describe("Dogfood operations journeys", () => {
     }
   });
 
-  test("inspects and discards a dead-letter run through the dashboard", async ({
+  test("inspects and purges a dead-letter run through the dashboard", async ({
     api,
     page,
   }) => {
@@ -94,14 +92,16 @@ test.describe("Dogfood operations journeys", () => {
       await gotoAndExpect(
         page,
         "/app/dlq",
-        page.getByRole("region", { name: "Dead letter queue" })
+        page.getByRole("region", { name: "Dead letters" })
       );
-      await page.getByLabel("Search").fill(job.name);
-      const row = page.getByRole("row", {
-        name: new RegExp(run.id.slice(0, 8)),
+      // The first eight characters of a run id repeat within a minute, so the
+      // row is the one whose view button names the whole id.
+      await page.getByLabel("Search").fill(run.id);
+      const row = page.getByRole("row").filter({
+        has: page.getByRole("button", { name: `View run ${run.id}` }),
       });
       await expect(row).toBeVisible({ timeout: 15_000 });
-      await expect(row).toContainText(job.id.slice(0, 8));
+      await expect(row).toContainText(job.id.slice(-8));
 
       const viewRunButton = row.getByRole("button", {
         name: `View run ${run.id}`,
@@ -112,10 +112,8 @@ test.describe("Dogfood operations journeys", () => {
       await page.keyboard.press("Escape");
 
       await row.getByRole("checkbox", { name: "Select row" }).check();
-      await page
-        .getByRole("button", { name: /Discard selected \(1\)/ })
-        .click();
-      await page.getByRole("button", { name: "Discard" }).click();
+      await page.getByRole("button", { name: /Purge selected \(1\)/ }).click();
+      await page.getByRole("button", { name: "Purge" }).click();
 
       await expect
         .poll(async () => (await api.listDlqEntries({ limit: 100 })).data)
@@ -125,25 +123,25 @@ test.describe("Dogfood operations journeys", () => {
     }
   });
 
-  test("retries a dead-letter run from row actions", async ({ api, page }) => {
+  test("replays a dead-letter run from row actions", async ({ api, page }) => {
     const data = new TestDataFactory(api);
-    const { job, run } = await data.deadLetterRun("dogfood-dlq-retry");
+    const { job, run } = await data.deadLetterRun("dogfood-dlq-replay");
 
     try {
       await gotoAndExpect(
         page,
         "/app/dlq",
-        page.getByRole("region", { name: "Dead letter queue" })
+        page.getByRole("region", { name: "Dead letters" })
       );
-      await page.getByLabel("Search").fill(job.name);
-      const row = page.getByRole("row", {
-        name: new RegExp(run.id.slice(0, 8)),
+      // The first eight characters of a run id repeat within a minute, so the
+      // row is the one whose view button names the whole id.
+      await page.getByLabel("Search").fill(run.id);
+      const row = page.getByRole("row").filter({
+        has: page.getByRole("button", { name: `View run ${run.id}` }),
       });
       await expect(row).toBeVisible({ timeout: 15_000 });
 
-      const retryButton = row.getByRole("button", { name: "Retry" });
-      await expect(retryButton).toBeEnabled();
-      await retryButton.click();
+      await chooseRowAction(row, "Replay");
 
       await expect
         .poll(
@@ -160,14 +158,14 @@ test.describe("Dogfood operations journeys", () => {
     }
   });
 
-  test("surfaces event and log activity with search and status filters", async ({
+  test("surfaces waits with search and status filters", async ({
     api,
     page,
   }) => {
     const data = new TestDataFactory(api);
     const eventKey = data.name("dogfood-event");
-    const workflow = await api.createWorkflow({
-      name: data.name("dogfood-event-workflow"),
+    const pipeline = await api.createPipeline({
+      name: data.name("dogfood-event-pipeline"),
       steps: [
         {
           step_ref: "await-dogfood-event",
@@ -177,33 +175,33 @@ test.describe("Dogfood operations journeys", () => {
         },
       ],
     });
-    data.cleanup.add(() => api.deleteWorkflow(workflow.id));
+    data.cleanup.add(() => api.deletePipeline(pipeline.id));
 
     try {
-      const workflowRun = await api.triggerWorkflow(workflow.id, {
+      const pipelineRun = await api.triggerPipeline(pipeline.id, {
         source: "dogfood-operations",
         event_key: eventKey,
       });
       data.cleanup.add(() =>
         api.sendEvent(eventKey, { cleanup: true }).catch(() => undefined)
       );
-      await api.waitForEventTrigger(
+      await api.waitForWait(
         (event) =>
           event.event_key === eventKey &&
-          event.workflow_run_id === workflowRun.id &&
+          event.pipeline_run_id === pipelineRun.id &&
           event.status === "waiting",
         60_000
       );
 
       await gotoAndExpect(
         page,
-        "/app/events",
-        page.getByRole("region", { name: "Events" })
+        "/app/waits",
+        page.getByRole("region", { name: "Waits" })
       );
       await page.getByLabel("Search").fill(eventKey);
       await expect(page.getByText(eventKey)).toBeVisible({ timeout: 15_000 });
       await page.goto(
-        `/app/events?status=waiting&query=${encodeURIComponent(eventKey)}`,
+        `/app/waits?statuses=waiting&query=${encodeURIComponent(eventKey)}`,
         { waitUntil: "domcontentloaded" }
       );
       const waitingRow = page.getByRole("row", { name: new RegExp(eventKey) });
@@ -211,36 +209,49 @@ test.describe("Dogfood operations journeys", () => {
       await expect(waitingRow).toContainText("Waiting");
 
       await api.sendEvent(eventKey, { approved: true });
-      await api.waitForEventTrigger(
+      await api.waitForWait(
         (event) =>
           event.event_key === eventKey &&
-          event.workflow_run_id === workflowRun.id &&
+          event.pipeline_run_id === pipelineRun.id &&
           event.status === "received",
         60_000
       );
 
       await gotoAndExpect(
         page,
-        "/app/logs?statuses=received",
-        page.getByRole("region", { name: "Logs" })
+        "/app/waits?statuses=received",
+        page.getByRole("region", { name: "Waits" })
       );
       await page.getByLabel("Search").fill(eventKey);
-      const logRow = page.getByRole("row", { name: new RegExp(eventKey) });
-      await expect(logRow).toBeVisible({ timeout: 15_000 });
-      await expect(logRow).toContainText("workflow_step");
-      await expect(logRow).toContainText("event");
+      const receivedRow = page.getByRole("row", { name: new RegExp(eventKey) });
+      await expect(receivedRow).toBeVisible({ timeout: 15_000 });
+      await expect(receivedRow).toContainText("pipeline step");
+      await expect(receivedRow).toContainText("event");
     } finally {
       await data.cleanup.run();
     }
   });
 });
 
-async function waitForWebhookIdByUrl(api: ApiHelper, webhookUrl: string) {
+async function webhookIds(api: ApiHelper) {
+  const webhooks = await api.listWebhooks();
+  return new Set(webhooks.data.map((webhook) => webhook.id));
+}
+
+// The API returns the webhook URL as scheme and host only, which every
+// subscription on the fake endpoint shares, so the new subscription is the
+// one with that address that was not there before.
+async function waitForNewWebhookId(
+  api: ApiHelper,
+  webhookUrl: string,
+  existing: Set<string>
+) {
+  const shown = api.shownURL(webhookUrl);
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const webhooks = await api.listWebhooks({ limit: 100 });
+    const webhooks = await api.listWebhooks();
     const match = webhooks.data.find(
-      (webhook) => webhook.webhook_url === webhookUrl
+      (webhook) => webhook.webhook_url === shown && !existing.has(webhook.id)
     );
     if (match?.id) {
       return match.id;

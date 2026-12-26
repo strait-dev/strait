@@ -20,7 +20,7 @@
 
 ## Checklist
 
-- [ ] `go build ./...` passes (both editions if applicable)
+- [ ] `go build ./...` passes
 - [ ] `go test ./...` passes
 - [ ] `golangci-lint run` passes
 - [ ] Tests added or updated for new behavior

@@ -1,17 +1,17 @@
 ---
 title: "Runs API"
-description: "Common API operations for listing, inspecting, streaming, canceling, and replaying runs."
+description: "List, read, follow, cancel, pause and replay the runs of jobs, pipelines and workflows."
 icon: "play"
 ---
 
-Use the Runs API to operate work after it has been triggered.
+A run of a job, a pipeline or a workflow is one thing in the API: `/v2/runs`. Its `kind` and `target` say what ran. [Runs](/concepts/runs) explains the statuses and which operations each kind has.
 
 For request body fields generated from the runtime OpenAPI schema, see [Generated API Fields](/api-reference/generated-fields#runs).
 
 ## Prerequisites
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 export STRAIT_RUN_ID=run_replace_with_your_run_id
 ```
@@ -19,61 +19,124 @@ export STRAIT_RUN_ID=run_replace_with_your_run_id
 ## Inspect a Run
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID" \
+curl -sS "$STRAIT_BASE_URL/v2/runs/$STRAIT_RUN_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-Expected result: a run object with `status`, `attempt`, and timestamps.
+Expected result: a run with `kind`, `target`, `status` and its times. Every kind of run has the same shape. What only a job run has is in `job`, and what only a pipeline run has is in `pipeline`.
+
+## List Runs
+
+```bash
+curl -sS "$STRAIT_BASE_URL/v2/runs?kind=pipeline&status=failed&top_level=true" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+| Filter | Runs it keeps |
+|---|---|
+| `kind` | `job`, `pipeline` or `workflow` |
+| `target_id` | Of one job, pipeline or workflow |
+| `parent_run_id` | That one run started |
+| `top_level=true` | That no other run started. Without it, the job run of every pipeline step is in the list too |
+| `schedule_id` | That one schedule started |
+| `status` | In one status |
+| `statuses` | In one of several statuses, with commas between them |
+| `tag_key`, `tag_value` | With a tag |
+| `metadata_key`, `metadata_value` | With a metadata entry |
+| `triggered_by` | Started in one way, such as `event` |
+| `bulk_operation_id` | Of one bulk trigger |
+| `payload_contains` | Whose payload holds a JSON object |
+| `failure_reason` | That failed for one [reason](/concepts/runs#failure-reasons) |
 
 ## Read Run Events
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/events" \
+curl -sS "$STRAIT_BASE_URL/v2/runs/$STRAIT_RUN_ID/events" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
 ## Replay a Run
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID/replay" \
-  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+curl -sS -X POST "$STRAIT_BASE_URL/v2/runs/$STRAIT_RUN_ID/replay" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "from": "start" }' | jq
 ```
+
+Expected result: `201` with a new run. Its `replay_of_run_id` names the old run, which does not change. `from` is `start`, `unfinished` or `step`; the last two are for pipeline runs. See [Replay](/concepts/runs#replay).
+
+`POST /v2/runs/bulk-replay` takes `run_ids` and one `from` for all of them, and answers with a result for each.
+
+## Run Summaries
+
+The routes that list runs (`GET /v2/runs`, `GET /v2/dead-letters`, `GET /v2/organizations/{organization_id}/runs` and `GET /v2/runs/{run_id}/lineage`) return summaries. A summary is a run without `payload`, `result` and `dispatch_trace`. Read those from `GET /v2/runs/{run_id}`.
+
+A [hidden dead letter](/concepts/runs#hidden-dead-letters) is in none of these lists except the one of dead letters, where a caller with `dead-letters:replay` sees it.
+
+## Cancel
+
+`POST /v2/runs/{run_id}/cancel` cancels a run of any kind that has not ended, and every unfinished run below it. The JSON body is optional:
+
+```json
+{ "reason": "duplicate order" }
+```
+
+`reason` is at most 500 characters; a longer one answers `400`. It becomes the run's `error` and the `reason` of the `canceled` event on the run's timeline. Without a reason, both read `canceled by user`.
 
 ## Common Operations
 
 | Operation | Method and path |
 |---|---|
-| List runs | `GET /v1/runs` |
-| List dead-letter runs | `GET /v1/runs/dlq` |
-| Bulk cancel all active runs | `POST /v1/runs/bulk-cancel-all` |
-| Get run | `GET /v1/runs/{runID}` |
-| Cancel run | `DELETE /v1/runs/{runID}` |
-| Replay run | `POST /v1/runs/{runID}/replay` |
-| Replay dead-letter run | `POST /v1/runs/{runID}/dlq-replay` |
-| List child runs | `GET /v1/runs/{runID}/children` |
-| List events | `GET /v1/runs/{runID}/events` |
-| List outputs | `GET /v1/runs/{runID}/outputs` |
-| List checkpoints | `GET /v1/runs/{runID}/checkpoints` |
-| Set debug mode | `POST /v1/runs/{runID}/debug` |
-| List run lineage | `GET /v1/runs/{runID}/lineage` |
-| Reset idempotency key | `DELETE /v1/runs/{runID}/idempotency-key` |
-| Reschedule run | `POST /v1/runs/{runID}/reschedule` |
-| Pause run | `POST /v1/runs/{runID}/pause` |
-| Resume run | `POST /v1/runs/{runID}/resume` |
-| Restart run | `POST /v1/runs/{runID}/restart` |
-| List run state | `GET /v1/runs/{runID}/state` |
-| List run resources | `GET /v1/runs/{runID}/resources` |
-| Stream run updates | `GET /v1/runs/{runID}/stream` |
-| Get run stream chunks | `GET /v1/runs/{runID}/stream/chunks` |
+| List runs | `GET /v2/runs` |
+| List dead-letter runs | `GET /v2/dead-letters` |
+| Bulk cancel, by `run_ids` or by a `filter` | `POST /v2/runs/bulk-cancel` |
+| Bulk replay | `POST /v2/runs/bulk-replay` |
+| Get run | `GET /v2/runs/{run_id}` |
+| Cancel run | `POST /v2/runs/{run_id}/cancel` |
+| Replay run | `POST /v2/runs/{run_id}/replay` |
+| List child runs | `GET /v2/runs?parent_run_id=` |
+| List steps | `GET /v2/runs/{run_id}/steps` |
+| Read the [journal](/concepts/durable-workflows#read-the-journal-of-a-run) of a workflow run | `GET /v2/runs/{run_id}/journal` |
+| Download a large value of a workflow run | `GET /v2/runs/{run_id}/values/{value_id}` |
+| Read the timeline | `GET /v2/runs/{run_id}/timeline` |
+| List events | `GET /v2/runs/{run_id}/events` |
+| List outputs | `GET /v2/runs/{run_id}/outputs` |
+| List checkpoints | `GET /v2/runs/{run_id}/checkpoints` |
+| Download the payload | `GET /v2/runs/{run_id}/payload` |
+| Download the result | `GET /v2/runs/{run_id}/result` |
+| Set debug mode | `PATCH /v2/runs/{run_id}` |
+| List run lineage | `GET /v2/runs/{run_id}/lineage` |
+| Reset idempotency key | `DELETE /v2/runs/{run_id}/idempotency-key` |
+| Reschedule a job run | `POST /v2/runs/{run_id}/reschedule` |
+| Pause run | `POST /v2/runs/{run_id}/pause` |
+| Resume run | `POST /v2/runs/{run_id}/resume` |
+| Read saved keys and values | `GET /v2/runs/{run_id}/state` |
+| List resource snapshots, which are stored only in [debug mode](/concepts/debug-bundles) | `GET /v2/runs/{run_id}/resource-snapshots` |
+| Stream run updates | `GET /v2/runs/{run_id}/stream` |
+| Stream run logs | `GET /v2/runs/{run_id}/log-stream` |
+| Stream run chunks | `GET /v2/runs/{run_id}/chunk-stream` |
+| Read the graph of a pipeline run | `GET /v2/runs/{run_id}/graph` |
+| Read why steps ran or waited | `GET /v2/runs/{run_id}/step-decisions` |
+| Compare two pipeline runs | `GET /v2/runs/{run_id}/compare?with_run_id=` |
+| Undo a pipeline run | `GET /v2/runs/{run_id}/undo-plan`, `POST /v2/runs/{run_id}/undo` |
+| Skip or complete a step by hand | `POST /v2/runs/{run_id}/steps/{step_ref}/skip`, `.../force-complete` |
+| Export runs to a file | `GET /v2/runs/export` |
+
+A reschedule accepts what a trigger accepts. `scheduled_at` must not be in the past, or more than 30 days ahead. A new `payload` must match the `payload_schema` of the job version the run is on; without one, the run keeps its payload. Anything else answers `400`, and the run stays as it was.
 
 ## Failure Cases
 
 | Status | Meaning |
 |---|---|
-| `400` | Query or replay request is invalid. |
+| `400` | Query, replay, reschedule, or cancel request is invalid. |
 | `401` | API key missing or invalid. |
+| `403` | The key is scoped to an environment, reads the run, and the run's job is now in another one. Replay, reschedule and resume need both. |
 | `404` | Run does not exist in this project. |
-| `409` | Run cannot be replayed or canceled from its current state. |
+| `409` | `invalid_run_status`: the run cannot be canceled, paused, resumed, or replayed in its present status. `conflict`: a dead letter was replayed before; `replay_run_id` names the run that the first replay made. |
+| `422` | `not_supported_for_kind`: a run of this kind does not have the operation. |
+
+Canceling a canceled run again answers `200` with the run. `POST /v2/runs/bulk-cancel` reports each run that had already ended as `skipped`, and leaves the runs below it alone. One call with a `filter` cancels at most 10,000 runs. `has_more` is `true` when it stopped at that limit: call it again until it is `false`.
 
 ## Next
 

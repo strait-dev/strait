@@ -14,11 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/store"
-
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 type scriptedQuery struct {
@@ -28,8 +29,15 @@ type scriptedQuery struct {
 	rowsErr error
 }
 
+// recordedStatement is one query the scripted driver received.
+type recordedStatement struct {
+	sql  string
+	args []driver.Value
+}
+
 type scriptedSQLState struct {
 	mu           sync.Mutex
+	statements   []recordedStatement
 	queries      []scriptedQuery
 	queryIndex   int
 	execErr      error
@@ -75,9 +83,15 @@ func (*scriptedConn) CheckNamedValue(*driver.NamedValue) error {
 	return nil
 }
 
-func (c *scriptedConn) QueryContext(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
+func (c *scriptedConn) QueryContext(_ context.Context, statement string, args []driver.NamedValue) (driver.Rows, error) {
 	c.state.mu.Lock()
 	defer c.state.mu.Unlock()
+
+	recorded := recordedStatement{sql: statement, args: make([]driver.Value, len(args))}
+	for i, a := range args {
+		recorded.args[i] = a.Value
+	}
+	c.state.statements = append(c.state.statements, recorded)
 
 	if c.state.queryIndex >= len(c.state.queries) {
 		return nil, fmt.Errorf("unexpected query %d", c.state.queryIndex+1)
@@ -187,17 +201,17 @@ func newScriptedClient(t *testing.T, state *scriptedSQLState) *Client {
 	return &Client{db: db, logger: slog.Default()}
 }
 
-type successfulPgHealthQuerier struct {
+type successfulLiveCounter struct {
 	total  int
 	active int
 	depth  int
 }
 
-func (q successfulPgHealthQuerier) CountJobs(context.Context, string) (int, int, error) {
+func (q successfulLiveCounter) CountJobs(context.Context, string) (total, enabled int, err error) {
 	return q.total, q.active, nil
 }
 
-func (q successfulPgHealthQuerier) QueueDepth(context.Context, string) (int, error) {
+func (q successfulLiveCounter) QueueDepth(context.Context, string) (int, error) {
 	return q.depth, nil
 }
 
@@ -211,7 +225,7 @@ func TestAnalyticsStore_GetPerformanceAnalyticsSuccess(t *testing.T) {
 			q(0.7273, 3.75),
 		},
 	}
-	s := NewAnalyticsStore(newScriptedClient(t, state), successfulPgHealthQuerier{
+	s := NewAnalyticsStore(newScriptedClient(t, state), successfulLiveCounter{
 		total:  12,
 		active: 9,
 		depth:  4,
@@ -244,12 +258,12 @@ func TestAnalyticsStore_GetPerformanceAnalyticsSuccess(t *testing.T) {
 	}, got.HealthSummary)
 }
 
-func TestAnalyticsStore_GetCostAnalyticsSuccess(t *testing.T) {
+func TestAnalyticsStore_GetCostAnalyticsSuccess_INS002(t *testing.T) {
 	t.Parallel()
 
 	state := &scriptedSQLState{
 		queries: []scriptedQuery{
-			q(int64(1200), int64(3)),
+			q(int64(1200), int64(55), int64(3)),
 			qRows(row("job-1", "email-digest", int64(900), int64(2))),
 		},
 	}
@@ -259,6 +273,7 @@ func TestAnalyticsStore_GetCostAnalyticsSuccess(t *testing.T) {
 	got, err := s.GetCostAnalytics(context.Background(), "proj-1", from, to)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1200), got.TotalSpendMicrousd)
+	assert.Equal(t, int64(55), got.ReportedCostMicrousd)
 	assert.Equal(t, 3, got.RunCount)
 	require.Len(t, got.ByJob, 1)
 	assert.Equal(t, store.CostByJob{
@@ -269,7 +284,25 @@ func TestAnalyticsStore_GetCostAnalyticsSuccess(t *testing.T) {
 	}, got.ByJob[0])
 }
 
-func TestAnalyticsStore_SuccessfulRowScans(t *testing.T) {
+// Reported cost is a total of its own and stays out of the priced one. USE-061.
+func TestAnalyticsStore_GetCostTrendsReportedCost(t *testing.T) {
+	t.Parallel()
+	from, to := longRange()
+	day := time.Date(2025, 2, 3, 0, 0, 0, 0, time.UTC)
+	state := &scriptedSQLState{queries: []scriptedQuery{qRows(
+		row(day.AddDate(0, 0, -1), int64(0), int64(7), int64(1)),
+		row(day, int64(100), int64(9), int64(2)),
+	)}}
+
+	got, err := NewAnalyticsStore(newScriptedClient(t, state), nil).GetCostTrends(context.Background(), "proj-1", from, to)
+	require.NoError(t, err)
+	assert.Equal(t, []store.CostTrendPoint{
+		{Period: "2025-02-02T00:00:00Z", ReportedCostMicrousd: 7, RunCount: 1},
+		{Period: "2025-02-03T00:00:00Z", SpendMicrousd: 100, RunCount: 2, ReportedCostMicrousd: 9},
+	}, got)
+}
+
+func TestAnalyticsStore_SuccessfulRowScans_INS027(t *testing.T) {
 	t.Parallel()
 
 	period := time.Date(2025, 2, 3, 4, 0, 0, 0, time.UTC)
@@ -277,7 +310,7 @@ func TestAnalyticsStore_SuccessfulRowScans(t *testing.T) {
 	webhookURL := "https://user:pass@example.com/hook?token=secret"
 	state := &scriptedSQLState{
 		queries: []scriptedQuery{
-			qRows(row(period, int64(100), int64(2))),
+			qRows(row(period, int64(100), int64(0), int64(2))),
 			qRows(row("job-1", "email-digest", int64(200), int64(3))),
 			qRows(row("run-1", "job-1", int64(300), 100.0, 20.0, 10.0)),
 			q(int64(4), int64(3), int64(1), int64(0), 45.5),
@@ -288,7 +321,7 @@ func TestAnalyticsStore_SuccessfulRowScans(t *testing.T) {
 				row("timeout waiting for worker", int64(3), later, "run-new"),
 				row("panic: boom", int64(1), period, "run-panic"),
 			),
-			q(int64(10), int64(8), int64(1), int64(1), 0.8, 12.5, 20.5),
+			q(int64(10), int64(8), int64(1), int64(1), 0.8, 12.5, 20.5, 28.5),
 			qRows(row("api", int64(5), int64(4), int64(1), 10.5)),
 			qRows(row(period, int64(3), int64(1), 11.0, 19.0)),
 			qRows(row("job-1", "email-digest", int64(7), 0.9, 13.0, int64(444))),
@@ -359,6 +392,8 @@ func TestAnalyticsStore_SuccessfulRowScans(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 10, summary.Total)
 	assert.InDelta(t, 0.8, summary.SuccessRate, 0.001)
+	assert.InDelta(t, 20.5, summary.P95DurationMs, 0.001)
+	assert.InDelta(t, 28.5, summary.P99DurationMs, 0.001)
 
 	byTrigger, err := s.GetRunsByTrigger(context.Background(), "proj-1", from, to)
 	require.NoError(t, err)
@@ -410,19 +445,19 @@ func TestAnalyticsStore_SuccessfulRowScans(t *testing.T) {
 	require.Len(t, tagCosts, 1)
 	assert.Equal(t, int64(1000), tagCosts[0].TotalCost)
 
-	stepDurations, err := s.GetWorkflowStepDurations(context.Background(), "proj-1", "workflow-1", from, to)
+	stepDurations, err := s.GetPipelineStepDurations(context.Background(), "proj-1", "pipeline-1", from, to)
 	require.NoError(t, err)
 	require.Len(t, stepDurations, 1)
 	assert.Equal(t, "send-email", stepDurations[0].StepRef)
 
-	completions, err := s.GetWorkflowCompletionRates(context.Background(), "proj-1", from, to, "day")
+	completions, err := s.GetPipelineCompletionRates(context.Background(), "proj-1", from, to, "day")
 	require.NoError(t, err)
 	require.Len(t, completions, 1)
 	assert.Equal(t, 8, completions[0].Completed)
 
-	workflowSummary, err := s.GetWorkflowSummary(context.Background(), "proj-1", from, to)
+	pipelineSummary, err := s.GetPipelineSummary(context.Background(), "proj-1", from, to)
 	require.NoError(t, err)
-	assert.Equal(t, 10, workflowSummary.Total)
+	assert.Equal(t, 10, pipelineSummary.Total)
 
 	webhookStats, err := s.GetWebhookDeliveryStats(context.Background(), "proj-1", from, to)
 	require.NoError(t, err)
@@ -461,14 +496,51 @@ func TestAnalyticsStore_SuccessfulRowScans(t *testing.T) {
 	assert.InDelta(t, 75.0, costByTrigger[1].Pct, 0.001)
 }
 
-func TestCreateSchema_SucceedsWithScriptedClient(t *testing.T) {
+// An ALTER TABLE takes the locks of its table also when it changes nothing, so it is sent only when it is needed.
+func TestCreateSchema_AltersOnlyWhatIsMissing(t *testing.T) {
 	t.Parallel()
+	looks := len(schemaAlterations) + len(tokenWindows) + 1 // and the average of run_stats_daily
+	const always = 1 + 11 + 2*2                             // the rename of a table, the tables, and each view with its query
 
-	state := &scriptedSQLState{acceptsExecs: true}
-	client := newScriptedClient(t, state)
+	for name, tt := range map[string]struct {
+		there int64
+		execs int
+	}{
+		"EVT-229 every change of an older schema is made": {there: 0, execs: always + looks},
+		"EVT-229 a current schema has no table to alter":  {there: 1, execs: always},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			state := &scriptedSQLState{acceptsExecs: true}
+			for range looks {
+				state.queries = append(state.queries, q(tt.there))
+			}
+			require.NoError(t, CreateSchema(t.Context(), newScriptedClient(t, state)))
+			assert.Equal(t, tt.execs, state.execCount)
+			assert.Equal(t, looks, state.queryIndex)
+		})
+	}
+}
 
-	require.NoError(t, CreateSchema(context.Background(), client))
-	assert.Positive(t, state.execCount)
+// A statement that met one of another process is sent again; any other error ends the schema step at once.
+func TestChangeSchema_RetriesOnlyABusyTable(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		err   error
+		execs int
+	}{
+		"EVT-229 a lock held by another statement":   {&clickhouse.Exception{Code: codeTimeoutExceeded}, schemaRetry.Attempts},
+		"EVT-229 a rename that another one began":    {&clickhouse.Exception{Code: codeBadArguments, Message: "affected by mutation"}, schemaRetry.Attempts},
+		"EVT-229 a statement the server cannot take": {&clickhouse.Exception{Code: codeBadArguments, Message: "bad"}, 1},
+		"EVT-229 a server that is gone":              {errors.New("connection refused"), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			state := &scriptedSQLState{acceptsExecs: true, execErr: tt.err}
+			require.ErrorIs(t, changeSchema(t.Context(), newScriptedClient(t, state), "ALTER TABLE t"), tt.err)
+			assert.Equal(t, tt.execs, state.execCount)
+		})
+	}
 }
 
 func TestExporter_DefaultMaxBufferRecordsAndNilSnapshot(t *testing.T) {
@@ -501,4 +573,22 @@ func TestPgHealthAdapter_QueryErrors(t *testing.T) {
 	_, err = adapter.QueueDepth(ctx, "proj-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "queue depth")
+}
+
+// A state change is not a failure reason, whatever its level: its message only
+// names the state the run moved to.
+func TestGetRunFailureReasonsLeavesOutStateChanges(t *testing.T) {
+	t.Parallel()
+
+	state := &scriptedSQLState{queries: []scriptedQuery{{
+		columns: []string{"message_class", "count", "last_seen", "example_run_id"},
+	}}}
+	s := NewAnalyticsStore(newScriptedClient(t, state), nil)
+	to := time.Now()
+
+	_, err := s.GetRunFailureReasons(context.Background(), "proj-1", to.Add(-time.Hour), to, 10)
+
+	require.NoError(t, err)
+	require.Len(t, state.statements, 1)
+	assert.Contains(t, state.statements[0].sql, "event_type != 'state_changed'")
 }

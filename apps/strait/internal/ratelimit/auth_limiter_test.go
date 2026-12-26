@@ -19,7 +19,7 @@ func newTestAuthLimiter(t *testing.T) (*AuthLimiter, *miniredis.Miniredis) {
 	return NewAuthLimiter(client, true), mr
 }
 
-func TestAuthLimiter_NotBlocked_BelowThreshold(t *testing.T) {
+func TestAuthLimiter_NotBlocked_BelowThreshold_ACC020(t *testing.T) {
 	t.Parallel()
 	limiter, _ := newTestAuthLimiter(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -50,7 +50,7 @@ func TestAuthLimiter_Blocked_At10(t *testing.T) {
 		lockout)
 }
 
-func TestAuthLimiter_Blocked_At25(t *testing.T) {
+func TestAuthLimiter_Blocked_At25_ACC021(t *testing.T) {
 	t.Parallel()
 	limiter, _ := newTestAuthLimiter(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -415,7 +415,7 @@ func FuzzAuthLimiter_IP(f *testing.F) {
 	f.Cleanup(func() { client.Close() })
 	limiter := NewAuthLimiter(client, true)
 
-	f.Fuzz(func(t *testing.T, ip string) {
+	f.Fuzz(func(_ *testing.T, ip string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		// Should never panic regardless of IP format.

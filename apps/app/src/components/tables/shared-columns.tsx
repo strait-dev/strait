@@ -1,20 +1,25 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button, buttonVariants } from "@strait/ui/components/button";
-import { Checkbox } from "@strait/ui/components/checkbox";
+import { Button } from "@setluca/ui/components/button";
+import { Checkbox } from "@setluca/ui/components/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@strait/ui/components/dropdown-menu";
-import type { ColumnDef, Row } from "@tanstack/react-table";
-import type { ReactNode } from "react";
-import { Fragment } from "react";
+} from "@setluca/ui/components/dropdown-menu";
+import type { RowData } from "@tanstack/react-table";
+import type {
+  AppCellContext,
+  AppColumnDef,
+  AppRow,
+} from "@/hooks/use-app-react-table";
 import { MoreVerticalIcon } from "@/lib/icons";
 
-export function createSelectColumn<T>(): ColumnDef<T> {
+export function createSelectColumn<T extends RowData>(): AppColumnDef<T> {
   return {
     id: "select",
+    size: 44,
+    maxSize: 44,
     header: ({ table }) => (
       <Checkbox
         aria-label="Select all"
@@ -40,140 +45,91 @@ export function createSelectColumn<T>(): ColumnDef<T> {
   };
 }
 
-type ActionItem<T> = {
+type ActionItem<T extends RowData> = {
   label: string;
-  icon?: any;
+  icon: typeof MoreVerticalIcon;
   hidden?: boolean;
-  onClick?: (row: Row<T>) => void;
-  render?: (row: Row<T>) => ReactNode;
+  /** Whether the row has the action. Every row has it when left out. */
+  isAvailable?: (row: T) => boolean;
+  onClick: (row: AppRow<T>) => void;
   variant?: "default" | "destructive";
 };
 
-export function createActionsColumn<T>(actions: ActionItem<T>[]): ColumnDef<T> {
-  const visibleActions = actions.filter((action) => !action.hidden);
+/** The actions of a column. They are next to its cell, not inside it, so that the cell stays the same component. */
+type ActionsColumnMeta<T extends RowData> = { rowActions: ActionItem<T>[] };
 
+/**
+ * The same function for every column. A page makes its columns again each time it
+ * reads its rows, and a new function would close an open menu under the pointer.
+ */
+function RowActionsCell<T extends RowData>({ column, row }: AppCellContext<T>) {
+  const { rowActions } = column.columnDef
+    .meta as unknown as ActionsColumnMeta<T>;
+  const available = rowActions.filter(
+    (action) => !action.hidden && (action.isAvailable?.(row.original) ?? true)
+  );
+  if (available.length === 0) {
+    return null;
+  }
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noNoninteractiveElementInteractions lint/a11y/noStaticElementInteractions: stopPropagation isolates row actions from row-click delegation
+    <div
+      className="flex justify-end"
+      data-no-row-click
+      onClick={(event) => event.stopPropagation()}
+    >
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button aria-label="Row actions" size="icon-sm" variant="ghost" />
+          }
+        >
+          <HugeiconsIcon
+            aria-hidden="true"
+            className="size-4"
+            icon={MoreVerticalIcon}
+          />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {available.map((action) => (
+            <DropdownMenuItem
+              key={action.label}
+              onClick={() => action.onClick(row)}
+              variant={action.variant}
+            >
+              <HugeiconsIcon
+                aria-hidden="true"
+                className="size-4"
+                icon={action.icon}
+              />
+              {action.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+/** The menu at the end of a row. A row without an action has no menu. */
+export function createActionsColumn<T extends RowData>(
+  actions: ActionItem<T>[]
+): AppColumnDef<T> {
   return {
     id: "actions",
-    header: "",
-    maxSize: 128,
+    header: () => <span className="sr-only">Actions</span>,
+    maxSize: 56,
     meta: {
+      rowActions: actions,
+      // The pinned cell is opaque, so it repeats the row's own hover and selection colors.
       cellClassName:
-        "bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80",
+        "[&[data-pinned=end][data-last-col=end]]:border-s-0! [tr:hover>&]:bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))] [tr[data-state=selected]>&]:bg-muted",
+      // The library paints a pinned header in its own shade and draws a line beside it.
       headerClassName:
-        "bg-muted/95 backdrop-blur supports-[backdrop-filter]:bg-muted/80",
-    },
-    size: 112,
-    cell: ({ row }) => (
-      // biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noNoninteractiveElementInteractions lint/a11y/noStaticElementInteractions: stopPropagation isolates row actions from row-click delegation
-      <div
-        className="flex items-center justify-end gap-1"
-        data-no-row-click
-        onClick={(event) => event.stopPropagation()}
-      >
-        {visibleActions.flatMap((action) =>
-          action.render
-            ? []
-            : [
-                <button
-                  aria-label={action.label}
-                  className={buttonVariants({
-                    size: "icon-sm",
-                    variant:
-                      action.variant === "destructive"
-                        ? "destructive"
-                        : "ghost",
-                  })}
-                  key={action.label}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    if (
-                      action.variant !== "destructive" ||
-                      event.detail === 0
-                    ) {
-                      action.onClick?.(row);
-                    }
-                  }}
-                  onClickCapture={(event) => {
-                    event.stopPropagation();
-                    if (
-                      action.variant !== "destructive" ||
-                      event.detail === 0
-                    ) {
-                      action.onClick?.(row);
-                    }
-                  }}
-                  onMouseDown={(event) => {
-                    event.stopPropagation();
-                    if (action.variant === "destructive") {
-                      window.setTimeout(() => action.onClick?.(row), 50);
-                    }
-                  }}
-                  onMouseUp={(event) => {
-                    event.stopPropagation();
-                    if (action.variant === "destructive") {
-                      window.setTimeout(() => action.onClick?.(row), 0);
-                    }
-                  }}
-                  onPointerDownCapture={(event) => {
-                    event.stopPropagation();
-                    if (action.variant === "destructive") {
-                      window.setTimeout(() => action.onClick?.(row), 50);
-                    }
-                  }}
-                  onPointerUp={(event) => {
-                    event.stopPropagation();
-                    if (action.variant === "destructive") {
-                      window.setTimeout(() => action.onClick?.(row), 0);
-                    }
-                  }}
-                  type="button"
-                >
-                  {action.icon ? (
-                    <HugeiconsIcon
-                      aria-hidden="true"
-                      className="size-3.5"
-                      icon={action.icon}
-                    />
-                  ) : (
-                    <span className="text-xs">{action.label.slice(0, 1)}</span>
-                  )}
-                </button>,
-              ]
-        )}
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button size="icon" variant="ghost" />}>
-            <span className="sr-only">Row actions</span>
-            <HugeiconsIcon
-              aria-hidden="true"
-              className="size-4"
-              icon={MoreVerticalIcon}
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {visibleActions.map((action) => (
-              <Fragment key={action.label}>
-                {action.render ? (
-                  action.render(row)
-                ) : (
-                  <DropdownMenuItem
-                    onClick={() => action.onClick?.(row)}
-                    variant={action.variant}
-                  >
-                    {action.icon && (
-                      <HugeiconsIcon
-                        className="mr-2 size-3.5"
-                        icon={action.icon}
-                      />
-                    )}
-                    {action.label}
-                  </DropdownMenuItem>
-                )}
-              </Fragment>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    ),
+        "[&[data-pinned=end][data-last-col=end]]:border-s-0! data-pinned:bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))]",
+    } as AppColumnDef<T>["meta"],
+    size: 56,
+    cell: RowActionsCell,
     enableSorting: false,
     enableHiding: false,
   };

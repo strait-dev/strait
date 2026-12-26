@@ -1,24 +1,24 @@
 ---
 title: "Audit Logging"
-description: "Track every change to your jobs, workflows, runs, and settings."
+description: "Track every change to your jobs, pipelines, runs, and settings."
 ---
 
 ## Common Tasks
 
 - [Review audit events](/guides/audit-events)
-- [Use Admin and Operations API](/api-reference/admin-ops)
+- [Verify and export the audit log](/guides/audit-events)
 - [Respond to incidents](/operations/incident-response)
 
-Audit logging records every change to your jobs, workflows, runs, and settings. Strait writes audit events for platform integrity. In Strait Cloud, customer-facing audit log access, export, and chain verification require Scale or above. Self-hosted deployments have no billing gate.
+Audit logging records every change to your jobs, pipelines, runs, and settings. Strait writes audit events for platform integrity.
 
 ## What Gets Logged
 
 Every API mutation is recorded with who performed it, what changed, and when:
 
 - Job created, updated, or deleted
-- Workflow created, updated, or deleted
-- Run triggered, cancelled, or state changed
-- API key created or rotated
+- Pipeline created, updated, or deleted
+- Run triggered, canceled, or changed in status
+- API key created, rotated or revoked
 - Team member or role changes
 - Webhook subscription changes
 - Secret access (reads and writes)
@@ -27,43 +27,68 @@ Every API mutation is recorded with who performed it, what changed, and when:
 
 Each event captures the actor:
 
-- **Users**: identity from JWT or OIDC claims (dashboard or CLI actions).
-- **Service accounts**: identity from the API key used.
-- **System**: actions started by Strait or trusted backend calls.
+- **People**: the user id in their session or OIDC token.
+- **API keys**: the id of the key.
+- **System**: actions started by Strait or by whoever runs the installation, with the internal secret.
 
 ## Querying Audit Logs
 
 List audit events for a project via the API:
 
 ```bash
-curl "https://your-strait-instance/v1/audit-events?limit=25" \
-  -H "Authorization: Bearer strait_..."
+curl "http://localhost:8080/v2/audit-events?limit=25" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 Each event includes the action, resource type, resource ID, actor, timestamp, and request metadata (IP address, user agent, request ID, trace ID).
 
+## What an Event Stores
+
+The details of an event are cleaned before they are signed:
+
+- A value that has the shape of a known secret (provider keys, tokens, private key blocks, raw Strait API keys) is replaced with `[redacted:<shape>]`, and the details list the shapes under `_redacted`.
+- Details over 64 KB are replaced with a marker that has `_truncated`, the original size, and the SHA-256 of the full details.
+
 ## Integrity
 
-Every audit event is signed and linked to the previous event in the same project. This creates a tamper-evident log. Any insertion, deletion, or modification breaks the chain.
+A project's audit events form its Record: one chain in which every entry has a sequence number, a hash that covers the whole entry and the hash before it, and a signature. Any insertion, deletion, reorder, or modification breaks the chain.
+
+Events are only added. The API has no way to edit or delete one, and the database role of the application cannot either. Only [retention](#retention) removes events, from the oldest end.
 
 Verify the chain at any time:
 
 ```bash
-curl "https://your-strait-instance/v1/audit-events/verify" \
-  -H "Authorization: Bearer strait_..."
+curl "http://localhost:8080/v2/audit-events/verify" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
 
-# Incremental verification (from last verified point)
-curl "https://your-strait-instance/v1/audit-events/verify?incremental=true" \
-  -H "Authorization: Bearer strait_..."
+# Also record how far the chain verified
+curl "http://localhost:8080/v2/audit-events/verify?incremental=true" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
-Key rotation is supported via `POST /v1/projects/{id}/audit/rotate-key`. Existing audit history remains verifiable after rotation.
+Both calls check the whole chain. With `incremental=true`, a valid result is also saved as a checkpoint, so a later check finds events removed from the end.
+
+Key rotation is supported via `POST /v2/instance/projects/{project_id}/rotate-audit-key`. Existing audit history remains verifiable after rotation.
+
+## What a Crash Can Lose
+
+An entry in the audit log is never lost to a crash: it is stored durably and the chain still verifies. The entry of a change in a project commits together with the change. Who triggered a job, a pipeline or a workflow is stored with the run, and the entry is written from that, also after a restart.
+
+A few entries are written a moment after the answer, to keep busy calls fast, and wait in the memory of the server until then. A server that is killed in that moment loses them:
+
+- events sent to an event source
+- rejected run tokens
+- requests with the internal secret that wrote outside any other audit entry, or that named no project
+
+The event itself exists, without its audit entry. Verification cannot show this, because the entry was never in the chain. A server that stops normally writes what it holds first. While the database is away, a running server keeps these entries and writes them once it is back. See [What a Crash Can Lose](/operations/crash-data-loss) for the full list.
 
 ## Forwarding to SIEM
 
-Operators can forward persisted audit events to an external security platform in real time by setting `AUDIT_SIEM_ENDPOINT` on the Strait server. Events are batched as newline-delimited JSON.
+Operators can forward persisted audit events to an external security platform by setting `AUDIT_SIEM_ENDPOINT` on the nodes that run in `engine` or `all` mode. Events are forwarded after they commit and are batched as newline-delimited JSON.
 
-This is infrastructure configuration for self-hosted or managed operations. It is not a launch self-serve plan entitlement in Strait Cloud, and should not be sold as active SIEM export.
+Forwarding is best effort: a destination that stays unreachable, or a node that stops, can lose forwarded copies. It never blocks or fails the change being recorded. The Record keeps every event, so use an export to fill a gap.
+
+This is infrastructure configuration for the operator of the Strait server.
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
@@ -73,24 +98,29 @@ This is infrastructure configuration for self-hosted or managed operations. It i
 
 ## Export
 
-Export audit events via `GET /v1/audit-events/export` in JSON, NDJSON, or CSV format. In Strait Cloud, export requires Scale or above. Exports are rate-limited to 10 per project per hour. The response includes an `X-Audit-Signature` header for integrity verification.
+Export audit events via `GET /v2/audit-events/export` in JSON, NDJSON, or CSV format. Events come out in chain order with their sequence number, hashes, and signature. Exports are rate-limited to 10 per project per hour. The response includes an `X-Audit-Signature` header for integrity verification.
+
+One response holds at most the project's export row cap. A capped export ends with a marker that carries a `next` cursor: see [Capped exports](/guides/audit-events#capped-exports).
 
 ## Retention
 
-Audit events are automatically pruned after a configurable retention window. The server-wide default is 365 days.
+Audit events are kept for at least 365 days. After the retention window, the oldest part of the chain is removed, a signed anchor takes its place so the rest still verifies, and an `audit.retention_trimmed` event records what was removed: `deleted_count`, `trimmed_before`, and the `anchor_seq` and `anchor_hash` of the last removed event. The deployment sets the shortest window, 365 days by default.
 
-Per-project overrides are available:
+Deleting a project ends its retention. Once the deleted project is purged, 30 days after the delete, its whole chain is removed, whatever the window says, and the platform's own chain records the sequence number and hash the removed chain ended at. A legal hold keeps the chain until the hold is released. The platform's chain also records each project delete as `project.delete_requested`, and the operator can be [alerted](/guides/deployment#operator-alerts). Removing the chain takes [a purge role connection](/guides/deployment#purge-role), which the Compose stack sets up; an installation without one keeps the chain.
 
-- `PUT /v1/projects/{id}/audit/retention` with body `{"days": 90}`: set a custom window.
-- Set `days` to `0` to disable pruning (events are never deleted).
-- `GET /v1/projects/{id}/audit/retention`: check the current setting.
+A project can keep its events longer, with two of its [settings](/concepts/projects#settings). Change them with `PATCH /v2/settings/general`, and read them with `GET`:
+
+- `{"retention_record_days": 730}` keeps events for 730 days. A window shorter than the one of the deployment does not shorten it.
+- `{"retention_record_forever": true}` keeps them with no end date.
+
+The events of a deleted project are not removed by retention.
 
 ## Configuration Reference
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `SECRET_ENCRYPTION_KEY` | _(required)_ | Base key used to derive the audit signing key. |
-| `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Default retention window in days. |
+| `INTERNAL_SECRET` | _(required)_ | Base secret used to derive the audit signing keys. |
+| `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Shortest retention window in days: `0` (keep forever) or at least `365`. |
 | `AUDIT_SIEM_ENDPOINT` | _(disabled)_ | SIEM forwarding target URL. |
 | `AUDIT_SIEM_BATCH_SIZE` | `100` | Events per SIEM batch. |
 | `AUDIT_SIEM_FLUSH_INTERVAL` | `10s` | Max interval between SIEM flushes. |
@@ -98,5 +128,5 @@ Per-project overrides are available:
 ## Related Concepts
 
 - [Authentication](/guides/authentication)
-- [RBAC](/guides/rbac)
+- [Roles and Permissions](/guides/rbac)
 - [Security Model](/guides/security)

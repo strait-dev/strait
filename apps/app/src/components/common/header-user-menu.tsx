@@ -3,8 +3,8 @@ import {
   Avatar,
   AvatarFallback,
   AvatarImage,
-} from "@strait/ui/components/avatar";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/avatar";
+import { Button } from "@setluca/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,9 +13,10 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@strait/ui/components/dropdown-menu";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/dropdown-menu";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useAnalytics } from "@/hooks/analytics/use-analytics";
@@ -30,6 +31,7 @@ type Props = {
 
 const HeaderUserMenu = ({ user }: Props) => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [isSigningOut, setIsSigningOut] = useState(false);
   const { trackAuth, resetUser } = useAnalytics();
 
@@ -51,31 +53,39 @@ const HeaderUserMenu = ({ user }: Props) => {
     try {
       await authClient.signOut({
         fetchOptions: {
-          onSuccess: () => {
+          onSuccess: async () => {
             trackAuth("LOGOUT");
             resetUser();
             clearSentryUser();
-            navigate({ to: "/login" });
+            await navigate({ to: "/login" });
+            // The next person on this browser must not see cached results.
+            queryClient.clear();
           },
           onError: (ctx: { error: Error & { message?: string } }) => {
             captureException(ctx.error);
-            toast.error("Error signing out. Please try again.");
+            toast.error(
+              "Unable to sign out. Check your connection and try again."
+            );
           },
         },
       });
     } catch (error) {
       captureException(error);
-      toast.error("Error signing out. Please try again.");
+      toast.error("Unable to sign out. Check your connection and try again.");
     }
     setIsSigningOut(false);
   };
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button size="icon" variant="ghost" />}>
+      <DropdownMenuTrigger
+        render={
+          <Button aria-label="Open account menu" size="icon" variant="ghost" />
+        }
+      >
         <Avatar className="size-8">
           {user.image ? (
-            <AvatarImage alt="User avatar" src={user.image} />
+            <AvatarImage alt="" src={user.image} />
           ) : (
             <AvatarFallback className="text-xs">{getInitials()}</AvatarFallback>
           )}
@@ -87,7 +97,7 @@ const HeaderUserMenu = ({ user }: Props) => {
             <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
               <Avatar className="size-8">
                 {user.image ? (
-                  <AvatarImage alt="User avatar" src={user.image} />
+                  <AvatarImage alt="" src={user.image} />
                 ) : (
                   <AvatarFallback className="text-xs">
                     {getInitials()}
@@ -119,7 +129,7 @@ const HeaderUserMenu = ({ user }: Props) => {
           ) : (
             <HugeiconsIcon className="size-4" icon={LogOutIcon} />
           )}
-          {isSigningOut ? "Signing out..." : "Sign out"}
+          {isSigningOut ? "Signing out…" : "Sign out"}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/testutil/tasks"
 )
 
 func TestShardedBulkhead_AcquireUpToLimit(t *testing.T) {
@@ -139,7 +139,7 @@ func TestShardedBulkhead_ConcurrentSameJob(t *testing.T) {
 
 	start := make(chan struct{})
 	var successes atomic.Int32
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range goroutines {
 		wg.Go(func() {
@@ -164,7 +164,7 @@ func TestShardedBulkhead_ConcurrentMultipleJobs(t *testing.T) {
 	const limit = 5
 	const goroutinesPerJob = 10
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	results := make([]atomic.Int32, jobCount)
 
 	for j := range jobCount {
@@ -194,7 +194,7 @@ func TestShardedBulkhead_ConcurrentAcquireRelease(t *testing.T) {
 	const iterations = 1000
 	const limit = 50
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range goroutines {
 		wg.Go(func() {
 			for range iterations {
@@ -323,9 +323,9 @@ func TestExecutor_Bulkheads_AtCapacityRequeues(t *testing.T) {
 	)
 	require.False(t,
 		calls[0].from != domain.
-			StatusDequeued ||
+			RunStateRunning ||
 			calls[0].
-				to != domain.StatusQueued,
+				to != domain.RunStateWaiting,
 	)
 	require.Equal(t,
 		"job bulkhead at capacity",
@@ -355,14 +355,9 @@ func TestExecutor_Bulkheads_EnabledUnderLimitExecutes(t *testing.T) {
 
 	calls := store.statusUpdates()
 	require.Len(t, calls,
-		2,
+		1,
 	)
-	require.False(t,
-		calls[0].to != domain.
-			StatusExecuting ||
-			calls[1].to !=
-				domain.StatusCompleted,
-	)
+	require.Equal(t, domain.RunStateCompleted, calls[0].to)
 	require.Equal(t, 0, exec.
 		bulkhead.ActiveCount("job-1"))
 }
@@ -374,6 +369,7 @@ func newBulkheadTestExecutor(t *testing.T, defaultLimit int) *Executor {
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 
 	return NewExecutor(ExecutorConfig{
+		JWTSigningKey:            testRunTokenKey,
 		Pool:                     pool,
 		Queue:                    &mockExecQueue{},
 		Store:                    &mockExecutorStore{},

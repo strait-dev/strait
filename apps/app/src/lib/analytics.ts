@@ -12,8 +12,8 @@
  *   use `getPostHog()` from this module. Returns `null` before initialization or
  *   when `VITE_POSTHOG_KEY` is not set.
  *
- * @see https://posthog.com/docs/libraries/js — PostHog JS SDK docs
- * @see https://posthog.com/docs/product-analytics/capture-events — Event capture
+ * @see https://posthog.com/docs/libraries/js (PostHog JS SDK docs)
+ * @see https://posthog.com/docs/product-analytics/capture-events (Event capture)
  */
 
 type PostHogInstance = typeof import("posthog-js").default;

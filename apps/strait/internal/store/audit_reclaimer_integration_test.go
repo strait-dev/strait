@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 func TestAuditReclaimer_ListAndDeleteDeadletter(t *testing.T) {
@@ -26,18 +27,17 @@ func TestAuditReclaimer_ListAndDeleteDeadletter(t *testing.T) {
 	// Insert 3 deadletter events.
 	for i := range 3 {
 		ev := &domain.AuditEvent{
-			ProjectID:    "proj-reclaim",
+			ProjectID:    testutil.ID("proj-reclaim"),
 			ActorID:      "actor-1",
 			ActorType:    "user",
 			Action:       domain.AuditActionJobTriggered,
 			ResourceType: "job",
-			ResourceID:   "job-1",
+			ResourceID:   testutil.ID("job-1"),
 			Details:      json.RawMessage(`{}`),
 			CreatedAt:    time.Now().UTC().Truncate(time.Microsecond),
 		}
 		require.NoError(t, q.CreateAuditEventDeadletter(ctx, ev, "db down",
 			i))
-
 	}
 
 	// List should return all 3.
@@ -49,11 +49,10 @@ func TestAuditReclaimer_ListAndDeleteDeadletter(t *testing.T) {
 	// Reclaim: write to primary table, delete from DLQ.
 	for i, ev := range events {
 		evCopy := ev
-		require.NoError(t, q.CreateAuditEvent(ctx, &evCopy))
+		require.NoError(t, q.AppendAuditEvents(ctx, &evCopy))
 		require.NoError(t, q.DeleteAuditEventDeadletter(ctx, ids[i],
 			ev.ProjectID,
 		))
-
 	}
 
 	// DLQ should be empty.
@@ -61,9 +60,8 @@ func TestAuditReclaimer_ListAndDeleteDeadletter(t *testing.T) {
 	assert.EqualValues(t, 0, count)
 
 	// Primary chain should be valid.
-	vc, err := q.VerifyAuditChain(ctx, "proj-reclaim")
+	vc, err := q.VerifyAuditChain(ctx, testutil.ID("proj-reclaim"))
 	require.NoError(t, err)
 	assert.True(t, vc.Valid)
-	assert.EqualValues(t, 3, vc.EventsChecked)
-
+	assert.Equal(t, 3, vc.EventsChecked)
 }

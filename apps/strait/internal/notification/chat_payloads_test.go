@@ -15,7 +15,7 @@ func TestChatPayloadMarshalers(t *testing.T) {
 
 	discordPayload, err := marshalDiscordPayload("run.completed", []byte(`{"run_id":"r-1"}`))
 	require.NoError(t, err)
-	require.JSONEq(t, `{"content":"[run.completed] {\"run_id\":\"r-1\"}"}`, string(discordPayload))
+	require.JSONEq(t, `{"content":"[run.completed] {\"run_id\":\"r-1\"}","allowed_mentions":{"parse":[]}}`, string(discordPayload))
 }
 
 func BenchmarkChatPayloadMarshalers(b *testing.B) {

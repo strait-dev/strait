@@ -1,6 +1,6 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert, AlertDescription } from "@strait/ui/components/alert";
-import { Button } from "@strait/ui/components/button";
+import { Alert, AlertDescription } from "@setluca/ui/components/alert";
+import { Button } from "@setluca/ui/components/button";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { useEffect } from "react";
@@ -18,14 +18,19 @@ import { seoHead } from "@/lib/seo";
 import { storeUtmParams } from "@/lib/utm";
 
 const OAUTH_ERROR_MESSAGES: Record<string, string> = {
-  OAuthSignin: "Could not start the sign-in process. Please try again.",
-  OAuthCallback: "Something went wrong during sign-in. Please try again.",
+  OAuthSignin: "Unable to start signing in. Try again.",
+  OAuthCallback: "Unable to finish signing in. Try again.",
   OAuthCreateAccount:
-    "Could not create your account. An account with this email may already exist.",
+    "Unable to create your account. This email may already have an account. Try signing in.",
   OAuthAccountNotLinked:
-    "This email is already associated with another sign-in method. Try signing in with your original method.",
-  AccessDenied: "Access was denied. You may have cancelled the sign-in.",
-  Verification: "The verification link has expired or has already been used.",
+    "This email already signs in another way. Use the way you signed in before.",
+  account_not_linked:
+    "This email already signs in another way. Use the way you signed in before.",
+  email_not_verified:
+    "This email is not verified. Verify it with your provider, or use the link in our email, and sign in again.",
+  AccessDenied: "The sign-in was canceled. Try again, or use another way.",
+  Verification:
+    "This link has expired or was used before. Sign in to get a new one.",
 };
 
 function formatOAuthError(error: string): string {
@@ -47,7 +52,7 @@ export const Route = createFileRoute("/(auth)/login")({
   validateSearch: authSearchSchema,
   beforeLoad: ({ context, search }) => {
     if (context.isAuthenticated) {
-      throw redirect({ to: search.redirect ?? "/app" });
+      throw redirect({ href: search.redirect ?? "/app" });
     }
   },
   loader: () => getSocialProviderAvailability(),
@@ -55,7 +60,7 @@ export const Route = createFileRoute("/(auth)/login")({
     seoHead({
       title: "Sign in",
       description:
-        "Sign in to your Strait account to manage jobs, workflows, and runs.",
+        "Sign in to your Strait account to manage jobs, pipelines, and runs.",
       path: "/login",
     }),
   errorComponent: ErrorComponent,
@@ -99,12 +104,12 @@ function LoginPage() {
           <SocialProviders providers={providers} redirectTo={redirectTo} />
         </>
       ) : null}
-      <AuthDivider label="or continue with" />
+      <AuthDivider />
       <PasskeyButton />
       <Button
         className="w-full"
-        render={<Link to="/magic-link" />}
-        variant="secondary-outline"
+        render={<Link search={{ redirect: redirectTo }} to="/magic-link" />}
+        variant="outline"
       >
         <HugeiconsIcon className="size-4" icon={MailIcon} />
         Sign in with magic link

@@ -1,0 +1,331 @@
+{
+  "title": "A worker registers workflows and takes a call that waits for an event",
+  "exchange": [
+    {
+      "from": "worker",
+      "message": {
+        "registration": {
+          "worker_id": "worker-1",
+          "name": "Receipts",
+          "queues": ["default"],
+          "sdk_version": "2.0.0",
+          "sdk_language": "typescript",
+          "hostname": "ip-10-0-0-1",
+          "slots_total": 8,
+          "slots_available": 8,
+          "metadata": {
+            "region": "us-east-1"
+          },
+          "protocol_version": "1.0",
+          "code_version": "2026-12-19.1",
+          "workflows": [
+            {
+              "slug": "checkout",
+              "name": "Checkout",
+              "description": "Charges an order and waits until it ships.",
+              "input_schema_json": {
+                "type": "object"
+              },
+              "retry_json": {
+                "max_attempts": 3
+              },
+              "budget_ms": 300000,
+              "timeout_ms": 900000,
+              "run_timeout_ms": 604800000,
+              "version_gone_policy": "hold"
+            },
+            {
+              "slug": "refund"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "ack": {
+          "id": "worker-1"
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "note": "A refused workflow does not refuse the stream.",
+      "message": {
+        "connected": {
+          "protocol_version": "1.0",
+          "connection_token": {
+            "token": "example-connection-token",
+            "expires_at": "2026-12-19T12:05:00Z",
+            "refresh_after_ms": 200000
+          },
+          "workflows": [
+            {
+              "slug": "checkout",
+              "workflow_id": "wf_01h455vb4pex5vsknk084sn02q",
+              "status": "created",
+              "current": true
+            },
+            {
+              "slug": "refund",
+              "error": {
+                "code": "code_version_conflict",
+                "message": "another definition has this code version"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "task_assignment": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "queue": "default",
+          "payload_json": {
+            "order_id": "ord_123"
+          },
+          "timeout_ms": 900000,
+          "run_token_jwt": "example-run-token",
+          "metadata": {
+            "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+          },
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "attempt": 1,
+          "idempotency_key": "example-idempotency-key",
+          "claim_generation": 3,
+          "workflow_call": {
+            "workflow": "checkout",
+            "code_version": "2026-12-19.1",
+            "budget_ms": 300000,
+            "journal": [
+              {
+                "name": "charge",
+                "type": "run",
+                "state": "completed",
+                "result_json": {
+                  "charge_id": "ch_1"
+                }
+              },
+              {
+                "name": "pack",
+                "type": "invoke",
+                "state": "completed",
+                "result_json": {
+                  "boxes": 1
+                },
+                "child": {
+                  "run_id": "run_01h455vb4pex5vsknk084sn02r",
+                  "state": "completed"
+                }
+              }
+            ],
+            "steps": 2,
+            "limits": {
+              "inline_bytes": 32768,
+              "steps": 1000,
+              "branches": 200
+            }
+          }
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "message": {
+        "ack": {
+          "id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "Two steps that ended at the same time.",
+      "message": {
+        "step_save": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "claim_generation": 3,
+          "save_id": 1,
+          "met": 2,
+          "seen": 0,
+          "steps": [
+            {
+              "branch": "tell:0:mail",
+              "name": "mail",
+              "type": "run",
+              "state": "failed",
+              "took_ms": 412,
+              "error": {
+                "type": "mailbox_full",
+                "message": "mailbox full",
+                "retry": true,
+                "retry_after_ms": 60000,
+                "data_json": {
+                  "quota": 100
+                }
+              },
+              "retry_json": {
+                "max_attempts": 5
+              }
+            },
+            {
+              "branch": "tell:0:chat",
+              "name": "chat",
+              "type": "run",
+              "state": "completed",
+              "attempt": 2,
+              "took_ms": 35,
+              "result_json": {
+                "ok": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "step_save_reply": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "save_id": 1,
+          "saved": [
+            {
+              "fresh": true,
+              "state": "running",
+              "attempt": 1,
+              "retry_in_ms": 60000
+            },
+            {
+              "fresh": true,
+              "state": "completed",
+              "attempt": 2
+            }
+          ],
+          "seen": 0
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "A wait is saved in a request without ended steps.",
+      "message": {
+        "step_save": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "claim_generation": 3,
+          "save_id": 2,
+          "seen": 0,
+          "steps": [
+            {
+              "name": "shipped",
+              "type": "wait_for_event",
+              "state": "waiting",
+              "wait": {
+                "event": "order.shipped:ord_123",
+                "filter_json": {
+                  "eq": {
+                    "carrier": "ups"
+                  }
+                },
+                "timeout_ms": 604800000
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "step_save_reply": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "save_id": 2,
+          "saved": [
+            {
+              "fresh": true,
+              "state": "waiting"
+            }
+          ],
+          "seen": 0
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "message": {
+        "step_save": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "claim_generation": 3,
+          "save_id": 3,
+          "seen": 0,
+          "steps": [
+            {
+              "name": "refund",
+              "type": "invoke",
+              "state": "waiting",
+              "wait": {
+                "invoke": {
+                  "kind": "job",
+                  "slug": "send-receipt"
+                },
+                "input_json": {
+                  "order_id": "ord_123"
+                },
+                "timeout_ms": 86400000
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "note": "Nothing was saved. The worker sends the same request again after the wait.",
+      "message": {
+        "step_save_reply": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "save_id": 3,
+          "error": {
+            "code": "rate_limited",
+            "message": "too many saves, try again",
+            "retry_after_ms": 250
+          }
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "The run holds no slot until the event arrives.",
+      "message": {
+        "task_result": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "duration_ms": 1300,
+          "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+          "attempt": 1,
+          "claim_generation": 3,
+          "workflow_outcome": {
+            "outcome": "waiting",
+            "met": 5,
+            "blocked": ["1b9261390f098d1fab646b52f6eb167b"]
+          }
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "The worker closes its side. Strait has stored every result once the stream ends with OK.",
+      "end": {
+        "status": "OK"
+      }
+    }
+  ]
+}

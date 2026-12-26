@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
-func TestExportBundle_BasicRoundTrip(t *testing.T) {
+func TestExportBundle_BasicRoundTrip_BUN001(t *testing.T) {
 	t.Parallel()
 
 	jobs := []domain.Job{
@@ -23,32 +23,32 @@ func TestExportBundle_BasicRoundTrip(t *testing.T) {
 			Tags: map[string]string{"team": "media"},
 		},
 	}
-	workflows := []domain.Workflow{
+	pipelines := []domain.Pipeline{
 		{
 			ID: "wf1", Slug: "pipeline", Name: "Pipeline",
 			MaxConcurrentRuns: 5,
 		},
 	}
-	steps := map[string][]domain.WorkflowStep{
+	steps := map[string][]domain.PipelineStep{
 		"wf1": {
 			{StepRef: "validate", JobID: "j1", DependsOn: []string{}},
 		},
 	}
 	envs := []domain.Environment{
-		{Name: "Staging", Slug: "staging", Variables: map[string]string{"KEY": "val"}},
+		{Name: "Staging", Slug: "staging", VariableKeys: []string{"KEY"}},
 	}
 	jobIDToSlug := map[string]string{"j1": "resize-image"}
 	envIDToSlug := map[string]string{}
 
-	b := ExportBundle("proj-1", jobs, workflows, steps, envs, jobIDToSlug, envIDToSlug)
+	b := mustExportBundle(t, "proj-1", jobs, pipelines, steps, envs, jobIDToSlug, envIDToSlug)
 
 	assert.Equal(t, Version, b.Version)
 	assert.Equal(t, "proj-1", b.SourceProjectID)
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Equal(t, "resize-image", b.Resources.Jobs[0].Slug)
-	require.Len(t, b.Resources.Workflows, 1)
-	require.Len(t, b.Resources.Workflows[0].Steps, 1)
-	assert.Equal(t, "resize-image", b.Resources.Workflows[0].Steps[0].JobSlug)
+	require.Len(t, b.Resources.Pipelines, 1)
+	require.Len(t, b.Resources.Pipelines[0].Steps, 1)
+	assert.Equal(t, "resize-image", b.Resources.Pipelines[0].Steps[0].JobSlug)
 }
 
 func TestExportBundle_SecretsRedacted(t *testing.T) {
@@ -56,11 +56,11 @@ func TestExportBundle_SecretsRedacted(t *testing.T) {
 	envs := []domain.Environment{
 		{
 			Name: "Production", Slug: "production",
-			Variables: map[string]string{"DB_URL": "postgres://secret", "API_KEY": "sk-123"},
+			VariableKeys: []string{"DB_URL", "API_KEY"},
 		},
 	}
 
-	b := ExportBundle("proj-1", nil, nil, nil, envs, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 
 	require.Len(t, b.Resources.Environments, 1)
 	env := b.Resources.Environments[0]
@@ -69,13 +69,13 @@ func TestExportBundle_SecretsRedacted(t *testing.T) {
 	}
 }
 
-func TestExportBundle_EmptyProject(t *testing.T) {
+func TestExportBundle_EmptyProject_BUN003(t *testing.T) {
 	t.Parallel()
-	b := ExportBundle("proj-empty", nil, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-empty", nil, nil, nil, nil, nil, nil)
 
 	assert.Equal(t, Version, b.Version)
 	assert.Empty(t, b.Resources.Jobs)
-	assert.Empty(t, b.Resources.Workflows)
+	assert.Empty(t, b.Resources.Pipelines)
 }
 
 func TestExportBundle_EnvironmentSlugResolution(t *testing.T) {
@@ -85,13 +85,13 @@ func TestExportBundle_EnvironmentSlugResolution(t *testing.T) {
 	}
 	envIDToSlug := map[string]string{"env-uuid-1": "production"}
 
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, envIDToSlug)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, envIDToSlug)
 
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Equal(t, "production", b.Resources.Jobs[0].EnvironmentSlug)
 }
 
-func TestMarshalUnmarshalYAML_RoundTrip(t *testing.T) {
+func TestMarshalUnmarshalYAML_RoundTrip_BUN024(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Version:         Version,
@@ -99,10 +99,10 @@ func TestMarshalUnmarshalYAML_RoundTrip(t *testing.T) {
 		SourceProjectID: "proj-1",
 		Resources: Resources{
 			Jobs: []JobSpec{
-				{Slug: "job-1", Name: "Job One", EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 60, Enabled: true},
+				{Slug: "job-1", Name: "Job One", EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 60, Enabled: new(true)},
 			},
-			Workflows: []WorkflowSpec{
-				{Slug: "wf-1", Name: "Workflow One", Steps: []WorkflowStepSpec{
+			Pipelines: []PipelineSpec{
+				{Slug: "wf-1", Name: "Pipeline One", Steps: []PipelineStepSpec{
 					{StepRef: "step-1", JobSlug: "job-1"},
 				}},
 			},
@@ -123,11 +123,11 @@ func TestMarshalUnmarshalYAML_RoundTrip(t *testing.T) {
 	assert.Equal(t, b.SourceProjectID, parsed.SourceProjectID)
 	require.Len(t, parsed.Resources.Jobs, 1)
 	assert.Equal(t, "job-1", parsed.Resources.Jobs[0].Slug)
-	require.Len(t, parsed.Resources.Workflows, 1)
-	require.Len(t, parsed.Resources.Workflows[0].Steps, 1)
+	require.Len(t, parsed.Resources.Pipelines, 1)
+	require.Len(t, parsed.Resources.Pipelines[0].Steps, 1)
 }
 
-func TestUnmarshalYAML_InvalidVersion(t *testing.T) {
+func TestUnmarshalYAML_InvalidVersion_BUN026(t *testing.T) {
 	t.Parallel()
 	data := []byte(`version: "99"
 source_project_id: proj-1
@@ -137,7 +137,7 @@ resources: {}
 	require.Error(t, err)
 }
 
-func TestUnmarshalYAML_MissingVersion(t *testing.T) {
+func TestUnmarshalYAML_MissingVersion_BUN025(t *testing.T) {
 	t.Parallel()
 	data := []byte(`source_project_id: proj-1
 resources: {}
@@ -146,25 +146,25 @@ resources: {}
 	require.Error(t, err)
 }
 
-func TestUnmarshalYAML_InvalidYAML(t *testing.T) {
+func TestUnmarshalYAML_InvalidYAML_BUN027(t *testing.T) {
 	t.Parallel()
 	_, err := UnmarshalYAML([]byte(`{not valid yaml`))
 	require.Error(t, err)
 }
 
-func TestComputeDiff_AllNew(t *testing.T) {
+func TestDiff_AllNew_BUN038(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
 			Jobs:      []JobSpec{{Slug: "new-job"}},
-			Workflows: []WorkflowSpec{{Slug: "new-wf"}},
+			Pipelines: []PipelineSpec{{Slug: "new-wf"}},
 			Environments: []EnvironmentSpec{
 				{Slug: "custom-env"},
 			},
 		},
 	}
 
-	diff := ComputeDiff(b, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	diff := mustDiff(t, b, &Resources{})
 
 	creates := 0
 	for _, d := range diff {
@@ -175,21 +175,21 @@ func TestComputeDiff_AllNew(t *testing.T) {
 	assert.Equal(t, 3, creates)
 }
 
-func TestComputeDiff_AllExisting(t *testing.T) {
+func TestDiff_AllExisting_BUN039(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
 			Jobs:         []JobSpec{{Slug: "existing-job"}},
-			Workflows:    []WorkflowSpec{{Slug: "existing-wf"}},
+			Pipelines:    []PipelineSpec{{Slug: "existing-wf"}},
 			Environments: []EnvironmentSpec{{Slug: "existing-env"}},
 		},
 	}
 
-	diff := ComputeDiff(b,
-		map[string]bool{"existing-job": true},
-		map[string]bool{"existing-wf": true},
-		map[string]bool{"existing-env": true},
-	)
+	diff := mustDiff(t, b, &Resources{
+		Jobs:         []JobSpec{{Slug: "existing-job", Name: "Old"}},
+		Pipelines:    []PipelineSpec{{Slug: "existing-wf", Name: "Old"}},
+		Environments: []EnvironmentSpec{{Slug: "existing-env", Name: "Old"}},
+	})
 
 	updates := 0
 	for _, d := range diff {
@@ -200,7 +200,7 @@ func TestComputeDiff_AllExisting(t *testing.T) {
 	assert.Equal(t, 3, updates)
 }
 
-func TestComputeDiff_StandardEnvsSkipped(t *testing.T) {
+func TestDiff_StandardEnvsSkipped_BUN042(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -211,7 +211,7 @@ func TestComputeDiff_StandardEnvsSkipped(t *testing.T) {
 		},
 	}
 
-	diff := ComputeDiff(b, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	diff := mustDiff(t, b, &Resources{})
 
 	var skips, creates int
 	for _, d := range diff {
@@ -228,30 +228,30 @@ func TestComputeDiff_StandardEnvsSkipped(t *testing.T) {
 	assert.Equal(t, 1, creates)
 }
 
-func TestComputeDiff_DependencyOrder(t *testing.T) {
+func TestDiff_DependencyOrder_BUN043(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
 			Environments: []EnvironmentSpec{{Slug: "dev"}},
 			Jobs:         []JobSpec{{Slug: "job-1"}},
-			Workflows:    []WorkflowSpec{{Slug: "wf-1"}},
+			Pipelines:    []PipelineSpec{{Slug: "wf-1"}},
 			WebhookSubscriptions: []WebhookSubscriptionSpec{
 				{URL: "https://hooks.example.com", Events: []string{"run.completed"}},
 			},
 		},
 	}
 
-	diff := ComputeDiff(b, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	diff := mustDiff(t, b, &Resources{})
 
-	// Verify order: environments, jobs, workflows, webhooks.
+	// Verify order: environments, jobs, pipelines, webhooks.
 	require.Len(t, diff, 4)
 	assert.Equal(t, "environment", diff[0].ResourceType)
 	assert.Equal(t, "job", diff[1].ResourceType)
-	assert.Equal(t, "workflow", diff[2].ResourceType)
+	assert.Equal(t, "pipeline", diff[2].ResourceType)
 	assert.Equal(t, "webhook_subscription", diff[3].ResourceType)
 }
 
-func BenchmarkComputeDiffLargeBundle(b *testing.B) {
+func BenchmarkDiffLargeBundle_BUN048(b *testing.B) {
 	bundle := &Bundle{}
 	bundle.Resources.Environments = make([]EnvironmentSpec, 100)
 	for i := range bundle.Resources.Environments {
@@ -264,9 +264,9 @@ func BenchmarkComputeDiffLargeBundle(b *testing.B) {
 	for i := range bundle.Resources.Jobs {
 		bundle.Resources.Jobs[i] = JobSpec{Slug: fmt.Sprintf("job-%d", i)}
 	}
-	bundle.Resources.Workflows = make([]WorkflowSpec, 500)
-	for i := range bundle.Resources.Workflows {
-		bundle.Resources.Workflows[i] = WorkflowSpec{Slug: fmt.Sprintf("workflow-%d", i)}
+	bundle.Resources.Pipelines = make([]PipelineSpec, 500)
+	for i := range bundle.Resources.Pipelines {
+		bundle.Resources.Pipelines[i] = PipelineSpec{Slug: fmt.Sprintf("pipeline-%d", i)}
 	}
 	bundle.Resources.WebhookSubscriptions = make([]WebhookSubscriptionSpec, 100)
 	for i := range bundle.Resources.WebhookSubscriptions {
@@ -276,17 +276,19 @@ func BenchmarkComputeDiffLargeBundle(b *testing.B) {
 		}
 	}
 
-	existingJobs := map[string]bool{"job-1": true, "job-900": true}
-	existingWorkflows := map[string]bool{"workflow-2": true, "workflow-400": true}
-	existingEnvironments := map[string]bool{"env-3": true, "env-50": true}
+	current := &Resources{
+		Jobs:         []JobSpec{{Slug: "job-1"}, {Slug: "job-900", Name: "Old"}},
+		Pipelines:    []PipelineSpec{{Slug: "pipeline-2"}, {Slug: "pipeline-400", Name: "Old"}},
+		Environments: []EnvironmentSpec{{Slug: "env-3"}, {Slug: "env-51", Name: "Old"}},
+	}
 
 	b.ReportAllocs()
 	b.ResetTimer()
 
 	for b.Loop() {
-		diff := ComputeDiff(bundle, existingJobs, existingWorkflows, existingEnvironments)
-		if len(diff) != 1700 {
-			b.Fatalf("ComputeDiff() produced %d entries", len(diff))
+		diff, err := Diff(bundle, current)
+		if err != nil || len(diff) != 1700 {
+			b.Fatalf("Diff() = %d entries, %v", len(diff), err)
 		}
 	}
 }
@@ -294,12 +296,10 @@ func BenchmarkComputeDiffLargeBundle(b *testing.B) {
 func TestDependencyOrder(t *testing.T) {
 	t.Parallel()
 	order := DependencyOrder()
-	require.Len(t, order, 4)
-	assert.Equal(t, "environment", order[0])
-	assert.Equal(t, "webhook_subscription", order[3])
+	assert.Equal(t, []string{"environment", "job_group", "job", "pipeline", "webhook_subscription", "workflow", "schedule"}, order)
 }
 
-func TestExportBundle_MultipleJobs(t *testing.T) {
+func TestExportBundle_MultipleJobs_BUN002(t *testing.T) {
 	t.Parallel()
 	jobs := make([]domain.Job, 10)
 	for i := range jobs {
@@ -310,7 +310,7 @@ func TestExportBundle_MultipleJobs(t *testing.T) {
 		}
 	}
 
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 	assert.Len(t, b.Resources.Jobs, 10)
 }
 
@@ -342,7 +342,7 @@ func TestExportBundle_WebhookURLPreserved(t *testing.T) {
 	jobs := []domain.Job{
 		{Slug: "hook-job", Name: "Hook Job", WebhookURL: "https://hooks.example.com/notify"},
 	}
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Equal(t, "https://hooks.example.com/notify", b.Resources.Jobs[0].WebhookURL)
 }
@@ -352,7 +352,7 @@ func TestExportBundle_EmptyWebhookURLStaysEmpty(t *testing.T) {
 	jobs := []domain.Job{
 		{Slug: "no-hook", Name: "No Hook", WebhookURL: ""},
 	}
-	b := ExportBundle("proj-1", jobs, nil, nil, nil, nil, nil)
+	b := mustExportBundle(t, "proj-1", jobs, nil, nil, nil, nil, nil)
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Empty(t, b.Resources.Jobs[0].WebhookURL)
 }
@@ -360,9 +360,9 @@ func TestExportBundle_EmptyWebhookURLStaysEmpty(t *testing.T) {
 func TestExportBundle_NilVariablesStayNil(t *testing.T) {
 	t.Parallel()
 	envs := []domain.Environment{
-		{Name: "Empty", Slug: "empty", Variables: nil},
+		{Name: "Empty", Slug: "empty", VariableKeys: nil},
 	}
-	b := ExportBundle("proj-1", nil, nil, nil, envs, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 	require.Len(t, b.Resources.Environments, 1)
 	assert.Nil(t, b.Resources.Environments[0].Variables)
 }
@@ -370,9 +370,9 @@ func TestExportBundle_NilVariablesStayNil(t *testing.T) {
 func TestExportBundle_VariablesRedactedNonNil(t *testing.T) {
 	t.Parallel()
 	envs := []domain.Environment{
-		{Name: "Prod", Slug: "prod", Variables: map[string]string{"SECRET": "hunter2", "TOKEN": "abc123"}},
+		{Name: "Prod", Slug: "prod", VariableKeys: []string{"SECRET", "TOKEN"}},
 	}
-	b := ExportBundle("proj-1", nil, nil, nil, envs, nil, nil)
+	b := mustExportBundle(t, "proj-1", nil, nil, nil, envs, nil, nil)
 	require.Len(t, b.Resources.Environments, 1)
 	vars := b.Resources.Environments[0].Variables
 	require.NotNil(t, vars)
@@ -380,4 +380,29 @@ func TestExportBundle_VariablesRedactedNonNil(t *testing.T) {
 	for k, v := range vars {
 		assert.Equal(t, RedactedPlaceholder, v, "variable %q", k)
 	}
+}
+
+func mustDiff(t *testing.T, b *Bundle, current *Resources) []DiffEntry {
+	t.Helper()
+	diff, err := Diff(b, current)
+	require.NoError(t, err)
+	return diff
+}
+
+// mustExportBundle exports with the positional arguments and fails the test on
+// an export error.
+func mustExportBundle(
+	t *testing.T,
+	projectID string,
+	jobs []domain.Job,
+	pipelines []domain.Pipeline,
+	steps map[string][]domain.PipelineStep,
+	environments []domain.Environment,
+	jobIDToSlug map[string]string,
+	envIDToSlug map[string]string,
+) *Bundle {
+	t.Helper()
+	b, err := ExportBundle(projectID, jobs, pipelines, steps, environments, jobIDToSlug, envIDToSlug)
+	require.NoError(t, err)
+	return b
 }

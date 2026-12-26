@@ -6,7 +6,7 @@ icon: "siren"
 
 Use this runbook when customers report failed jobs, delayed runs, missing live updates, or API instability.
 
-The first goal is to protect run state. PostgreSQL is the source of truth, so avoid destructive database actions during triage.
+The first goal is to protect the runs. PostgreSQL is the source of truth, so avoid destructive database actions during triage.
 
 ## Prerequisites
 
@@ -21,7 +21,7 @@ Check whether the incident is project-specific, region-specific, or global.
 
 ```bash
 curl -sS "$STRAIT_BASE_URL/health" | jq
-curl -sS "$STRAIT_BASE_URL/ready" | jq
+curl -sS "$STRAIT_BASE_URL/health/ready" | jq
 ```
 
 Expected result: you know whether the public API is healthy.
@@ -35,7 +35,7 @@ curl -sS "$STRAIT_BASE_URL/health/ready" \
   -H "X-Internal-Secret: $INTERNAL_SECRET" | jq
 ```
 
-Expected result: readiness identifies unhealthy subsystems such as PostgreSQL, Redis, Sequin, migrations, queue depth, or worker pool.
+Expected result: readiness identifies unhealthy subsystems such as PostgreSQL, Redis, migrations, queue depth, or worker pool.
 
 ## 3. Stop the Bleed
 
@@ -65,6 +65,8 @@ Capture:
 - representative logs
 
 For run-specific issues, generate a [debug bundle](/concepts/debug-bundles).
+
+If a server was killed or PostgreSQL crashed, read [What a Crash Can Lose](/operations/crash-data-loss) to know which records can be missing.
 
 ## 5. Recover Work
 
@@ -102,5 +104,13 @@ Record:
 
 - [Queue Backlog](/operations/queue-backlog)
 - [Database Saturation](/operations/database-saturation)
+- [Full Database Pool](/operations/database-pool-full)
+- [Database Failover](/operations/database-failover)
+- [Leader Gap](/operations/leader-gap)
+- [Background Task Failures](/operations/background-task-failures)
+- [Gateway Deploy](/operations/gateway-deploy)
 - [Worker Fleet Scaling](/operations/worker-fleet-scaling)
 - [Webhook Delivery Backlog](/operations/webhook-delivery-backlog)
+- [Event Sink Behind](/operations/event-sink-behind)
+- [Large Value Cleanup](/operations/large-value-cleanup)
+- [Analytics Export Lag](/operations/analytics-export-lag)

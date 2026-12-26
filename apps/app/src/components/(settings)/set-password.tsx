@@ -1,13 +1,13 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/card";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useEffect, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { captureException } from "@/lib/sentry";
@@ -59,7 +59,9 @@ const SetPassword = ({ email }: Props) => {
       });
 
       if (result.error) {
-        toast.error(result.error.message ?? "Failed to send setup email.");
+        toast.error(
+          result.error.message ?? "Unable to send setup email. Try again."
+        );
         setIsLoading(false);
         return;
       }
@@ -68,7 +70,7 @@ const SetPassword = ({ email }: Props) => {
       startCooldown();
     } catch (error) {
       captureException(error);
-      toast.error("Something went wrong. Please try again.");
+      toast.error("Unable to send setup email. Try again.");
     }
     setIsLoading(false);
   };
@@ -77,7 +79,7 @@ const SetPassword = ({ email }: Props) => {
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Set a password</CardTitle>
+          <CardTitle level={2}>Set a password</CardTitle>
           <CardDescription>
             We sent a password setup link to <strong>{email}</strong>. Check
             your email to set your password.
@@ -102,7 +104,7 @@ const SetPassword = ({ email }: Props) => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Set a password</CardTitle>
+        <CardTitle level={2}>Set a password</CardTitle>
         <CardDescription>
           Your account was created with a social provider. Add a password so you
           can also sign in with email and password.

@@ -1,29 +1,58 @@
 import * as z from "zod";
 
+const REDIRECT_SAFE_ORIGIN = "https://strait.invalid";
+const REDIRECT_ENCODED_FORBIDDEN = /%(?:2f|5c)/i;
+const REDIRECT_ENCODED_CONTROL = /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i;
+const QUERY_OR_FRAGMENT = /[?#]/;
+
+function hasForbiddenRedirectChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || value[i] === "\\") {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Validates that a redirect URL is a safe relative path.
- * Prevents open redirect attacks by rejecting absolute URLs,
- * protocol-relative URLs, and other dangerous patterns.
+ * Returns a same-origin relative path, or undefined when the value could
+ * navigate away from the dashboard. The URL parser strips ASCII tab, newline
+ * and carriage return characters, so "/\t/evil.example" would otherwise become
+ * protocol-relative "//evil.example".
  */
+export function safeRedirectPath(
+  value: string | undefined
+): string | undefined {
+  const path = value ?? "";
+  if (!path.startsWith("/") || path.startsWith("//")) {
+    return;
+  }
+  // An encoded slash or backslash is refused in the path only: in the query it
+  // cannot change where the browser goes, and a signed OAuth query has them.
+  const pathEnd = path.search(QUERY_OR_FRAGMENT);
+  const pathOnly = pathEnd === -1 ? path : path.slice(0, pathEnd);
+  if (
+    hasForbiddenRedirectChar(path) ||
+    REDIRECT_ENCODED_FORBIDDEN.test(pathOnly) ||
+    REDIRECT_ENCODED_CONTROL.test(path)
+  ) {
+    return;
+  }
+  try {
+    if (new URL(path, REDIRECT_SAFE_ORIGIN).origin !== REDIRECT_SAFE_ORIGIN) {
+      return;
+    }
+  } catch {
+    return;
+  }
+  return path;
+}
+
 const safeRedirect = z
   .string()
   .optional()
-  .transform((val) => {
-    if (!val) {
-      return;
-    }
-    // Only allow relative paths starting with /
-    // Reject absolute URLs, protocol-relative, and javascript: URIs
-    if (
-      !val.startsWith("/") ||
-      val.startsWith("//") ||
-      val.startsWith("/\\") ||
-      val.toLowerCase().includes("://")
-    ) {
-      return;
-    }
-    return val;
-  })
+  .transform((val) => safeRedirectPath(val))
   .catch(undefined);
 
 export const authSearchSchema = z.object({

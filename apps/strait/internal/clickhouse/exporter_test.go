@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestExporter_Start_PanicRecovery(t *testing.T) {
@@ -35,14 +36,17 @@ func TestExporter_Start_PanicRecovery(t *testing.T) {
 
 	cancel()
 
-	// Wait for the done channel; if panic recovery did not work, this would
+	// Wait for the loop; if panic recovery did not work, this would
 	// hang or the test process would crash.
-	select {
-	case <-exporter.done:
-		// success
-	case <-time.After(2 * time.Second):
-		require.Fail(t, "exporter did not stop after context cancel")
-	}
+	waitForLoop(t, exporter)
+}
+
+// waitForLoop fails the test if the loop of e does not end soon by itself.
+func waitForLoop(t *testing.T, e *Exporter) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, e.loop.Drain(ctx), "the loop did not end")
 }
 
 func TestExporter_Stop_Cleanly(t *testing.T) {
@@ -67,7 +71,7 @@ func TestExporter_Stop_Cleanly(t *testing.T) {
 }
 
 func TestExporter_StopWithoutStart_DoesNotDeadlock(t *testing.T) {
-	var concWG conc.WaitGroup
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	t.Parallel()
 
@@ -101,9 +105,9 @@ func TestExporter_EnqueuesNewRecordTypes(t *testing.T) {
 		FlushInterval: time.Minute, // won't auto-flush during test
 	}, slog.Default())
 
-	exporter.Enqueue(WorkflowApprovalEventRecord{
+	exporter.Enqueue(PipelineApprovalEventRecord{
 		ApprovalID:    "appr-1",
-		WorkflowRunID: "wfr-1",
+		PipelineRunID: "wfr-1",
 		StepRunID:     "sr-1",
 		ProjectID:     "proj-1",
 		Status:        "approved",
@@ -118,7 +122,7 @@ func TestExporter_EnqueuesNewRecordTypes(t *testing.T) {
 		PendingCount())
 }
 
-func TestExporter_InsertBatch_UnknownType_Warns(t *testing.T) {
+func TestExporter_InsertBatch_UnknownType_Warns_EVT221(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -148,7 +152,7 @@ func TestExporter_EnqueuesEventTriggerEvent(t *testing.T) {
 		TriggerID:      "trig-1",
 		EventKey:       "my-event-key",
 		ProjectID:      "proj-1",
-		SourceType:     "workflow_step",
+		SourceType:     "pipeline_step",
 		Status:         "received",
 		TimeoutSecs:    300,
 		WaitDurationMs: 1500,
@@ -159,7 +163,7 @@ func TestExporter_EnqueuesEventTriggerEvent(t *testing.T) {
 		PendingCount())
 }
 
-func TestExporter_EnqueuesWorkflowRunAnalytics(t *testing.T) {
+func TestExporter_EnqueuesPipelineRunAnalytics(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -169,9 +173,9 @@ func TestExporter_EnqueuesWorkflowRunAnalytics(t *testing.T) {
 	}, slog.Default())
 
 	now := time.Now()
-	exporter.Enqueue(WorkflowRunAnalyticsRecord{
-		WorkflowRunID: "wfr-1",
-		WorkflowID:    "wf-1",
+	exporter.Enqueue(PipelineRunAnalyticsRecord{
+		PipelineRunID: "wfr-1",
+		PipelineID:    "wf-1",
 		ProjectID:     "proj-1",
 		Status:        "completed",
 		TriggeredBy:   "api",
@@ -185,7 +189,7 @@ func TestExporter_EnqueuesWorkflowRunAnalytics(t *testing.T) {
 		PendingCount())
 }
 
-func TestExporter_EnqueuesWorkflowStepAnalytics(t *testing.T) {
+func TestExporter_EnqueuesPipelineStepAnalytics(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -195,10 +199,10 @@ func TestExporter_EnqueuesWorkflowStepAnalytics(t *testing.T) {
 	}, slog.Default())
 
 	now := time.Now()
-	exporter.Enqueue(WorkflowStepAnalyticsRecord{
+	exporter.Enqueue(PipelineStepAnalyticsRecord{
 		StepRunID:     "sr-1",
-		WorkflowRunID: "wfr-1",
-		WorkflowID:    "wf-1",
+		PipelineRunID: "wfr-1",
+		PipelineID:    "wf-1",
 		ProjectID:     "proj-1",
 		StepRef:       "step-a",
 		Status:        "completed",
@@ -252,7 +256,7 @@ func TestExporter_NilExporter_NoPanic(t *testing.T) {
 	assert.Equal(t, 0, exporter.PendingCount())
 }
 
-func TestExporter_EnqueuesBillingEvent(t *testing.T) {
+func TestExporter_EnqueuesUsageEvent(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -261,7 +265,7 @@ func TestExporter_EnqueuesBillingEvent(t *testing.T) {
 		FlushInterval: time.Minute,
 	}, slog.Default())
 
-	exporter.Enqueue(BillingEventRecord{
+	exporter.Enqueue(UsageEventRecord{
 		Timestamp: time.Now(),
 		OrgID:     "org-1",
 		EventType: "plan_changed",
@@ -271,7 +275,7 @@ func TestExporter_EnqueuesBillingEvent(t *testing.T) {
 		PendingCount())
 }
 
-func TestExporter_BillingEventWithAllFields(t *testing.T) {
+func TestExporter_UsageEventWithAllFields(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -280,7 +284,7 @@ func TestExporter_BillingEventWithAllFields(t *testing.T) {
 		FlushInterval: time.Minute,
 	}, slog.Default())
 
-	exporter.Enqueue(BillingEventRecord{
+	exporter.Enqueue(UsageEventRecord{
 		Timestamp: time.Now(),
 		OrgID:     "org-1",
 		ProjectID: "proj-1",
@@ -293,7 +297,7 @@ func TestExporter_BillingEventWithAllFields(t *testing.T) {
 		PendingCount())
 }
 
-func TestExporter_BillingEventMixedWithOtherTypes(t *testing.T) {
+func TestExporter_UsageEventMixedWithOtherTypes(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -302,7 +306,7 @@ func TestExporter_BillingEventMixedWithOtherTypes(t *testing.T) {
 		FlushInterval: time.Minute,
 	}, slog.Default())
 
-	exporter.Enqueue(BillingEventRecord{
+	exporter.Enqueue(UsageEventRecord{
 		Timestamp: time.Now(),
 		OrgID:     "org-1",
 		EventType: "spending_limit_hit",
@@ -314,7 +318,7 @@ func TestExporter_BillingEventMixedWithOtherTypes(t *testing.T) {
 		ProjectID: "proj-1",
 		CreatedAt: time.Now(),
 	})
-	exporter.Enqueue(BillingEventRecord{
+	exporter.Enqueue(UsageEventRecord{
 		Timestamp: time.Now(),
 		OrgID:     "org-2",
 		EventType: "plan_changed",

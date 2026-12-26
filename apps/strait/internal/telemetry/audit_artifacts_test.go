@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // artifactPath resolves the repository-relative path to a grafana artifact
@@ -24,7 +24,7 @@ func artifactPath(t *testing.T, name string) string {
 	return p
 }
 
-func TestAuditDashboard_JSONValid(t *testing.T) {
+func TestAuditDashboard_JSONValid_OBS045(t *testing.T) {
 	t.Parallel()
 
 	raw, err := os.ReadFile(artifactPath(t, "audit-events.json"))
@@ -86,7 +86,7 @@ func loadAlerts(t *testing.T) alertFile {
 	return af
 }
 
-// TestAuditAlerts_PromQLParses is a regex-based sanity check — we do not pull
+// TestAuditAlerts_PromQLParses is a regex-based sanity check: we do not pull
 // in github.com/prometheus/prometheus because it would bloat go.mod for a
 // single static-validation test. The check ensures every alert expression is
 // non-empty, references at least one metric identifier, and uses balanced

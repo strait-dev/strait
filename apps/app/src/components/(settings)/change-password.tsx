@@ -1,4 +1,4 @@
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
@@ -6,11 +6,11 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { PasswordInput } from "@strait/ui/components/password-input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/card";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { PasswordInput } from "@setluca/ui/components/password-input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useForm } from "@tanstack/react-form";
 import { z } from "zod";
 import { authClient } from "@/lib/auth-client";
@@ -21,7 +21,7 @@ const changePasswordSchema = z
   .object({
     currentPassword: z.string().min(1, "Current password is required"),
     newPassword: z.string().min(8, "Password must be at least 8 characters"),
-    confirmPassword: z.string().min(1, "Please confirm your password"),
+    confirmPassword: z.string().min(1, "Enter the password again"),
   })
   .refine((data) => data.newPassword === data.confirmPassword, {
     message: "Passwords don't match",
@@ -45,15 +45,17 @@ const ChangePassword = () => {
         });
 
         if (result.error) {
-          toast.error(result.error.message ?? "Failed to change password.");
+          toast.error(
+            result.error.message ?? "Unable to change password. Try again."
+          );
           return;
         }
 
-        toast.success("Password changed successfully.");
+        toast.success("Password changed.");
         form.reset();
       } catch (error) {
         captureException(error);
-        toast.error("Something went wrong while changing your password.");
+        toast.error("Unable to change password. Try again.");
       }
     },
   });
@@ -61,7 +63,7 @@ const ChangePassword = () => {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Change password</CardTitle>
+        <CardTitle level={2}>Change password</CardTitle>
         <CardDescription>
           Update your password. You'll be signed out of other devices.
         </CardDescription>

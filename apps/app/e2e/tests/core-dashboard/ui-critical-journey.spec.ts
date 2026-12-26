@@ -25,7 +25,7 @@ test.describe("UI-driven critical dashboard journey", () => {
   test("reflects a newly triggered backend run on the job detail page", async ({
     page,
   }) => {
-    const before = await api.listRuns({ job_id: jobId, limit: 10 });
+    const before = await api.listRuns({ target_id: jobId, limit: 10 });
 
     await page.goto(`/app/jobs/${jobId}`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: jobName })).toBeVisible();
@@ -40,7 +40,7 @@ test.describe("UI-driven critical dashboard journey", () => {
 
     await page.getByRole("tab", { name: "Recent runs" }).click();
     await expect(
-      page.getByRole("link", { name: run.id.slice(0, 8) }).first()
+      page.getByRole("link", { name: run.id.slice(-8) }).first()
     ).toBeVisible({
       timeout: 15_000,
     });
@@ -77,9 +77,9 @@ test.describe("UI-driven critical dashboard journey", () => {
 });
 
 async function waitForAdditionalRun(previousCount: number, timeoutMs: number) {
-  let latest = await api.listRuns({ job_id: jobId, limit: 10 });
+  let latest = await api.listRuns({ target_id: jobId, limit: 10 });
   await expect(async () => {
-    latest = await api.listRuns({ job_id: jobId, limit: 10 });
+    latest = await api.listRuns({ target_id: jobId, limit: 10 });
     expect(latest.data.length).toBeGreaterThan(previousCount);
   }).toPass({ timeout: timeoutMs });
   return latest;

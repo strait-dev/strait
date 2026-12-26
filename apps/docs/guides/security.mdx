@@ -7,7 +7,7 @@ icon: "shield"
 This page covers the protections Strait uses around endpoint URLs, requests, API keys, roles, and audit trails.
 
 <Info>
-  Related guides: [Authentication & Authorization](/guides/authentication), [OIDC Authentication](/guides/authentication#oidc-authentication), [RBAC & Policy Authorization](/guides/rbac), [Audit Events](/guides/audit-events), [API Key Rotation](/guides/authentication#api-key-rotation).
+  Related guides: [Authentication](/guides/authentication), [OIDC Authentication](/guides/authentication#oidc-authentication), [Roles and Permissions](/guides/rbac), [Audit Events](/guides/audit-events), [API Key Rotation](/guides/authentication#api-key-rotation).
 </Info>
 
 ## SSRF Protection
@@ -15,10 +15,10 @@ This page covers the protections Strait uses around endpoint URLs, requests, API
 To prevent SSRF, Strait validates user-provided URLs such as webhook and job endpoint URLs.
 
 ### Blocked Hosts
-The following hosts are explicitly blocked:
+The following hosts and their subdomains are explicitly blocked:
 - `localhost`
 - `metadata.google.internal`
-- `169.254.169.254` (Cloud metadata service)
+- `instance-data.ec2.internal`
 
 ### Private IP Detection
 Strait resolves DNS for submitted URLs and rejects any that point to private IP ranges. This prevents access to private network services.
@@ -29,11 +29,25 @@ Strait resolves DNS for submitted URLs and rejects any that point to private IP 
 - Link-local: `169.254.0.0/16`
 - CGNAT: `100.64.0.0/10`
 - IPv6 Unique Local: `fc00::/7`
+- IPv6 with no public host behind it: Teredo `2001::/32`, documentation `2001:db8::/32` and `3fff::/20`, segment routing `5f00::/16`, and discard-only `100::/64`
+
+A self-hosted instance on a trusted network can open private destinations with `ALLOW_PRIVATE_ENDPOINTS=true`, or open them to log drains only with `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`. Neither setting opens the addresses in the next section.
+
+### Cloud Metadata and Link-Local Addresses
+
+No request to a job endpoint, webhook, notification, log drain, or any other URL a project chooses reaches a cloud metadata or credential address, whatever the configuration. A request there would hand out the credentials of the machine Strait runs on. Strait refuses:
+
+- All link-local addresses, `169.254.0.0/16` and `fe80::/10`. This covers instance metadata at `169.254.169.254`, AWS ECS task credentials at `169.254.170.2`, the EKS Pod Identity Agent at `169.254.170.23`, and Scaleway at `169.254.42.42`.
+- `168.63.129.16` (Azure wire server), `100.100.100.200` (Alibaba Cloud), and `192.0.0.192` (Oracle Cloud Classic).
+- `fd00:ec2::254` and `fd00:ec2::23` (AWS), `fd20:ce::254` (Google Cloud), `fd00:c1::a9fe:a9fe` (Oracle Cloud), `fd00:a9fe:a9fe::1` (Akamai), and `fd00:42::42` (Scaleway).
+- `metadata.google.internal` and `instance-data.ec2.internal`.
+
+The check runs when a URL is saved and again on every connection. A host name is refused when any of its addresses is on this list. IPv6 forms that carry one of the IPv4 addresses (IPv4-mapped, IPv4-compatible, IPv4-translated, 6to4, and NAT64 with the `64:ff9b::/96` or `64:ff9b:1::/48` prefix) are refused too. A NAT64 prefix of your own outside those two is not recognized.
 
 ### URL Checks
 
 Strait validates URLs at two points:
-1. **API layer**: When you create or update a job's `endpoint_url`, `fallback_endpoint_url`, or `webhook_url`
+1. **API layer**: When you create or update a job's `endpoint_url` or `fallback_endpoint_url`, or a webhook address
 2. **Worker layer**: At dispatch time, when environment-specific endpoint overrides are resolved
 
 ### Allowed Ports
@@ -47,53 +61,63 @@ To restrict outbound traffic, Strait only allows webhooks on standard and common
 
 Strait rate-limits requests at multiple levels.
 
-### Plan API Rate Limit
+### Requests With No Credential
+`RATE_LIMIT_REQUESTS` limits how many requests one IP address can make in `RATE_LIMIT_WINDOW` without a valid credential: 100 a minute by default. A person who signed in to the dashboard has the same number of their own, whatever address they share. After 10 failed sign-ins, Strait refuses the address for a while.
 
-In Strait Cloud, requests that resolve to a project or API key use the plan API limit from billing: Free 60/min, Starter 300/min, Pro 1,000/min, Scale 3,000/min, and Business or Enterprise unlimited by plan. API-key and project quota overrides can lower this value, but cannot raise it above the plan cap.
+### Requests With an API Key
+A valid API key is not held back by any built-in number, and neither are the calls that your jobs and workflows make to Strait while they run. Set `default.rest_requests_per_minute` in `USAGE_LIMITS` to cap every project, or `DEFAULT_API_KEY_RATE_LIMIT` for a key whose project has no limit.
 
-### Global Rate Limit
-Controlled by the `RATE_LIMIT_REQUESTS` environment variable. This fallback limits the total number of requests a single IP can make within the `RATE_LIMIT_WINDOW` when no project, API-key, or plan limit applies.
+### Triggers
+`TRIGGER_RATE_LIMIT_REQUESTS` limits how often one API key can call the trigger routes in `TRIGGER_RATE_LIMIT_WINDOW`. It is `0`, which is off, until an operator sets it.
 
-### Per-Trigger Rate Limit
-Controlled by `TRIGGER_RATE_LIMIT_REQUESTS`. This specifically limits the `/trigger` endpoints to prevent accidental or malicious job flooding.
+### Limits on Access Changes
+Routes that change roles, members and policies have stricter limits of their own.
 
-### RBAC Control-Plane Rate Limits
-Mutating RBAC endpoints (role, member, and policy management) have stricter per-route limits to reduce abuse risk on authorization controls.
+## Response And Dashboard Hardening
+
+API and dashboard responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+`Referrer-Policy: no-referrer`, a restrictive `Content-Security-Policy` with
+`frame-ancestors 'none'`, and `Strict-Transport-Security` on HTTPS deployments. Server fingerprint
+headers are stripped, and HTML/JSON dashboard responses default to `Cache-Control: no-store`.
+Stored outbound callback URLs are returned as scheme and host only; credentials and path segments
+are not echoed back.
 
 ## Request Protections
 
 ### Timeouts
-The request timeout ensures no API request hangs indefinitely. The default is 30 seconds.
+The request timeout ensures no API request hangs indefinitely. The default is 30 seconds (`REQUEST_TIMEOUT`). A request that runs past it is ended with a `504` and the `gateway_timeout` error code, and the work behind it is interrupted.
 
 ### Body Size Limits
 The maximum allowed request body size prevents denial-of-service attacks via large payloads.
 - **Default**: 1MB (`MAX_REQUEST_BODY_SIZE`)
+- **Trigger of one job**: also a payload of up to 10 MB on a server with [object storage](/concepts/large-values). Strait reads such a body only after the API key, the permission and the rate limits passed.
 
 ### Validation
-All incoming JSON requests are validated against the expected schema. Missing or malformed fields are rejected with a 422 error.
+All incoming JSON requests are decoded into typed request structures and validated against the expected schema. Missing or malformed field values are rejected with a 422 error (malformed JSON syntax returns a 400). A field that the route does not know answers `422` with its name, and nothing is saved. The calls of runs and workers ignore unknown fields, so that an older server works with a newer SDK.
 
 ## CORS Configuration
 
 CORS (Cross-Origin Resource Sharing) controls which web origins can call the API.
-- **Allowed Origins**: Configurable via `CORS_ALLOWED_ORIGINS`.
+- **Allowed Origins**: Configurable via `CORS_ALLOWED_ORIGINS`. The list is deny by default: when it is empty, no cross-origin browser access is allowed. Only `STRAIT_ENV=development` or `test` keeps the open default for an empty list, and only those environments accept the `*` wildcard.
 - **Allowed Methods**: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
-- **Allowed Headers**: includes `Authorization`, `X-Internal-Secret`, and idempotency keys.
+- **Allowed Headers**: `Accept`, `Authorization`, `Content-Type`, `X-Idempotency-Key`, `Idempotency-Key`, `Traceparent`, `Tracestate`, `Sentry-Trace`, and `Baggage`.
 
 ## Input Sanitization
 
-Strait takes a strict approach to input:
-- **Unknown fields**: requests with unrecognized JSON fields are rejected.
-- **Typed input**: request bodies must match the expected shape.
+Strait validates input at the API boundary:
+- **Typed input**: request bodies are decoded into typed structures and schema constraints are enforced.
+- **Unknown fields**: a field that the route does not know is refused with `422`.
+- **Zero bytes**: text with a zero byte is refused.
 - **Secret checks**: server secret validation uses constant-time comparison.
 
-## API Key Scope Enforcement
+## Permissions of an API Key
 
-Every API key has a set of scopes that restrict what it can do. Scopes are checked on every request. See [Authentication & Authorization](/guides/authentication) for the full scope list.
+Every API key has a list of permissions, its `scopes`. Strait checks them on every request. See [Roles and Permissions](/guides/rbac#permissions) for the full list.
 
 For example, a key created with only `jobs:read` is rejected when it tries to trigger a job:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{}'
@@ -109,27 +133,39 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
 }
 ```
 
-Keys with empty scopes (`[]`) retain full access for backward compatibility.
+A key needs at least one permission. Creating a key with none is refused, and a key with none is refused on every route.
 
-## Role-Based Access Control
+## Roles
 
-Users accessing Strait through the app are authorized via project roles. Each role defines a set of permissions identical to API key scopes. Four built-in roles (admin, operator, viewer, triggerer) are available on Basic RBAC plans. Custom roles require Full RBAC.
+A person gets permissions from a role in the project. There are four built-in roles, `admin`, `operator`, `viewer` and `triggerer`, and a project can add its own. A role can build on another one. Policies give one person more access to one resource or to everything with one tag.
 
-RBAC also supports role inheritance on Full RBAC plans and policy-based grants (resource policies and tag policies) on Advanced RBAC plans for finer-grained authorization without relying on broad static roles.
+See [Roles and Permissions](/guides/rbac).
 
-See [Authentication & Authorization](/guides/authentication#rbac) for details.
+## Tenant Isolation in the Database
 
-## Actor Identity & Audit Trail
+The API checks that a caller may act on a project, and queries filter by it. PostgreSQL row level security is a second layer: PostgreSQL holds a request for a project to that project, for reads and for writes. A write runs in one transaction for the whole request; a read sets the project with each statement.
 
-Every mutation records which actor performed it:
-- **API key requests:** actor is `apikey:<key-id>`
-- **User requests:** actor is the `X-Actor-Id` header value (set by the app)
+A database session of the server's role, `strait_app`, reaches no row of a table under these policies until it names a project or asks for the platform scope. There is no default that lets an unscoped query through.
 
-These are stored as `created_by` and `updated_by` columns on jobs, workflows, and runs.
+- A request is held to the caller's project. The [instance routes](/api-reference/admin-ops) and the organization routes reach across projects, after a check of their own.
+- Background work such as dispatch, scheduling, pipelines, delivery, and the audit log writer uses a separate [platform connection](/guides/deployment#platform-connection) that reaches every project. So do the worker gRPC service and the lookup that finds which project an API key or run token belongs to.
 
-## Impersonation Protection
+On the platform connection only the project filter of each query separates tenants. Some tables have no row level security policy, and there that filter is the only layer too. Row level security also does not protect against someone who holds a database password, because any session can change the settings the policies read. Guard those passwords as you guard the owner's, and keep the database port closed to other machines.
 
-API key requests **never** honor `X-Actor-Id` headers. This prevents an API key holder from setting `X-Actor-Id: admin_user` to gain that user's RBAC permissions. Actor headers are only trusted when the request uses the server secret.
+The dashboard can connect with a role of its own that cannot read Strait's tables, as the Compose stack does; the server's role cannot read the dashboard's sign-in tables. See [Database Roles](/guides/deployment#database-roles).
+
+## Who Did It
+
+Every change records who made it:
+
+- **An API key**: `apikey:<key-id>`.
+- **A person**: the user id in their session or OIDC token.
+
+Jobs, pipelines and runs keep it in `created_by` and `updated_by`, and the [audit log](/concepts/audit-logging) keeps it for every change.
+
+## No Caller Can Act as Someone Else
+
+A person is known only by a signed token. No header names a person, so nobody can claim to be an admin by sending one. The internal secret is no person either: it opens the [instance routes](/api-reference/admin-ops) and nothing inside a project.
 
 <Note>
   Security is a shared responsibility. While Strait provides these protections, apply authentication and input validation to your job endpoints too.

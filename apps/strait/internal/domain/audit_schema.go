@@ -3,17 +3,17 @@ package domain
 // AuditActionSchema describes the expected shape of an audit event's details
 // payload for a given action. Required keys must be present and non-zero
 // when the event is emitted. Forbidden keys must never be present, even if
-// empty — they exist as a defense-in-depth control against leaking secret
+// empty: they exist as a defense-in-depth control against leaking secret
 // values by name (e.g. details["password"] = "..." would fail the test even
 // if the value is empty).
 //
 // This schema is the authoritative contract for downstream consumers. The
-// tests in internal/api/audit_detail_schema_test.go enforce it.
+// tests in internal/rest/audit_detail_schema_test.go enforce it.
 type AuditActionSchema struct {
 	// Required keys that must appear in details with a non-zero value.
 	Required []string
 	// Forbidden keys that must never appear in details. Values are
-	// irrelevant — presence alone is a failure.
+	// irrelevant: presence alone is a failure.
 	Forbidden []string
 	// Description is a short human-readable summary of the action for
 	// compliance reports and SIEM integrations.
@@ -22,6 +22,8 @@ type AuditActionSchema struct {
 
 // commonForbiddenKeys is the baseline set of keys no audit event should
 // ever carry. Any action schema's Forbidden list is unioned with this set.
+//
+//nolint:goconst // A table of audit field names.
 var commonForbiddenKeys = []string{
 	"secret",
 	"value",
@@ -41,12 +43,14 @@ var commonForbiddenKeys = []string{
 // Every action in allAuditActions must have an entry here (enforced by
 // TestAuditActionSchemas_ComplereCoverage). Adding a new action requires
 // adding both the const (audit_actions.go) and the schema (here).
+//
+//nolint:goconst // A table of audit field names.
 var AuditActionSchemas = map[string]AuditActionSchema{
 	// API keys.
 	AuditActionAPIKeyCreated: {
 		Required:    []string{"name", "key_prefix"},
 		Forbidden:   []string{"key", "rawKey"},
-		Description: "API key created; records name, prefix, scopes, expiry — never the plaintext.",
+		Description: "API key created; records name, prefix, scopes, expiry, never the plaintext.",
 	},
 	AuditActionAPIKeyRevoked: {
 		Description: "API key revoked.",
@@ -58,6 +62,18 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	},
 	AuditActionAPIKeyListRead: {
 		Description: "API key list read.",
+	},
+	AuditActionSupportGrantCreated: {
+		Required:    []string{"name", "key_prefix", "expires_at", "values_allowed"},
+		Forbidden:   []string{"key", "rawKey"},
+		Description: "An admin let support staff read the debug bundles of the project until expires_at. values_allowed says whether they see payloads and outputs.",
+	},
+	AuditActionSupportGrantRevoked: {
+		Description: "A support grant was revoked.",
+	},
+	AuditActionSupportBundleRead: {
+		Required:    []string{"grant_id", "values_allowed"},
+		Description: "Support staff read the debug bundle of a run with a support grant.",
 	},
 	AuditActionAuthRunTokenRejected: {
 		Required:    []string{"reason", "run_id"},
@@ -89,8 +105,12 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Audit HMAC signing key rotation; writes a forensic anchor row that boundary-stitches the chain across epochs.",
 	},
 	AuditActionRetentionTrimmed: {
-		Required:    []string{"deleted_count", "trimmed_before", "previous_hash"},
-		Description: "Retention reaper trimmed old audit rows; writes a tombstone anchor row giving positive forensic proof of the trim (count, cutoff, and chain tail at trim time).",
+		Required:    []string{"deleted_count", "trimmed_before", "anchor_seq", "anchor_hash"},
+		Description: "Retention trimmed the oldest entries of a chain: how many, the cutoff, and the seq and hash of the last removed entry, which the retention anchor holds.",
+	},
+	AuditActionRecordPurged: {
+		Required:    []string{"project_id", "last_seq", "last_hash"},
+		Description: "The Record of a purged project was deleted; written to the platform chain with the seq and hash the deleted chain ended at.",
 	},
 	AuditActionDeadletterRead: {
 		Required:    []string{"filter"},
@@ -114,7 +134,7 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	},
 	AuditActionRetentionUpdated: {
 		Required:    []string{"old_days", "new_days"},
-		Description: "Admin operator updated the per-project audit retention window (days). 0 disables retention trimming for the project; a negative value is rejected at the API layer.",
+		Description: "Admin operator updated the per-project audit retention window (days). 0 keeps every event.",
 	},
 
 	// Device code.
@@ -128,8 +148,22 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"name", "org_id"},
 		Description: "Project created.",
 	},
+	AuditActionProjectRenamed: {
+		Required:    []string{"name"},
+		Description: "Name of a project changed.",
+	},
 	AuditActionProjectDeleted: {
 		Description: "Project deleted.",
+	},
+	AuditActionProjectDeleteRequested: {
+		Required:    []string{"project_id", "deleted_at", "erase_after"},
+		Description: "The database saw a project deleted; written to the platform chain, which outlives the project's own chain.",
+	},
+	AuditActionProjectSuspended: {
+		Description: "Project suspended: it takes no new runs or writes.",
+	},
+	AuditActionProjectResumed: {
+		Description: "Project suspension lifted.",
 	},
 	AuditActionProjectSettingsUpdated: {
 		Required:    []string{"changes"},
@@ -149,6 +183,12 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	},
 	AuditActionEnvironmentDeleted: {
 		Description: "Environment deleted.",
+	},
+	AuditActionEnvironmentArchived: {
+		Description: "Environment archived: its jobs are paused.",
+	},
+	AuditActionEnvironmentUnarchived: {
+		Description: "Environment restored from the archive.",
 	},
 
 	// Jobs.
@@ -186,13 +226,44 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Batch job disablement.",
 	},
 	AuditActionJobTriggered: {
-		Required:    []string{"run_id"},
-		Description: "Job run triggered via API (hot path, async audit).",
+		Description: "Job triggered via API (hot path, async audit). It names the run with run_id, or the batch or debounce window that will start one, which has no run yet.",
 	},
 	AuditActionJobBulkTriggered: {
 		Required:    []string{"batch_id", "total"},
 		Description: "Bulk job triggering (hot path, async audit).",
 	},
+	AuditActionCleanupFailed: {
+		Required:    []string{"run_id", "parent_run_id", "state"},
+		Description: "A cleanup run ended and left a cleanup of its workflow run undone; records both runs and how it ended, never the error.",
+	},
+	AuditActionWorkflowTriggered: {
+		Required:    []string{"run_id", "workflow_id", "created"},
+		Description: "Workflow run triggered via API (hot path, async audit). created is false when an idempotency key returned an earlier run.",
+	},
+	AuditActionWorkflowUpdated: {
+		Required:    []string{"changed_fields"},
+		Description: "Workflow turned on or off.",
+	},
+	AuditActionWorkflowArchived:   {Description: "Workflow archived: it takes no trigger and its schedules do not fire."},
+	AuditActionWorkflowUnarchived: {Description: "Workflow taken back from the archive."},
+
+	// Schedules. A payload is customer data and is not recorded.
+	AuditActionScheduleCreated: {
+		Required:    []string{"target_kind", "target_id", "name", "cron"},
+		Forbidden:   []string{"payload"},
+		Description: "Schedule created for a job, a pipeline or a workflow.",
+	},
+	AuditActionScheduleUpdated: {
+		Required:    []string{"changed_fields"},
+		Forbidden:   []string{"payload"},
+		Description: "Schedule changed; records the names of the fields.",
+	},
+	AuditActionScheduleDeleted: {
+		Required:    []string{"target_kind", "target_id", "name"},
+		Description: "Schedule deleted.",
+	},
+	AuditActionSchedulePaused:  {Description: "Schedule paused, with the reason when one was given."},
+	AuditActionScheduleResumed: {Description: "Schedule resumed."},
 	AuditActionJobsExported: {
 		Required:    []string{"format", "project_id"},
 		Description: "Job definitions exported as a stream.",
@@ -297,6 +368,11 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionSecretListRead: {
 		Description: "Secret list read.",
 	},
+	AuditActionSecretUpdated: {
+		Required:    []string{"secret_key"},
+		Forbidden:   []string{"value", "encrypted_value", "plaintext"},
+		Description: "Secret value replaced. Key name only; never the value.",
+	},
 	AuditActionSecretRead: {
 		Required:    []string{"secret_id", "name"},
 		Forbidden:   []string{"value", "encrypted_value", "plaintext", "key", "key_material"},
@@ -334,6 +410,13 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"user_id", "project_id"},
 		Description: "Role removed from a member (permission revocation).",
 	},
+	AuditActionOIDCMappingCreated: {
+		Required:    []string{"claim_name", "claim_value", "role_id", "scopes"},
+		Description: "Machine tokens carrying a claim value were let into a project.",
+	},
+	AuditActionOIDCMappingDeleted: {
+		Description: "A claim mapping for machine tokens was removed.",
+	},
 	AuditActionResourcePolicyCreated: {
 		Required:    []string{"resource_type", "resource_id", "user_id", "actions"},
 		Description: "Resource-level policy created.",
@@ -349,109 +432,144 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Tag-based policy deleted.",
 	},
 
-	// Workflows.
-	AuditActionWorkflowCreated: {
+	// Pipelines.
+	AuditActionPipelineCreated: {
 		Required:    []string{"name", "slug"},
-		Description: "Workflow DAG created.",
+		Description: "Pipeline DAG created.",
 	},
-	AuditActionWorkflowUpdated: {
+	AuditActionPipelineUpdated: {
 		Required:    []string{"new_version"},
-		Description: "Workflow updated (non-breaking).",
+		Description: "Pipeline updated (non-breaking).",
 	},
-	AuditActionWorkflowUpdatedBreaking: {
+	AuditActionPipelineUpdatedBreaking: {
 		Required:    []string{"previous_version_id", "new_version"},
-		Description: "Workflow updated with a breaking change while active runs exist on the previous version.",
+		Description: "Pipeline updated with a breaking change while active runs exist on the previous version.",
 	},
-	AuditActionWorkflowDeleted: {
-		Description: "Workflow deleted.",
+	AuditActionPipelineDeleted: {
+		Description: "Pipeline deleted.",
 	},
-	AuditActionWorkflowTriggered: {
+	AuditActionPipelineTriggered: {
 		Required:    []string{"run_id"},
-		Description: "Workflow run triggered (hot path, async audit).",
+		Description: "Pipeline run triggered (hot path, async audit).",
 	},
-	AuditActionWorkflowDryRun: {
-		Description: "Workflow DAG dry-run validation.",
+	AuditActionPipelineDryRun: {
+		Description: "Pipeline DAG dry-run validation.",
 	},
-	AuditActionWorkflowPlanRequested: {
-		Description: "Workflow execution plan requested.",
+	AuditActionPipelinePlanRequested: {
+		Description: "Pipeline execution plan requested.",
 	},
-	AuditActionWorkflowCloned: {
-		Required:    []string{"source_workflow_id", "new_name"},
-		Description: "Workflow cloned from an existing definition.",
+	AuditActionPipelineCloned: {
+		Required:    []string{"source_pipeline_id", "new_name"},
+		Description: "Pipeline cloned from an existing definition.",
 	},
-	AuditActionWorkflowsExported: {
+	AuditActionPipelineDraftSaved: {
+		Required:    []string{"base_version"},
+		Description: "Draft of a pipeline saved. No version was made.",
+	},
+	AuditActionPipelineDraftDiscarded: {
+		Description: "Draft of a pipeline discarded.",
+	},
+	AuditActionPipelinesExported: {
 		Required:    []string{"format", "project_id"},
-		Description: "Workflow definitions exported as a stream.",
+		Description: "Pipeline definitions exported as a stream.",
 	},
 
-	// Workflow runs.
-	AuditActionWorkflowRunCancelled: {
-		Required:    []string{"workflow_id"},
-		Description: "Workflow run cancelled.",
+	// Pipeline simulations.
+	AuditActionPipelineSimulationSaved: {
+		Required:    []string{"pipeline_id", "mode"},
+		Description: "Pipeline simulation saved.",
 	},
-	AuditActionWorkflowRunPaused: {
-		Required:    []string{"workflow_id"},
-		Description: "Workflow run paused.",
+	AuditActionPipelineSimulationShared: {
+		Required:    []string{"pipeline_id", "expires_at"},
+		Description: "Pipeline simulation shared inside its project.",
 	},
-	AuditActionWorkflowRunResumed: {
-		Required:    []string{"workflow_id"},
-		Description: "Workflow run resumed.",
+	AuditActionPipelineSimulationShareRevoked: {
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline simulation share revoked.",
 	},
-	AuditActionWorkflowRunRetried: {
+
+	// Pipeline dead letters.
+	AuditActionPipelineDeadLetterReplayed: {
+		Required:    []string{"kind", "subject_id"},
+		Description: "Pipeline dead letter replayed.",
+	},
+
+	// Pipeline runs.
+	AuditActionPipelineRunCancelled: {
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline run cancelled.",
+	},
+	AuditActionPipelineRunPaused: {
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline run paused.",
+	},
+	AuditActionPipelineRunResumed: {
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline run resumed.",
+	},
+	AuditActionPipelineRunRetried: {
 		Required:    []string{"original_run_id"},
-		Description: "Workflow run retried into a new run id.",
+		Description: "Pipeline run retried into a new run id.",
 	},
-	AuditActionWorkflowRunSubtreeReplayed: {
+	AuditActionPipelineRunSubtreeReplayed: {
 		Required:    []string{"from_step_ref"},
-		Description: "Workflow subtree replayed from a specific step.",
+		Description: "Pipeline subtree replayed from a specific step.",
 	},
-	AuditActionWorkflowRunBulkCancelled: {
+	AuditActionPipelineRunBulkCancelled: {
 		Required:    []string{"total"},
-		Description: "Bulk workflow run cancellation.",
+		Description: "Bulk pipeline run cancellation.",
 	},
-	AuditActionWorkflowRunBulkReplayed: {
+	AuditActionPipelineRunBulkReplayed: {
 		Required:    []string{"total"},
-		Description: "Bulk workflow run replay.",
+		Description: "Bulk pipeline run replay.",
 	},
-	AuditActionWorkflowRunCompensated: {
-		Required:    []string{"workflow_id"},
-		Description: "Workflow compensation (saga rollback) triggered.",
+	AuditActionPipelineRunCompensated: {
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline compensation (saga rollback) triggered.",
 	},
 
-	// Workflow steps.
-	AuditActionWorkflowStepApproved: {
-		Required:    []string{"workflow_run_id", "step_ref", "approver"},
-		Description: "Workflow approval gate approved.",
+	// Pipeline steps.
+	AuditActionPipelineStepSkipped: {
+		Required:    []string{"pipeline_run_id", "step_ref"},
+		Description: "Pipeline step skipped.",
 	},
-	AuditActionWorkflowStepSkipped: {
-		Required:    []string{"workflow_run_id", "step_ref"},
-		Description: "Workflow step skipped.",
+	AuditActionPipelineStepForceCompleted: {
+		Required:    []string{"pipeline_run_id", "step_ref"},
+		Description: "Pipeline step force-completed by an operator.",
 	},
-	AuditActionWorkflowStepForceCompleted: {
-		Required:    []string{"workflow_run_id", "step_ref"},
-		Description: "Workflow step force-completed by an operator.",
-	},
-	AuditActionWorkflowStepRetried: {
-		Required:    []string{"workflow_run_id", "step_ref"},
-		Description: "Workflow step retried.",
+	AuditActionPipelineStepRetried: {
+		Required:    []string{"pipeline_run_id", "step_ref"},
+		Description: "Pipeline step retried.",
 	},
 
-	// Workflow policies + canary.
-	AuditActionWorkflowPolicyUpserted: {
+	// Pipeline policies + canary.
+	AuditActionPipelinePolicyUpserted: {
 		Required:    []string{"project_id"},
-		Description: "Workflow DAG policy upserted.",
+		Description: "Pipeline DAG policy upserted.",
 	},
 	AuditActionCanaryDeploymentCreated: {
-		Required:    []string{"workflow_id", "source_version", "target_version", "traffic_pct"},
-		Description: "Workflow canary deployment created.",
+		Required:    []string{"pipeline_id", "source_version", "target_version", "traffic_pct"},
+		Description: "Pipeline canary deployment created.",
 	},
 	AuditActionCanaryDeploymentUpdated: {
-		Required:    []string{"workflow_id", "traffic_pct"},
-		Description: "Workflow canary traffic adjusted.",
+		Required:    []string{"pipeline_id", "traffic_pct"},
+		Description: "Pipeline canary traffic adjusted.",
 	},
 	AuditActionCanaryDeploymentRolledBack: {
-		Required:    []string{"workflow_id"},
-		Description: "Workflow canary rolled back.",
+		Required:    []string{"pipeline_id"},
+		Description: "Pipeline canary rolled back.",
+	},
+	AuditActionJobCanaryCreated: {
+		Required:    []string{"job_id", "source_version", "target_version", "traffic_pct"},
+		Description: "Job canary created.",
+	},
+	AuditActionJobCanaryUpdated: {
+		Required:    []string{"job_id", "traffic_pct"},
+		Description: "Job canary traffic adjusted.",
+	},
+	AuditActionJobCanaryRolledBack: {
+		Required:    []string{"job_id"},
+		Description: "Job canary rolled back.",
 	},
 
 	// Webhooks.
@@ -472,6 +590,11 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Forbidden:   []string{"url", "secret", "webhook_secret"},
 		Description: "Webhook subscription created.",
 	},
+	AuditActionWebhookSubscriptionUpdated: {
+		Required:    []string{"url_host", "event_types"},
+		Forbidden:   []string{"url", "secret", "webhook_secret"},
+		Description: "Fields of a webhook subscription changed, by a request or by the apply of a bundle.",
+	},
 	AuditActionWebhookSubscriptionDeleted: {
 		Required:    []string{"url_host"},
 		Forbidden:   []string{"url", "secret"},
@@ -481,6 +604,25 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"grace_expires_at", "grace_period_minutes"},
 		Forbidden:   []string{"secret", "new_secret"},
 		Description: "Webhook signing secret rotated.",
+	},
+	AuditActionWebhookURLReviewUpdated: {
+		Required:    []string{"enabled"},
+		Description: "Review of new webhook URLs turned on or off for the project. Turning it on approves the URLs in use.",
+	},
+	AuditActionWebhookURLApproved: {
+		Required:    []string{"url_host"},
+		Forbidden:   []string{"url"},
+		Description: "Webhook URL approved and its waiting deliveries released. Host only; the resource id is made from the project and the URL.",
+	},
+	AuditActionProjectWebhookSecretRotated: {
+		Description: "Webhook secret of the project made or rotated; records how long the one before it still signs, never a secret.",
+	},
+	AuditActionDeliveriesPaused: {
+		Required:    []string{"reason"},
+		Description: "Every delivery to customers paused by an operator; written to the platform chain.",
+	},
+	AuditActionDeliveriesResumed: {
+		Description: "Delivery pause lifted by an operator; written to the platform chain.",
 	},
 
 	// Log drains.
@@ -497,6 +639,16 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionLogDrainDeleted: {
 		Description: "Log drain deleted.",
 	},
+	AuditActionLogDrainRunsDropped: {
+		Required:    []string{"run_count", "reason"},
+		Forbidden:   []string{"endpoint_url", "auth_config", "auth_token"},
+		Description: "A log drain gave up on runs and passed them without sending their events. run_ids names the first 100; reason is endpoint_refused, server_error_outlasted_retries or older_than_retention.",
+	},
+	AuditActionLogDrainStopped: {
+		Required:    []string{"drain_name", "failing_since", "last_error"},
+		Forbidden:   []string{"endpoint_url", "auth_config", "auth_token"},
+		Description: "Strait turned a log drain off because it failed for 7 days. Its unsent runs wait until they are 7 days old; a person turns the drain on again.",
+	},
 
 	// Notification channels.
 	AuditActionNotificationChannelCreated: {
@@ -511,6 +663,27 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	},
 	AuditActionNotificationChannelDeleted: {
 		Description: "Notification channel deleted.",
+	},
+
+	// Approvals.
+	AuditActionApprovalDecisionRefused: {
+		Required:    []string{"verdict"},
+		Description: "Somebody who may not decide an approval tried to.",
+	},
+	AuditActionApprovalRouteCreated: {
+		Required:    []string{"name", "approvers"},
+		Description: "Approval route created; records who decides.",
+	},
+	AuditActionApprovalRouteUpdated: {
+		Required:    []string{"name", "approvers"},
+		Description: "Approval route replaced; records who decides from now on.",
+	},
+	AuditActionApprovalRouteArchived: {
+		Description: "Approval route archived; new approvals no longer use it.",
+	},
+	AuditActionApprovalSettingsReplaced: {
+		Required:    []string{"changed_fields"},
+		Description: "Approval settings replaced; records whether self approval is allowed.",
 	},
 
 	// Event sources + subscriptions + triggers.
@@ -535,6 +708,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"source_name", "dispatched"},
 		Description: "Event dispatched to subscribers (hot path, async audit).",
 	},
+	AuditActionEventSubscriptionUpdated: {
+		Required:    []string{"source_id", "changed_fields"},
+		Description: "Event trigger changed; records the names of the fields, and the target when it is another one.",
+	},
 	AuditActionEventSubscriptionDeleted: {
 		Required:    []string{"source_id"},
 		Description: "Event subscription deleted.",
@@ -542,12 +719,12 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionEventSent: {
 		Required:    []string{"event_key"},
 		Forbidden:   []string{"payload"},
-		Description: "Event sent to a waiting trigger.",
+		Description: "Event stored for the waits on a key.",
 	},
 	AuditActionEventSentByPrefix: {
 		Required:    []string{"prefix"},
 		Forbidden:   []string{"payload"},
-		Description: "Events sent to all triggers matching a key prefix.",
+		Description: "Events sent to the open waits whose key has a prefix.",
 	},
 	AuditActionEventTriggerCancelled: {
 		Required:    []string{"event_key"},
@@ -588,15 +765,7 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Signed test ping sent to the job endpoint; result recorded.",
 	},
 
-	// Billing / usage.
-	AuditActionSpendingLimitUpdated: {
-		Required:    []string{"limit_microusd", "action"},
-		Description: "Org spending limit updated.",
-	},
-	AuditActionEmailPreferencesUpdated: {
-		Required:    []string{"monthly_usage_email"},
-		Description: "Org email preferences updated.",
-	},
+	// Usage exports, project budgets, and anomaly thresholds.
 	AuditActionUsageExported: {
 		Required:    []string{"format", "from", "to"},
 		Description: "Org usage report exported.",
@@ -604,6 +773,22 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionProjectBudgetUpdated: {
 		Required:    []string{"budget_microusd", "action"},
 		Description: "Project budget updated.",
+	},
+	AuditActionCostBudgetUpdated: {
+		Required:    []string{"period", "limit_microusd", "on_breach"},
+		Description: "Cost budget created or changed.",
+	},
+	AuditActionCostBudgetDeleted: {
+		Required:    []string{"scope"},
+		Description: "Cost budget deleted.",
+	},
+	AuditActionCostHoldApproved: {
+		Required:    []string{"project_id"},
+		Description: "Run held by a cost budget approved.",
+	},
+	AuditActionCostBudgetTimezoneUpdated: {
+		Required:    []string{"timezone"},
+		Description: "Time zone of an organization's cost budgets changed.",
 	},
 	AuditActionAnomalyConfigUpdated: {
 		Required:    []string{"warning_threshold", "critical_threshold"},
@@ -623,10 +808,6 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"worker_id", "reason"},
 		Description: "Worker force-disconnected by operator or revocation broadcast.",
 	},
-	AuditActionWorkerTaskRouted: {
-		Required:    []string{"run_id", "worker_id", "queue", "project_id"},
-		Description: "Worker-mode run routed to a connected gRPC worker.",
-	},
 	AuditActionWorkerDeleteAcked: {
 		Required:    []string{"worker_id"},
 		Description: "Worker force-disconnect request was acknowledged by the worker-plane replica.",
@@ -636,20 +817,18 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Description: "Worker force-disconnect request timed out waiting for worker-plane acknowledgement.",
 	},
 
-	// Billing-period enforcement lifecycle.
-	AuditActionSubscriptionChanged: {
-		Required:    []string{"org_id", "plan_tier"},
-		Description: "Org subscription changed (plan upgrade, downgrade, or renewal).",
-	},
-	AuditActionUsageThresholdReached: {
-		Required:    []string{"org_id", "plan_tier", "metric", "threshold_pct", "current", "limit"},
-		Description: "Org crossed an 80%, 90%, or 100% threshold of a metered quota in the current billing period. Emitted at most once per (org, metric, threshold) per period.",
-	},
-
 	// Internal-secret bypass.
 	AuditActionInternalSecretBypass: {
 		Required:    []string{"gate", "caller", "handler"},
 		Description: "Project-scoped handler entered via X-Internal-Secret without a project context. gate names the skipped check, caller is the sender identity (api-key:<id> or 'unknown'), handler names the entry point.",
+	},
+	AuditActionInternalSecretWrite: {
+		Required:    []string{"method", "route", "path", "status"},
+		Description: "A write the management secret authenticated that the handler did not audit itself, or one that ended in a server error. A request refused with a 4xx changed nothing and is not recorded.",
+	},
+	AuditActionInternalSecretRead: {
+		Required:    []string{"method", "route", "path", "status"},
+		Description: "A read of run data with the internal secret: runs of every kind, dead letters, exports and event waits. A refused read showed nothing and is not recorded.",
 	},
 }
 

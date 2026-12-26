@@ -6,10 +6,11 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 func TestIntegration_CreateJob_DefaultsEmptyQueueName(t *testing.T) {
@@ -17,7 +18,7 @@ func TestIntegration_CreateJob_DefaultsEmptyQueueName(t *testing.T) {
 	env := mustEnv(t, ctx)
 
 	q := store.New(env.DB.Pool)
-	projectID := "proj-default-queue"
+	projectID := testutil.ID("proj-default-queue")
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{
 		ID: projectID, OrgID: "org-1",
@@ -43,5 +44,4 @@ func TestIntegration_CreateJob_DefaultsEmptyQueueName(t *testing.T) {
 
 		got.Queue,
 	)
-
 }

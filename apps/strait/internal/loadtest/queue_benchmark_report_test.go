@@ -8,6 +8,8 @@ import (
 )
 
 func TestSummarizeLatencies(t *testing.T) {
+	t.Parallel()
+
 	summary := SummarizeLatencies([]time.Duration{
 		10 * time.Millisecond,
 		1 * time.Millisecond,
@@ -33,6 +35,8 @@ func TestSummarizeLatencies(t *testing.T) {
 }
 
 func TestPercentileBoundaries(t *testing.T) {
+	t.Parallel()
+
 	sorted := []time.Duration{
 		10 * time.Millisecond,
 		20 * time.Millisecond,
@@ -48,6 +52,8 @@ func TestPercentileBoundaries(t *testing.T) {
 }
 
 func TestRelationBloatSampleRatios(t *testing.T) {
+	t.Parallel()
+
 	sample := RelationBloatSample{
 		LiveTuples:   80,
 		DeadTuples:   20,
@@ -60,6 +66,8 @@ func TestRelationBloatSampleRatios(t *testing.T) {
 }
 
 func TestQueueBenchmarkReportMarkdown(t *testing.T) {
+	t.Parallel()
+
 	report := QueueBenchmarkReport{
 		Name:     "baseline",
 		Engine:   "legacy",
@@ -91,6 +99,8 @@ func TestQueueBenchmarkReportMarkdown(t *testing.T) {
 }
 
 func TestCompareQueueBenchmarkReports(t *testing.T) {
+	t.Parallel()
+
 	baseline := QueueBenchmarkReport{
 		Name:     "previous",
 		Engine:   "previous",
@@ -159,6 +169,8 @@ func TestCompareQueueBenchmarkReports(t *testing.T) {
 }
 
 func TestQueueBenchmarkComparisonMarkdown(t *testing.T) {
+	t.Parallel()
+
 	comparison := CompareQueueBenchmarkReports("comparison", QueueBenchmarkReport{
 		Engine:   "previous",
 		Duration: time.Second,

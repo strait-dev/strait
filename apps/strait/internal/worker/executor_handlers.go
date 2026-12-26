@@ -3,18 +3,22 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"go.opentelemetry.io/otel"
+	"strait/internal/telemetry"
 )
 
-func (e *Executor) handleSuccess(ctx context.Context, run *domain.JobRun, job *domain.Job, result json.RawMessage) bool {
+func (e *Executor) handleSuccess(ctx context.Context, run *domain.JobRun, job *domain.Job, result json.RawMessage) error {
 	return e.handleSuccessWithStats(ctx, run, job, result, nil, nil)
 }
 
+// handleSuccessWithStats ends a run with the result of its call and returns the error of the write. A
+// result that the database refused comes back as dispatch.ErrUnstorableResult with the run still
+// running: the caller then fails the attempt, for the same write would be refused again.
 func (e *Executor) handleSuccessWithStats(
 	ctx context.Context,
 	run *domain.JobRun,
@@ -22,42 +26,47 @@ func (e *Executor) handleSuccessWithStats(
 	result json.RawMessage,
 	execTrace *domain.ExecutionTrace,
 	stats *store.JobHealthStats,
-) bool {
-	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleSuccess")
+) error {
+	ctx, span := telemetry.StartSpan(ctx, "executor.HandleSuccess")
 	defer span.End()
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run completed", run, job, map[string]any{
-		"to_status": string(domain.StatusCompleted),
+		"to_status": string(domain.RunStateCompleted),
 	})
 
 	transition := e.newSuccessfulRunTransition(run, result, execTrace, time.Now())
+	from := run.Status
 	run.FinishedAt = &transition.finished
 	run.Status = transition.to
-	err := e.completeRunWithWebhook(ctx, run, job, transition.to, transition.fields)
+	err := e.completeRunWithWebhook(ctx, run, job, transition.to, &transition.fields)
+	if store.RefusedValue(err) {
+		e.logger.ErrorContext(ctx, "the database refused the result of a run", "run_id", run.ID, "job_id", run.JobID, "error", err)
+		run.Status, run.FinishedAt = from, nil
+		return fmt.Errorf("%w: the database refused it", dispatch.ErrUnstorableResult)
+	}
 	if err != nil {
-		e.logger.Error(
+		telemetry.FailSpan(span, err)
+		e.logger.ErrorContext(ctx,
 			"failed to mark run completed",
 			"run_id", run.ID,
 			"job_id", run.JobID,
 			"error", err,
 		)
-		return false
+		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateCompleted), Result: result, ResultRef: run.ResultRef})
+		return err
 	}
+	applyTerminalRunFields(run, transition.to, &transition.fields)
+	e.recordTerminalRunCost(ctx, job, run)
 	e.recordSuccessfulDispatchSignals(ctx, job, transition)
 
-	e.logger.Info(
+	e.logger.InfoContext(ctx,
 		"run completed",
 		"run_id", run.ID,
 		"job_id", run.JobID,
 		"attempt", run.Attempt,
 	)
 	e.emit(ctx, newCompletedRunEvent(run, job, execTrace, transition))
-	e.notifyWorkflowCallback(ctx, run)
-
-	// Trigger on_complete workflow if configured.
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTrigger(ctx, run, job, result)
-	}
+	e.notifyStepEnd(ctx, run, &transition.fields)
 
 	e.recordSuccessfulLatencyAnomaly(ctx, run, job, transition, stats)
-	return true
+	return nil
 }

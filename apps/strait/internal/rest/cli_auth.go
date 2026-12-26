@@ -1,0 +1,258 @@
+package rest
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
+	"strait/internal/record"
+	"strait/internal/store"
+)
+
+const (
+	deviceCodeExpiresIn           = 900
+	cliAuthRateLimitRequests      = 10
+	cliAuthRateLimitWindow        = time.Minute
+	deviceCodePollInterval        = 7
+	defaultCLIKeyLifetimeDays int = 90
+)
+const userCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+type deviceCodeResponse struct {
+	DeviceCode      string `json:"device_code"`
+	UserCode        string `json:"user_code"`
+	VerificationURL string `json:"verification_url"`
+	ExpiresIn       int    `json:"expires_in"`
+	Interval        int    `json:"interval"`
+}
+type deviceTokenRequest struct {
+	DeviceCode string `json:"device_code"`
+	GrantType  string `json:"grant_type"`
+}
+type deviceTokenResponse struct {
+	APIKey    string   `json:"api_key"`
+	ProjectID string   `json:"project_id"`
+	Scopes    []string `json:"scopes"`
+}
+type approveDeviceCodeRequest struct {
+	UserCode  string `json:"user_code" validate:"required"`
+	ProjectID string `json:"project_id" required:"false" validate:"required" doc:"The project of the caller when it is left out"`
+}
+
+func generateDeviceCode() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate device code: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func generateUserCode() (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate user code: %w", err)
+	}
+	code := make([]byte, 8)
+	for i := range code {
+		code[i] = userCodeAlphabet[int(b[i])%len(userCodeAlphabet)]
+	}
+	return string(code), nil
+}
+
+type (
+	DeviceCodeInput  struct{}
+	DeviceCodeOutput struct{ Body deviceCodeResponse }
+)
+
+func (s *Server) handleDeviceCode(ctx context.Context, _ *DeviceCodeInput) (*DeviceCodeOutput, error) {
+	if _, err := s.deviceCodeStore().CleanupExpiredDeviceCodes(ctx); err != nil {
+		return nil, internalError("failed to cleanup expired device codes", err)
+	}
+	dc, err := generateDeviceCode()
+	if err != nil {
+		return nil, internalError("failed to generate device code", err)
+	}
+	uc, err := generateUserCode()
+	if err != nil {
+		return nil, internalError("failed to generate user code", err)
+	}
+	expiresAt := time.Now().Add(deviceCodeExpiresIn * time.Second)
+	if err := s.deviceCodeStore().CreateDeviceCode(ctx, dc, uc, "", []string{}, expiresAt); err != nil {
+		return nil, internalError("failed to create device code", err)
+	}
+	return &DeviceCodeOutput{Body: deviceCodeResponse{DeviceCode: dc, UserCode: uc, VerificationURL: "/cli/authorize", ExpiresIn: deviceCodeExpiresIn, Interval: deviceCodePollInterval}}, nil
+}
+
+type (
+	DeviceTokenInput  struct{ Body deviceTokenRequest }
+	DeviceTokenOutput struct{ Body deviceTokenResponse }
+)
+
+//nolint:gocognit,gocyclo,cyclop // The device token exchange is auth code and stays whole.
+func (s *Server) handleDeviceToken(ctx context.Context, input *DeviceTokenInput) (*DeviceTokenOutput, error) {
+	req := input.Body
+	if req.DeviceCode == "" {
+		return nil, huma.Error400BadRequest("device_code is required")
+	}
+	if req.GrantType != "device_code" {
+		return nil, huma.Error400BadRequest("grant_type must be device_code")
+	}
+	if _, err := s.deviceCodeStore().CleanupExpiredDeviceCodes(ctx); err != nil {
+		return nil, internalError("failed to cleanup expired device codes", err)
+	}
+	row, err := s.deviceCodeStore().GetDeviceCodeByDeviceCode(ctx, req.DeviceCode)
+	if err != nil {
+		if errors.Is(err, store.ErrDeviceCodeNotFound) {
+			return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: wordExpiredToken}}
+		}
+		return nil, internalError("failed to look up device code", err)
+	}
+	if time.Now().After(row.ExpiresAt) {
+		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: wordExpiredToken}}
+	}
+	switch row.Status {
+	case "pending":
+		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: "authorization_pending"}}
+	case fieldApproved:
+		rawKey := row.RawAPIKey
+		projectID := row.ProjectID
+		_, exchangeErr := s.deviceCodeStore().ExchangeDeviceCode(ctx, req.DeviceCode)
+		if exchangeErr != nil {
+			// A code that expired in the window between the check above and the
+			// atomic exchange must report expired_token, not the misleading
+			// token_already_exchanged.
+			if errors.Is(exchangeErr, store.ErrDeviceCodeExpired) {
+				return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: wordExpiredToken}}
+			}
+			if errors.Is(exchangeErr, store.ErrDeviceCodeNotFound) {
+				return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: "token_already_exchanged"}}
+			}
+			return nil, internalError("failed to exchange device code", exchangeErr)
+		}
+		return &DeviceTokenOutput{Body: deviceTokenResponse{APIKey: rawKey, ProjectID: projectID, Scopes: row.Scopes}}, nil
+	case "used":
+		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: "token_already_exchanged"}}
+	default:
+		return nil, &rawStatusError{status: http.StatusBadRequest, body: map[string]string{fieldError: wordExpiredToken}}
+	}
+}
+
+type (
+	ApproveDeviceCodeInput  struct{ Body approveDeviceCodeRequest }
+	ApproveDeviceCodeOutput struct{ Body statusAnswer }
+)
+
+//nolint:gocognit,gocyclo,maintidx,cyclop // Device code approval is auth code and stays whole.
+func (s *Server) handleApproveDeviceCode(ctx context.Context, input *ApproveDeviceCodeInput) (*ApproveDeviceCodeOutput, error) {
+	req := input.Body
+	row, err := s.deviceCodeStore().GetDeviceCodeByUserCode(ctx, req.UserCode)
+	if err != nil {
+		if errors.Is(err, store.ErrDeviceCodeNotFound) {
+			return nil, huma.Error404NotFound("device code not found")
+		}
+		return nil, internalError("failed to look up device code", err)
+	}
+	if row.Status != "pending" {
+		return nil, huma.Error409Conflict("device code is not pending")
+	}
+	if time.Now().After(row.ExpiresAt) {
+		return nil, huma.Error400BadRequest("device code has expired")
+	}
+	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
+	}
+	if err := s.validateCallerCanGrantPermissions(ctx, domain.CLIDefaultPermissions()); err != nil {
+		return nil, err
+	}
+	rawKey, err := generateAPIKey()
+	if err != nil {
+		return nil, internalError("failed to generate api key", err)
+	}
+	expiresAt, err := s.cliAPIKeyExpiry(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	apiKey := &domain.APIKey{
+		// Pre-assign the UUID so buildAuditEvent below can capture the
+		// final api_key_id in the audit details. CreateAPIKey would
+		// otherwise assign the ID inside the tx, after we have already
+		// serialized the audit event with an empty string. The store's
+		// CreateAPIKey treats a non-empty ID as "use this one".
+		ID:            domain.NewIDString(),
+		ProjectID:     req.ProjectID,
+		Name:          "CLI (device-code " + row.UserCode + ")",
+		KeyHash:       hashAPIKey(rawKey),
+		KeyPrefix:     rawKey[:domain.APIKeyPrefixLen],
+		Scopes:        domain.CLIDefaultPermissions(),
+		ExpiresAt:     expiresAt,
+		EnvironmentID: environmentIDFromContext(ctx),
+	}
+	// CreateAPIKey + ApproveDeviceCodeByUserCode + audit insert must
+	// commit atomically. Without the wrapping tx, a race where the
+	// device code transitions out of 'pending' between the two calls
+	// (concurrent approval) leaves the api_keys row orphaned: it is
+	// never returned to the polling CLI and never revoked by any other
+	// path. The audit event is inserted in the same tx so a crash or
+	// audit-store outage cannot produce an approved-but-not-audited
+	// device code, which would silently bypass our compliance trail
+	// for credential issuance.
+	auditEvent, auditErr := s.buildAuditEvent(ctx, domain.AuditActionDeviceCodeApproved, "device_code", row.ID, map[string]any{
+		"user_code":    row.UserCode,
+		fieldAPIKeyID:  apiKey.ID,
+		fieldProjectID: req.ProjectID,
+	})
+	if auditErr != nil {
+		// Refuse to issue credentials without an audit row. Approving
+		// without an audit trail is a compliance failure; a marshal bug
+		// is fixable in code, but a credential silently issued without
+		// audit is not.
+		return nil, internalError("failed to build audit event", auditErr)
+	}
+	if err := s.runInTx(ctx, func(txStore APIStore) error {
+		if err := txStore.CreateAPIKey(ctx, apiKey); err != nil {
+			return fmt.Errorf("create api key: %w", err)
+		}
+		if err := txStore.ApproveDeviceCodeByUserCode(ctx, req.UserCode, apiKey.ID, rawKey, req.ProjectID, domain.CLIDefaultPermissions()); err != nil {
+			return fmt.Errorf("approve device code: %w", err)
+		}
+		if auditEvent != nil {
+			if err := record.Append(ctx, txStore, auditEvent); err != nil {
+				return fmt.Errorf("audit device code approval: %w", err)
+			}
+		}
+		return nil
+	}); err != nil {
+		if errors.Is(err, store.ErrDeviceCodeNotFound) {
+			return nil, huma.Error404NotFound("device code not found")
+		}
+		return nil, internalError("failed to approve device code", err)
+	}
+	slog.InfoContext(ctx, "device code approved", "device_code_id", row.ID, fieldAPIKeyID, apiKey.ID, fieldProjectID, req.ProjectID, "actor", actorFromContext(ctx))
+
+	return &ApproveDeviceCodeOutput{Body: statusAnswer{Status: fieldApproved}}, nil
+}
+
+func (s *Server) cliAPIKeyExpiry(ctx context.Context, projectID string) (*time.Time, error) {
+	lifetimeDays := defaultCLIKeyLifetimeDays
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	quota, err := s.projectStore().GetProjectQuota(ctx, scope)
+	if err != nil {
+		return nil, internalError("failed to load project quota", fmt.Errorf("project %s: %w", projectID, err))
+	}
+	if quota != nil && quota.MaxKeyLifetimeDays > 0 && quota.MaxKeyLifetimeDays < lifetimeDays {
+		lifetimeDays = quota.MaxKeyLifetimeDays
+	}
+	expiresAt := time.Now().Add(time.Duration(lifetimeDays) * 24 * time.Hour)
+	return &expiresAt, nil
+}

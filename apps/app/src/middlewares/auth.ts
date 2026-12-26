@@ -1,6 +1,5 @@
 import { createMiddleware } from "@tanstack/react-start";
-import { getRequestHeaders } from "@tanstack/react-start/server";
-import { getAuth } from "@/lib/auth.server";
+import { requestSession } from "@/lib/request-session.server";
 
 /**
  * Auth middleware for server functions.
@@ -8,8 +7,7 @@ import { getAuth } from "@/lib/auth.server";
  * Throws if the user is not authenticated.
  */
 export const authMiddleware = createMiddleware().server(async ({ next }) => {
-  const headers = getRequestHeaders();
-  const session = await (await getAuth()).api.getSession({ headers });
+  const session = await requestSession();
 
   if (!session) {
     throw new Error("Unauthorized");

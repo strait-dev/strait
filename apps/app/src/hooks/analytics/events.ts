@@ -23,16 +23,6 @@ export const ONBOARDING_EVENTS = {
   VALIDATION_ERROR: "onboarding_validation_error",
 } as const;
 
-export const SUBSCRIPTION_EVENTS = {
-  CHECKOUT_STARTED: "subscription_checkout_started",
-  CHECKOUT_COMPLETED: "subscription_checkout_completed",
-  PLAN_CHANGED: "subscription_plan_changed",
-  CANCELLED: "subscription_cancelled",
-  BILLING_INTERVAL_CHANGED: "subscription_billing_interval_changed",
-  UPGRADE_PAGE_VIEWED: "subscription_upgrade_page_viewed",
-  PORTAL_OPENED: "subscription_portal_opened",
-} as const;
-
 export const PRODUCT_EVENTS = {
   JOB_TRIGGERED: "job_triggered",
   JOB_PAUSED: "job_paused",
@@ -42,10 +32,12 @@ export const PRODUCT_EVENTS = {
   RUN_CANCELED: "run_canceled",
   SCHEDULE_PAUSED: "schedule_paused",
   SCHEDULE_RESUMED: "schedule_resumed",
-  SCHEDULE_TRIGGERED: "schedule_triggered",
-  WORKFLOW_TRIGGERED: "workflow_triggered",
-  WORKFLOW_PAUSED: "workflow_paused",
-  WORKFLOW_RESUMED: "workflow_resumed",
+  SCHEDULE_CREATED: "schedule_created",
+  SCHEDULE_CHANGED: "schedule_changed",
+  SCHEDULE_DELETED: "schedule_deleted",
+  PIPELINE_TRIGGERED: "pipeline_triggered",
+  PIPELINE_PAUSED: "pipeline_paused",
+  PIPELINE_RESUMED: "pipeline_resumed",
   WEBHOOK_CREATED: "webhook_created",
   WEBHOOK_DELETED: "webhook_deleted",
   WEBHOOK_TESTED: "webhook_tested",
@@ -82,26 +74,20 @@ export const NAVIGATION_EVENTS = {
   RUN_DETAIL_VIEWED: "run_detail_viewed",
   SCHEDULES_LIST_VIEWED: "schedules_list_viewed",
   SCHEDULE_DETAIL_VIEWED: "schedule_detail_viewed",
-  WORKFLOWS_LIST_VIEWED: "workflows_list_viewed",
-  WORKFLOW_DETAIL_VIEWED: "workflow_detail_viewed",
+  PIPELINES_LIST_VIEWED: "pipelines_list_viewed",
+  PIPELINE_DETAIL_VIEWED: "pipeline_detail_viewed",
+  APPROVALS_VIEWED: "approvals_viewed",
+  APPROVAL_DETAIL_VIEWED: "approval_detail_viewed",
   DLQ_VIEWED: "dlq_viewed",
-  LOGS_VIEWED: "logs_viewed",
   EVENTS_VIEWED: "events_viewed",
+  WAITS_VIEWED: "waits_viewed",
+  EVENT_TRIGGERS_VIEWED: "event_triggers_viewed",
+  LOG_DRAINS_VIEWED: "log_drains_viewed",
   WEBHOOKS_VIEWED: "webhooks_viewed",
   SETTINGS_VIEWED: "settings_viewed",
-  BILLING_VIEWED: "billing_viewed",
-  UPGRADE_PAGE_VIEWED: "upgrade_page_viewed",
-  PRICING_COMPARED: "pricing_compared",
   FEEDBACK_SUBMITTED: "feedback_submitted",
   SUPPORT_OPENED: "support_opened",
   SUPPORT_SUBMITTED: "support_submitted",
-} as const;
-
-export const BILLING_EVENTS = {
-  SPENDING_LIMIT_UPDATED: "spending_limit_updated",
-  USAGE_EXPORT_CSV: "usage_export_csv",
-  USAGE_EXPORT_PDF: "usage_export_pdf",
-  BILLING_PORTAL_OPENED: "billing_portal_opened",
 } as const;
 
 export type AuthEventProperties = {
@@ -110,10 +96,6 @@ export type AuthEventProperties = {
 
 export type OnboardingEventProperties = {
   [K in keyof typeof ONBOARDING_EVENTS]?: Record<string, unknown>;
-};
-
-export type SubscriptionEventProperties = {
-  [K in keyof typeof SUBSCRIPTION_EVENTS]?: Record<string, unknown>;
 };
 
 export type ProductEventProperties = {
@@ -126,8 +108,4 @@ export type TeamEventProperties = {
 
 export type NavigationEventProperties = {
   [K in keyof typeof NAVIGATION_EVENTS]?: Record<string, unknown>;
-};
-
-export type BillingEventProperties = {
-  [K in keyof typeof BILLING_EVENTS]?: Record<string, unknown>;
 };

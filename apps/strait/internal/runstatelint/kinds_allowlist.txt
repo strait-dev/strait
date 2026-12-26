@@ -1,0 +1,6 @@
+# Statements on runs that do not say which run kinds they cover, one name of a file per line:
+#
+#   file  function or package-level name  open statements  work item that decides them
+#
+# The list only shrinks: compare kind in the statement, or write its // run-kinds: comment, then lower
+# or remove the line. No new line is added.

@@ -1,0 +1,88 @@
+---
+title: "Approvals"
+description: "Ask a person to say yes or no before something goes on, choose who decides, and answer from the inbox or the API."
+---
+
+## Common Tasks
+
+- [Add an approval step to a pipeline](/guides/pipeline-approvals)
+- [Subscribe to approval events](/concepts/webhook-subscriptions)
+- [Review audit events](/guides/audit-events)
+
+An approval holds a run until somebody answers. It names what waits, who may decide, and how long they have. It ends once: `approved`, `rejected`, `expired` when nobody answered in time, or `canceled` when the run ended first.
+
+An [approval step of a pipeline](/guides/pipeline-approvals) creates one, and so does a cost gate. Both are in the same list and take the same answers.
+
+## Answer an approval
+
+The **Approvals** page of the dashboard lists what waits for you. With the API, list the approvals and read the two fields that say what you may do:
+
+```bash
+curl -sS "$STRAIT_BASE_URL/v2/approvals?waiting=true" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq '.data[] | {id, summary, can_approve, can_reject}'
+```
+
+Then answer, with a reason code from the `reason_codes` of the approval:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/approvals/$APPROVAL_ID/decide" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '{"verdict": "reject", "reason_code": "too_risky", "note": "Ask finance first"}'
+```
+
+| Answer | Meaning |
+| :--- | :--- |
+| `200` | Your answer stands. `repeated` is `true` when you had given it before. |
+| `400` | The reason code does not fit the verdict, or the verdict is `edit_then_approve`, which no approval supports yet. |
+| `403` | You lack `approvals:decide`, or you asked for this approval yourself and may only reject it. |
+| `404` | There is no such approval, or you are not one of its approvers. The two look the same. |
+| `409` | Somebody else decided, the time has passed, or the run has ended. |
+
+The note is kept with the decision. It is not part of the audit log or of a webhook.
+
+## Who may answer
+
+- The caller needs the permission `approvals:decide` and must be one of the approvers. A removal from the project or from the route takes effect at once.
+- A held action takes the answer of a person, never of an API key.
+- A person cannot approve what they asked for, or what a run does for them. They can reject it. The setting `allow_self_approval` lifts this.
+- An approval no route matches waits for the admins of the project.
+- When everybody a pipeline step names has left the project, its admins can answer. An API key in the list counts as somebody who can still answer.
+- An owner or admin of the organization sees the approvals in the dashboard and answers them as an admin of the project does, under the same rules. A removal from the organization, or a lower organization role, takes effect at once. This holds whatever role they also have in the project, a viewer included.
+
+## Choose who decides
+
+An approval route names the approvers of one tool, one risk tier or one tag. The route of a tool wins over one of a risk tier, and that wins over one of a tag. Among equals the highest `priority` wins.
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/approval-routes" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Critical actions",
+    "risk_tier": "critical",
+    "approvers": ["user_ana", "role:role_01ma47ahe7fhfrztc0j3r8me8g"],
+    "escalate_to": ["user_bo"],
+    "escalate_after_secs": 3600,
+    "timeout_secs": 86400
+  }'
+```
+
+| Field | Description |
+| :--- | :--- |
+| `tool_id`, `risk_tier`, `tag` | What the route is for. Set exactly one. `risk_tier` is `read`, `write` or `critical`. |
+| `approvers` | User ids, or `role:` with a role id for everybody who holds the role. |
+| `timeout_secs` | How long they have: seven days when absent, 30 days at most. |
+| `escalate_to`, `escalate_after_secs` | Who may answer too, and after how long. |
+| `timeout_outcome` | `reject` ends the approval at the timeout. `escalate` tells the escalation list at the timeout and gives the same time again, once. |
+| `environment_id` | Limits the route to one environment. |
+| `channel_ids` | The [notification channels](/concepts/notifications) that are told. |
+
+Changing routes and settings needs the permission `rbac:manage`, because whoever names the approvers decides who decides. The key must not be bound to an environment.
+
+When you change a route, the approvals that already wait keep their approvers and times. Somebody the route no longer names cannot answer them from that moment. If that leaves nobody, the admins of the project can.
+
+## Settings
+
+`PATCH /v2/settings/approvals` changes the settings you name: `allow_self_approval`, and `reason_codes`, your own codes beside the built-in ones. A code of yours fits both verdicts.

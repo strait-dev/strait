@@ -11,52 +11,52 @@ Most worker operations are handled by the CLI or SDK worker runtime. Use this pa
 ## Prerequisites
 
 ```bash
-export STRAIT_BASE_URL=https://api.strait.dev
+export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
-export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
 
 ## Create a Worker-Mode Job
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-worker-job.json | jq
 ```
 
-Expected result: a job with `execution_mode: "worker"` and a queue name.
+Expected result: a job with `dispatch_mode: "worker"` and a queue name.
 
 ## Start a Worker
 
-Set the queue name in `strait.json`:
+Start a worker that takes calls from the job's queue. With the TypeScript SDK:
 
-```json
-{
-  "worker": {
-    "concurrency": 10,
-    "queue_name": "ml"
-  }
-}
+```typescript
+import { createWorker } from "@strait/ts/worker";
+import { trainModel } from "./jobs";
+
+const worker = createWorker({ queues: ["ml"], slots: 10, jobs: [trainModel] });
+await worker.start();
 ```
 
-Start the worker with the Strait CLI or SDK worker runtime.
+[Run Private Workers](/guides/private-workers) has the whole setup, and the [worker protocol](/reference/worker-protocol) the messages for a worker in another language.
 
 ## Common Operations
 
 | Operation | Method and path |
 |---|---|
-| List workers | `GET /v1/workers` |
-| Get worker | `GET /v1/workers/{workerID}` |
-| Force-disconnect worker | `DELETE /v1/workers/{workerID}` |
-| List worker tasks | `GET /v1/workers/{workerID}/tasks` |
+| List workers | `GET /v2/workers` |
+| Get worker | `GET /v2/workers/{worker_id}` |
+| Disconnect a worker | `POST /v2/workers/{worker_id}/disconnect` |
+| List worker tasks | `GET /v2/workers/{worker_id}/tasks` |
+
+`workers:read` is needed to read workers and their tasks, and `workers:write` to disconnect one. A worker itself connects with `workers:connect`. A worker keeps the name it gave itself, so `worker_id` has no prefix.
 
 ## Common Surfaces
 
 | Surface | Purpose |
 |---|---|
-| `POST /v1/jobs` | Create a worker-mode job. |
-| `POST /v1/jobs/{jobID}/trigger` | Enqueue work for workers. |
+| `POST /v2/jobs` | Create a worker-mode job. |
+| `POST /v2/jobs/{job_id}/trigger` | Enqueue work for workers. |
 | gRPC worker stream | Long-lived worker connection. |
 | `worker.queue_name` | Routes jobs to a worker pool. |
 | `worker.concurrency` | Caps parallel work in one worker process. |
@@ -67,11 +67,12 @@ Start the worker with the Strait CLI or SDK worker runtime.
 |---|---|
 | Job stays queued | Confirm worker queue matches job queue. |
 | Worker disconnects | Check gRPC URL, API key, and proxy idle timeouts. |
-| Worker receives no jobs | Confirm project ID and queue name. |
+| Worker receives no jobs | Confirm that the API key belongs to the project of the job, and check the queue name. |
 | Run retries after disconnect | Make the handler idempotent. |
+| Registration answers `AlreadyExists` | The worker ID is in use in another [environment](/concepts/environments#what-a-key-reads). Give this worker its own ID. |
 
 ## Next
 
 - [Run Private Workers](/guides/private-workers)
 - [Private Worker Disconnected](/guides/troubleshooting-private-worker)
-- [Execution Modes](/concepts/execution-modes)
+- [Dispatch Modes](/concepts/execution-modes)

@@ -15,12 +15,12 @@ Use this page when private worker jobs stay queued or worker logs show reconnect
 
 ## 1. Confirm the Queue Name
 
-The job `queue_name` must match the worker `worker.queue_name`.
+The job `queue_name` must be one of the queues of the worker.
 
-Fetch the job and compare its `queue_name` against the `worker.queue_name` in the worker's `strait.json`:
+Fetch the job and compare its `queue_name` against the `queues` the worker passes to `createWorker`:
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID" \
+curl -sS "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq '.queue_name'
 ```
 
@@ -28,7 +28,7 @@ Expected result: the worker drains the same queue as the job.
 
 ## 2. Check Authentication
 
-Confirm the worker uses a valid project API key with worker access.
+Confirm the worker uses an active project API key with the permission `workers:connect`. The worker gets the same error for every key that cannot connect. The server log names the reason: `revoked`, `expired` or `no_worker_scope`.
 
 If the key was rotated or revoked, create a new key and restart the worker.
 
@@ -46,7 +46,7 @@ Allow long-lived HTTP/2 streams between the worker and Strait.
 
 ## 5. Watch Run Recovery
 
-If a worker disconnects while executing a run, Strait reclaims unfinished work after heartbeat expiry and retries according to the job policy.
+If the stream of a worker ends while it executes a run, Strait ends the attempt and retries according to the job policy. If a `gateway` process died, the worker can [connect again and keep its calls](/guides/private-workers#failure-behavior).
 
 Expected result: the run is either completed by a healthy worker or retried.
 
@@ -57,10 +57,13 @@ Expected result: the run is either completed by a healthy worker or retried.
 | Worker connects then disconnects | Proxy timeout or network interruption. |
 | Worker authenticates but claims nothing | Queue mismatch or no matching jobs. |
 | Runs retry after worker exit | Worker stopped during execution. |
-| All workers rejected | API key project or scopes are wrong. |
+| All workers rejected | The API key is of another project, or lacks `workers:connect`. |
+| Rejected with `ERROR_CODE_UPGRADE_REQUIRED` or `ERROR_CODE_VERSION_INVALID` | The SDK is too old. See [Protocol Compatibility](/reference/protocol-compat). |
+| Disconnected with `ERROR_CODE_DRAINING` | The gateway shuts down. This is normal during a deploy: the worker connects to another gateway. |
+| Disconnected with `ERROR_CODE_STREAM_STALLED` | The worker did not read its stream, send heartbeats or refresh its [connection token](/reference/worker-protocol#the-connection-token). |
 
 ## Next
 
 - [Run Private Workers](/guides/private-workers)
-- [Execution Modes](/concepts/execution-modes)
+- [Dispatch Modes](/concepts/execution-modes)
 - [Run Stuck Queued](/guides/troubleshooting-runs-queued)

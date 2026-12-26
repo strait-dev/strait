@@ -1,9 +1,9 @@
-import { Badge } from "@strait/ui/components/badge";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+import { StatusBadge } from "@setluca/ui/components/status-badge";
 import { Link } from "@tanstack/react-router";
-import type { ColumnDef } from "@tanstack/react-table";
+import { BadgeList } from "@/components/common/badge-list";
 import { RelativeTime } from "@/components/common/relative-time";
 import type { WebhookSubscription } from "@/hooks/api/types";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { EyeIcon, TrashIcon } from "@/lib/icons";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
 
@@ -15,7 +15,7 @@ type WebhookColumnActions = {
 
 export const createWebhookColumns = (
   actions: WebhookColumnActions = {}
-): ColumnDef<WebhookSubscription>[] => [
+): AppColumnDef<WebhookSubscription>[] => [
   createSelectColumn<WebhookSubscription>(),
   {
     accessorKey: "webhook_url",
@@ -23,7 +23,7 @@ export const createWebhookColumns = (
     cell: ({ row }) => (
       <Link
         aria-label={`View webhook ${row.original.webhook_url}`}
-        className="block max-w-[300px] truncate font-mono text-xs hover:underline"
+        className="type-id block max-w-[420px] truncate hover:underline"
         params={{ id: row.original.id }}
         to="/app/webhooks/$id"
       >
@@ -32,24 +32,16 @@ export const createWebhookColumns = (
     ),
   },
   {
-    accessorKey: "active",
+    accessorKey: "enabled",
     header: "Status",
     cell: ({ row }) => (
-      <StatusBadge status={row.original.active ? "completed" : "pending"} />
+      <StatusBadge status={row.original.enabled ? "enabled" : "disabled"} />
     ),
   },
   {
     accessorKey: "event_types",
     header: "Events",
-    cell: ({ row }) => (
-      <div className="flex flex-wrap gap-1">
-        {(row.original.event_types ?? []).map((event) => (
-          <Badge key={event} variant="secondary">
-            {event}
-          </Badge>
-        ))}
-      </div>
-    ),
+    cell: ({ row }) => <BadgeList values={row.original.event_types ?? []} />,
   },
   {
     accessorKey: "created_at",

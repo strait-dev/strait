@@ -1,152 +1,126 @@
 ---
 title: "Event Triggers"
-description: "Pause a run or workflow until an external event arrives."
+description: "Rules that start a job, a pipeline or a workflow when an event arrives."
 icon: "bolt"
 ---
 
 ## Common Tasks
 
-- [Configure event triggers](/guides/event-triggers)
+- [Create event sources and webhooks](/guides/webhooks-and-events)
 - [Troubleshoot event triggers](/guides/troubleshooting-event-triggers)
-- [Create event sources](/guides/webhooks-and-events)
+- [Wait for an event inside a run](/concepts/waits)
 
-Event triggers let Strait wait for something outside the current job: a webhook, an approval, a payment status change, or a signal from another system.
+An event trigger is a rule: when an event from this [source](/concepts/event-sources) matches this filter, start this target. The target is a job, a pipeline or a workflow. The payload of the event becomes the payload of the run.
 
-The wait can last minutes, hours, or days without keeping a worker busy.
+<Note>
+An event trigger starts a new run. To hold a run that is already active until something happens, use a [wait](/concepts/waits).
+</Note>
 
-## How It Works
-
-1. A job or workflow creates a wait with an `event_key`.
-2. The run moves to `waiting`.
-3. Your system sends an event with the same key.
-4. Strait resumes the run or workflow with the event payload.
-
-```text
-check-order -> wait-for-approval -> fulfill-order
-                    ^
-                    |
-          POST /v1/events/approval:order_123/send
-```
-
-## Event Keys
-
-An `event_key` identifies the event Strait is waiting for.
-
-Use a key that is unique to the real-world thing you are waiting on:
-
-```text
-approval:order_123
-payment:invoice_456
-aml-check:user_abc123
-```
-
-Keys must be unique while they are waiting. Prefixing keys by type and entity ID is the easiest way to avoid collisions.
-
-## Workflow Waits
-
-Use a `wait_for_event` step when a workflow needs an external signal before moving on.
-
-```json
-{
-  "step_ref": "approval",
-  "type": "wait_for_event",
-  "event_key": "approval:{{payload.order_id}}",
-  "timeout_secs": 86400,
-  "depends_on": ["create-order"]
-}
-```
-
-When the event arrives, Strait completes the wait step and continues the workflow.
-
-## Durable Sleep
-
-Use a `sleep` step when the workflow needs to pause for a known amount of time.
-
-```json
-{
-  "step_ref": "cooldown",
-  "type": "sleep",
-  "sleep_duration": "30m",
-  "depends_on": ["notify"]
-}
-```
-
-Sleep steps are useful for cooling-off periods, reminders, retry-after windows, and delayed follow-ups.
-
-## Waiting from a Job
-
-A job can also pause itself with the SDK run endpoint. This endpoint uses the run token Strait sends to the active job handler, not a project API key.
+## Create an Event Trigger
 
 ```bash
-curl -X POST https://api.strait.dev/sdk/v1/runs/{runID}/wait-for-event \
-  -H "Authorization: Bearer $RUN_TOKEN" \
+curl -X POST http://localhost:8080/v2/event-triggers \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "event_key": "approval:order_123",
-    "timeout_secs": 7200
+    "event_source_id": "esrc_01ma47ahe7fhfrztc0j3r8me8g",
+    "target": { "kind": "job", "id": "job_01ma47ahe9f5y8f1eydvgg26r8" },
+    "filter": { "eq": [["action", "push"]] }
   }'
 ```
 
-When the event arrives, Strait re-queues the run with the event payload available to the handler.
-
-## Sending an Event
-
-Send an event to resolve one waiting key:
-
-```bash
-curl -X POST https://api.strait.dev/v1/events/approval:order_123/send \
-  -H "Authorization: Bearer strait_..." \
-  -H "Content-Type: application/json" \
-  -d '{
-    "payload": {
-      "approved": true,
-      "reviewer": "alice@example.com"
-    }
-  }'
-```
-
-If the same event is sent again with the same payload, Strait treats it as the same result. If the payload is different, Strait returns a conflict.
-
-## Timeouts
-
-Set `timeout_secs` so a run does not wait forever.
-
-When the timeout expires:
-
-| Source | Result |
+| Field | Meaning |
 | :--- | :--- |
-| Workflow step | The step fails and the workflow follows its failure policy. |
-| Job run | The run moves to `timed_out`. |
+| `event_source_id` | The source whose events the trigger looks at. |
+| `target` | What to start: its `kind`, which is `job`, `pipeline` or `workflow`, and its `id`. |
+| `filter` | Which events match. Without it, every event of the source matches. |
+| `enabled` | Whether the trigger is on. |
 
-Use longer timeouts for human approvals and shorter timeouts for machine-to-machine callbacks.
-
-## Canceling a Wait
-
-Cancel a wait when the external work is no longer needed:
+To send other events to another target, or to turn the trigger off:
 
 ```bash
-curl -X DELETE https://api.strait.dev/v1/events/approval:order_123 \
-  -H "Authorization: Bearer strait_..."
+curl -X PATCH http://localhost:8080/v2/event-triggers/evtr_01ma47ahe7fhfrztc0j3r8me8g \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "target": { "kind": "workflow", "id": "wf_01ma47ahe9f5y8f1eydvgg26r8" },
+    "filter": { "eq": [["action", "opened"]] }
+  }'
 ```
 
-## Watching Status
+When two changes of one trigger meet, one of them answers `409`. Read the trigger and send the change again.
 
-List waiting events:
+One source can have several triggers, each with its own target and filter. So one event can start several runs. A source holds at most 100 triggers, disabled ones included. One more is refused with `409` and the code `limit_exceeded`. Set the [`subscriptions_per_source` limit](/configuration/environment-variables#usage-limits) to change the number.
 
-```bash
-curl "https://api.strait.dev/v1/events?status=waiting" \
-  -H "Authorization: Bearer strait_..."
+### Permissions
+
+To create or change a trigger, a key or a person needs `events:write` and the `trigger` permission of the target, such as `pipelines:trigger` or `workflows:trigger`. Turning a trigger off needs only `events:write`. `events:read` lists and reads triggers, and `events:write` alone can delete one.
+
+## Manage Event Triggers
+
+| Operation | Method and path |
+| :--- | :--- |
+| List triggers | `GET /v2/event-triggers` |
+| Create a trigger | `POST /v2/event-triggers` |
+| Read a trigger | `GET /v2/event-triggers/{event_trigger_id}` |
+| Change the filter, the target or `enabled` | `PATCH /v2/event-triggers/{event_trigger_id}` |
+| Delete a trigger | `DELETE /v2/event-triggers/{event_trigger_id}` |
+
+`GET /v2/event-triggers?event_source_id=esrc_...` lists the triggers of one source, and `?target_id=job_...` those that start one target.
+
+Deleting the source or the target deletes the trigger too.
+
+An event trigger belongs to the project, not to the person or key that made it. It goes on starting runs after that person leaves the project or that key is revoked or loses its permissions.
+
+## Filter Expressions
+
+`filter` is a JSON object with up to three lists. Every condition in all of them must hold:
+
+| Key | Condition |
+| :--- | :--- |
+| `eq` | `[path, value]` pairs where the field of the payload equals the value |
+| `ne` | `[path, value]` pairs where the field differs from the value |
+| `has` | paths that the payload must contain |
+
+A path is separated by dots, such as `order.status`.
+
+```json
+{
+  "filter": {
+    "eq": [["action", "push"], ["order.total", "100"]],
+    "has": ["ref"]
+  }
+}
 ```
 
-Stream updates for one event:
+Write every value in the filter as a string. Strait compares a number in the payload by its value, at any size: `"100"` matches `100`, `100.0` and `1e2`, and two large ids that differ only in the last digit are not equal. It compares every other value by its text.
 
-```bash
-curl -N https://api.strait.dev/v1/events/approval:order_123/stream \
-  -H "Authorization: Bearer strait_..."
-```
+A filter that cannot be evaluated matches nothing. The event records that trigger as `rejected` with the reason `filter_error`, and the other triggers are not affected.
+
+<Tip>
+Use filters to send events of different shapes through one source. A source `webhooks` could start one job for `"action": "created"` and another for `"action": "deleted"`.
+</Tip>
+
+A [wait](/concepts/waits#filter-a-wait) takes the same filter expressions, and the same filter gives the same answer in both places.
+
+## What a Started Run Looks Like
+
+A run that an event started has `triggered_by: "event"`. It records the event trigger as its creator, and the trigger records who made it.
+
+A trigger does not start a run while it is disabled, or while its target is paused or disabled. `GET /v2/events/{event_id}` shows what each trigger did with the event.
+
+## Environments
+
+An event trigger is in the environment of its target. A key that is bound to one environment:
+
+- lists the triggers of its environment, and those of the whole project, such as one of a job with no environment;
+- deletes and changes only a trigger that it could have created. A trigger of the whole project answers `403`, and one of another environment answers `404`;
+- gets `404` when it creates a trigger for a target that it could not start.
+
+[Events and Event Sources](/concepts/event-sources) explains which targets such a key starts when it sends an event.
 
 ## Related
 
-- [Workflows](/concepts/workflows)
-- [Durable Workflows](/concepts/durable-workflows)
-- [Event Sources](/concepts/event-sources)
+- [Event Sources](/concepts/event-sources): where events come in.
+- [Waits](/concepts/waits): hold a run until an event arrives.
+- [Schedules](/concepts/scheduling): start a target by the clock.

@@ -16,6 +16,8 @@ import (
 )
 
 func TestReportGenerator_EmptyInput(t *testing.T) {
+	t.Parallel()
+
 	inputDir := t.TempDir()
 	outputDir := t.TempDir()
 
@@ -30,12 +32,10 @@ func TestReportGenerator_EmptyInput(t *testing.T) {
 	require.NoError(t,
 
 		err)
-	assert.True(t, strings.Contains(string(
-		htmlData), "<!DOCTYPE html>",
-	))
-	assert.True(t, strings.Contains(string(
-		htmlData), "Strait Capacity Report",
-	))
+	assert.Contains(t, string(
+		htmlData), "<!DOCTYPE html>")
+	assert.Contains(t, string(
+		htmlData), "Strait Capacity Report")
 
 	// Verify JSON was created and is valid
 	jsonPath := filepath.Join(outputDir, "report.json")
@@ -54,17 +54,18 @@ func TestReportGenerator_EmptyInput(t *testing.T) {
 		report.
 			Summary.
 			OverallVerdict)
-	assert.EqualValues(t, 0,
+	assert.Equal(t, 0,
 
 		report.Summary.
 			MaxThroughput,
 	)
 
 	// Empty input should produce PASS verdict (no failures)
-
 }
 
 func TestReportGenerator_WithThroughputData(t *testing.T) {
+	t.Parallel()
+
 	inputDir := t.TempDir()
 	outputDir := t.TempDir()
 
@@ -112,7 +113,7 @@ func TestReportGenerator_WithThroughputData(t *testing.T) {
 
 		json.Unmarshal(jsonData,
 			&report))
-	assert.EqualValues(t, 500,
+	assert.Equal(t, 500,
 
 		report.
 			Summary.MaxThroughput,
@@ -121,7 +122,7 @@ func TestReportGenerator_WithThroughputData(t *testing.T) {
 		report.
 			Throughput,
 	)
-	assert.EqualValues(t, 600,
+	assert.Equal(t, 600,
 
 		report.
 			Throughput.
@@ -130,10 +131,11 @@ func TestReportGenerator_WithThroughputData(t *testing.T) {
 		Throughput.
 		Steps,
 		3)
-
 }
 
 func TestReportGenerator_BuildSummary(t *testing.T) {
+	t.Parallel()
+
 	rg := &ReportGenerator{}
 
 	tests := []struct {
@@ -192,6 +194,7 @@ func TestReportGenerator_BuildSummary(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			summary := rg.buildSummary(tt.report)
 			assert.Equal(t, tt.
 				wantVerdict,
@@ -209,12 +212,13 @@ func TestReportGenerator_BuildSummary(t *testing.T) {
 				summary.ChaosPassed !=
 					tt.wantChaosPassed,
 			)
-
 		})
 	}
 }
 
 func TestReportGenerator_DiffReport(t *testing.T) {
+	t.Parallel()
+
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 	outputDir := t.TempDir()
@@ -225,7 +229,7 @@ func TestReportGenerator_DiffReport(t *testing.T) {
 
 	writeJSON := func(dir, filename string, v any) {
 		data, _ := json.MarshalIndent(v, "", "  ")
-		os.WriteFile(filepath.Join(dir, filename), data, 0o644)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, filename), data, 0o644))
 	}
 
 	writeJSON(dirA, "throughput_ceiling.json", throughputA)
@@ -261,7 +265,6 @@ func TestReportGenerator_DiffReport(t *testing.T) {
 
 				change.Change,
 			)
-
 		}
 	}
 	assert.True(t, foundThroughput)
@@ -271,13 +274,13 @@ func TestReportGenerator_DiffReport(t *testing.T) {
 	require.NoError(t,
 
 		err)
-	assert.True(t, strings.Contains(string(
-		diffHTML), "Load Test Comparison",
-	))
-
+	assert.Contains(t, string(
+		diffHTML), "Load Test Comparison")
 }
 
 func TestMetricsCollector_StartStop(t *testing.T) {
+	t.Parallel()
+
 	outputDir := t.TempDir()
 
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
@@ -295,10 +298,11 @@ func TestMetricsCollector_StartStop(t *testing.T) {
 
 		mc.Stop(),
 	)
-
 }
 
 func TestMetricsCollector_CollectsGoMetrics(t *testing.T) {
+	t.Parallel()
+
 	outputDir := t.TempDir()
 
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
@@ -339,11 +343,12 @@ func TestMetricsCollector_CollectsGoMetrics(t *testing.T) {
 			Timestamp.
 			IsZero(),
 		)
-
 	}
 }
 
 func TestMetricsCollector_FileRotation(t *testing.T) {
+	t.Parallel()
+
 	outputDir := t.TempDir()
 
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
@@ -384,10 +389,11 @@ func TestMetricsCollector_FileRotation(t *testing.T) {
 	}
 	assert.GreaterOrEqual(t, jsonlCount,
 		2)
-
 }
 
 func TestMetricsCollector_Snapshots(t *testing.T) {
+	t.Parallel()
+
 	outputDir := t.TempDir()
 
 	mc, err := NewMetricsCollector(MetricsCollectorConfig{
@@ -414,8 +420,7 @@ func TestMetricsCollector_Snapshots(t *testing.T) {
 
 	// Get more snapshots - should have grown
 	snaps2 := mc.Snapshots()
-	assert.False(t, len(snaps2) <=
-		len(snaps1))
+	assert.Greater(t, len(snaps2), len(snaps1))
 	require.NoError(t,
 
 		mc.Stop(),
@@ -430,10 +435,11 @@ func TestMetricsCollector_Snapshots(t *testing.T) {
 
 		originalLen,
 	)
-
 }
 
 func TestLatencyTracker_ReservoirSampling(t *testing.T) {
+	t.Parallel()
+
 	lt := newLatencyTracker()
 
 	// Record more than reservoirSize samples
@@ -467,12 +473,12 @@ func TestLatencyTracker_ReservoirSampling(t *testing.T) {
 			4 ||
 		p50 > expectedMedian*
 			4)
-	assert.False(t, p99 <=
-		p50)
-
+	assert.Greater(t, p99, p50)
 }
 
 func TestLatencyTracker_Empty(t *testing.T) {
+	t.Parallel()
+
 	lt := newLatencyTracker()
 
 	assert.Equal(t, time.Duration(0), lt.percentile(50))
@@ -480,6 +486,8 @@ func TestLatencyTracker_Empty(t *testing.T) {
 }
 
 func TestLatencyTracker_SingleSample(t *testing.T) {
+	t.Parallel()
+
 	lt := newLatencyTracker()
 	lt.record(42 * time.Millisecond)
 

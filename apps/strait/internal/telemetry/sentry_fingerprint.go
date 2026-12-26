@@ -13,6 +13,8 @@ import (
 	"strait/internal/domain"
 )
 
+const shortCommitLen = 12
+
 const defaultFingerprintValue = "unknown"
 
 // BuildSentryRelease returns the default release string for Sentry events.
@@ -46,7 +48,7 @@ func sentryFingerprint(event *sentry.Event, hint *sentry.EventHint) []string {
 	if fp := dbFingerprint(err); len(fp) > 0 {
 		return fp
 	}
-	if fp := workflowFingerprint(event); len(fp) > 0 {
+	if fp := pipelineFingerprint(event); len(fp) > 0 {
 		return fp
 	}
 	if fp := domainErrorFingerprint(err); len(fp) > 0 {
@@ -84,45 +86,40 @@ func dbFingerprint(err error) []string {
 	return []string{"db", fallbackFingerprintValue(pgErr.Code), fallbackFingerprintValue(pgErrorObject(pgErr))}
 }
 
-func workflowFingerprint(event *sentry.Event) []string {
-	if event == nil || tagValue(event, string(TagSubsystem)) != SubsystemWorkflow {
+func pipelineFingerprint(event *sentry.Event) []string {
+	if event == nil || tagValue(event, string(TagSubsystem)) != SubsystemPipeline {
 		return nil
 	}
 	stepKind := firstNonEmpty(
 		tagValue(event, "step_type"),
-		latestBreadcrumbDataString(event, "workflow.step", "step_type"),
+		latestBreadcrumbDataString(event, "pipeline.step", "step_type"),
 	)
 	category := firstNonEmpty(
-		tagValue(event, string(TagErrorClass)),
+		tagValue(event, string(TagFailureReason)),
 		tagValue(event, string(TagOperation)),
-		latestBreadcrumbDataString(event, "workflow.step", "status"),
+		latestBreadcrumbDataString(event, "pipeline.step", "status"),
 		event.Message,
 	)
-	return []string{"workflow", fallbackFingerprintValue(stepKind), fallbackFingerprintValue(category)}
+	return []string{"pipeline", fallbackFingerprintValue(stepKind), fallbackFingerprintValue(category)}
 }
 
 func domainErrorFingerprint(err error) []string {
 	if err == nil {
 		return nil
 	}
-	var transitionErr *domain.TransitionError
-	if errors.As(err, &transitionErr) {
-		return []string{"domain.transition", string(transitionErr.From), string(transitionErr.To)}
+	if transitionErr, ok := errors.AsType[*domain.InvalidTransitionError](err); ok {
+		return []string{"domain.transition", transitionErr.From, transitionErr.To}
 	}
-	var statusErr *domain.UnknownStatusError
-	if errors.As(err, &statusErr) {
-		return []string{"domain.unknown_status", string(statusErr.Status)}
+	if valueErr, ok := errors.AsType[*domain.UnknownValueError](err); ok {
+		return []string{"domain.unknown_status", fallbackFingerprintValue(valueErr.Subject)}
 	}
-	var fieldErr *domain.FieldError
-	if errors.As(err, &fieldErr) {
+	if fieldErr, ok := errors.AsType[*domain.FieldError](err); ok {
 		return []string{"domain.field", fallbackFingerprintValue(fieldErr.Field)}
 	}
-	var configErr *domain.ConfigError
-	if errors.As(err, &configErr) {
+	if configErr, ok := errors.AsType[*domain.ConfigError](err); ok {
 		return []string{"domain.config", fallbackFingerprintValue(configErr.Field)}
 	}
-	var endpointErr *domain.EndpointError
-	if errors.As(err, &endpointErr) {
+	if endpointErr, ok := errors.AsType[*domain.EndpointError](err); ok {
 		return []string{"endpoint", NormalizeHTTPStatusClass(endpointErr.StatusCode)}
 	}
 	return nil
@@ -140,7 +137,7 @@ func httpStatusFingerprint(err error) []string {
 	if statusClass == "" || se.GetStatus() < http.StatusInternalServerError {
 		return nil
 	}
-	return []string{"http", statusClass}
+	return []string{schemeHTTP, statusClass}
 }
 
 func pgErrorObject(pgErr *pgconn.PgError) string {
@@ -186,8 +183,8 @@ func fallbackFingerprintValue(value string) string {
 }
 
 func shortCommit(commit string) string {
-	if len(commit) <= 12 {
+	if len(commit) <= shortCommitLen {
 		return commit
 	}
-	return commit[:12]
+	return commit[:shortCommitLen]
 }

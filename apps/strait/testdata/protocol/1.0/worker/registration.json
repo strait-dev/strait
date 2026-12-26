@@ -1,0 +1,37 @@
+{
+  "registration": {
+    "workerId": "worker-1",
+    "name": "Receipts",
+    "queues": ["default", "mail"],
+    "jobSlugs": ["send-receipt"],
+    "sdkVersion": "2.0.0",
+    "sdkLanguage": "typescript",
+    "hostname": "ip-10-0-0-1",
+    "slotsTotal": 8,
+    "slotsAvailable": 6,
+    "inFlightTasks": [
+      {
+        "runId": "run_01h455vb4pex5vsknk084sn02q",
+        "status": "completed",
+        "outputJson": "eyJvayI6dHJ1ZX0=",
+        "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+        "attempt": 1,
+        "claimGeneration": "3",
+        "durationMs": "1200"
+      },
+      {
+        "runId": "run_01h455vb4pex5vsknk084sn02q",
+        "status": "failed",
+        "errorMessage": "card declined",
+        "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+        "attempt": 2,
+        "failureReason": "FAILURE_REASON_NON_RETRYABLE",
+        "claimGeneration": "4"
+      }
+    ],
+    "metadata": {
+      "region": "us-east-1"
+    },
+    "protocolVersion": "1.0"
+  }
+}

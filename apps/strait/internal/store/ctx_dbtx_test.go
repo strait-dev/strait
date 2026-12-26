@@ -7,17 +7,19 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 // fakeTx is a minimal pgx.Tx test double. Only Exec, Query, and QueryRow
-// are implemented — any other method call panics via the nil embedded
+// are implemented; any other method call panics via the nil embedded
 // interface, which is the desired behavior in unit tests (any unexpected
 // call is a test bug).
 type fakeTx struct {
 	pgx.Tx
+
 	execCalls     int
 	queryCalls    int
 	queryRowCalls int
@@ -41,7 +43,7 @@ func (f *fakeTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, 
 	if f.queryFn != nil {
 		return f.queryFn(ctx, sql, args...)
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // The fake answers with nothing on purpose.
 }
 
 func (f *fakeTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
@@ -60,7 +62,7 @@ func (f *fakeTx) Begin(ctx context.Context) (pgx.Tx, error) {
 	return &fakeTx{}, nil
 }
 
-func TestCtxAwareDBTX_NoContext_RoutesToPool(t *testing.T) {
+func TestCtxAwareDBTX_NoContext_RoutesToPool_DB035(t *testing.T) {
 	t.Parallel()
 
 	poolCalls := 0
@@ -134,7 +136,7 @@ func TestCtxAwareDBTX_BeginWithContextUsesAmbientTxSavepoint(t *testing.T) {
 	require.Equal(t, 0, poolBeginCalls)
 }
 
-func TestCtxAwareDBTX_BeginTxWithContextRejectsCustomOptions(t *testing.T) {
+func TestCtxAwareDBTX_BeginTxWithContextRejectsCustomOptions_DB034(t *testing.T) {
 	t.Parallel()
 
 	wrapper := &ctxAwareDBTX{pool: &mockDBTX{}}
@@ -145,7 +147,7 @@ func TestCtxAwareDBTX_BeginTxWithContextRejectsCustomOptions(t *testing.T) {
 		err)
 }
 
-func TestCtxAwareDBTX_ContextsAreIndependent(t *testing.T) {
+func TestCtxAwareDBTX_ContextsAreIndependent_DB036(t *testing.T) {
 	t.Parallel()
 
 	// A single ctxAwareDBTX instance serving two concurrent "requests" with
@@ -166,7 +168,7 @@ func TestCtxAwareDBTX_ContextsAreIndependent(t *testing.T) {
 	ctxA := ContextWithTx(context.Background(), txA)
 	ctxB := ContextWithTx(context.Background(), txB)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	const iters = 50
 	wg.Go(func() {
 		for range iters {
@@ -189,7 +191,7 @@ func TestCtxAwareDBTX_ContextsAreIndependent(t *testing.T) {
 	)
 }
 
-func TestCtxAwareDBTX_TxErrorPropagates(t *testing.T) {
+func TestCtxAwareDBTX_TxErrorPropagates_DB037(t *testing.T) {
 	t.Parallel()
 
 	sentinel := errors.New("tx blew up")

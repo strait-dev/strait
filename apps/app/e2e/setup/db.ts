@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import pg from "pg";
+import { databaseId, newUuid } from "../support/ids";
 
 const E2E_USER_NAME = "E2E Test User";
 
@@ -55,8 +56,10 @@ export async function ensureOrgExists(
   if (existingOrgId) {
     await pool.query(
       `INSERT INTO "member" ("id", "organizationId", "userId", "role", "createdAt")
-       VALUES ($1, $2, $3, 'owner', NOW())
-       ON CONFLICT DO NOTHING`,
+       SELECT $1, $2, $3, 'owner', NOW()
+       WHERE NOT EXISTS (
+         SELECT 1 FROM "member" WHERE "organizationId" = $2 AND "userId" = $3
+       )`,
       [crypto.randomUUID(), existingOrgId, userId]
     );
     await pool.query(
@@ -99,54 +102,58 @@ export async function ensureProjectExists(
   apiURL: string,
   internalSecret: string
 ) {
-  let projectId = existingProjectId;
-
-  if (projectId) {
+  if (
+    existingProjectId &&
+    (await projectExists(existingProjectId, apiURL, internalSecret))
+  ) {
     await pool.query(
       "UPDATE project SET name = $1 WHERE id = $2 AND name = $3",
-      ["Default project", projectId, "Default Project"]
+      ["Default project", existingProjectId, "Default Project"]
     );
+    return existingProjectId;
+  }
+
+  // The Go service generates the project id.
+  const createdId = await createApiProject(orgId, apiURL, internalSecret);
+  if (!createdId) {
+    console.warn(
+      `Project not synced to Go API. Data-seeded tests will fail. Ensure backend is running at ${apiURL}`
+    );
+  }
+  const projectId = createdId ?? existingProjectId ?? crypto.randomUUID();
+  const projectSlug = `project-${projectId.slice(0, 8)}`;
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS project (
+      id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+      organization_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      created_by TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE(organization_id, slug)
+    )
+  `);
+
+  if (existingProjectId) {
+    await pool.query("UPDATE project SET id = $1 WHERE id = $2", [
+      projectId,
+      existingProjectId,
+    ]);
   } else {
-    projectId = crypto.randomUUID();
-    const projectSlug = `project-${projectId.slice(0, 8)}`;
-
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS project (
-        id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
-        organization_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        slug TEXT NOT NULL,
-        description TEXT DEFAULT '',
-        created_by TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        UNIQUE(organization_id, slug)
-      )
-    `);
-
     await pool.query(
       `INSERT INTO project (id, organization_id, name, slug, created_by)
        VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
       [projectId, orgId, "Default project", projectSlug, userId]
     );
-
-    await pool.query(
-      `UPDATE "user" SET "activeProjectId" = $1 WHERE "id" = $2`,
-      [projectId, userId]
-    );
   }
 
-  const synced = await syncProjectToApi(
+  await pool.query(`UPDATE "user" SET "activeProjectId" = $1 WHERE "id" = $2`, [
     projectId,
-    orgId,
-    apiURL,
-    internalSecret
-  );
-  if (!synced) {
-    console.warn(
-      `Project not synced to Go API. Data-seeded tests will fail. Ensure backend is running at ${apiURL}`
-    );
-  }
+    userId,
+  ]);
 
   return projectId;
 }
@@ -188,16 +195,56 @@ export async function ensureLimitedMemberExists(
   return user;
 }
 
+/**
+ * Tells the API who is in the organization, as the dashboard does on every
+ * change. The rows above are written past the dashboard, so it did not.
+ */
+export async function syncOrgMembers(
+  pool: pg.Pool,
+  orgId: string,
+  apiURL: string,
+  internalSecret: string
+) {
+  const { rows } = await pool.query<{
+    user_id: string;
+    role: string;
+    read_at: Date;
+  }>(
+    `SELECT "userId" AS user_id, "role" AS role, now() AS read_at
+     FROM "member" WHERE "organizationId" = $1`,
+    [orgId]
+  );
+  const res = await fetch(
+    `${apiURL}/v2/instance/organizations/${orgId}/members`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-Secret": internalSecret,
+      },
+      body: JSON.stringify({
+        members: rows.map(({ user_id, role }) => ({ user_id, role })),
+        read_at: rows[0].read_at.toISOString(),
+      }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(
+      `The API did not take the members: ${res.status} ${await res.text()}`
+    );
+  }
+}
+
 export async function ensureProjectRbacExists(
   pool: pg.Pool,
   projectId: string,
   ownerUserId: string,
   limitedUserId: string
 ) {
-  const ownerRoleId = `e2e-owner-${projectId}`;
-  const limitedRoleId = `e2e-limited-${projectId}`;
-
-  await pool.query(
+  const project = databaseId(projectId);
+  // Role ids are uuids and are assigned by the server's table when the role is
+  // new, so the id comes back from the upsert.
+  const ownerRole = await pool.query<{ id: string }>(
     `
       INSERT INTO project_roles (
         id, project_id, name, description, permissions, is_system
@@ -206,11 +253,13 @@ export async function ensureProjectRbacExists(
       ON CONFLICT (project_id, name) DO UPDATE SET
         permissions = EXCLUDED.permissions,
         updated_at = NOW()
+      RETURNING id
     `,
-    [ownerRoleId, projectId, ["*"]]
+    [newUuid(), project, ["*"]]
   );
+  const ownerRoleId = ownerRole.rows[0].id;
 
-  await pool.query(
+  const limitedRole = await pool.query<{ id: string }>(
     `
       INSERT INTO project_roles (
         id, project_id, name, description, permissions, is_system
@@ -219,22 +268,29 @@ export async function ensureProjectRbacExists(
       ON CONFLICT (project_id, name) DO UPDATE SET
         permissions = EXCLUDED.permissions,
         updated_at = NOW()
+      RETURNING id
     `,
     [
-      limitedRoleId,
-      projectId,
+      newUuid(),
+      project,
       [
         "jobs:read",
         "runs:read",
-        "workflows:read",
+        "pipelines:read",
         "webhooks:read",
         "stats:read",
         "projects:read",
-        "dlq:read",
-        "outbox:read",
+        "dead-letters:read",
+        "workflows:read",
+        "schedules:read",
+        "events:read",
+        "approvals:read",
+        "log-drains:read",
+        "usage:read",
       ],
     ]
   );
+  const limitedRoleId = limitedRole.rows[0].id;
 
   await pool.query(
     `
@@ -246,7 +302,7 @@ export async function ensureProjectRbacExists(
         role_id = EXCLUDED.role_id,
         granted_by = EXCLUDED.granted_by
     `,
-    [crypto.randomUUID(), projectId, ownerUserId, ownerRoleId]
+    [newUuid(), project, ownerUserId, ownerRoleId]
   );
 
   await pool.query(
@@ -259,44 +315,38 @@ export async function ensureProjectRbacExists(
         role_id = EXCLUDED.role_id,
         granted_by = EXCLUDED.granted_by
     `,
-    [crypto.randomUUID(), projectId, limitedUserId, limitedRoleId, ownerUserId]
+    [newUuid(), project, limitedUserId, limitedRoleId, ownerUserId]
   );
 }
 
-async function syncProjectToApi(
-  projectId: string,
+async function createApiProject(
   orgId: string,
   apiURL: string,
   internalSecret: string
-) {
+): Promise<string | null> {
   if (!internalSecret) {
-    return false;
+    return null;
   }
 
   try {
-    const res = await fetch(`${apiURL}/v1/projects`, {
+    const res = await fetch(`${apiURL}/v2/projects`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Internal-Secret": internalSecret,
       },
       body: JSON.stringify({
-        id: projectId,
-        org_id: orgId,
+        organization_id: orgId,
         name: "Default project",
       }),
     });
-    if (res.ok || res.status === 409) {
-      return true;
+    if (!res.ok) {
+      return null;
     }
-
-    if (res.status === 402) {
-      return await projectExists(projectId, apiURL, internalSecret);
-    }
-
-    return false;
+    const created = (await res.json()) as { id: string };
+    return created.id;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -306,7 +356,7 @@ async function projectExists(
   internalSecret: string
 ) {
   try {
-    const res = await fetch(`${apiURL}/v1/projects/${projectId}`, {
+    const res = await fetch(`${apiURL}/v2/projects/${projectId}`, {
       headers: {
         "X-Internal-Secret": internalSecret,
         "X-Project-Id": projectId,

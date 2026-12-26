@@ -10,8 +10,8 @@ import {
   ensureProjectExists,
   ensureProjectRbacExists,
   ensureUserExists,
+  syncOrgMembers,
 } from "./setup/db";
-import { ensureUnlimitedE2EPlan } from "./support/auth-db";
 import { loadE2EEnv } from "./support/env";
 import {
   fakeEndpointContextPath,
@@ -80,8 +80,8 @@ export default async function globalSetup() {
         orgId,
         projectId
       );
+      await syncOrgMembers(pool, orgId, apiURL, internalSecret);
       await ensureProjectRbacExists(pool, projectId, user.id, limitedUser.id);
-      await ensureUnlimitedE2EPlan(orgId);
 
       fs.mkdirSync("playwright/.auth", { recursive: true });
       fs.writeFileSync(

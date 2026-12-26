@@ -6,12 +6,13 @@ import (
 	"context"
 	"testing"
 
-	"strait/internal/domain"
-	"strait/internal/store"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/testutil"
 )
 
 // RLS isolation integration tests.
@@ -75,14 +76,13 @@ func runAsProject(t *testing.T, ctx context.Context, projectID string, commit bo
 	fn(q)
 	if commit {
 		require.NoError(t, tx.Commit(ctx))
-
 	}
 }
 
 // countAsProject runs a raw COUNT query under a tenant context so tests
 // can assert row visibility without depending on a specific store method
 // supporting the table. Drops to the strait_app role for the same reason
-// as runAsProject — see that function's comment for the full rationale.
+// as runAsProject; see that function's comment for the full rationale.
 func countAsProject(t *testing.T, ctx context.Context, pool *pgxpool.Pool, projectID, sqlQuery string, args ...any) int {
 	t.Helper()
 	tx, err := pool.Begin(ctx)
@@ -114,8 +114,8 @@ func TestRLS_Jobs_CrossTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-a-" + newID()
-	projB := "project-rls-b-" + newID()
+	projA := testutil.ID("project-rls-a-" + newID())
+	projB := testutil.ID("project-rls-b-" + newID())
 
 	var jobA, jobB *domain.Job
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
@@ -127,33 +127,30 @@ func TestRLS_Jobs_CrossTenantIsolation(t *testing.T) {
 
 	// Query as A: only A's job visible.
 	runAsProject(t, ctx, projA, false, func(q *store.Queries) {
-		jobs, err := q.ListJobs(ctx, projA, 100, nil)
+		jobs, err := q.ListJobs(ctx, scopedProject(projA), 100, nil)
 		require.NoError(t, err)
 		require.Len(t, jobs, 1)
 		require.Equal(t, jobA.ID,
 
 			jobs[0].
 				ID)
-
 	})
 
 	// Query as B: only B's job visible.
 	runAsProject(t, ctx, projB, false, func(q *store.Queries) {
-		jobs, err := q.ListJobs(ctx, projB, 100, nil)
+		jobs, err := q.ListJobs(ctx, scopedProject(projB), 100, nil)
 		require.NoError(t, err)
 		require.Len(t, jobs, 1)
 		require.Equal(t, jobB.ID,
 
 			jobs[0].
 				ID)
-
 	})
 
 	// Cross-tenant direct lookup: project A asks for job B's ID.
 	runAsProject(t, ctx, projA, false, func(q *store.Queries) {
 		_, err := q.GetJob(ctx, jobB.ID)
 		require.Error(t, err)
-
 	})
 }
 
@@ -161,8 +158,8 @@ func TestRLS_JobRuns_CrossTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-runs-a-" + newID()
-	projB := "project-rls-runs-b-" + newID()
+	projA := testutil.ID("project-rls-runs-a-" + newID())
+	projB := testutil.ID("project-rls-runs-b-" + newID())
 
 	var jobA, jobB *domain.Job
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
@@ -170,29 +167,25 @@ func TestRLS_JobRuns_CrossTenantIsolation(t *testing.T) {
 		run := baseRun(jobA, newID())
 		require.NoError(t, q.CreateRun(ctx,
 			run))
-
 	})
 	runAsProject(t, ctx, projB, true, func(q *store.Queries) {
 		jobB = mustCreateJob(t, ctx, q, projB)
 		run := baseRun(jobB, newID())
 		require.NoError(t, q.CreateRun(ctx,
 			run))
-
 	})
 
 	runAsProject(t, ctx, projA, false, func(q *store.Queries) {
 		runs, err := q.ListRunsByJob(ctx, jobA.ID, 100, 0)
 		require.NoError(t, err)
 		require.Len(t, runs, 1)
-
 	})
 
 	// Cross-tenant: project A asking for job B's runs returns empty.
 	runAsProject(t, ctx, projA, false, func(q *store.Queries) {
 		runs, err := q.ListRunsByJob(ctx, jobB.ID, 100, 0)
 		require.NoError(t, err)
-		require.Len(t, runs, 0)
-
+		require.Empty(t, runs)
 	})
 }
 
@@ -202,8 +195,8 @@ func TestRLS_AuditEvents_CrossTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-audit-a-" + newID()
-	projB := "project-rls-audit-b-" + newID()
+	projA := testutil.ID("project-rls-audit-a-" + newID())
+	projB := testutil.ID("project-rls-audit-b-" + newID())
 
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
 		ev := &domain.AuditEvent{
@@ -214,8 +207,7 @@ func TestRLS_AuditEvents_CrossTenantIsolation(t *testing.T) {
 			ResourceType: "job",
 			ResourceID:   newID(),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
-
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 	})
 	runAsProject(t, ctx, projB, true, func(q *store.Queries) {
 		ev := &domain.AuditEvent{
@@ -226,26 +218,24 @@ func TestRLS_AuditEvents_CrossTenantIsolation(t *testing.T) {
 			ResourceType: "job",
 			ResourceID:   newID(),
 		}
-		require.NoError(t, q.CreateAuditEvent(ctx, ev))
-
+		require.NoError(t, q.AppendAuditEvents(ctx, ev))
 	})
 
-	got := countAsProject(t, ctx, testDB.Pool, projA, `SELECT COUNT(*) FROM audit_events`)
-	require.EqualValues(t, 1, got)
-
+	got := countAsProject(t, ctx, testDB.Pool, projA, `SELECT COUNT(*) FROM record_entries`)
+	require.Equal(t, 1, got)
 }
 
 func TestRLS_LogDrains_CrossTenantIsolation(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-drains-a-" + newID()
-	projB := "project-rls-drains-b-" + newID()
+	projA := testutil.ID("project-rls-drains-a-" + newID())
+	projB := testutil.ID("project-rls-drains-b-" + newID())
 
 	runAsProject(t, ctx, projA, true, func(_ *store.Queries) {
 		if _, err := testDB.Pool.Exec(ctx,
 			`INSERT INTO log_drains (id, project_id, name, drain_type, endpoint_url) VALUES ($1, $2, $3, $4, $5)`,
-			"drain-"+newID(), projA, "a-drain", "http", "https://a.example.com",
+			testutil.ID("drain-"+newID()), projA, "a-drain", "http", "https://a.example.com",
 		); err != nil {
 			require.Failf(t, "test failure",
 
@@ -255,7 +245,7 @@ func TestRLS_LogDrains_CrossTenantIsolation(t *testing.T) {
 	runAsProject(t, ctx, projB, true, func(_ *store.Queries) {
 		if _, err := testDB.Pool.Exec(ctx,
 			`INSERT INTO log_drains (id, project_id, name, drain_type, endpoint_url) VALUES ($1, $2, $3, $4, $5)`,
-			"drain-"+newID(), projB, "b-drain", "http", "https://b.example.com",
+			testutil.ID("drain-"+newID()), projB, "b-drain", "http", "https://b.example.com",
 		); err != nil {
 			require.Failf(t, "test failure",
 
@@ -265,23 +255,22 @@ func TestRLS_LogDrains_CrossTenantIsolation(t *testing.T) {
 
 	countA := countAsProject(t, ctx, testDB.Pool, projA, `SELECT COUNT(*) FROM log_drains`)
 	countB := countAsProject(t, ctx, testDB.Pool, projB, `SELECT COUNT(*) FROM log_drains`)
-	require.EqualValues(t, 1, countA)
-	require.EqualValues(t, 1, countB)
-
+	require.Equal(t, 1, countA)
+	require.Equal(t, 1, countB)
 }
 
-func TestRLS_JobMemory_CrossTenantIsolation(t *testing.T) {
+func TestRLS_JobMemory_CrossTenantIsolation_RUNS249(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-mem-a-" + newID()
-	projB := "project-rls-mem-b-" + newID()
+	projA := testutil.ID("project-rls-mem-a-" + newID())
+	projB := testutil.ID("project-rls-mem-b-" + newID())
 
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
 		job := mustCreateJob(t, ctx, q, projA)
 		if _, err := testDB.Pool.Exec(ctx,
 			`INSERT INTO job_memory (id, job_id, project_id, memory_key, value) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-			"mem-"+newID(), job.ID, projA, "k", `"v-a"`,
+			testutil.ID("mem-"+newID()), job.ID, projA, "k", `"v-a"`,
 		); err != nil {
 			require.Failf(t, "test failure",
 
@@ -292,7 +281,7 @@ func TestRLS_JobMemory_CrossTenantIsolation(t *testing.T) {
 		job := mustCreateJob(t, ctx, q, projB)
 		if _, err := testDB.Pool.Exec(ctx,
 			`INSERT INTO job_memory (id, job_id, project_id, memory_key, value) VALUES ($1, $2, $3, $4, $5::jsonb)`,
-			"mem-"+newID(), job.ID, projB, "k", `"v-b"`,
+			testutil.ID("mem-"+newID()), job.ID, projB, "k", `"v-b"`,
 		); err != nil {
 			require.Failf(t, "test failure",
 
@@ -301,8 +290,7 @@ func TestRLS_JobMemory_CrossTenantIsolation(t *testing.T) {
 	})
 
 	countA := countAsProject(t, ctx, testDB.Pool, projA, `SELECT COUNT(*) FROM job_memory`)
-	require.EqualValues(t, 1, countA)
-
+	require.Equal(t, 1, countA)
 }
 
 // Transitive policy: job_slo_evaluations isolates via parent job_slos.
@@ -311,8 +299,8 @@ func TestRLS_JobSLOEvaluations_ViaParentJobSLO(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-slo-a-" + newID()
-	projB := "project-rls-slo-b-" + newID()
+	projA := testutil.ID("project-rls-slo-a-" + newID())
+	projB := testutil.ID("project-rls-slo-b-" + newID())
 
 	// Seed the jobs, job_slos, and job_slo_evaluations via the pool
 	// (superuser path, bypasses RLS) in a single committed sequence.
@@ -324,7 +312,7 @@ func TestRLS_JobSLOEvaluations_ViaParentJobSLO(t *testing.T) {
 	jobA := mustCreateJob(t, ctx, q, projA)
 	jobB := mustCreateJob(t, ctx, q, projB)
 
-	sloA := "slo-" + newID()
+	sloA := testutil.ID("slo-" + newID())
 	if _, err := testDB.Pool.Exec(ctx,
 		`INSERT INTO job_slos (id, job_id, project_id, metric, target, window_hours) VALUES ($1, $2, $3, $4, $5, $6)`,
 		sloA, jobA.ID, projA, "success_rate", 0.99, 24,
@@ -335,14 +323,14 @@ func TestRLS_JobSLOEvaluations_ViaParentJobSLO(t *testing.T) {
 	}
 	if _, err := testDB.Pool.Exec(ctx,
 		`INSERT INTO job_slo_evaluations (id, slo_id, current_value, budget_remaining) VALUES ($1, $2, $3, $4)`,
-		"eval-"+newID(), sloA, 0.98, 0.95,
+		testutil.ID("eval-"+newID()), sloA, 0.98, 0.95,
 	); err != nil {
 		require.Failf(t, "test failure",
 
 			"insert eval A: %v", err)
 	}
 
-	sloB := "slo-" + newID()
+	sloB := testutil.ID("slo-" + newID())
 	if _, err := testDB.Pool.Exec(ctx,
 		`INSERT INTO job_slos (id, job_id, project_id, metric, target, window_hours) VALUES ($1, $2, $3, $4, $5, $6)`,
 		sloB, jobB.ID, projB, "success_rate", 0.99, 24,
@@ -353,7 +341,7 @@ func TestRLS_JobSLOEvaluations_ViaParentJobSLO(t *testing.T) {
 	}
 	if _, err := testDB.Pool.Exec(ctx,
 		`INSERT INTO job_slo_evaluations (id, slo_id, current_value, budget_remaining) VALUES ($1, $2, $3, $4)`,
-		"eval-"+newID(), sloB, 0.97, 0.90,
+		testutil.ID("eval-"+newID()), sloB, 0.97, 0.90,
 	); err != nil {
 		require.Failf(t, "test failure",
 
@@ -367,11 +355,10 @@ func TestRLS_JobSLOEvaluations_ViaParentJobSLO(t *testing.T) {
 	// tx with app.current_project_id bound, so the policy actually
 	// enforces.
 	got := countAsProject(t, ctx, testDB.Pool, projA, `SELECT COUNT(*) FROM job_slo_evaluations`)
-	require.EqualValues(t, 1, got)
+	require.Equal(t, 1, got)
 
 	gotB := countAsProject(t, ctx, testDB.Pool, projB, `SELECT COUNT(*) FROM job_slo_evaluations`)
-	require.EqualValues(t, 1, gotB)
-
+	require.Equal(t, 1, gotB)
 }
 
 // webhook_deliveries: project_id populated via COALESCE at insert time.
@@ -380,8 +367,8 @@ func TestRLS_WebhookDeliveries_ProjectIDBackfilledViaFK(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-wd-a-" + newID()
-	projB := "project-rls-wd-b-" + newID()
+	projA := testutil.ID("project-rls-wd-a-" + newID())
+	projB := testutil.ID("project-rls-wd-b-" + newID())
 
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
 		job := mustCreateJob(t, ctx, q, projA)
@@ -398,7 +385,6 @@ func TestRLS_WebhookDeliveries_ProjectIDBackfilledViaFK(t *testing.T) {
 		}
 		require.NoError(t, q.CreateWebhookDelivery(ctx,
 			d))
-
 	})
 	runAsProject(t, ctx, projB, true, func(q *store.Queries) {
 		job := mustCreateJob(t, ctx, q, projB)
@@ -415,18 +401,16 @@ func TestRLS_WebhookDeliveries_ProjectIDBackfilledViaFK(t *testing.T) {
 		}
 		require.NoError(t, q.CreateWebhookDelivery(ctx,
 			d))
-
 	})
 
 	countA := countAsProject(t, ctx, testDB.Pool, projA, `SELECT COUNT(*) FROM webhook_deliveries`)
 	countB := countAsProject(t, ctx, testDB.Pool, projB, `SELECT COUNT(*) FROM webhook_deliveries`)
-	require.EqualValues(t, 1, countA)
-	require.EqualValues(t, 1, countB)
-
+	require.Equal(t, 1, countA)
+	require.Equal(t, 1, countB)
 }
 
 // Multi-query in one request: the fix target. This is the test that
-// would have FAILED against the pre-fix store — set_config's transaction-
+// would have FAILED against the pre-fix store: set_config's transaction-
 // local setting was lost between each pool.Exec. Now every store call
 // inside the same tx sees the same project context.
 
@@ -434,8 +418,8 @@ func TestRLS_MultipleQueriesInOneTx_ShareProjectContext(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 
-	projA := "project-rls-multi-" + newID()
-	projB := "project-rls-multi-b-" + newID()
+	projA := testutil.ID("project-rls-multi-" + newID())
+	projB := testutil.ID("project-rls-multi-b-" + newID())
 
 	runAsProject(t, ctx, projA, true, func(q *store.Queries) {
 		mustCreateJob(t, ctx, q, projA)
@@ -450,7 +434,7 @@ func TestRLS_MultipleQueriesInOneTx_ShareProjectContext(t *testing.T) {
 	// was lost after the first ListJobs and the second call would return
 	// everything via the escape hatch.
 	runAsProject(t, ctx, projA, false, func(q *store.Queries) {
-		firstA, err := q.ListJobs(ctx, projA, 100, nil)
+		firstA, err := q.ListJobs(ctx, scopedProject(projA), 100, nil)
 		require.NoError(t, err)
 		require.Len(t, firstA,
 			2,
@@ -458,19 +442,18 @@ func TestRLS_MultipleQueriesInOneTx_ShareProjectContext(t *testing.T) {
 
 		// Sanity check: listing project B from inside project A's tx
 		// should also be empty because the B rows are not visible.
-		b, err := q.ListJobs(ctx, projB, 100, nil)
+		b, err := q.ListJobs(ctx, scopedProject(projB), 100, nil)
 		require.NoError(t, err)
-		require.Len(t, b, 0)
+		require.Empty(t, b)
 
-		secondA, err := q.ListJobs(ctx, projA, 100, nil)
+		secondA, err := q.ListJobs(ctx, scopedProject(projA), 100, nil)
 		require.NoError(t, err)
 		require.Len(t, secondA,
 
 			2)
-
 	})
 }
 
 // Sanity: pgx.Tx does satisfy store.DBTX so we can use store.New(tx).
 
-var _ store.DBTX = (pgx.Tx)(nil)
+var _ store.DBTX = pgx.Tx(nil)

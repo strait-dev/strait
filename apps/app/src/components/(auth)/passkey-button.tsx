@@ -1,7 +1,7 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+import { Button } from "@setluca/ui/components/button";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useState } from "react";
 import { getPostHog } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
@@ -32,7 +32,8 @@ const PasskeyButton = ({ disabled }: PasskeyButtonProps) => {
         });
         toast.error(
           String(
-            result.error.message ?? "Passkey sign in failed. Please try again."
+            result.error.message ??
+              "Unable to sign in with the passkey. Try again."
           )
         );
       }
@@ -41,7 +42,7 @@ const PasskeyButton = ({ disabled }: PasskeyButtonProps) => {
         operation: "passkey",
         provider: "passkey",
       });
-      toast.error("Passkey sign in failed. Please try again.");
+      toast.error("Unable to sign in with the passkey. Try again.");
     }
     setIsLoading(false);
   };
@@ -51,7 +52,7 @@ const PasskeyButton = ({ disabled }: PasskeyButtonProps) => {
       className="w-full"
       disabled={disabled || isLoading}
       onClick={handlePasskeySignIn}
-      variant="secondary-outline"
+      variant="outline"
     >
       {isLoading ? (
         <Spinner />

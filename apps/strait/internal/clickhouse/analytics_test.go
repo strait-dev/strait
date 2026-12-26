@@ -12,23 +12,23 @@ import (
 func TestNewAnalyticsStore(t *testing.T) {
 	t.Parallel()
 
-	store := NewAnalyticsStore(nil, nil)
-	require.NotNil(t, store)
+	st := NewAnalyticsStore(nil, nil)
+	require.NotNil(t, st)
 	assert.Nil(t,
-		store.client,
+		st.client,
 	)
 	assert.Nil(t,
-		store.pgFallback,
+		st.live,
 	)
 }
 
-func TestNewAnalyticsStore_WithPgFallback(t *testing.T) {
+func TestNewAnalyticsStore_WithLiveCounter(t *testing.T) {
 	t.Parallel()
 
-	mock := &mockPgHealthQuerier{}
-	store := NewAnalyticsStore(nil, mock)
-	require.NotNil(t, store.
-		pgFallback,
+	mock := &mockLiveCounter{}
+	st := NewAnalyticsStore(nil, mock)
+	require.NotNil(t, st.
+		live,
 	)
 }
 
@@ -57,18 +57,18 @@ func TestIsShortPeriod(t *testing.T) {
 	}
 }
 
-// mockPgHealthQuerier implements PgHealthQuerier for testing.
-type mockPgHealthQuerier struct {
+// mockLiveCounter implements LiveCounter for testing.
+type mockLiveCounter struct {
 	totalJobs  int
 	activeJobs int
 	queueDepth int
 }
 
-func (m *mockPgHealthQuerier) CountJobs(_ context.Context, _ string) (int, int, error) {
+func (m *mockLiveCounter) CountJobs(_ context.Context, _ string) (total, enabled int, err error) {
 	return m.totalJobs, m.activeJobs, nil
 }
 
-func (m *mockPgHealthQuerier) QueueDepth(_ context.Context, _ string) (int, error) {
+func (m *mockLiveCounter) QueueDepth(_ context.Context, _ string) (int, error) {
 	return m.queueDepth, nil
 }
 

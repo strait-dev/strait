@@ -18,13 +18,13 @@ import (
 func TestWorkerSentryScopeAttachesDispatchRequestContext(t *testing.T) {
 	t.Parallel()
 
-	exec := &Executor{mode: "worker", defaultRegion: "iad", version: "test-version"}
+	exec := &Executor{mode: "engine", defaultRegion: "iad", version: "test-version"}
 	run := &domain.JobRun{
 		ID:          "run-1",
 		JobID:       "job-1",
 		ProjectID:   "proj-1",
 		Attempt:     2,
-		Status:      domain.StatusExecuting,
+		Status:      domain.RunStateRunning,
 		TriggeredBy: domain.TriggerManual,
 		CreatedBy:   "user-1",
 		Metadata: map[string]string{
@@ -44,7 +44,7 @@ func TestWorkerSentryScopeAttachesDispatchRequestContext(t *testing.T) {
 
 	wantTags := map[string]string{
 		string(telemetry.TagSubsystem): "worker",
-		string(telemetry.TagMode):      "worker",
+		string(telemetry.TagMode):      "engine",
 		string(telemetry.TagRegion):    "iad",
 		string(telemetry.TagVersion):   "test-version",
 		string(telemetry.TagRunID):     "run-1",
@@ -93,13 +93,13 @@ func TestWorkerSentryCaptureContract(t *testing.T) {
 		"status_code":   503,
 	})
 
-	exec := &Executor{mode: "worker", defaultRegion: "iad", version: "test-version"}
+	exec := &Executor{mode: "engine", defaultRegion: "iad", version: "test-version"}
 	run := &domain.JobRun{
 		ID:          "run-1",
 		JobID:       "job-1",
 		ProjectID:   "proj-1",
 		Attempt:     2,
-		Status:      domain.StatusExecuting,
+		Status:      domain.RunStateRunning,
 		TriggeredBy: domain.TriggerManual,
 		CreatedBy:   "user-1",
 		Metadata: map[string]string{
@@ -128,7 +128,7 @@ func TestWorkerSentryCaptureContract(t *testing.T) {
 
 	wantTags := map[string]string{
 		string(telemetry.TagSubsystem): "worker",
-		string(telemetry.TagMode):      "worker",
+		string(telemetry.TagMode):      "engine",
 		string(telemetry.TagRegion):    "iad",
 		string(telemetry.TagVersion):   "test-version",
 		string(telemetry.TagRunID):     "run-1",
@@ -195,7 +195,7 @@ func TestAddWorkerRunBreadcrumbSkipsWorkWithoutHub(t *testing.T) {
 			JobID:         "job-1",
 			ProjectID:     "proj-1",
 			Attempt:       2,
-			Status:        domain.StatusExecuting,
+			Status:        domain.RunStateRunning,
 			ExecutionMode: domain.ExecutionModeHTTP,
 		},
 		&domain.Job{Version: 3, EnvironmentID: "env-1"},

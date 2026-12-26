@@ -1,0 +1,128 @@
+package store
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// engineUnscopedReads lists the store reads, by package, that the engine, the
+// worker, the scheduler and the gRPC server still call without a scope. A read
+// by an id before the project is known, or a background loop across projects,
+// is the only reason to be listed. Every other read of these packages goes
+// through a scoped method, because a scope turns a row of another project into
+// "not found".
+var engineUnscopedReads = map[string]string{
+	"workers.GetAPIKeyByHash":                               "a secret finds the tenant before the caller has a project",
+	"workers.GetOpenWorkerTaskByAssignment":                 "filters on the worker id and the project id the stream authenticated as",
+	"workers.GetOpenWorkerTaskByRunID":                      "filters on the project id the stream authenticated as",
+	"workers.GetRunsByIDs":                                  "recovery: run ids of a lost worker's open tasks, re-enqueued by the disconnect handler and the sweep",
+	"scheduler.CountActiveRunsForJob":                       "keyed by a job the caller loaded through its project scope",
+	"scheduler.CountProjectActiveRuns":                      "binds the project id as a string",
+	"scheduler.CountProjectQueuedRuns":                      "binds the project id as a string",
+	"scheduler.CountRunningPipelineRuns":                    "keyed by a pipeline the caller already loaded",
+	"scheduler.CountRunsForJobSince":                        "keyed by a job the caller loaded through its project scope",
+	"scheduler.GetCronFireRunID":                            "filters on the project id of the schedule the leader holds",
+	"scheduler.GetJob":                                      "platform loop: the reaper and cron paths read the job of a row of any project",
+	"scheduler.GetJobHealthStatsForWindows":                 "platform loop: the SLO evaluator reads the windows of every project",
+	"scheduler.GetPlanBaseline":                             "reads no tenant row",
+	"scheduler.GetRun":                                      "platform loop: the reaper reads the run of an outbox row it holds the id of",
+	"scheduler.GetRunsByIDs":                                "platform loop: the reaper reads terminal job runs of orphaned steps",
+	"scheduler.ListAllJobSLOs":                              "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListAuditEventsDeadletterWithAttempts":       "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListDLQDepthByJob":                           "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListDueDebouncePending":                      "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListEnabledNotificationChannelsByProjectIDs": "binds the project ids of the rows the loop holds",
+	"scheduler.ListExpiredRuns":                             "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListFlushableBatches":                        "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListJobSLOs":                                 "keyed by a job the caller loaded",
+	"scheduler.ListJobSLOsByJobIDs":                         "platform loop: the wake pass reads the objectives of many jobs",
+	"scheduler.ListOrphanedStepRuns":                        "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListOutboxHistoryPartitions":                 "reads no tenant row",
+	"scheduler.ListQueueDepthByJob":                         "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListReceivedEventTriggersWithStaleSteps":     "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListStaleRuns":                               "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListStalledPipelineRuns":                     "platform loop: reads rows of every project and takes no request scope",
+	"scheduler.ListWaitingStepRunsWithoutWait":              "platform loop: reads rows of every project and takes no request scope",
+	"worker.GetEndpointHealthScore":                         "binds the endpoint key, which holds the project id",
+	"worker.GetRun":                                         "bootstrap: the queue hands the worker a run id and the run names the project",
+	"pipelines.GetEventPayload":                             "timer path: the event a wait may take, chosen by a read that held both to one project",
+	"pipelines.ListEventCandidates":                         "timer path: waits of due timers of any project; each wait meets only the events of its own project",
+	"pipelines.GetRun":                                      "bootstrap: the job run of a step or trigger names its project",
+	"pipelines.GetRunsByIDs":                                "timer path: job runs of due triggers, before their project is known",
+	"pipelines.GetPipeline":                                 "trigger with no project on the call (internal secret), read by id before the project is known",
+	"pipelines.GetPipelineRun":                              "bootstrap: the run row names the project every later read is scoped to",
+	"pipelines.ListDependentsByDependencyJob":               "dependency release: the job of a finished run, whose project the run already carries",
+	"pipelines.ListRunsWithSatisfiedDependencies":           "dependency release: decides the waiting runs it was just given",
+	"pipelines.ListUnhandledTimers":                         "timer driver: counts by kind, over every project, the due timers it cannot fire",
+	"pipelines.ListWaitingRunsByJobIDs":                     "dependency release: run ids of jobs the finished run already scoped",
+	"pipelines.ListPipelineStepRunsByIDs":                   "bootstrap: ended step run ids from a job run completion, before their project is known",
+}
+
+// engineReadPackages are the packages whose calls the test checks.
+var engineReadPackages = []string{"pipelines", "worker", "scheduler", "workers"}
+
+func TestEngineUnscopedReadsAreListed(t *testing.T) {
+	t.Parallel()
+
+	reads := unscopedStoreReads(t)
+	var found []string
+	for _, pkg := range engineReadPackages {
+		for _, call := range unscopedReadCalls(t, filepath.Join("..", filepath.FromSlash(pkg)), reads) {
+			found = append(found, filepath.Base(pkg)+"."+call)
+		}
+	}
+	found = slices.Compact(sortedCopy(found))
+
+	listed := make([]string, 0, len(engineUnscopedReads))
+	for name, reason := range engineUnscopedReads {
+		assert.NotEmpty(t, reason, "%s needs a reason", name)
+		listed = append(listed, name)
+	}
+	assert.ElementsMatch(t, found, listed,
+		"a read the engine, worker, scheduler or gRPC server calls without a scope is listed with a reason, and a read that gains a scope leaves the list")
+}
+
+func sortedCopy(in []string) []string {
+	out := slices.Clone(in)
+	sort.Strings(out)
+	return out
+}
+
+// unscopedReadCalls parses the non-test files of a package for calls to a
+// method named like an unscoped store read.
+func unscopedReadCalls(t *testing.T, dir string, reads []string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	var calls []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, parser.SkipObjectResolution)
+		require.NoError(t, err)
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if ok && slices.Contains(reads, sel.Sel.Name) {
+				calls = append(calls, sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	return calls
+}

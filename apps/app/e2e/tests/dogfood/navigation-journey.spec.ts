@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../../fixtures";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow } from "../../support/webhooks";
 
 test.describe("Dogfood navigation, search, and filters journey", () => {
   test.describe.configure({ timeout: 240_000 });
@@ -18,24 +19,20 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
     });
     await api.waitForRunStatus(completedRun.id, ["completed"], 60_000);
 
-    const schedule = await api.createSchedule({
-      name: data.name("dogfood-nav-schedule"),
-      endpoint_url: api.fakeEndpoint("/success"),
-      cron: "*/20 * * * *",
-      timeout_secs: 10,
-    });
-    data.cleanup.add(() => api.deleteSchedule(schedule.id));
+    const { schedule } = await data.schedule(
+      "dogfood-nav-schedule",
+      "*/20 * * * *"
+    );
 
-    const workflow = await data.workflow("dogfood-nav-workflow", [job.id]);
+    const pipeline = await data.pipeline("dogfood-nav-pipeline", [job.id]);
     const webhook = await data.webhook("dogfood-nav-webhook", [
       "run.completed",
     ]);
-    const webhookUrl = api.fakeEndpoint("/echo?name=dogfood-nav-webhook");
     const dlq = await data.deadLetterRun("dogfood-nav-dlq");
 
     const eventKey = data.name("dogfood-nav-event");
-    const eventWorkflow = await api.createWorkflow({
-      name: data.name("dogfood-nav-event-workflow"),
+    const eventPipeline = await api.createPipeline({
+      name: data.name("dogfood-nav-event-pipeline"),
       steps: [
         {
           step_ref: "await-navigation-event",
@@ -45,35 +42,37 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
         },
       ],
     });
-    data.cleanup.add(() => api.deleteWorkflow(eventWorkflow.id));
-    const workflowRun = await api.triggerWorkflow(eventWorkflow.id, {
+    data.cleanup.add(() => api.deletePipeline(eventPipeline.id));
+    const pipelineRun = await api.triggerPipeline(eventPipeline.id, {
       source: "dogfood-navigation",
       event_key: eventKey,
     });
     data.cleanup.add(() =>
       api.sendEvent(eventKey, { cleanup: true }).catch(() => undefined)
     );
-    await api.waitForEventTrigger(
+    await api.waitForWait(
       (event) =>
         event.event_key === eventKey &&
-        event.workflow_run_id === workflowRun.id &&
+        event.pipeline_run_id === pipelineRun.id &&
         event.status === "waiting",
       60_000
     );
 
     try {
       await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
-      await expect(page.getByText("Total runs (24h)")).toBeVisible();
-      await expect(page.getByText("Queued")).toBeVisible();
+      await expect(
+        page.getByRole("region", { name: "Runs over time" })
+      ).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Queued/ })).toBeVisible();
 
       await navigateViaSidebar(page, "Jobs", "/app/jobs");
       await page.getByLabel("Search").fill(job.name);
       await expect(page.getByText(job.name)).toBeVisible({ timeout: 15_000 });
 
       await navigateViaSidebar(page, "Runs", "/app/runs");
-      await page.getByLabel("Search").fill(completedRun.id.slice(0, 8));
+      await page.getByLabel("Search").fill(completedRun.id);
       await expect(
-        page.getByRole("link", { name: completedRun.id.slice(0, 8) }).first()
+        page.getByRole("link", { name: completedRun.id.slice(-8) }).first()
       ).toBeVisible({ timeout: 15_000 });
       await expect(
         page.getByText(/completed|succeeded/i).first()
@@ -85,34 +84,31 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
         timeout: 15_000,
       });
 
-      await navigateViaSidebar(page, "Workflows", "/app/workflows");
-      await page.getByLabel("Search").fill(workflow.name);
-      await expect(page.getByText(workflow.name)).toBeVisible({
+      await navigateViaSidebar(page, "Pipelines", "/app/pipelines");
+      await page.getByLabel("Search").fill(pipeline.name);
+      await expect(page.getByText(pipeline.name)).toBeVisible({
         timeout: 15_000,
       });
 
-      await navigateViaSidebar(page, "Dead letter", "/app/dlq");
-      await page.getByLabel("Search").fill(dlq.run.id.slice(0, 8));
+      await navigateViaSidebar(page, "Dead letters", "/app/dlq");
+      await page.getByLabel("Search").fill(dlq.run.id);
       await expect(
-        page.getByRole("row", { name: new RegExp(dlq.run.id.slice(0, 8)) })
+        page
+          .getByRole("row", { name: new RegExp(dlq.run.id.slice(-8)) })
+          .first()
       ).toBeVisible({
         timeout: 15_000,
       });
 
-      await navigateViaSidebar(page, "Events", "/app/events");
+      await navigateViaSidebar(page, "Waits", "/app/waits");
       await page.getByLabel("Search").fill(eventKey);
       await expect(
         page.getByRole("row", { name: new RegExp(`Waiting ${eventKey}`) })
       ).toBeVisible({ timeout: 15_000 });
 
-      await navigateViaSidebar(page, "Logs", "/app/logs");
-      await page.getByLabel("Search").fill(eventKey);
-      await expect(page.getByText(eventKey)).toBeVisible({ timeout: 15_000 });
-
       await navigateViaSidebar(page, "Webhooks", "/app/webhooks");
-      await page.getByLabel("Search").fill("dogfood-nav-webhook");
-      expect(webhook.id).toBeTruthy();
-      await expect(page.getByText(webhookUrl)).toBeVisible({
+      await page.getByLabel("Search").fill(api.shownURL(api.fakeEndpoint()));
+      await expect(webhookRow(page, webhook.id)).toBeVisible({
         timeout: 15_000,
       });
     } finally {
@@ -167,4 +163,8 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
 async function navigateViaSidebar(page: Page, label: string, path: string) {
   await page.locator(`a[href="${path}"]`, { hasText: label }).click();
   await expect(page).toHaveURL(new RegExp(`${path}$`));
+  // The address changes before the page does, and the page before it has a search field too.
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 1, name: label })
+  ).toBeVisible();
 }

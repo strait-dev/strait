@@ -7,35 +7,35 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func fillDebouncePendingDest(dest []any, id string, createdAt time.Time, withOptionalFields bool) {
 	fireAt := createdAt.Add(time.Minute)
 	tags := []byte(`{"tags":["a"]}`)
 
-	*(dest[0].(*string)) = id
-	*(dest[1].(*string)) = "job-1"
-	*(dest[2].(*string)) = "project-1"
-	*(dest[3].(*string)) = "debounce-key"
-	*(dest[4].(*json.RawMessage)) = json.RawMessage(`{"payload":true}`)
-	*(dest[5].(*[]byte)) = tags
-	*(dest[6].(*int)) = 7
+	*mustBe[*string](dest[0]) = id
+	*mustBe[*string](dest[1]) = "job-1"
+	*mustBe[*string](dest[2]) = "project-1"
+	*mustBe[*string](dest[3]) = "debounce-key"
+	*mustBe[*json.RawMessage](dest[4]) = json.RawMessage(`{"payload":true}`)
+	*mustBe[*[]byte](dest[5]) = tags
+	*mustBe[*int](dest[6]) = 7
 	if withOptionalFields {
 		concurrencyKey := "concurrency-1"
 		ttlSecs := 60
 		createdBy := "user-1"
-		*(dest[7].(**string)) = &concurrencyKey
-		*(dest[8].(**int)) = &ttlSecs
-		*(dest[10].(**string)) = &createdBy
+		*mustBe[**string](dest[7]) = &concurrencyKey
+		*mustBe[**int](dest[8]) = &ttlSecs
+		*mustBe[**string](dest[10]) = &createdBy
 	}
-	*(dest[9].(*string)) = "api"
-	*(dest[11].(*time.Time)) = fireAt
-	*(dest[12].(*time.Time)) = createdAt
+	*mustBe[*string](dest[9]) = "api"
+	*mustBe[*time.Time](dest[11]) = fireAt
+	*mustBe[*time.Time](dest[12]) = createdAt
 }
 
 func TestDebouncePendingStore(t *testing.T) {
@@ -52,8 +52,9 @@ func TestDebouncePendingStore(t *testing.T) {
 				require.Contains(t, sql, "ON CONFLICT")
 				capturedArgs = append([]any(nil), args...)
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = args[0].(string)
-					*(dest[1].(*time.Time)) = createdAt
+					*mustBe[*string](dest[0]) = mustBe[string](args[0])
+					*mustBe[*time.Time](dest[1]) = createdAt
+					*mustBe[*time.Time](dest[2]) = createdAt.Add(time.Minute)
 					return nil
 				}}
 			},
@@ -92,12 +93,12 @@ func TestDebouncePendingStore(t *testing.T) {
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
 				require.Equal(t, "debounce-1", args[0])
-				require.Equal(t, "concurrency-1", *args[7].(*string))
+				require.Equal(t, "concurrency-1", *mustBe[*string](args[7]))
 				require.Equal(t, &ttlSecs, args[8])
-				require.Equal(t, "user-1", *args[10].(*string))
+				require.Equal(t, "user-1", *mustBe[*string](args[10]))
 				return &mockRow{scanFn: func(dest ...any) error {
-					*(dest[0].(*string)) = "debounce-1"
-					*(dest[1].(*time.Time)) = time.Now().UTC()
+					*mustBe[*string](dest[0]) = "debounce-1"
+					*mustBe[*time.Time](dest[1]) = time.Now().UTC()
 					return nil
 				}}
 			},
@@ -120,7 +121,7 @@ func TestDebouncePendingStore(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "row_number() OVER")
-				require.Empty(t, args)
+				require.Equal(t, []any{[]string{"project-held"}, []string{"job-held"}, []string{"debounce-held"}, DueDebouncePage}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
 						fillDebouncePendingDest(dest, "debounce-1", createdAt, true)
@@ -130,7 +131,9 @@ func TestDebouncePendingStore(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListDueDebouncePending(context.Background())
+		got, err := New(db).ListDueDebouncePending(context.Background(), HeldDebounces{
+			ProjectIDs: []string{"project-held"}, JobIDs: []string{"job-held"}, IDs: []string{"debounce-held"},
+		})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, "debounce-1", got[0].ID)
@@ -171,7 +174,7 @@ func TestDebouncePendingStore(t *testing.T) {
 					},
 				}
 
-				_, err := New(db).ListDueDebouncePending(context.Background())
+				_, err := New(db).ListDueDebouncePending(context.Background(), HeldDebounces{})
 				require.ErrorContains(t, err, tc.wantString)
 			})
 		}
@@ -248,7 +251,6 @@ func TestDebouncePendingMutations(t *testing.T) {
 		t.Parallel()
 
 		fireAt := time.Now().UTC()
-		nextFireAt := fireAt.Add(time.Minute)
 		tests := []struct {
 			name string
 			call func(*Queries) (bool, error)
@@ -262,7 +264,7 @@ func TestDebouncePendingMutations(t *testing.T) {
 			{
 				name: "reschedule",
 				call: func(q *Queries) (bool, error) {
-					return q.RescheduleDebouncePending(context.Background(), "debounce-1", fireAt, nextFireAt)
+					return q.RescheduleDebouncePending(context.Background(), "debounce-1", fireAt, time.Minute)
 				},
 			},
 		}

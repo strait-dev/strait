@@ -7,16 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestRegistry_AllUp(t *testing.T) {
 	t.Parallel()
 	r := NewRegistry()
-	r.Register(NewChecker("db", func(ctx context.Context) error { return nil }))
-	r.Register(NewChecker("redis", func(ctx context.Context) error { return nil }))
+	r.Register(NewChecker("db", func(_ context.Context) error { return nil }))
+	r.Register(NewChecker("redis", func(_ context.Context) error { return nil }))
 
 	result := r.CheckAll(context.Background())
 	require.Equal(t, StatusUp, result.Status)
@@ -29,8 +30,8 @@ func TestRegistry_AllUp(t *testing.T) {
 func TestRegistry_OneDown(t *testing.T) {
 	t.Parallel()
 	r := NewRegistry()
-	r.Register(NewChecker("db", func(ctx context.Context) error { return nil }))
-	r.Register(NewChecker("redis", func(ctx context.Context) error { return errors.New("connection refused") }))
+	r.Register(NewChecker("db", func(_ context.Context) error { return nil }))
+	r.Register(NewChecker("redis", func(_ context.Context) error { return errors.New("connection refused") }))
 
 	result := r.CheckAll(context.Background())
 	require.Equal(t, StatusDown, result.Status)
@@ -56,7 +57,7 @@ func TestRegistry_Empty(t *testing.T) {
 func TestRegistry_LatencyTracking(t *testing.T) {
 	t.Parallel()
 	r := NewRegistry()
-	r.Register(NewChecker("slow", func(ctx context.Context) error {
+	r.Register(NewChecker("slow", func(_ context.Context) error {
 		time.Sleep(10 * time.Millisecond)
 		return nil
 	}))
@@ -86,10 +87,10 @@ func TestRegistry_ConcurrentRegister(t *testing.T) {
 	t.Parallel()
 	r := NewRegistry()
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for range 10 {
 		wg.Go(func() {
-			r.Register(NewChecker("test", func(ctx context.Context) error { return nil }))
+			r.Register(NewChecker("test", func(_ context.Context) error { return nil }))
 		})
 	}
 	wg.Wait()
@@ -102,11 +103,11 @@ func TestRegistry_ChecksRunInParallel(t *testing.T) {
 	t.Parallel()
 	r := NewRegistry()
 
-	r.Register(NewChecker("slow1", func(ctx context.Context) error {
+	r.Register(NewChecker("slow1", func(_ context.Context) error {
 		time.Sleep(50 * time.Millisecond)
 		return nil
 	}))
-	r.Register(NewChecker("slow2", func(ctx context.Context) error {
+	r.Register(NewChecker("slow2", func(_ context.Context) error {
 		time.Sleep(50 * time.Millisecond)
 		return nil
 	}))

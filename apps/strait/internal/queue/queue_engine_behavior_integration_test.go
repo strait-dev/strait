@@ -9,10 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/queue"
-
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
 type queueEngineBehaviorCase struct {
@@ -48,20 +49,19 @@ func queueEngineBehaviorCases() []queueEngineBehaviorCase {
 				require.NoError(t, pq.ForceTick(ctx,
 					"http"),
 				)
-
 			},
 		},
 	}
 }
 
-func TestPgQueBehavior_PriorityAndProjectIsolation(t *testing.T) {
+func TestPgQueBehavior_PriorityAndProjectIsolation_RUNS191(t *testing.T) {
 	for _, tc := range queueEngineBehaviorCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			mustClean(t, ctx)
 			st := mustStore(t)
-			priorityJob := mustCreateJob(t, ctx, st, "project-behavior-priority-"+tc.name)
+			priorityJob := mustCreateJob(t, ctx, st, testutil.ID("project-behavior-priority-"+tc.name))
 			q := tc.build(t)
 
 			low := &domain.JobRun{ID: newID(), JobID: priorityJob.ID, ProjectID: priorityJob.ProjectID, Priority: 1}
@@ -69,7 +69,6 @@ func TestPgQueBehavior_PriorityAndProjectIsolation(t *testing.T) {
 			for _, run := range []*domain.JobRun{low, high} {
 				require.NoError(t, q.Enqueue(ctx,
 					run))
-
 			}
 			if tc.afterEnqueue != nil {
 				tc.afterEnqueue(t, ctx, q)
@@ -83,14 +82,13 @@ func TestPgQueBehavior_PriorityAndProjectIsolation(t *testing.T) {
 
 			mustClean(t, ctx)
 			q = tc.build(t)
-			jobA := mustCreateJob(t, ctx, st, "project-behavior-a-"+tc.name)
-			jobB := mustCreateJob(t, ctx, st, "project-behavior-b-"+tc.name)
+			jobA := mustCreateJob(t, ctx, st, testutil.ID("project-behavior-a-"+tc.name))
+			jobB := mustCreateJob(t, ctx, st, testutil.ID("project-behavior-b-"+tc.name))
 			projectRunA := &domain.JobRun{ID: newID(), JobID: jobA.ID, ProjectID: jobA.ProjectID, Priority: 1}
 			projectRunB := &domain.JobRun{ID: newID(), JobID: jobB.ID, ProjectID: jobB.ProjectID, Priority: 10}
 			for _, run := range []*domain.JobRun{projectRunA, projectRunB} {
 				require.NoError(t, q.Enqueue(ctx,
 					run))
-
 			}
 			if tc.afterEnqueue != nil {
 				tc.afterEnqueue(t, ctx, q)
@@ -107,7 +105,6 @@ func TestPgQueBehavior_PriorityAndProjectIsolation(t *testing.T) {
 
 					run.ProjectID,
 				)
-
 			}
 		})
 	}
@@ -120,14 +117,13 @@ func TestPgQueBehavior_ConcurrentClaimsAreUnique(t *testing.T) {
 			defer cancel()
 			mustClean(t, ctx)
 			st := mustStore(t)
-			job := mustCreateJob(t, ctx, st, "project-behavior-concurrent-"+tc.name)
+			job := mustCreateJob(t, ctx, st, testutil.ID("project-behavior-concurrent-"+tc.name))
 			q := tc.build(t)
 
 			for range 50 {
 				require.NoError(t, q.Enqueue(ctx,
 					&domain.JobRun{ID: newID(), JobID: job.
 						ID, ProjectID: job.ProjectID}))
-
 			}
 			if tc.afterEnqueue != nil {
 				tc.afterEnqueue(t, ctx, q)
@@ -137,9 +133,7 @@ func TestPgQueBehavior_ConcurrentClaimsAreUnique(t *testing.T) {
 			errCh := make(chan error, 5)
 			var wg sync.WaitGroup
 			for range 5 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					runs, err := q.DequeueN(ctx, 10)
 					if err != nil {
 						errCh <- err
@@ -151,7 +145,7 @@ func TestPgQueBehavior_ConcurrentClaimsAreUnique(t *testing.T) {
 							return
 						}
 					}
-				}()
+				})
 			}
 			wg.Wait()
 			close(errCh)

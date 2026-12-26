@@ -126,14 +126,27 @@ const listOrganizationsServerFn = createServerFn({ method: "GET" }).handler(
   }
 );
 
+// An organization the caller is no member of reads like one that does not exist.
+const NO_SUCH_ORGANIZATION = new Set([
+  "ORGANIZATION_NOT_FOUND",
+  "USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION",
+]);
+
 const getOrganizationServerFn = createServerFn({ method: "GET" })
-  .inputValidator((data: { organizationId: string }) => data)
+  .validator((data: { organizationId: string }) => data)
   .handler(async ({ data }) => {
     const headers = getRequestHeaders();
-    const organization = await (await getAuth()).api.getFullOrganization({
-      query: { organizationId: data.organizationId },
-      headers,
-    });
+    const organization = await (await getAuth()).api
+      .getFullOrganization({
+        query: { organizationId: data.organizationId },
+        headers,
+      })
+      .catch((error: { body?: { code?: string } }) => {
+        if (NO_SUCH_ORGANIZATION.has(error.body?.code ?? "")) {
+          return null;
+        }
+        throw error;
+      });
 
     if (!organization) {
       return null;
@@ -143,7 +156,7 @@ const getOrganizationServerFn = createServerFn({ method: "GET" })
   });
 
 const createOrganizationServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { name: string; slug?: string | null }) => data)
+  .validator((data: { name: string; slug?: string | null }) => data)
   .handler(async ({ data }) => {
     const headers = getRequestHeaders();
     const slug =
@@ -166,7 +179,7 @@ const createOrganizationServerFn = createServerFn({ method: "POST" })
   });
 
 const updateOrganizationServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: UpdateOrganizationParams) => data)
+  .validator((data: UpdateOrganizationParams) => data)
   .handler(async ({ data }) => {
     const headers = getRequestHeaders();
     const organizationId = data.organizationId ?? data.id;

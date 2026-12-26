@@ -1,6 +1,6 @@
 ---
-title: "Event Sources"
-description: "Named inbound event channels that route external events to jobs and workflows."
+title: "Events and Event Sources"
+description: "Send events into Strait to start runs and to wake the runs that wait."
 ---
 
 ## Common Tasks
@@ -9,144 +9,192 @@ description: "Named inbound event channels that route external events to jobs an
 - [Use the Event Sources API](/api-reference/event-sources)
 - [Troubleshoot event triggers](/guides/troubleshooting-event-triggers)
 
-Event sources define where external events come from, such as third-party services, APIs, or your own services. Each source is a named inbound channel that routes events to one or more jobs or workflows through subscriptions.
+An event is something that happened, sent in by one of your systems and stored once. One event can do two things:
 
-## Event Sources vs Event Triggers
+- **Start runs.** An event with a `source` goes to the [event triggers](/concepts/event-triggers) of that source. Each trigger that matches starts a job, a pipeline or a workflow.
+- **Wake runs.** An event with a `key` ends the [waits](/concepts/waits) on that key, so the runs that hold them go on.
 
-- **Event Sources** are inbound channels for receiving external events and routing them to jobs or workflows. They are always-on endpoints that evaluate subscriptions on every dispatch.
-- **Event Triggers** are durable waits used by workflow steps and runs to pause execution until a matching event arrives. They are created by in-flight runs and consumed once.
+An event source is a name for where events come from, such as a payment provider or one of your services. It can check the signature of what comes in.
 
-<Note>
-Event Sources push events into the system. Event Triggers wait for events from within the system.
-</Note>
+| Thing | What it is | Routes |
+| :--- | :--- | :--- |
+| Event | Something that happened | `/v2/events` |
+| Event source | Where events come from | `/v2/event-sources` |
+| Event trigger | A rule that starts a run | `/v2/event-triggers` |
+| Wait | A run that waits for an event | `/v2/waits` |
 
-## Subscriptions
+## Send an Event
 
-A subscription connects a source to a target. Two target types are supported:
+There is one way to send an event: `POST /v2/events`.
 
-- **`job`**: when matched, a new job run is enqueued with `triggered_by: "event"` and the dispatched payload.
-- **`workflow`**: when matched, a new workflow run is triggered with the dispatched payload.
-
-A single event source can have multiple subscriptions, each pointing to a different target with its own filter expression. This lets one inbound event trigger several jobs and workflows at once.
-
-## Filter Expressions
-
-The optional `filter_expr` field on a subscription controls whether a dispatched event triggers that subscription:
-
-- If the expression evaluates to `true`, the subscription fires.
-- If it evaluates to `false`, the subscription is skipped for that event.
-- If `filter_expr` is omitted, the subscription fires on every dispatch.
-
-<Tip>
-Use filter expressions to route different event shapes through a single source. For example, a `webhooks` source could route `"action": "created"` events to one job and `"action": "deleted"` events to another.
-</Tip>
-
-### Examples
-
-Match a specific action:
-```json
-{
-  "filter_expr": "payload.action == 'created'"
-}
+```bash
+curl -X POST http://localhost:8080/v2/events \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "source": "billing",
+    "key": "invoice:inv_456",
+    "payload": { "action": "paid", "amount": 4200 },
+    "dedupe_key": "evt-9"
+  }'
 ```
 
-Match a numeric threshold:
-```json
-{
-  "filter_expr": "payload.amount > 100"
-}
-```
+| Field | Meaning |
+|---|---|
+| `source` | The name of the event source. Its event triggers see the event. |
+| `key` | The event goes to every [wait](/concepts/waits) on this key, open now or opened later by a run that already exists. |
+| `key_prefix` | In place of `key`: one event for each open wait whose key starts with this. See [Send to Many Keys](/concepts/waits#send-to-many-keys). |
+| `payload` | The event itself. It becomes the payload of every run that the event starts. |
+| `dedupe_key` | Optional, up to 256 characters. Names the event in the whole project, so that a second delivery does nothing twice. For an event with a `source`, the `Idempotency-Key` header is used when it is absent. |
 
-Combine conditions:
-```json
-{
-  "filter_expr": "payload.event_type == 'order.completed' && payload.total > 0"
-}
-```
+At least `source` or `key` is needed. The caller needs the permission `events:send` and no other.
 
-## Event Dispatch
-
-Send events into the system via `POST /v1/events/dispatch`:
-
-1. The source is looked up by `source` from the request body.
-2. If the source is disabled, the dispatch is rejected.
-3. Each enabled subscription is evaluated against the event payload.
-4. Matching subscriptions trigger their target (enqueue a job run or start a workflow run).
+Strait stores the event once and answers `201`. Then it hands the event to each enabled trigger whose filter matches, and to the waits on the key. One target that fails does not stop the others. The answer says what the event did:
 
 ```json
 {
-  "dispatched": 2,
-  "source": "webhook-events"
+  "event_id": "inb_01ma47ahe7fhfrztc0j3r8me8g",
+  "source": "billing",
+  "dispatched": 1,
+  "duplicate": false,
+  "results": [
+    {
+      "subscription_id": "evtr_01ma47ahe9f5y8f1eydvgg26r8",
+      "target_type": "job",
+      "target_id": "job_01ma47ahebfxrranh84rrpp8sh",
+      "result": "started",
+      "run_id": "run_01ma47aheeev49h2q807ke76dn"
+    },
+    {
+      "subscription_id": "evtr_01ma47ahegf7gb3t2mqz5r9w1x",
+      "target_type": "job",
+      "target_id": "job_01ma47ahej2c8dkq5w3n9txv4b",
+      "result": "rejected",
+      "reason": "job_paused"
+    }
+  ]
 }
 ```
+
+`dispatched` counts the runs that this delivery started. `subscription_id` is the id of the event trigger. `result` is one of:
+
+| Result | Meaning |
+|---|---|
+| `started` | A run of the target was created. |
+| `sent` | The event was sent to the waits on `key`. They end right after the answer. |
+| `rejected` | The target will not take this event: it is paused, disabled or gone, the filter cannot be evaluated, or a limit was reached. `reason` says which. Each one is also recorded as a `trigger.rejected` event. |
+| `failed` | A fault stopped this target. For an event with a dedupe key or a signature the answer is then `503`, and sending the event again retries the target. Otherwise it is `201`. |
 
 <Warning>
-A disabled event source rejects all dispatches. Subscriptions with `enabled: false` are also skipped, even if their filter expression would match.
+A disabled event source refuses every event. Event triggers with `enabled: false` are skipped, even if their filter would match.
 </Warning>
 
-## Schema Validation
+### Read Events
 
-The optional `schema` field on an event source accepts a JSON Schema definition. When set, inbound event payloads are validated against this schema before subscriptions are evaluated, catching malformed payloads early.
+| Operation | Method and path | Permission |
+| :--- | :--- | :--- |
+| List events | `GET /v2/events` | `events:read` |
+| Read an event and what it did | `GET /v2/events/{event_id}` | `events:read` |
+| Read how many events are stored, and the limit | `GET /v2/events/storage` | `events:read` |
+
+The list takes `event_source_id`, `key`, and a time range in `from` and `to`. One event comes with its payload, with `outcomes`, which says for each event trigger what it did and which run it started, and with `ended_waits`, the first 100 waits that it ended. `more_ended_waits` is `true` when there are more.
+
+### Redelivery
+
+A dedupe key names one event of one source for 24 hours. A second delivery with the same key stores nothing: it answers `duplicate: true`, retries only the targets that failed, and starts nothing that already started. The name counts for every API key of the project. A key that is limited to one environment starts only the targets of that environment, and the others stay due: the first key that reaches a target or a wait starts it, with the payload of that delivery. A signed delivery without a dedupe key is named by its signature for as long as the signature replay guard holds it (5 minutes).
+
+Without a dedupe key or a signature, every delivery is a new event.
+
+A redelivery by a key that may not act on a failed target, because the target is outside its environment or it lacks a permission, leaves that target failed. A key that may act on it can still retry it.
+
+The same holds for a target that the first sender may not reach. A later sender with the same dedupe key that may reach it starts it, and the run gets the payload of that later delivery.
+
+A stored event, with its payload and per-target results, is deleted after the project's [`retention_events_days`](/concepts/projects), 30 days by default. An event that an open workflow run may still take is kept until that run ends.
+
+### Stored event limit
+
+A project keeps at most its [`stored_events`](/configuration/environment-variables#usage-limits) limit of events, 1,000,000 by default. At the limit, `POST /v2/events` answers `429` with code `limit_exceeded` and kind `stored_events`, and nothing is stored or started. No stored event is deleted to make room; new events are taken again as older ones are deleted. `GET /v2/events/storage` and the Events page of the dashboard show how many events the project keeps and its limit.
+
+A delivery that arrives while another with the same key or the same signature is still being handled is answered `409`. Wait, and send it again.
+
+### Environment-scoped API keys
+
+An event source belongs to the whole project. A key that is bound to one environment can read it and make [event triggers](/concepts/event-triggers#environments) for its own targets. To create, change or delete a source it takes a key of the whole project, and another key gets `403`.
+
+When such a key sends an event, it starts only the targets in its environment:
+
+- A job starts when the job is in the environment of the key.
+- A pipeline starts when it runs at least one job, and every job it can run is in the environment of the key. That covers the jobs of its steps, undo jobs, sub-pipelines, and both versions of an active canary.
+
+Strait does not start the other targets. The answer counts only what started and leaves the others out of `results`. A key that may start such a target starts it when it sends an event with the same `dedupe_key`, with the payload that it sends. The audit event `event_source.dispatched` lists each refused trigger under `refused_targets` with the reason `environment_denied`. A key of the whole project starts every matching target. See [Environments](/concepts/environments#environment-scoped-api-keys).
+
+### When to Send an Event Again
+
+A `503` asks for the same event again after a short wait. It comes in two forms, and both release the signature replay claim.
+
+- A target failed on an event with a dedupe key or a signature. The body is the same as for a `201`, with the failures in `results`. The event is stored, and the targets that started or woke stay that way.
+- Strait could not read the source or store the event. The body is an error without `results`, and nothing was started.
+
+An event that Strait cannot store because of what it holds answers `400`, and nothing is started. Examples are a payload with the escape `\u0000` and an `Idempotency-Key` that is not UTF-8. Sending it again gives the same answer, so correct the event first.
+
+An event without a dedupe key or a signature cannot be sent again safely: the redelivery would be a new event and would start the targets that already succeeded a second time. So a failed target of such an event answers `201`, with the failure in `results`, and nothing retries it. Send a `dedupe_key` with every event whose targets must be retried.
+
+## Event Sources
+
+| Operation | Method and path | Permission |
+| :--- | :--- | :--- |
+| List sources | `GET /v2/event-sources` | `events:read` |
+| Create a source | `POST /v2/event-sources` | `events:write` |
+| Read a source | `GET /v2/event-sources/{event_source_id}` | `events:read` |
+| Change a source | `PATCH /v2/event-sources/{event_source_id}` | `events:write` |
+| Delete a source, with its triggers | `DELETE /v2/event-sources/{event_source_id}` | `events:write` |
+
+The optional `schema` of a source stores a JSON Schema that describes its payloads. Strait does not check events against it.
+
+### Signatures
+
+When the sender signs its events, set `signature_algorithm` on the source, with `signature_header` and `signature_secret`. The three go together: a create or a change with only some of them is refused. Strait then answers `401` to an event whose signature is missing, wrong or used before.
 
 ## End-to-End Example
 
-Create a source, subscribe a job to it, then dispatch an event.
-
-Create the source:
+Make a source, make a rule for it, then send an event.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/event-sources \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST http://localhost:8080/v2/event-sources \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{
-    "project_id": "my-project",
-    "name": "github-events"
-  }'
-# { "id": "src_abc123", "name": "github-events", "enabled": true, ... }
+  -d '{ "name": "github-events" }'
+# { "id": "esrc_01ma47ahe7fhfrztc0j3r8me8g", "name": "github-events", "enabled": true, ... }
 ```
 
-Subscribe a job to the source, firing only on `push` events:
+Start a job for `push` events only:
 
 ```bash
-curl -X POST https://api.strait.dev/v1/event-sources/src_abc123/subscribe \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST http://localhost:8080/v2/event-triggers \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "target_type": "job",
-    "target_id": "build-site",
-    "filter_expr": "payload.action == \"push\""
+    "event_source_id": "esrc_01ma47ahe7fhfrztc0j3r8me8g",
+    "target": { "kind": "job", "id": "job_01ma47ahe9f5y8f1eydvgg26r8" },
+    "filter": { "eq": [["action", "push"]] }
   }'
 ```
 
-Dispatch an event into the source. Matching subscriptions enqueue their target:
+Send an event. Every trigger that matches starts its target:
 
 ```bash
-curl -X POST https://api.strait.dev/v1/events/dispatch \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST http://localhost:8080/v2/events \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "source": "github-events",
-    "project_id": "my-project",
     "payload": { "action": "push", "ref": "refs/heads/main" }
   }'
-# { "dispatched": 1, "source": "github-events" }
+# { "event_id": "inb_...", "source": "github-events", "dispatched": 1, "results": [...] }
 ```
 
-## API Reference
+## Related
 
-| Operation | Method | Path |
-| :--- | :--- | :--- |
-| Create source | `POST` | `/v1/event-sources` |
-| List sources | `GET` | `/v1/event-sources` |
-| Get source | `GET` | `/v1/event-sources/{sourceID}` |
-| Update source | `PATCH` | `/v1/event-sources/{sourceID}` |
-| Delete source | `DELETE` | `/v1/event-sources/{sourceID}` |
-| Subscribe target | `POST` | `/v1/event-sources/{sourceID}/subscribe` |
-| List subscriptions | `GET` | `/v1/event-sources/{sourceID}/subscriptions` |
-| Delete subscription | `DELETE` | `/v1/event-sources/{sourceID}/subscriptions/{subID}` |
-
-## Related Concepts
-
-- [Event Triggers](/concepts/event-triggers): durable waits for events within workflow steps and runs.
-- [Jobs](/concepts/jobs): the unit of work that event subscriptions can target.
-- [Workflows](/concepts/workflows): multi-step orchestrations that event subscriptions can target.
+- [Event Triggers](/concepts/event-triggers): the rules that start runs.
+- [Waits](/concepts/waits): runs that wait for an event.
+- [Webhook Subscriptions](/concepts/webhook-subscriptions): the other direction, events from Strait to you.

@@ -1,10 +1,18 @@
-import { randomUUID } from "node:crypto";
-import { Client } from "pg";
+import { Client, type QueryResult, type QueryResultRow } from "pg";
+import { publicId } from "../../src/lib/public-id";
+import { databaseId, newUuid } from "../support/ids";
 import { readRunContext } from "../support/run-context";
 
 const defaultApiUrl = "http://localhost:8080";
 const internalSecretHeader = "X-Internal-Secret";
 const fallbackJobEndpointUrl = "http://127.0.0.1:0/success";
+
+type Database = {
+  query: <Row extends QueryResultRow>(
+    sql: string,
+    values?: unknown[]
+  ) => Promise<QueryResult<Row>>;
+};
 
 type ProjectContext = {
   projectId?: string;
@@ -12,11 +20,12 @@ type ProjectContext = {
   fakeEndpointUrl?: string;
 };
 
-type EventTrigger = {
+/** A run that waits for an event. */
+type Wait = {
   id: string;
   event_key: string;
   source_type: string;
-  workflow_run_id?: string;
+  pipeline_run_id?: string;
   status: string;
   request_payload?: unknown;
   response_payload?: unknown;
@@ -34,20 +43,19 @@ type WebhookDelivery = {
   created_at?: string;
 };
 
-type WorkflowRun = {
+type PipelineRun = {
   id: string;
-  workflow_id: string;
+  target: { kind: string; id: string; version_id?: string };
   status: string;
   triggered_by?: string;
-  workflow_version?: number;
   created_at?: string;
 };
 
-type WorkflowStepRun = {
+type PipelineStepRun = {
   id: string;
   step_ref: string;
   status: string;
-  job_run_id?: string;
+  pipeline?: { job_run_id?: string };
   error?: string;
 };
 
@@ -80,9 +88,36 @@ type RawApiResponse<T = unknown> = {
   status: number;
   body: T | string | null;
   text: string;
+  /** Seconds the server asked the caller to wait, from the Retry-After header. */
+  retryAfterSeconds?: number;
 };
 
+const MAX_THROTTLE_RETRIES = 5;
+// Per-route limits count in one-minute windows, so the wait a shed request
+// names can be most of a minute.
+const MAX_THROTTLE_WAIT_SECONDS = 60;
+
+/**
+ * Milliseconds a throttled response asks the caller to wait. The Retry-After
+ * header wins, then the retry_after_seconds detail of a database shed, and one
+ * second when the response names no wait.
+ */
+function throttleWaitMs(response: RawApiResponse) {
+  const fromBody = /retry_after_seconds=(\d+)/.exec(response.text)?.[1];
+  const seconds = response.retryAfterSeconds ?? Number(fromBody ?? 1);
+  return Math.min(Math.max(seconds, 1), MAX_THROTTLE_WAIT_SECONDS) * 1000;
+}
+
 /** API helper for seeding and cleaning up test data via the Go backend. */
+type Schedule = {
+  id: string;
+  name: string;
+  cron: string;
+  target: { kind: string; id: string };
+  paused_at: string | null;
+  pause_reason?: string;
+};
+
 export class ApiHelper {
   private readonly baseUrl: string;
   private readonly secret: string;
@@ -142,6 +177,13 @@ export class ApiHelper {
     return base ? `${base}${path}` : fallbackJobEndpointUrl;
   }
 
+  // shownURL is how the API returns a stored outbound URL: scheme and host
+  // only, since a path or query can carry a secret.
+  shownURL(url: string) {
+    const { protocol, host } = new URL(url);
+    return `${protocol}//${host}`;
+  }
+
   async listFakeEndpointRequests(params?: { name?: string }) {
     const url = new URL(`${this.getFakeEndpointUrl()}/requests`);
     if (params?.name) {
@@ -167,20 +209,20 @@ export class ApiHelper {
   listProjects() {
     return this.request<{ data?: Array<{ id: string; name: string }> }>(
       "GET",
-      "/v1/projects"
+      "/v2/projects"
     );
   }
 
-  createProject(data: { id: string; org_id: string; name: string }) {
+  createProject(data: { organization_id: string; name: string }) {
     return this.request<{ id: string; name: string }>(
       "POST",
-      "/v1/projects",
+      "/v2/projects",
       data
     );
   }
 
   deleteProject(id: string) {
-    return this.request("DELETE", `/v1/projects/${id}`);
+    return this.request("DELETE", `/v2/projects/${id}`);
   }
 
   async request<T = unknown>(
@@ -188,7 +230,20 @@ export class ApiHelper {
     path: string,
     body?: unknown
   ): Promise<T> {
-    const response = await this.requestRaw<T>(method, path, body);
+    let response = await this.requestRaw<T>(method, path, body);
+
+    // The server sheds load with a 429 and names the wait in retry_after_seconds;
+    // a seeding or cleanup call that is shed should wait and try again.
+    for (
+      let attempt = 1;
+      attempt <= MAX_THROTTLE_RETRIES && response.status === 429;
+      attempt += 1
+    ) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, throttleWaitMs(response))
+      );
+      response = await this.requestRaw<T>(method, path, body);
+    }
 
     if (!response.ok) {
       throw new Error(
@@ -221,40 +276,45 @@ export class ApiHelper {
     });
 
     const text = await response.text();
+    const retryAfter = Number(response.headers.get("Retry-After"));
+    const base = {
+      ok: response.ok,
+      status: response.status,
+      text,
+      retryAfterSeconds:
+        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+    };
 
     if (response.status === 204) {
-      return { ok: response.ok, status: response.status, body: {} as T, text };
+      return { ...base, body: {} as T };
     }
 
     if (!text) {
-      return { ok: response.ok, status: response.status, body: null, text };
+      return { ...base, body: null };
     }
 
     try {
-      return {
-        ok: response.ok,
-        status: response.status,
-        body: JSON.parse(text) as T,
-        text,
-      };
+      return { ...base, body: JSON.parse(text) as T };
     } catch {
-      return { ok: response.ok, status: response.status, body: text, text };
+      return { ...base, body: text };
     }
   }
 
+  /** The newest of a list. The API has no search, so a name is looked for here. */
+  private async listByName<T extends { name: string }>(
+    path: string,
+    search = ""
+  ) {
+    const page = await this.request<{ data: T[] }>("GET", `${path}?limit=100`);
+    return { data: page.data.filter((item) => item.name.includes(search)) };
+  }
+
   // Jobs
-  listJobs(params?: { limit?: number; search?: string }) {
-    const query = new URLSearchParams();
-    if (params?.limit) {
-      query.set("limit", String(params.limit));
-    }
-    if (params?.search) {
-      query.set("search", params.search);
-    }
-    const qs = query.toString();
-    return this.request<{
-      data: Array<{ id: string; name: string; enabled: boolean }>;
-    }>("GET", `/v1/jobs${qs ? `?${qs}` : ""}`);
+  listJobs(params?: { search?: string }) {
+    return this.listByName<{ id: string; name: string; enabled: boolean }>(
+      "/v2/jobs",
+      params?.search
+    );
   }
 
   createJob(data: {
@@ -266,12 +326,11 @@ export class ApiHelper {
     timeout_secs?: number;
     retry_strategy?: string;
     retry_delays_secs?: number[];
-    cron?: string;
     enabled?: boolean;
-    execution_mode?: "http" | "worker";
+    dispatch_mode?: "http" | "worker";
     queue_name?: string;
   }) {
-    return this.request<{ id: string; name: string }>("POST", "/v1/jobs", {
+    return this.request<{ id: string; name: string }>("POST", "/v2/jobs", {
       project_id: this.getProjectId(),
       slug: data.slug ?? slugFromName(data.name),
       ...data,
@@ -284,15 +343,14 @@ export class ApiHelper {
       name: string;
       description?: string;
       endpoint_url?: string;
-      cron?: string;
       max_attempts: number;
       timeout_secs: number;
       retry_strategy?: string;
-      execution_mode?: string;
+      dispatch_mode?: string;
       queue?: string;
       enabled: boolean;
-      paused: boolean;
-    }>("GET", `/v1/jobs/${id}`);
+      paused_at?: string;
+    }>("GET", `/v2/jobs/${id}`);
   }
 
   /** Update job fields through the same API path the dashboard depends on. */
@@ -302,18 +360,17 @@ export class ApiHelper {
       name?: string;
       description?: string;
       endpoint_url?: string;
-      cron?: string;
       max_attempts?: number;
       timeout_secs?: number;
       retry_strategy?: string;
-      execution_mode?: "http" | "worker";
+      dispatch_mode?: "http" | "worker";
       queue_name?: string;
       enabled?: boolean;
     }
   ) {
     return this.request<{ id: string; name: string; enabled: boolean }>(
       "PATCH",
-      `/v1/jobs/${id}`,
+      `/v2/jobs/${id}`,
       data
     );
   }
@@ -321,21 +378,21 @@ export class ApiHelper {
   triggerJob(id: string, payload?: unknown) {
     return this.request<{ id: string; status: string }>(
       "POST",
-      `/v1/jobs/${id}/trigger`,
-      { project_id: this.getProjectId(), payload }
+      `/v2/jobs/${id}/trigger`,
+      { payload }
     );
   }
 
   deleteJob(id: string) {
-    return this.request("DELETE", `/v1/jobs/${id}`);
+    return this.request("DELETE", `/v2/jobs/${id}`);
   }
 
   pauseJob(id: string) {
-    return this.request("POST", `/v1/jobs/${id}/pause`);
+    return this.request("POST", `/v2/jobs/${id}/pause`);
   }
 
   resumeJob(id: string) {
-    return this.request("POST", `/v1/jobs/${id}/resume`);
+    return this.request("POST", `/v2/jobs/${id}/resume`);
   }
 
   /** Create a job and immediately trigger it. Returns both IDs. */
@@ -354,23 +411,24 @@ export class ApiHelper {
       id: string;
       job_id: string;
       status: string;
-      trigger: string;
+      triggered_by: string;
       attempt?: number;
       error?: string;
-    }>("GET", `/v1/runs/${id}`);
+    }>("GET", `/v2/runs/${id}`);
   }
 
   getRunEvents(runId: string) {
     return this.request<{ data: Array<{ id: string; type: string }> }>(
       "GET",
-      `/v1/runs/${runId}/events`
+      `/v2/runs/${runId}/events`
     );
   }
 
-  listRuns(params?: { job_id?: string; limit?: number; status?: string }) {
+  /** Lists the project's runs, newest first, optionally those of one target. */
+  listRuns(params?: { target_id?: string; limit?: number; status?: string }) {
     const query = new URLSearchParams();
-    if (params?.job_id) {
-      query.set("job_id", params.job_id);
+    if (params?.target_id) {
+      query.set("target_id", params.target_id);
     }
     if (params?.limit) {
       query.set("limit", String(params.limit));
@@ -380,16 +438,16 @@ export class ApiHelper {
     }
     const qs = query.toString();
     return this.request<{
-      data: Array<{ id: string; job_id?: string; status: string }>;
-    }>("GET", `/v1/runs${qs ? `?${qs}` : ""}`);
+      data: Array<{ id: string; status: string }>;
+    }>("GET", `/v2/runs${qs ? `?${qs}` : ""}`);
   }
 
   getStats() {
     return this.request<{
       queued: number;
-      executing: number;
-      delayed: number;
-    }>("GET", "/v1/stats");
+      running: number;
+      scheduled: number;
+    }>("GET", "/v2/stats");
   }
 
   getAnalytics(periodHours = 24) {
@@ -399,22 +457,24 @@ export class ApiHelper {
       slowest_jobs: Record<string, unknown>[];
     }>(
       "GET",
-      `/v1/analytics/performance?period_hours=${encodeURIComponent(periodHours)}`
+      `/v2/analytics/performance?period_hours=${encodeURIComponent(periodHours)}`
     );
   }
 
   cancelRun(id: string) {
-    return this.request("DELETE", `/v1/runs/${id}`);
+    return this.request("POST", `/v2/runs/${id}/cancel`);
   }
 
   async deleteRunsForJob(jobId: string) {
     await this.withDatabase(async (client) => {
-      await client.query("DELETE FROM job_runs WHERE job_id = $1", [jobId]);
+      await client.query("DELETE FROM runs WHERE definition_id = $1", [jobId]);
     });
   }
 
   replayRun(runId: string) {
-    return this.request<{ id: string }>("POST", `/v1/runs/${runId}/replay`);
+    return this.request<{ id: string }>("POST", `/v2/runs/${runId}/replay`, {
+      from: "start",
+    });
   }
 
   /** Poll until a run reaches a terminal status or timeout. */
@@ -436,18 +496,33 @@ export class ApiHelper {
     );
   }
 
-  // Schedules (jobs with cron)
+  // Schedules
   createSchedule(data: {
     name: string;
-    endpoint_url: string;
     cron: string;
-    timeout_secs?: number;
+    target: { kind: "job" | "pipeline" | "workflow"; id: string };
+    payload?: unknown;
   }) {
-    return this.createJob(data);
+    return this.request<Schedule>("POST", "/v2/schedules", {
+      timezone: "",
+      overlap_policy: "allow",
+      ...data,
+    });
+  }
+
+  getSchedule(id: string) {
+    return this.request<Schedule>("GET", `/v2/schedules/${id}`);
+  }
+
+  listSchedules(targetId: string) {
+    return this.request<{ data: Schedule[] }>(
+      "GET",
+      `/v2/schedules?target_id=${targetId}`
+    );
   }
 
   deleteSchedule(id: string) {
-    return this.deleteJob(id);
+    return this.request("DELETE", `/v2/schedules/${id}`);
   }
 
   // Workers
@@ -459,16 +534,20 @@ export class ApiHelper {
     const qs = query.toString();
     return this.request<{ data: Worker[] }>(
       "GET",
-      `/v1/workers${qs ? `?${qs}` : ""}`
+      `/v2/workers${qs ? `?${qs}` : ""}`
     );
   }
 
   // Webhooks
-  async createWebhook(data: { webhook_url: string; event_types: string[] }) {
+  async createWebhook(data: {
+    webhook_url: string;
+    event_types: string[];
+    kinds?: string[];
+  }) {
     const result = await this.request<{
       id?: string;
       subscription?: { id: string };
-    }>("POST", "/v1/webhooks/subscriptions", {
+    }>("POST", "/v2/webhook-subscriptions", {
       project_id: this.getProjectId(),
       ...data,
     });
@@ -476,34 +555,19 @@ export class ApiHelper {
   }
 
   deleteWebhook(id: string) {
-    return this.request("DELETE", `/v1/webhooks/subscriptions/${id}`);
+    return this.request("DELETE", `/v2/webhook-subscriptions/${id}`);
   }
 
-  /** List webhook subscriptions while tolerating older and newer API envelopes. */
-  async listWebhooks(params?: { limit?: number; search?: string }) {
-    const query = new URLSearchParams();
-    if (params?.limit) {
-      query.set("limit", String(params.limit));
-    }
-    if (params?.search) {
-      query.set("search", params.search);
-    }
-    const qs = query.toString();
-    const response = await this.request<
-      | { data?: Array<{ id: string; webhook_url: string; active: boolean }> }
-      | Array<{ id: string; webhook_url: string; active: boolean }>
-      | null
-    >("GET", `/v1/webhooks/subscriptions${qs ? `?${qs}` : ""}`);
-    return {
-      data: Array.isArray(response) ? response : (response?.data ?? []),
-    };
+  listWebhooks() {
+    return this.request<{
+      data: Array<{ id: string; webhook_url: string; enabled: boolean }>;
+    }>("GET", "/v2/webhook-subscriptions");
   }
 
   listWebhookDeliveries(params?: {
     limit?: number;
     cursor?: string;
     status?: string;
-    webhook_id?: string;
   }) {
     const query = new URLSearchParams();
     if (params?.limit) {
@@ -515,17 +579,14 @@ export class ApiHelper {
     if (params?.status) {
       query.set("status", params.status);
     }
-    if (params?.webhook_id) {
-      query.set("webhook_id", params.webhook_id);
-    }
     const qs = query.toString();
     return this.request<{ data: WebhookDelivery[] }>(
       "GET",
-      `/v1/webhooks/deliveries${qs ? `?${qs}` : ""}`
+      `/v2/webhook-deliveries${qs ? `?${qs}` : ""}`
     );
   }
 
-  /** Seed one webhook delivery for dashboard assertions when local CDC is absent. */
+  /** Seed one webhook delivery for dashboard assertions when no local worker runs the outbox relay. */
   async seedWebhookDelivery(data: {
     subscription_id: string;
     webhook_url: string;
@@ -537,9 +598,9 @@ export class ApiHelper {
     next_retry_at?: string | null;
     event_type?: string;
   }): Promise<WebhookDelivery> {
-    const id = randomUUID();
+    const id = newUuid();
     const payload = {
-      event_type: data.event_type ?? "workflow.completed",
+      event_type: data.event_type ?? "run.completed",
       seeded_by: "apps-app-e2e",
       subscription_id: data.subscription_id,
     };
@@ -595,12 +656,12 @@ export class ApiHelper {
           data.subscription_id,
           this.getProjectId(),
           JSON.stringify(payload),
-          data.event_type ?? "workflow.completed",
+          data.event_type ?? "run.completed",
         ]
       );
     });
     return {
-      id,
+      id: publicId("whd", id),
       subscription_id: data.subscription_id,
       webhook_url: data.webhook_url,
       status: data.status,
@@ -635,8 +696,8 @@ export class ApiHelper {
     });
   }
 
-  /** Run direct database setup that cannot be produced without CDC locally. */
-  private async withDatabase<T>(fn: (client: Client) => Promise<T>) {
+  /** Run direct database setup that cannot be produced through the API locally. */
+  private async withDatabase<T>(fn: (database: Database) => Promise<T>) {
     const client = new Client({
       connectionString:
         process.env.DATABASE_URL ??
@@ -644,10 +705,201 @@ export class ApiHelper {
     });
     await client.connect();
     try {
-      return await fn(client);
+      // The API gives ids with a prefix, and its database holds UUIDs.
+      return await fn({
+        query: (sql, values = []) =>
+          client.query(
+            sql,
+            values.map((value) =>
+              typeof value === "string" ? databaseId(value) : value
+            )
+          ),
+      });
     } finally {
       await client.end();
     }
+  }
+
+  /**
+   * Insert a workflow run with its saved steps. Only the code of a customer saves steps, and no such
+   * code answers here. Times are in seconds after the run started.
+   */
+  insertWorkflowRun(run: {
+    state: "completed" | "waiting";
+    seconds: number;
+    steps: {
+      name: string;
+      kind?: string;
+      state?: string;
+      from: number;
+      to: number;
+      attempt?: number;
+      nextTry?: number;
+      result?: unknown;
+      error?: unknown;
+    }[];
+  }) {
+    return this.withDatabase(async (client) => {
+      const id = newUuid();
+      const [workflow, version] = [newUuid(), newUuid()];
+      const project = this.getProjectId();
+      await client.query(
+        "INSERT INTO workflows (id, project_id, slug) VALUES ($1, $2, $3)",
+        [workflow, project, `e2e-${workflow}`]
+      );
+      await client.query(
+        `INSERT INTO workflow_versions (id, project_id, workflow_id, code_version, definition_hash, name,
+           max_attempts, dispatch_mode, queue_name, protocol_version)
+         VALUES ($1, $2, $3, 'v1', sha256('v1'::bytea), 'checkout', 3, 'worker', 'default', '1.0')`,
+        [version, project, workflow]
+      );
+      await client.query(
+        "UPDATE workflows SET current_version_id = $2 WHERE id = $1",
+        [workflow, version]
+      );
+      await client.query(
+        `INSERT INTO runs (id, project_id, kind, definition_id, version_id, state, attempt, max_attempts,
+           ready_generation, dispatch_mode, started_at, finished_at)
+         VALUES ($1, $2, 'workflow', $3, $4, $5, 1, 3, 1, 'worker',
+           NOW() - make_interval(secs => $6::float),
+           CASE WHEN $5 = 'completed' THEN NOW() END)`,
+        [id, project, workflow, version, run.state, run.seconds]
+      );
+      for (const [counter, step] of run.steps.entries()) {
+        await client.query(
+          `INSERT INTO workflow_run_steps (run_id, step_key, project_id, counter, saved_claim, branch, name, kind,
+             state, attempt, started_at, saved_at, next_try_at, result, error)
+           SELECT id, $2, project_id, $3, 1, '', $4, $5, $6, $7,
+             started_at + make_interval(secs => $8::float), started_at + make_interval(secs => $9::float),
+             started_at + make_interval(secs => $10::float), $11::json, $12::json
+           FROM runs WHERE id = $1`,
+          [
+            id,
+            newUuid(),
+            counter,
+            step.name,
+            step.kind ?? "run",
+            step.state ?? "completed",
+            step.attempt ?? 1,
+            step.from,
+            step.to,
+            step.nextTry ?? null,
+            step.result === undefined ? null : JSON.stringify(step.result),
+            step.error === undefined ? null : JSON.stringify(step.error),
+          ]
+        );
+      }
+      return { id: publicId("run", id), workflow: publicId("wf", workflow) };
+    });
+  }
+
+  /**
+   * Insert a worker that was sent one run. No process of it answers here, so a
+   * test that needs one starts a real worker instead.
+   */
+  insertWorker(worker: { id: string; hostname: string; runId: string }) {
+    return this.withDatabase(async (client) => {
+      const project = this.getProjectId();
+      await client.query(
+        `INSERT INTO workers (id, project_id, queue_name, hostname, version, status)
+         VALUES ($1, $2, 'default', $3, '1.4.0', 'active')`,
+        [worker.id, project, worker.hostname]
+      );
+      await client.query(
+        `INSERT INTO worker_tasks (worker_id, run_id, project_id, status, assigned_at, finished_at)
+         VALUES ($1, $2, $3, 'completed', NOW() - INTERVAL '1240 milliseconds', NOW())`,
+        [worker.id, databaseId(worker.runId), project]
+      );
+    });
+  }
+
+  /** Create a deployment of the environment label `production` that can be promoted. */
+  async createDeployment(name: string) {
+    const created = await this.request<{ id: string }>(
+      "POST",
+      "/v2/deployments",
+      {
+        environment: "production",
+        artifact_uri: `https://artifacts.example.com/${name}.tar.gz`,
+      }
+    );
+    await this.request("POST", `/v2/deployments/${created.id}/finalize`, {
+      environment: "production",
+    });
+    return created;
+  }
+
+  /**
+   * Insert an approval that waits. Only a run that reaches a step or an action
+   * asks for one, so there is no route that creates it.
+   */
+  insertApproval(approval: {
+    approvers: string[];
+    requestedBy?: string;
+    summary: string;
+  }) {
+    return this.withDatabase(async (client) => {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO approvals (
+           project_id, run_id, action_id, approvers, requested_by, summary, expires_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, NOW() + INTERVAL '1 day')
+         RETURNING id`,
+        [
+          this.getProjectId(),
+          newUuid(),
+          newUuid(),
+          approval.approvers,
+          approval.requestedBy ?? null,
+          approval.summary,
+        ]
+      );
+      return publicId("apr", inserted.rows[0].id);
+    });
+  }
+
+  /** Answer an approval for somebody, the way the server stores an answer. */
+  answerApproval(
+    id: string,
+    answer: {
+      by: string;
+      note?: string;
+      reasonCode: string;
+      verdict: "approve" | "reject";
+    }
+  ) {
+    return this.withDatabase((client) =>
+      client.query(
+        `WITH answered AS (
+           UPDATE approvals SET state = $2, reason_code = $3, decided_at = NOW()
+           WHERE id = $1 AND project_id = $7
+           RETURNING id, project_id
+         )
+         INSERT INTO approval_decisions (
+           project_id, approval_id, decided_by, decided_by_type, decision, reason_code, note, channel
+         )
+         SELECT project_id, id, $4, 'user', $5, $3, $6, 'dashboard' FROM answered`,
+        [
+          id,
+          answer.verdict === "approve" ? "approved" : "rejected",
+          answer.reasonCode,
+          answer.by,
+          answer.verdict,
+          answer.note ?? "",
+          this.getProjectId(),
+        ]
+      )
+    );
+  }
+
+  deleteApproval(id: string) {
+    return this.withDatabase(async (client) => {
+      await client.query(
+        "DELETE FROM approval_decisions WHERE approval_id = $1",
+        [id]
+      );
+      await client.query("DELETE FROM approvals WHERE id = $1", [id]);
+    });
   }
 
   /** Poll project webhook deliveries until one matches an observable condition. */
@@ -669,206 +921,154 @@ export class ApiHelper {
     );
   }
 
-  // Events
-  listEvents(params?: {
-    limit?: number;
-    cursor?: string;
-    status?: string;
-    workflow_run_id?: string;
-    source_type?: string;
-  }) {
+  // Events and waits
+  listWaits(params?: { key?: string; limit?: number; status?: string }) {
     const query = new URLSearchParams();
-    if (params?.limit) {
-      query.set("limit", String(params.limit));
-    }
-    if (params?.cursor) {
-      query.set("cursor", params.cursor);
-    }
-    if (params?.status) {
-      query.set("status", params.status);
-    }
-    if (params?.workflow_run_id) {
-      query.set("workflow_run_id", params.workflow_run_id);
-    }
-    if (params?.source_type) {
-      query.set("source_type", params.source_type);
+    for (const [name, value] of Object.entries(params ?? {})) {
+      query.set(name, String(value));
     }
     const qs = query.toString();
-    return this.request<{ data: EventTrigger[] }>(
+    return this.request<{ data: Wait[] }>(
       "GET",
-      `/v1/events${qs ? `?${qs}` : ""}`
+      `/v2/waits${qs ? `?${qs}` : ""}`
     );
   }
 
-  getEvent(eventKey: string) {
-    return this.request<EventTrigger>(
-      "GET",
-      `/v1/events/${encodeURIComponent(eventKey)}`
-    );
+  sendEvent(key: string, payload?: unknown) {
+    return this.request<{ id: string }>("POST", "/v2/events", { key, payload });
   }
 
-  sendEvent(eventKey: string, payload?: unknown) {
-    return this.request<EventTrigger>(
-      "POST",
-      `/v1/events/${encodeURIComponent(eventKey)}/send`,
-      { payload }
-    );
-  }
-
-  /** Poll project event triggers until one matches an observable condition. */
-  async waitForEventTrigger(
-    predicate: (event: EventTrigger) => boolean,
-    timeoutMs = 30_000
-  ) {
+  /** Poll the waits of the project until one matches an observable condition. */
+  async waitForWait(predicate: (wait: Wait) => boolean, timeoutMs = 30_000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const events = await this.listEvents({ limit: 100 });
-      const match = events.data.find(predicate);
+      const waits = await this.listWaits({ limit: 100 });
+      const match = waits.data.find(predicate);
       if (match) {
         return match;
       }
       await new Promise((r) => setTimeout(r, 1000));
     }
-    throw new Error(`No event trigger matched predicate within ${timeoutMs}ms`);
+    throw new Error(`No wait matched predicate within ${timeoutMs}ms`);
   }
 
-  // Workflows
-  listWorkflows(params?: { limit?: number; search?: string }) {
-    const query = new URLSearchParams();
-    if (params?.limit) {
-      query.set("limit", String(params.limit));
-    }
-    if (params?.search) {
-      query.set("search", params.search);
-    }
-    const qs = query.toString();
-    return this.request<{ data: Array<{ id: string; name: string }> }>(
-      "GET",
-      `/v1/workflows${qs ? `?${qs}` : ""}`
+  // Pipelines
+  listPipelines(params?: { search?: string }) {
+    return this.listByName<{ id: string; name: string }>(
+      "/v2/pipelines",
+      params?.search
     );
   }
 
-  createWorkflow(data: {
+  createPipeline(data: {
     name: string;
     slug?: string;
     description?: string;
     steps?: unknown[];
     enabled?: boolean;
   }) {
-    return this.request<{ id: string; name: string }>("POST", "/v1/workflows", {
+    return this.request<{ id: string; name: string }>("POST", "/v2/pipelines", {
       project_id: this.getProjectId(),
       slug: data.slug ?? slugFromName(data.name),
       ...data,
     });
   }
 
-  getWorkflow(id: string) {
+  getPipeline(id: string) {
     return this.request<{ id: string; name: string; enabled: boolean }>(
       "GET",
-      `/v1/workflows/${id}`
+      `/v2/pipelines/${id}`
     );
   }
 
-  updateWorkflow(id: string, data: { enabled?: boolean }) {
+  updatePipeline(id: string, data: { enabled?: boolean }) {
     return this.request<{ id: string; name: string; enabled: boolean }>(
       "PATCH",
-      `/v1/workflows/${id}`,
+      `/v2/pipelines/${id}`,
       data
     );
   }
 
-  deleteWorkflow(id: string) {
-    return this.request("DELETE", `/v1/workflows/${id}`);
+  /** Deletes a pipeline. An event that was just sent ends its run a moment later, so a conflict is tried again. */
+  async deletePipeline(id: string) {
+    const deadline = Date.now() + 10_000;
+    let response = await this.requestRaw("DELETE", `/v2/pipelines/${id}`);
+    while (response.status === 409 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      response = await this.requestRaw("DELETE", `/v2/pipelines/${id}`);
+    }
+    if (!response.ok) {
+      throw new Error(
+        `API DELETE /v2/pipelines/${id} failed (${response.status}): ${response.text}`
+      );
+    }
   }
 
-  triggerWorkflow(id: string, payload?: unknown) {
-    return this.request<WorkflowRun>("POST", `/v1/workflows/${id}/trigger`, {
-      project_id: this.getProjectId(),
+  triggerPipeline(id: string, payload?: unknown) {
+    return this.request<PipelineRun>("POST", `/v2/pipelines/${id}/trigger`, {
       payload,
     });
   }
 
-  listWorkflowRuns(
-    workflowId: string,
-    params?: { limit?: number; cursor?: string }
-  ) {
-    const query = new URLSearchParams();
-    if (params?.limit) {
-      query.set("limit", String(params.limit));
-    }
-    if (params?.cursor) {
-      query.set("cursor", params.cursor);
-    }
-    const qs = query.toString();
-    return this.request<{ data: WorkflowRun[] }>(
+  listPipelineRuns(pipelineId: string, params?: { limit?: number }) {
+    const query = new URLSearchParams({
+      kind: "pipeline",
+      target_id: pipelineId,
+      limit: String(params?.limit ?? 20),
+    });
+    return this.request<{ data: PipelineRun[] }>("GET", `/v2/runs?${query}`);
+  }
+
+  getPipelineRun(id: string) {
+    return this.request<PipelineRun>("GET", `/v2/runs/${id}`);
+  }
+
+  cancelPipelineRun(id: string) {
+    return this.cancelRun(id);
+  }
+
+  listPipelineStepRuns(pipelineRunId: string) {
+    return this.request<{ data: PipelineStepRun[] }>(
       "GET",
-      `/v1/workflows/${workflowId}/runs${qs ? `?${qs}` : ""}`
+      `/v2/runs/${pipelineRunId}/steps`
     );
   }
 
-  getWorkflowRun(id: string) {
-    return this.request<WorkflowRun>("GET", `/v1/workflow-runs/${id}`);
-  }
-
-  cancelWorkflowRun(id: string) {
-    return this.request("DELETE", `/v1/workflow-runs/${id}`);
-  }
-
-  listWorkflowStepRuns(workflowRunId: string, params?: { limit?: number }) {
-    const query = new URLSearchParams();
-    if (params?.limit) {
-      query.set("limit", String(params.limit));
-    }
-    const qs = query.toString();
-    return this.request<{ data: WorkflowStepRun[] }>(
-      "GET",
-      `/v1/workflow-runs/${workflowRunId}/steps${qs ? `?${qs}` : ""}`
-    );
-  }
-
-  /** Poll until a workflow run reaches one of the expected statuses. */
-  async waitForWorkflowRunStatus(
-    workflowRunId: string,
+  /** Poll until a pipeline run reaches one of the expected statuses. */
+  async waitForPipelineRunStatus(
+    pipelineRunId: string,
     targetStatuses: string[],
     timeoutMs = 30_000
   ) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const run = await this.getWorkflowRun(workflowRunId);
+      const run = await this.getPipelineRun(pipelineRunId);
       if (targetStatuses.includes(run.status)) {
         return run;
       }
       await new Promise((r) => setTimeout(r, 1000));
     }
     throw new Error(
-      `Workflow run ${workflowRunId} did not reach ${targetStatuses.join(
+      `Pipeline run ${pipelineRunId} did not reach ${targetStatuses.join(
         "/"
       )} within ${timeoutMs}ms`
     );
   }
 
   // DLQ
-  listDlqEntries(params?: { limit?: number; search?: string }) {
-    const query = new URLSearchParams();
-    if (params?.limit) {
-      query.set("limit", String(params.limit));
-    }
-    if (params?.search) {
-      query.set("search", params.search);
-    }
-    const qs = query.toString();
+  listDlqEntries(params?: { limit?: number }) {
     return this.request<{ data: Array<{ id: string }> }>(
       "GET",
-      `/v1/runs/dlq${qs ? `?${qs}` : ""}`
+      `/v2/dead-letters?limit=${params?.limit ?? 20}`
     );
   }
 
   replayDlqEntry(id: string) {
-    return this.request("POST", `/v1/runs/${id}/dlq-replay`);
+    return this.replayRun(id);
   }
 
   purgeDlqEntry(id: string) {
-    return this.request("POST", `/v1/admin/dlq/${id}/purge`);
+    return this.request("POST", `/v2/dead-letters/${id}/purge`);
   }
 
   /** Force a run into DLQ for deterministic dashboard coverage. */
@@ -876,10 +1076,10 @@ export class ApiHelper {
     await this.withDatabase(async (client) => {
       await client.query(
         `
-          UPDATE job_runs
-          SET status = 'dead_letter',
+          UPDATE runs
+          SET state = 'dead_letter',
               error = $2,
-              error_class = 'client',
+              failure_reason = 'non_retryable',
               attempt = GREATEST(attempt, 1),
               finished_at = NOW()
           WHERE id = $1
@@ -898,7 +1098,7 @@ export class ApiHelper {
     const qs = query.toString();
     return this.request<{ data: ApiKey[] }>(
       "GET",
-      `/v1/api-keys${qs ? `?${qs}` : ""}`
+      `/v2/api-keys${qs ? `?${qs}` : ""}`
     );
   }
 
@@ -909,7 +1109,7 @@ export class ApiHelper {
   }) {
     return this.request<{ id: string; name: string; key: string }>(
       "POST",
-      "/v1/api-keys",
+      "/v2/api-keys",
       {
         project_id: this.getProjectId(),
         ...data,
@@ -918,7 +1118,7 @@ export class ApiHelper {
   }
 
   revokeApiKey(id: string) {
-    return this.request("DELETE", `/v1/api-keys/${id}`);
+    return this.request("DELETE", `/v2/api-keys/${id}`);
   }
 }
 

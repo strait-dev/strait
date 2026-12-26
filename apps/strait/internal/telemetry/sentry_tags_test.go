@@ -10,9 +10,8 @@ import (
 func TestRequiredSentryTags_NormalizesRequiredValues(t *testing.T) {
 	t.Parallel()
 
-	tags := SentryTagStrings(RequiredSentryTags("Cloud", "API", "ALL", "IAD", "V1.2.3"))
+	tags := SentryTagStrings(RequiredSentryTags("API", "ALL", "IAD", "V1.2.3"))
 	want := map[string]string{
-		"edition":   "cloud",
 		"subsystem": "api",
 		"mode":      "all",
 		"region":    "iad",
@@ -31,20 +30,16 @@ func TestSentryTagFromString_KnownAndAliases(t *testing.T) {
 	tag, ok := SentryTagFromString("run_id")
 	require.True(t, ok)
 	require.Equal(t, TagRunID, tag)
-	tag, ok = SentryTagFromString("workflow_run_id")
+	tag, ok = SentryTagFromString("pipeline_run_id")
 	require.True(t, ok)
-	require.Equal(t, TagWorkflowID, tag)
+	require.Equal(t, TagPipelineID, tag)
 	_, ok = SentryTagFromString("free_form_customer_name")
 	require.False(t, ok)
 }
 
-func TestNormalizeSubsystem_KnownBilling(t *testing.T) {
+func TestNormalizeSubsystem_RemovedBillingIsUnknown(t *testing.T) {
 	t.Parallel()
-	require.Equal(t, SubsystemBilling,
-
-		NormalizeSubsystem(
-			"billing",
-		))
+	require.Equal(t, SubsystemUnknown, NormalizeSubsystem("billing"))
 }
 
 func TestSetSentryTag_SkipsEmptyAndNormalizes(t *testing.T) {
@@ -68,7 +63,6 @@ func TestApplySentryRuntimeScopeSetsRequiredTags(t *testing.T) {
 
 	scope := sentry.NewScope()
 	ApplySentryRuntimeScope(scope, SentryRuntime{
-		Edition:   "Cloud",
 		Subsystem: "Scheduler",
 		Mode:      "ALL",
 		Region:    "IAD",
@@ -78,7 +72,6 @@ func TestApplySentryRuntimeScopeSetsRequiredTags(t *testing.T) {
 	require.NotNil(t, event)
 
 	want := map[string]string{
-		"edition":   "cloud",
 		"subsystem": "scheduler",
 		"mode":      "all",
 		"region":    "iad",

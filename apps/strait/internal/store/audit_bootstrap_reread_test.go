@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -75,7 +76,7 @@ func (r *bytesRow) Scan(dest ...any) error {
 // bootstrap path surfaces an explicit error when the post-INSERT re-read
 // returns no row. Silently falling back to the global q.auditSigningKey
 // would make the signer and verifier disagree on the key for every
-// subsequent event signed under this path — they would all fail
+// subsequent event signed under this path: they would all fail
 // signature comparison on VerifyAuditChain.
 func TestResolveSigningKeyForEpoch_InsertedButNotReadBack_Errors(t *testing.T) {
 	t.Parallel()
@@ -131,7 +132,9 @@ func (f *fakeDBTXForSigningKeyCache) QueryRow(_ context.Context, sql string, _ .
 	return &errRow{err: errors.New("fake: unexpected QueryRow")}
 }
 
-func TestResolveSigningKeyForEpoch_CachesResolvedKey(t *testing.T) {
+// A remembered key is used only for the row it was opened from: every call reads the row, and
+// a row that was replaced is opened again.
+func TestResolveSigningKeyForEpoch_RemembersTheKeyOfARow(t *testing.T) {
 	t.Parallel()
 
 	fake := &fakeDBTXForSigningKeyCache{}
@@ -150,12 +153,23 @@ func TestResolveSigningKeyForEpoch_CachesResolvedKey(t *testing.T) {
 	key[0] ^= 0xff
 	cached, err := q.resolveSigningKeyForEpoch(context.Background(), "proj-cache", 0)
 	require.NoError(t, err)
-	require.Equal(t, 2, fake.queryRowCalls)
-	require.NotEqual(t, key[0], cached[0])
+	require.Equal(t, 3, fake.queryRowCalls)
+	require.NotEqual(t, key[0], cached[0], "a caller cannot change the remembered key")
+	remembered, ok := q.auditSigningKeyCache.Get("proj-cache", 0, fake.ciphertext)
+	require.True(t, ok)
+	require.Equal(t, cached, remembered)
 
 	q.SetSecretEncryptionKey("test-encryption-key-32bytes!!!!")
 	reread, err := q.resolveSigningKeyForEpoch(context.Background(), "proj-cache", 0)
 	require.NoError(t, err)
-	require.Equal(t, 3, fake.queryRowCalls)
 	require.Equal(t, cached, reread)
+
+	envelopeKey, err := q.secretKey()
+	require.NoError(t, err)
+	other := bytes.Repeat([]byte{7}, 32)
+	fake.ciphertext, err = encryptAuditKey(other, envelopeKey)
+	require.NoError(t, err)
+	replaced, err := q.resolveSigningKeyForEpoch(context.Background(), "proj-cache", 0)
+	require.NoError(t, err)
+	require.Equal(t, other, replaced)
 }

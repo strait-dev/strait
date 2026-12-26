@@ -6,27 +6,27 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/runs"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
+	"strait/internal/usage"
 )
 
-const batchAdvisoryLockID int64 = 900002
+const (
+	// batchFlushMaxPages bounds one pass, so that a backlog does not hold the
+	// advisory lock for ever. The next pass goes on from the oldest batch left.
+	batchFlushMaxPages = 16
+)
 
 // BatchFlusher polls for flushable batch groups and creates runs with array payloads.
 type BatchFlusher struct {
 	store    store.BatchStore
 	queue    queue.Queue
 	interval time.Duration
-}
-
-type transactionalBatchStore interface {
-	WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error
-	DrainBatchBufferInTx(ctx context.Context, tx store.DBTX, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error)
 }
 
 func NewBatchFlusher(s store.BatchStore, q queue.Queue, interval time.Duration) *BatchFlusher {
@@ -36,139 +36,134 @@ func NewBatchFlusher(s store.BatchStore, q queue.Queue, interval time.Duration) 
 	return &BatchFlusher{store: s, queue: q, interval: interval}
 }
 
-func (f *BatchFlusher) Run(ctx context.Context) {
-	ticker := time.NewTicker(f.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			runSchedulerCycleCheckIn(ctx, f.interval, func() {
-				f.poll(ctx)
-			})
-		}
+// Job flushes the batches that are full or past their window.
+func (f *BatchFlusher) Job() Job {
+	return Job{
+		Name: "batch_flusher", Interval: f.interval,
+		LockID: batchAdvisoryLockID, Locker: f.store, Pass: f.pollLocked,
 	}
 }
 
 func (f *BatchFlusher) poll(ctx context.Context) {
-	_, err := runWithOptionalAdvisoryLock(ctx, f.store, batchAdvisoryLockID, f.pollLocked)
-	if err != nil {
+	if err := f.Job().RunOnce(ctx); err != nil {
 		slog.Warn("batch flusher: advisory lock cycle failed", "error", err)
-		return
 	}
 }
 
+// pollLocked flushes due batches page by page until none is left that can
+// flush, or the pass has read its most pages. A batch that did not flush is put
+// off until the next pass, so it cannot fill the next page.
 func (f *BatchFlusher) pollLocked(ctx context.Context) error {
-	batches, err := f.store.ListFlushableBatches(ctx)
-	if err != nil {
-		slog.Error("batch flusher: list flushable", "error", err)
-		return nil
-	}
-
-	jobCache := make(map[string]*domain.Job)
-	for _, batch := range batches {
-		if err := f.flush(ctx, batch, jobCache); err != nil {
-			slog.Error("batch flusher: flush", "job_id", batch.JobID, "batch_key", batch.BatchKey, "error", err)
+	var held store.HeldBatches
+	for page := 0; page < batchFlushMaxPages && ctx.Err() == nil; page++ {
+		batches, err := f.store.ListFlushableBatches(ctx, held)
+		if err != nil {
+			slog.Error("batch flusher: list flushable", "error", err)
+			return nil
+		}
+		flushed := f.flushPage(ctx, batches, &held)
+		// A batch can hold more than one run's items, so a page that flushed is
+		// read again even when it was not full.
+		if flushed == 0 && len(batches) < store.FlushableBatchPage {
+			return nil
 		}
 	}
 	return nil
 }
 
-func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch, jobCache map[string]*domain.Job) error {
-	job, ok := jobCache[batch.JobID]
-	if !ok {
-		var err error
-		job, err = f.store.GetJob(ctx, batch.JobID)
-		if err != nil {
+// flushPage flushes the batches in turn and returns how many it flushed. It adds
+// the ones that stay buffered to held.
+func (f *BatchFlusher) flushPage(
+	ctx context.Context, batches []store.FlushableBatch, held *store.HeldBatches,
+) int {
+	flushed := 0
+	for _, batch := range batches {
+		if slices.Contains(held.ProjectIDs, batch.ProjectID) || slices.Contains(held.WholeJobIDs, batch.JobID) {
+			continue
+		}
+		done, err := f.flush(ctx, batch)
+		switch {
+		case done:
+			flushed++
+		case errors.Is(err, errJobRateLimited):
+			slog.Info("batch flusher: job deferred by its rate limit", "project_id", batch.ProjectID, "job_id", batch.JobID)
+			held.HoldJob(batch.JobID)
+		case errors.Is(err, usage.ErrOverLimit), errors.Is(err, usage.ErrServiceDegraded), errors.Is(err, queue.ErrEnqueueThrottled):
+			// The limit is the project's, so its other batches would be refused
+			// too. The buffered items stay in place and flush when it allows.
+			slog.Warn("batch flusher: project deferred by a limit", "project_id", batch.ProjectID, "job_id", batch.JobID, "batch_key", batch.BatchKey, "error", err)
+			held.HoldProject(batch.ProjectID)
+		default:
+			if err != nil {
+				slog.Error("batch flusher: flush", "job_id", batch.JobID, "batch_key", batch.BatchKey, "error", err)
+			}
+			held.HoldBatch(batch)
+		}
+	}
+	return flushed
+}
+
+// flush writes one run with the batch's oldest items, under the limits a run of
+// the job is held to. It reports false when the items stay buffered or there were
+// none: a job that takes no runs and a limit without room both keep them.
+func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch) (bool, error) {
+	// A refused enqueue rolls the drain back, so the items stay buffered.
+	drained := false
+	err := inFireTx(ctx, f.store, batch.ProjectID, func(txCtx context.Context, tx store.DBTX) error {
+		job, err := f.admit(txCtx, batch)
+		if job == nil || err != nil {
 			return err
 		}
-		jobCache[batch.JobID] = job
-	}
-	if !job.Enabled {
-		return nil
-	}
+		drained, err = f.drainIntoRun(txCtx, tx, batch, job)
+		return err
+	})
+	return drained && err == nil, err
+}
 
+// admit returns the batch's job when it may start a run now, and nil when the
+// job takes none.
+func (f *BatchFlusher) admit(ctx context.Context, batch store.FlushableBatch) (*domain.Job, error) {
+	scope, err := store.NewProjectScope(batch.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	job, err := f.store.GetJobScoped(ctx, scope, batch.JobID)
+	if err != nil {
+		return nil, fmt.Errorf("read job: %w", err)
+	}
+	if err := runs.CheckJob(job); err != nil {
+		if _, refused := runs.RejectionReason(err); refused {
+			return nil, nil //nolint:nilnil // no job to start a run of, and no failure
+		}
+		return nil, err
+	}
+	return job, checkFireLimits(ctx, f.store, job)
+}
+
+// drainIntoRun moves the oldest items of the batch into one run. It reports
+// whether there were any.
+func (f *BatchFlusher) drainIntoRun(
+	ctx context.Context, tx store.DBTX, batch store.FlushableBatch, job *domain.Job,
+) (bool, error) {
 	limit := job.BatchMaxSize
 	if limit <= 0 {
 		limit = batch.ItemCount
 	}
-
-	if txStore, ok := f.store.(transactionalBatchStore); ok {
-		return f.flushInTx(ctx, txStore, batch, job, limit)
+	items, err := f.store.DrainBatchBufferInTx(ctx, tx, batch.JobID, batch.BatchKey, limit)
+	if err != nil || len(items) == 0 {
+		return false, err
 	}
-
-	items, err := f.store.ListBatchBufferItems(ctx, batch.JobID, batch.BatchKey, limit)
+	run, err := buildBatchRun(batch, job, items)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if len(items) == 0 {
-		return nil
+	traceparent, links := store.BatchTrace(ctx, items)
+	run.Metadata = withTriggerTrace(ctx, "batch.FlushRun", traceparent, links, run.Metadata)
+	err = triggerAcceptedRun(ctx, f.queue, tx, run)
+	if errors.Is(err, domain.ErrIdempotencyConflict) {
+		return true, nil
 	}
-
-	batchPayload, err := marshalBatchPayload(items)
-	if err != nil {
-		return err
-	}
-
-	now := time.Now()
-	expiresAt := now.Add(time.Duration(job.TimeoutSecs)*time.Second + 60*time.Second)
-	if job.RunTTLSecs > 0 {
-		expiresAt = now.Add(time.Duration(job.RunTTLSecs) * time.Second)
-	}
-
-	run := &domain.JobRun{
-		ID:             uuid.Must(uuid.NewV7()).String(),
-		JobID:          batch.JobID,
-		ProjectID:      batch.ProjectID,
-		Tags:           job.Tags,
-		Status:         domain.StatusQueued,
-		Attempt:        1,
-		Payload:        batchPayload,
-		TriggeredBy:    "batch",
-		Priority:       items[0].Priority,
-		JobVersion:     job.Version,
-		JobVersionID:   job.VersionID,
-		ExpiresAt:      &expiresAt,
-		CreatedBy:      items[0].CreatedBy,
-		ExecutionMode:  job.ExecutionMode,
-		QueueName:      job.Queue,
-		IdempotencyKey: batchIdempotencyKey(batch, items),
-	}
-
-	err = queue.EnqueueWithRetry(ctx, f.queue, run, queue.DefaultInternalEnqueueRetryConfig())
-	if err != nil && !errors.Is(err, domain.ErrIdempotencyConflict) {
-		return err
-	}
-	return f.store.DeleteBatchBufferItems(ctx, batchItemIDs(items))
-}
-
-func (f *BatchFlusher) flushInTx(
-	ctx context.Context,
-	txStore transactionalBatchStore,
-	batch store.FlushableBatch,
-	job *domain.Job,
-	limit int,
-) error {
-	return txStore.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
-		items, err := txStore.DrainBatchBufferInTx(txCtx, tx, batch.JobID, batch.BatchKey, limit)
-		if err != nil {
-			return err
-		}
-		if len(items) == 0 {
-			return nil
-		}
-		run, err := buildBatchRun(batch, job, items)
-		if err != nil {
-			return err
-		}
-		err = f.queue.EnqueueInTx(txCtx, tx, run)
-		if errors.Is(err, domain.ErrIdempotencyConflict) {
-			return nil
-		}
-		return err
-	})
+	return err == nil, err
 }
 
 func buildBatchRun(batch store.FlushableBatch, job *domain.Job, items []domain.BatchBufferItem) (*domain.JobRun, error) {
@@ -184,11 +179,11 @@ func buildBatchRun(batch store.FlushableBatch, job *domain.Job, items []domain.B
 	}
 
 	return &domain.JobRun{
-		ID:             uuid.Must(uuid.NewV7()).String(),
+		ID:             domain.NewIDString(),
 		JobID:          batch.JobID,
 		ProjectID:      batch.ProjectID,
 		Tags:           job.Tags,
-		Status:         domain.StatusQueued,
+		Status:         domain.RunStateQueued,
 		Attempt:        1,
 		Payload:        batchPayload,
 		TriggeredBy:    "batch",
@@ -205,7 +200,8 @@ func buildBatchRun(batch store.FlushableBatch, job *domain.Job, items []domain.B
 
 func marshalBatchPayload(items []domain.BatchBufferItem) (json.RawMessage, error) {
 	size := len(`{"items":[]}`)
-	for _, item := range items {
+	for i := range items {
+		item := &items[i]
 		if item.Payload == nil {
 			size += len("null")
 			continue
@@ -218,7 +214,8 @@ func marshalBatchPayload(items []domain.BatchBufferItem) (json.RawMessage, error
 
 	out := make([]byte, 0, size)
 	out = append(out, `{"items":[`...)
-	for i, item := range items {
+	for i := range items {
+		item := &items[i]
 		if i > 0 {
 			out = append(out, ',')
 		}
@@ -236,20 +233,13 @@ func marshalBatchPayload(items []domain.BatchBufferItem) (json.RawMessage, error
 }
 
 func invalidBatchPayloadItemError(items []domain.BatchBufferItem) error {
-	for _, item := range items {
+	for i := range items {
+		item := &items[i]
 		if item.Payload != nil && !json.Valid(item.Payload) {
 			return fmt.Errorf("batch payload item %s: invalid JSON", item.ID)
 		}
 	}
-	return fmt.Errorf("batch payload: invalid JSON")
-}
-
-func batchItemIDs(items []domain.BatchBufferItem) []string {
-	ids := make([]string, 0, len(items))
-	for _, item := range items {
-		ids = append(ids, item.ID)
-	}
-	return ids
+	return errors.New("batch payload: invalid JSON")
 }
 
 func batchIdempotencyKey(batch store.FlushableBatch, items []domain.BatchBufferItem) string {

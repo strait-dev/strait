@@ -4,28 +4,30 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
 )
 
 func TestCompletedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 	t.Parallel()
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	startedAt := createdAt.Add(250 * time.Millisecond)
+	startedAt := createdAt.Add(time.Hour)
 	trace := &domain.ExecutionTrace{DispatchMs: 42}
 	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		ID:        "run-1",
 		JobID:     "job-1",
-		Status:    domain.StatusCompleted,
+		Status:    domain.RunStateCompleted,
 		Attempt:   2,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
+		QueueWait: 250 * time.Millisecond,
 	}
 	job := &domain.Job{ID: "job-1"}
 	transition := successfulRunTransition{
-		to:      domain.StatusCompleted,
+		to:      domain.RunStateCompleted,
 		execDur: 1500 * time.Millisecond,
 	}
 
@@ -42,12 +44,12 @@ func TestCompletedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 			Job)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 		event.FromStatus,
 	)
 	require.Equal(t,
 		domain.
-			StatusCompleted,
+			RunStateCompleted,
 		event.ToStatus,
 	)
 	require.Equal(t,
@@ -71,19 +73,21 @@ func TestTerminalRunEvent_UsesTerminalStatusAndRunState(t *testing.T) {
 	t.Parallel()
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	startedAt := createdAt.Add(300 * time.Millisecond)
+	startedAt := createdAt.Add(time.Hour)
 	trace := &domain.ExecutionTrace{DispatchMs: 24}
 	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		ID:        "run-1",
 		JobID:     "job-1",
-		Status:    domain.StatusTimedOut,
+		Status:    domain.RunStateTimedOut,
 		Attempt:   3,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
+		QueueWait: 300 * time.Millisecond,
 	}
 	job := &domain.Job{ID: "job-1"}
 
-	event := newTerminalRunEvent(EventTimedOut, run, job, domain.StatusTimedOut, trace)
+	event := newTerminalRunEvent(EventTimedOut, run, job, domain.RunStateTimedOut, trace)
 	require.Equal(t,
 		EventTimedOut,
 
@@ -96,12 +100,12 @@ func TestTerminalRunEvent_UsesTerminalStatusAndRunState(t *testing.T) {
 			Job)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 		event.FromStatus,
 	)
 	require.Equal(t,
 		domain.
-			StatusTimedOut,
+			RunStateTimedOut,
 		event.ToStatus,
 	)
 	require.Equal(t,
@@ -122,21 +126,22 @@ func TestTerminalRunEvent_DeadLettered(t *testing.T) {
 	t.Parallel()
 
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Status:  domain.StatusDeadLetter,
-		Attempt: 4,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Status:    domain.RunStateDeadLetter,
+		Attempt:   4,
 	}
 	job := &domain.Job{ID: "job-1"}
 
-	event := newTerminalRunEvent(EventDeadLettered, run, job, domain.StatusDeadLetter, nil)
+	event := newTerminalRunEvent(EventDeadLettered, run, job, domain.RunStateDeadLetter, nil)
 	require.Equal(t,
 		EventDeadLettered,
 
 		event.Type)
 	require.Equal(t,
 		domain.
-			StatusDeadLetter,
+			RunStateDeadLetter,
 		event.ToStatus,
 	)
 	require.Equal(t, 4, event.
@@ -149,15 +154,17 @@ func TestRetriedRunEvent_UsesNextAttemptAndRunState(t *testing.T) {
 	t.Parallel()
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	startedAt := createdAt.Add(400 * time.Millisecond)
+	startedAt := createdAt.Add(time.Hour)
 	trace := &domain.ExecutionTrace{DispatchMs: 12}
 	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		ID:        "run-1",
 		JobID:     "job-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		Attempt:   2,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
+		QueueWait: 400 * time.Millisecond,
 	}
 	job := &domain.Job{ID: "job-1"}
 
@@ -174,12 +181,12 @@ func TestRetriedRunEvent_UsesNextAttemptAndRunState(t *testing.T) {
 			Job)
 	require.Equal(t,
 		domain.
-			StatusExecuting,
+			RunStateRunning,
 		event.FromStatus,
 	)
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		event.ToStatus,
 	)
 	require.Equal(t,
@@ -200,18 +207,20 @@ func TestSystemFailedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 	t.Parallel()
 
 	createdAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	startedAt := createdAt.Add(500 * time.Millisecond)
+	startedAt := createdAt.Add(time.Hour)
 	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		ID:        "run-1",
 		JobID:     "job-1",
-		Status:    domain.StatusSystemFailed,
+		Status:    domain.RunStateDeadLetter,
 		Attempt:   5,
 		CreatedAt: createdAt,
 		StartedAt: &startedAt,
+		QueueWait: 500 * time.Millisecond,
 	}
 	transition := systemFailureTransition{
-		from: domain.StatusQueued,
-		to:   domain.StatusSystemFailed,
+		from: domain.RunStateQueued,
+		to:   domain.RunStateDeadLetter,
 	}
 
 	event := newSystemFailedRunEvent(run, transition)
@@ -226,12 +235,12 @@ func TestSystemFailedRunEvent_UsesTransitionAndRunState(t *testing.T) {
 		Job)
 	require.Equal(t,
 		domain.
-			StatusQueued,
+			RunStateQueued,
 		event.FromStatus,
 	)
 	require.Equal(t,
 		domain.
-			StatusSystemFailed,
+			RunStateDeadLetter,
 		event.ToStatus,
 	)
 	require.Equal(t, 5, event.

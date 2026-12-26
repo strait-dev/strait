@@ -5,14 +5,13 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
-
-	"github.com/stretchr/testify/require"
 )
 
 func TestCreateCanaryDeployment(t *testing.T) {
@@ -20,13 +19,13 @@ func TestCreateCanaryDeployment(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-canary-create"
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	projectID := testutil.ID("project-canary-create")
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 
 	canary := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 2,
@@ -36,28 +35,24 @@ func TestCreateCanaryDeployment(t *testing.T) {
 	}
 	require.NoError(t, q.CreateCanaryDeployment(
 		ctx, canary))
-	require.NotEqual(t, "",
-
-		canary.ID,
-	)
+	require.NotEmpty(t, canary.ID)
 	require.False(t, canary.
 		CreatedAt.
 		IsZero())
-
 }
 
-func TestCreateCanaryDeployment_DuplicateActive(t *testing.T) {
+func TestCreateCanaryDeployment_DuplicateActive_RUNS222(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-canary-dup"
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	projectID := testutil.ID("project-canary-dup")
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 
 	canary := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 2,
@@ -68,7 +63,7 @@ func TestCreateCanaryDeployment_DuplicateActive(t *testing.T) {
 		ctx, canary))
 
 	dup := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 3,
@@ -76,10 +71,8 @@ func TestCreateCanaryDeployment_DuplicateActive(t *testing.T) {
 		Status:        "active",
 	}
 	err := q.CreateCanaryDeployment(ctx, dup)
-	require.True(t, errors.Is(err, store.
-		ErrCanaryAlreadyActive,
-	))
-
+	require.ErrorIs(t, err, store.
+		ErrCanaryAlreadyActive)
 }
 
 func TestGetActiveCanaryDeployment(t *testing.T) {
@@ -87,13 +80,13 @@ func TestGetActiveCanaryDeployment(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-canary-get"
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	projectID := testutil.ID("project-canary-get")
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 
 	canary := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 2,
@@ -103,21 +96,19 @@ func TestGetActiveCanaryDeployment(t *testing.T) {
 	require.NoError(t, q.CreateCanaryDeployment(
 		ctx, canary))
 
-	got, err := q.GetActiveCanaryDeployment(ctx, wf.ID)
+	got, err := q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), wf.ID)
 	require.NoError(t, err)
 	require.Equal(t, canary.
 		ID, got.ID,
 	)
-	require.EqualValues(t, 15, got.
+	require.Equal(t, 15, got.
 		TrafficPct,
 	)
 
 	// Not found.
-	_, err = q.GetActiveCanaryDeployment(ctx, newID())
-	require.True(t, errors.Is(err, store.
-		ErrCanaryNotFound,
-	))
-
+	_, err = q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), newID())
+	require.ErrorIs(t, err, store.
+		ErrCanaryNotFound)
 }
 
 func TestUpdateCanaryDeploymentTraffic(t *testing.T) {
@@ -125,13 +116,13 @@ func TestUpdateCanaryDeploymentTraffic(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-canary-traffic"
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	projectID := testutil.ID("project-canary-traffic")
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 
 	canary := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 2,
@@ -140,21 +131,19 @@ func TestUpdateCanaryDeploymentTraffic(t *testing.T) {
 	}
 	require.NoError(t, q.CreateCanaryDeployment(
 		ctx, canary))
-	require.NoError(t, q.UpdateCanaryDeploymentTraffic(ctx, wf.ID,
+	require.NoError(t, q.UpdateCanaryDeploymentTraffic(ctx, scopedProject(projectID), wf.ID,
 		50))
 
-	got, err := q.GetActiveCanaryDeployment(ctx, wf.ID)
+	got, err := q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), wf.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 50, got.
+	require.Equal(t, 50, got.
 		TrafficPct,
 	)
 
 	// Not found.
-	err = q.UpdateCanaryDeploymentTraffic(ctx, newID(), 50)
-	require.True(t, errors.Is(err, store.
-		ErrCanaryNotFound,
-	))
-
+	err = q.UpdateCanaryDeploymentTraffic(ctx, scopedProject(projectID), newID(), 50)
+	require.ErrorIs(t, err, store.
+		ErrCanaryNotFound)
 }
 
 func TestCompleteCanaryDeployment(t *testing.T) {
@@ -162,13 +151,13 @@ func TestCompleteCanaryDeployment(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	projectID := "project-canary-complete"
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	projectID := testutil.ID("project-canary-complete")
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 
 	canary := &domain.CanaryDeployment{
-		WorkflowID:    wf.ID,
+		PipelineID:    wf.ID,
 		ProjectID:     projectID,
 		SourceVersion: 1,
 		TargetVersion: 2,
@@ -177,18 +166,15 @@ func TestCompleteCanaryDeployment(t *testing.T) {
 	}
 	require.NoError(t, q.CreateCanaryDeployment(
 		ctx, canary))
-	require.NoError(t, q.CompleteCanaryDeployment(ctx, wf.ID, "completed"))
+	require.NoError(t, q.CompleteCanaryDeployment(ctx, scopedProject(projectID), wf.ID, "completed"))
 
 	// Should now be not found (no longer active).
-	_, err := q.GetActiveCanaryDeployment(ctx, wf.ID)
-	require.True(t, errors.Is(err, store.
-		ErrCanaryNotFound,
-	))
+	_, err := q.GetActiveCanaryDeployment(ctx, scopedProject(projectID), wf.ID)
+	require.ErrorIs(t, err, store.
+		ErrCanaryNotFound)
 
 	// Not found.
-	err = q.CompleteCanaryDeployment(ctx, newID(), "completed")
-	require.True(t, errors.Is(err, store.
-		ErrCanaryNotFound,
-	))
-
+	err = q.CompleteCanaryDeployment(ctx, scopedProject(projectID), newID(), "completed")
+	require.ErrorIs(t, err, store.
+		ErrCanaryNotFound)
 }

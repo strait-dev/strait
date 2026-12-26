@@ -1,0 +1,123 @@
+---
+title: "Full Database Pool"
+description: "Handle requests that Strait refuses quickly with a 429 because a database connection pool is full."
+icon: "cylinder"
+---
+
+Use this runbook when `StraitDatabasePoolShedding` fires, or when callers get a `429` with the message `database admission control throttled`.
+
+The alert fires when one pool refuses more than one request a second, and more than 1% of all requests, for 5 minutes. A short burst of refusals does not fire it.
+
+Each kind of request has its own connection pool. When a pool is full, a request waits in line for at most `DB_BACKPRESSURE_MAX_WAIT` (1 second), or 2 seconds for a read of `/v2/analytics`, and is then refused with a `429`. A request that finds a line too long to end in that time is refused at once. The refusal is on purpose: it is cheap, it happens before any work is done, and it keeps the database at a load it can serve. A refused trigger created no run, so the caller can send it again.
+
+## Prerequisites
+
+- Metrics of every `api` and `all` process
+- Read access to the database
+- The current `DB_MAX_CONNS` and the `max_connections` of the server
+
+## 1. Confirm the Cause of the 429
+
+Strait answers `429` for other reasons too, and those are limits of one project. Read the body:
+
+```json
+{
+  "error": {
+    "code": "rate_limited",
+    "message": "database admission control throttled",
+    "details": ["retry_after_seconds=2"]
+  }
+}
+```
+
+Only this message means a full pool. For any other, see [Error codes](/api-reference/overview#error-codes).
+
+Expected result: the message matches, and `strait_db_backpressure_shed_total` is rising.
+
+## 2. Find the Full Pool
+
+```promql
+sum by (pool, class, reason) (rate(strait_db_backpressure_shed_total[5m]))
+```
+
+| `pool` | Requests that use it |
+|---|---|
+| `trigger` | Single, bulk and pipeline triggers, and event sends |
+| `api` | Every other request |
+| `analytics` | `/v2/analytics` |
+
+| `reason` | Meaning |
+|---|---|
+| `occupancy` | The request waited its full time and got no slot. |
+| `queue_depth` | The line was already too long to drain in time, so the request did not wait. |
+| `acquire_wait` | Getting a connection takes longer than `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD` (50 ms). |
+
+`class` is `read` or `write`. Reads may use 85 percent of a pool and writes 90 percent.
+
+Expected result: you can name the pool. The other pools keep working, so a full `trigger` pool does not stop the dashboard.
+
+## 3. Tell a Small Pool From Slow Statements
+
+List the sessions of the pool, `strait-trigger` here:
+
+```sql
+SELECT pid, state, wait_event_type, wait_event, now() - query_start AS running, left(query, 80) AS query
+FROM pg_stat_activity
+WHERE application_name = 'strait-trigger'
+ORDER BY query_start;
+```
+
+Behind a pooler the sessions do not carry this name.
+
+| Evidence | Cause |
+|---|---|
+| Statements take milliseconds, the database has spare CPU | The pool is too small for the load. Go to step 4. |
+| Statements take long, or wait on `Lock` | Slow statements hold the slots. Follow [Database Saturation](/operations/database-saturation). A larger pool makes this worse. |
+| One caller sends most of the requests | Ask it to slow down, or to use bulk triggers. |
+
+Expected result: you know whether to add capacity or to fix the database.
+
+## 4. Add Capacity
+
+Choose the smallest change that is enough:
+
+1. Add `api` processes. Each brings its own pools, so check `max_connections` first.
+2. Raise the variable of that pool: `DB_TRIGGER_MAX_CONNS`, `DB_API_MAX_CONNS` or `DB_ANALYTICS_MAX_CONNS`. It replaces the pool's share, and the process opens the sum of its pools.
+3. Raise `DB_MAX_CONNS` to grow every pool. See [Connection pools](/configuration/environment-variables#connection-pools) for the shares.
+
+Do not set `DB_BACKPRESSURE_DISABLED` to stop the refusals. Requests would then wait for a connection until they time out, and the overload would reach every caller.
+
+Expected result: `strait_db_admission_queue_items` for the pool is near zero most of the time.
+
+## 5. Tell Callers What to Do
+
+The answer has a `Retry-After` header, from 1 to 30 seconds, computed from how fast the line drains. A caller should:
+
+- wait that long, then send the request again
+- use an idempotency key for a trigger, so that a retry after a lost answer does not create a second run
+- add a random delay, so that all callers do not return at the same moment
+
+## 6. Validate Recovery
+
+Check that:
+
+- `StraitDatabasePoolShedding` has cleared
+- the rate of `strait_db_backpressure_shed_total` is zero
+- trigger latency is back to normal
+
+Expected result: callers get no more `429` with this message.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| Refusals go on after the pool grew | Statements are slow, or another pool is full now. Go back to step 2. |
+| `too many connections` after the change | The pools of all processes exceed `max_connections`. Lower them or raise the server's limit. |
+| Refusals come only in short bursts | The line absorbs most of a burst. If callers retry, leave it. If not, raise `DB_BACKPRESSURE_MAX_WAIT`, to 2 seconds at most. |
+| No `429`, but runs start late | The `dispatch` or `timer` pool is full. They serve no requests and refuse nothing. See [Check Connection Budget](/operations/database-saturation#3-check-connection-budget). |
+
+## Next
+
+- [Database Saturation](/operations/database-saturation)
+- [Connection pools](/configuration/environment-variables#connection-pools)
+- [Queue Backlog](/operations/queue-backlog)

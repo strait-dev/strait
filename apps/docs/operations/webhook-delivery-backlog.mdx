@@ -4,23 +4,40 @@ description: "Diagnose delayed webhook deliveries and replay them without duplic
 icon: "send-horizontal"
 ---
 
-Use this runbook when webhook deliveries are delayed, failing, or accumulating for review.
+Use this runbook when webhook deliveries are delayed, failing, or accumulating for review. Two alerts lead here: `StraitDeliveriesBehind` and `StraitDeliveriesPausedLong`.
 
 Fix the receiver before replaying. Replay against a broken receiver only grows the backlog.
 
 ## Prerequisites
 
-- Project ID
+- An API key of the project with `runs:read`
 - Receiver URL or subscription ID
 - Receiver logs
 - Webhook signing secret
+
+## If an Alert Fired
+
+| Metric | Meaning |
+|---|---|
+| `strait_deliveries_oldest_due_seconds` | How long the delivery that is due the longest has waited to be sent, for each `sink`: `webhook`, `notification` and `log_drain`. `StraitDeliveriesBehind` fires above 900 for 10 minutes. It is 0 while deliveries are paused. |
+| `strait_deliveries_paused_seconds` | How long deliveries have been paused. `StraitDeliveriesPausedLong` fires above 3600. |
+
+For `StraitDeliveriesBehind`, a delivery that waits for its next attempt does not count, so the wait is on Strait's side:
+
+- Check that an `engine` or `all` mode process is running, and its log for errors of the delivery workers.
+- Check whether one slow receiver has a long queue. Each process sends at most `WEBHOOK_HOST_CONCURRENCY` requests to one host at once, so the queue of one host alone can raise the metric. The steps below show how to find it.
+- Check that the database is not [saturated](/operations/database-saturation).
+
+For `StraitDeliveriesPausedLong`, an operator [paused deliveries](/api-reference/admin-ops#pause-deliveries). Ask them whether the reason still holds, then lift the pause. What waited is sent then, and no attempt was used.
+
+When events do not become deliveries at all, the alert is `StraitEventSinkBehind`. See [Event Sink Behind](/operations/event-sink-behind).
 
 ## 1. Confirm Delivery Health
 
 List recent deliveries from the Webhooks API or dashboard.
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/webhooks/deliveries?project_id=$STRAIT_PROJECT_ID&limit=50" \
+curl -sS "$STRAIT_BASE_URL/v2/webhook-deliveries?limit=50" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
@@ -29,7 +46,7 @@ Expected result: you can see failing or delayed delivery attempts.
 ## 2. Test the Receiver
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions/test" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -48,6 +65,15 @@ Expected result: the receiver returns `2xx`.
 | `4xx` responses | Receiver rejected the payload or auth. |
 | Signature failures | Wrong signing secret or verifier bug. |
 | Timeouts | Receiver is slow or overloaded. |
+
+Deliveries that are `pending` with no failed attempt may be held on purpose:
+
+| Evidence | Cause |
+|---|---|
+| `GET /v2/instance/deliveries` answers `"paused": true` | An operator [paused deliveries](/api-reference/admin-ops#pause-deliveries). They leave when the pause is lifted. |
+| `waiting_for` is `url_approval` | A project admin has to [approve the URL](/concepts/webhook-subscriptions#reviewing-new-urls). |
+
+A delivery that is `canceled` with `last_error` `the webhook subscription of the delivery is off` was not sent because its subscription was off. It is no failure of the receiver. Replay it once the subscription is on.
 
 ## 4. Fix Before Replay
 

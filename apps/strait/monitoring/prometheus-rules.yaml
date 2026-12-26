@@ -15,10 +15,13 @@ groups:
         expr: sum(rate(strait_http_request_duration_seconds_count{status=~"4..|5.."}[5m]))
 
       - record: strait:queue_depth
-        expr: sum(strait_queue_depth)
+        expr: sum(max by (status) (strait_queue_depth))
 
       - record: strait:pgque_consumer_lag_ticks
         expr: max(strait_queue_pgque_consumer_lag_ticks)
+
+      - record: strait:pgque_tick_lag_seconds
+        expr: max(strait_queue_pgque_tick_lag_seconds)
 
       - record: strait:queue_oldest_queued_p95_seconds5m
         expr: histogram_quantile(0.95, sum(rate(strait_queue_oldest_queued_age_seconds_bucket[5m])) by (le))
@@ -32,11 +35,11 @@ groups:
       - record: strait:worker_retry_rate5m
         expr: sum(rate(strait_worker_retry_total[5m]))
 
-      - record: strait:workflow_step_p95_seconds5m
-        expr: histogram_quantile(0.95, sum(rate(strait_workflow_step_duration_seconds_bucket[5m])) by (le))
+      - record: strait:pipeline_step_p95_seconds5m
+        expr: histogram_quantile(0.95, sum(rate(strait_pipeline_step_duration_seconds_bucket[5m])) by (le))
 
-      - record: strait:workflow_compensation_failure_rate5m
-        expr: sum(rate(strait_workflow_compensation_runs_total{outcome="failure"}[5m]))
+      - record: strait:pipeline_compensation_failure_rate5m
+        expr: sum(rate(strait_pipeline_compensation_runs_total{outcome="failure"}[5m]))
 
       - record: strait:scheduler_loop_p95_seconds5m
         expr: histogram_quantile(0.95, sum(rate(strait_scheduler_loop_duration_seconds_bucket[5m])) by (le))
@@ -57,13 +60,7 @@ groups:
         expr: sum(rate(strait_cache_cas_rejects_total[5m]))
 
       - record: strait:cachebus_p95_lag_ms5m
-        expr: histogram_quantile(0.95, sum(rate(strait_cachebus_lag_seconds_bucket[5m])) by (le))
-
-      - record: strait:cdc_shared_dedupe_fallback_rate5m
-        expr: sum(rate(strait_cdc_shared_dedupe_fallback_total[5m]))
-
-      - record: strait:billing_quota_block_rate5m
-        expr: sum(rate(strait_billing_quota_block_total[5m]))
+        expr: 1000 * histogram_quantile(0.95, sum(rate(strait_cachebus_lag_seconds_bucket[5m])) by (le))
 
       - record: strait:trigger_admission_direct_ratio5m
         expr: |
@@ -165,25 +162,227 @@ groups:
             invalidation may be delayed, although versioned Redis CAS still
             prevents monotonic status read models from moving backward.
 
-      - alert: StraitCDCSharedDedupeFallback
-        expr: strait:cdc_shared_dedupe_fallback_rate5m > 0
+      - alert: StraitEventOutboxStalled
+        expr: max(strait_events_outbox_oldest_unpublished_seconds) > 60
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: Event outbox is not draining
+          runbook_url: https://docs.strait.dev/operations/live-updates-outage
+          description: |
+            The oldest unpublished event is more than 60 seconds old. Realtime
+            updates, subscription webhooks, notifications, run audit entries,
+            and cache invalidations are all late until the relay catches up.
+
+      - alert: StraitEventOutboxFailed
+        expr: max(strait_events_outbox_failed) > 0
         for: 5m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Strait CDC shared dedupe is falling back
+          summary: Events could not be published
+          runbook_url: https://docs.strait.dev/operations/live-updates-outage
           description: |
-            CDC or CDC webhook duplicate suppression has been falling back to
-            process-local memory because Redis SETNX failed. Cross-replica
-            duplicate suppression is degraded until Redis recovers.
+            At least one outbox event reached its attempt limit, for every sink
+            or for one, and is no longer retried. Read last_error on the rows of
+            event_outbox and event_sink_owed with failed_at set before the
+            retention window removes them.
+
+      - alert: StraitEventSinkBehind
+        expr: max by (sink) (strait_events_outbox_sink_oldest_owed_seconds) > 300
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: A sink of the event relay does not take its rows
+          runbook_url: https://docs.strait.dev/operations/event-sink-behind
+          description: |
+            The relay could not write to the {{ $labels.sink }} sink for more
+            than 5 minutes. The other sinks are served. What this one misses is
+            kept in event_sink_owed and written once the sink takes its rows.
+
+      - alert: StraitDeliveriesBehind
+        expr: max by (sink) (strait_deliveries_oldest_due_seconds) > 900
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Deliveries to customers are late
+          runbook_url: https://docs.strait.dev/operations/webhook-delivery-backlog
+          description: |
+            A {{ $labels.sink }} delivery has been due for more than 15 minutes
+            and was not sent. A delivery that waits for its next attempt is not
+            counted. Check the delivery workers, and whether one slow receiver
+            holds a long queue of its own.
+
+      - alert: StraitDeliveriesPausedLong
+        expr: max(strait_deliveries_paused_seconds) > 3600
+        for: 1m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Deliveries have been paused for over an hour
+          runbook_url: https://docs.strait.dev/operations/webhook-delivery-backlog
+          description: |
+            An operator paused webhooks, notifications and log drains more than
+            an hour ago. Nothing is lost and no attempt is used, but customers
+            hear of nothing until the pause is lifted.
+
+      - alert: StraitAnalyticsExportBehind
+        expr: max(strait_events_outbox_oldest_unexported_seconds) > 900
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: The analytics export is behind
+          runbook_url: https://docs.strait.dev/operations/analytics-export-lag
+          description: |
+            The oldest event still to be exported to ClickHouse is more than 15
+            minutes old. Runs are not affected. Reports miss recent work, and
+            the events stay in PostgreSQL until they are exported. After 6
+            hours the retention of runs and events stops.
+
+      - alert: StraitRetentionWaitsForExport
+        expr: max(strait_events_outbox_oldest_unexported_seconds) > 21600
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: Retention is stopped until the analytics export catches up
+          runbook_url: https://docs.strait.dev/operations/analytics-export-lag
+          description: |
+            The analytics export is more than 6 hours behind, so finished runs
+            and inbound events are no longer deleted. PostgreSQL grows until
+            the export catches up or is switched off.
+
+  - name: strait.big_values
+    interval: 30s
+    rules:
+      - alert: StraitBigValueSweepBehind
+        expr: max(strait_scheduler_big_values_oldest_due_seconds) > 1800
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Large values that nothing uses are not being deleted
+          runbook_url: https://docs.strait.dev/operations/large-value-cleanup
+          description: |
+            A value in object storage has been due for the sweep for more than
+            30 minutes. The sweep runs every minute. It is not running on any
+            node, cannot delete objects, or cannot keep up. No run is affected,
+            but the bytes of deleted runs stay in the bucket until it catches
+            up.
+
+      - alert: StraitBigValueDeleteFailing
+        expr: sum(increase(strait_scheduler_big_values_swept_total{outcome="failed"}[30m])) > 0
+        for: 30m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Object storage refuses deletes of large values
+          runbook_url: https://docs.strait.dev/operations/large-value-cleanup
+          description: |
+            The sweep could not delete objects for an hour. It tries each one
+            again every 10 minutes. Check that the credentials may delete
+            objects of the bucket.
+
+  - name: strait.secrets
+    interval: 30s
+    rules:
+      - alert: StraitSealKeyVersionUnavailable
+        expr: sum(increase(strait_seal_key_version_unavailable_total[5m])) > 0
+        for: 1m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: Sealed values cannot be opened because a key version is gone
+          description: |
+            A value was sealed with a key version that the key provider no
+            longer has. The server log names the key id and version. Restore
+            the KMS key, or put the old local key back in ENCRYPTION_KEY_OLD.
+
+  - name: strait.singletons
+    interval: 30s
+    rules:
+      - alert: StraitSingletonWithoutLeader
+        expr: |
+          min by (singleton) (strait_scheduler_singleton_gap_seconds)
+          > max by (singleton) (strait_scheduler_singleton_bound_seconds) + 20
+          and max by (singleton) (strait_scheduler_singleton_bound_seconds) <= 45
+        for: 1m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: "No process runs {{ $labels.singleton }}"
+          runbook_url: https://docs.strait.dev/operations/leader-gap
+          description: |
+            No engine has seen a holder of the lock of {{ $labels.singleton }}
+            for longer than its bound plus the 20 second lease of a lost
+            session, so its work has stopped. The gap is the smallest over the
+            processes, because each one knows only its own asks.
+
+      - alert: StraitSlowSingletonWithoutLeader
+        expr: |
+          min by (singleton) (strait_scheduler_singleton_gap_seconds)
+          > max by (singleton) (strait_scheduler_singleton_bound_seconds) + 20
+          and max by (singleton) (strait_scheduler_singleton_bound_seconds) > 45
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: "No process runs {{ $labels.singleton }}"
+          runbook_url: https://docs.strait.dev/operations/leader-gap
+          description: |
+            {{ $labels.singleton }} passes at most once a minute, and no engine
+            has seen a holder of its lock for longer than its interval plus
+            the 20 second lease of a lost session. Upkeep such as retention or
+            partitions is late; runs are not.
+
+      - alert: StraitNoEngineReporting
+        expr: absent(strait_scheduler_singleton_gap_seconds)
+        for: 2m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: No engine is reporting to Prometheus
+          runbook_url: https://docs.strait.dev/operations/leader-gap
+          description: |
+            No scraped process reports a singleton, so either no engine or all
+            mode process is running, and nothing is dispatched or scheduled, or
+            Prometheus cannot scrape the engines on OPS_PORT.
 
   - name: strait.queue
     interval: 30s
     rules:
       - alert: StraitQueueDepthHigh
-        expr: max(strait_queue_depth) > 10000
+        expr: max(strait_queue_depth{status="queued"}) > 10000
         for: 5m
         labels:
           app: strait
@@ -191,10 +390,27 @@ groups:
           severity: warning
         annotations:
           summary: Strait queue depth is high
+          runbook_url: https://docs.strait.dev/operations/queue-backlog
           description: |
-            Max queue depth has exceeded 10000 for 5 minutes. The hottest
-            partition is backing up and workers may not be keeping pace
-            with enqueue rate.
+            More than 10000 runs have been queued for 5 minutes. Workers may
+            not be keeping pace with the enqueue rate.
+
+      - alert: StraitQueueAgeHigh
+        expr: |
+          strait:queue_oldest_queued_p95_seconds5m > 60
+          and on () max(strait_queue_depth{status="queued"}) > 100
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Queued runs are old
+          runbook_url: https://docs.strait.dev/operations/queue-backlog
+          description: |
+            A run has been ready for more than a minute without a claim, and more
+            than 100 runs are queued, for 10 minutes. Runs that wait on purpose,
+            for a retry delay or for room at their job's limit, do not count.
 
       - alert: StraitPgQueConsumerLagHigh
         expr: strait:pgque_consumer_lag_ticks > 30
@@ -205,11 +421,31 @@ groups:
           severity: page
         annotations:
           summary: Strait PgQue consumer is behind
+          runbook_url: https://docs.strait.dev/operations/queue-backlog
           description: |
             The PgQue consumer has been more than 30 ticks behind the
             latest queue tick for 5 minutes. Queue depth can remain below
             the generic depth alert while workers are stuck catching up
             through historical batches.
+
+      - alert: StraitQueueTickLagHigh
+        # The ticker leader ticks an idle queue once a minute, and a failover
+        # takes seconds, so two minutes without a tick means no engine leads.
+        expr: strait:pgque_tick_lag_seconds > 120
+        for: 2m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: No engine runs the Strait queue ticker
+          runbook_url: https://docs.strait.dev/operations/leader-gap
+          description: |
+            A queue has had no tick for more than 2 minutes. Runs still
+            start, because each claim forces its own tick, but returned
+            ready events are not redelivered and the event tables do not
+            rotate. Check that an engine or all process runs, and
+            strait_scheduler_singleton_gap_seconds{singleton="queue_ticker"}.
 
       - alert: StraitDLQGrowing
         # strait_dlq_depth is a gauge, so rate() is ill-defined. Use
@@ -224,10 +460,12 @@ groups:
           severity: warning
         annotations:
           summary: Strait DLQ depth is growing
+          runbook_url: https://docs.strait.dev/guides/handle-failed-runs
           description: |
-            The dead-letter queue has been monotonically increasing for 15
-            minutes. A recurring failure mode is likely parking runs in
-            the DLQ faster than operators are replaying or purging them.
+            The dead letters of jobs past their DLQ alert threshold have been
+            increasing for 15 minutes. A recurring failure mode is likely
+            parking runs in the DLQ faster than operators are replaying or
+            purging them. The reaper log names each job.
 
       - alert: StraitDLQOldestUnmaskedAged
         expr: max(strait_queue_dlq_oldest_unmasked_age_seconds) > 86400
@@ -238,6 +476,7 @@ groups:
           severity: warning
         annotations:
           summary: Oldest DLQ row has aged past 24h
+          runbook_url: https://docs.strait.dev/guides/handle-failed-runs
           description: |
             A dead-letter row has been sitting visible (unmasked) for more
             than 24 hours. Operators should triage and replay, purge, or
@@ -252,6 +491,7 @@ groups:
           severity: page
         annotations:
           summary: Strait DB circuit breaker opened
+          runbook_url: https://docs.strait.dev/operations/database-saturation
           description: |
             The database circuit breaker transitioned to open within the
             last 5 minutes. Queue claim and worker dispatch are likely
@@ -269,7 +509,7 @@ groups:
           description: |
             Executor lifecycle events are being dropped because the event
             channel buffer is full or closed. Downstream consumers
-            (SSE, audit, CDC fan-out) are losing signal.
+            (SSE and audit) are losing signal.
 
       - alert: StraitSchedulerShutdownTimeout
         expr: increase(strait_scheduler_shutdown_timeouts_total[1h]) > 0
@@ -282,53 +522,9 @@ groups:
           summary: Scheduler component exceeded shutdown deadline
           description: |
             At least one scheduler component (reaper, retention, pruner,
-            cron, plan-drift monitor, partition tuner) exceeded its
+            cron, plan-drift monitor) exceeded its
             configured shutdown deadline in the past hour. Risks in-flight
             work loss on the next restart.
-
-      - alert: StraitOutboxLagHigh
-        expr: histogram_quantile(0.99, sum(rate(strait_queue_outbox_lag_seconds_bucket[5m])) by (le)) > 60
-        for: 10m
-        labels:
-          app: strait
-          owner: platform
-          severity: warning
-        annotations:
-          summary: Outbox flush lag p99 exceeds 60s
-          description: |
-            The 99th percentile outbox row age at flush time is above 60
-            seconds for 10 minutes. Webhook / CDC / event-trigger
-            propagation is lagging behind run completion.
-
-      - alert: StraitOutboxQuarantinedRowsAppeared
-        expr: increase(strait_queue_outbox_quarantined_total[15m]) > 0
-        for: 5m
-        labels:
-          app: strait
-          owner: platform
-          severity: warning
-        annotations:
-          summary: Outbox rows were quarantined
-          description: |
-            At least one outbox row was terminalized and quarantined in the
-            last 15 minutes. Event promotion for those rows will not retry
-            until an operator inspects the stored error and fixes the
-            underlying cause.
-
-      - alert: StraitCounterDriftHigh
-        expr: max(strait_queue_counter_drift) > 10
-        for: 15m
-        labels:
-          app: strait
-          owner: platform
-          severity: warning
-        annotations:
-          summary: Trigger-maintained counters drifting from ground truth
-          description: |
-            The reconciler observed absolute drift above 10 between
-            trigger-maintained counters (job_active_counts, dlq_counts)
-            and the authoritative row counts. Admission control decisions
-            may be based on stale numbers.
 
       - alert: StraitHeartbeatReclaimsSurge
         expr: sum(rate(strait_queue_heartbeat_reclaims_total[5m])) > 1
@@ -359,14 +555,38 @@ groups:
             channel is saturated. Workers fall back to polling but
             end-to-end latency degrades.
 
-  - name: strait.workflow
+  - name: strait.database
     interval: 30s
     rules:
-      - alert: StraitWorkflowStepFailureRateHigh
+      - alert: StraitDatabasePoolShedding
+        # A stall of one second in the database refuses hundreds of requests at once, so a load the
+        # server holds can average more than one a second. It stays under 1% of the requests.
         expr: |
-          sum(rate(strait_workflow_step_transitions_total{to="failed"}[5m]))
+          sum by (pool) (rate(strait_db_backpressure_shed_total[5m])) > 1
+          and sum by (pool) (rate(strait_db_backpressure_shed_total[5m]))
+            > on () group_left () 0.01 * strait:http_request_rate5m
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: "The {{ $labels.pool }} database pool is refusing requests"
+          runbook_url: https://docs.strait.dev/operations/database-pool-full
+          description: |
+            More than one request a second, and more than 1 in 100 of all requests,
+            gets a 429 because the {{ $labels.pool }} pool has no slot for it, for 5 minutes. The pool is
+            too small for the load, or its statements are slow. Only the
+            requests that use this pool are refused.
+
+  - name: strait.pipeline
+    interval: 30s
+    rules:
+      - alert: StraitPipelineStepFailureRateHigh
+        expr: |
+          sum(rate(strait_pipeline_step_transitions_total{to="failed"}[5m]))
           /
-          clamp_min(sum(rate(strait_workflow_step_transitions_total{to=~"completed|failed|skipped|canceled"}[5m])), 1)
+          clamp_min(sum(rate(strait_pipeline_step_transitions_total{to=~"completed|failed|skipped|canceled"}[5m])), 1)
           > 0.05
         for: 10m
         labels:
@@ -374,83 +594,194 @@ groups:
           owner: platform
           severity: warning
         annotations:
-          summary: Workflow step failure rate is high
+          summary: Pipeline step failure rate is high
           description: |
-            More than 5% of terminal workflow step transitions are failing
-            over a sustained 10 minute window. Inspect the workflow
+            More than 5% of terminal pipeline step transitions are failing
+            over a sustained 10 minute window. Inspect the pipeline
             dashboard by step kind and the worker dispatch dashboard for
             matching error or timeout spikes.
 
-      - alert: StraitWorkflowStepP99High
-        expr: histogram_quantile(0.99, sum(rate(strait_workflow_step_duration_seconds_bucket[5m])) by (le, step_kind)) > 300
+      - alert: StraitPipelineStepP99High
+        expr: histogram_quantile(0.99, sum(rate(strait_pipeline_step_duration_seconds_bucket[5m])) by (le, step_kind)) > 300
         for: 15m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Workflow step p99 duration exceeds 5m
+          summary: Pipeline step p99 duration exceeds 5m
           description: |
-            At least one workflow step kind has a 99th percentile runtime
+            At least one pipeline step kind has a 99th percentile runtime
             above 5 minutes for 15 minutes. Long-running job, approval,
-            sub-workflow, event, or sleep steps may be stalling downstream
+            sub-pipeline, event, or sleep steps may be stalling downstream
             fan-in and completion.
 
-      - alert: StraitWorkflowDurableWaitP99High
-        expr: histogram_quantile(0.99, sum(rate(strait_workflow_durable_wait_duration_seconds_bucket[5m])) by (le)) > 21600
+      - alert: StraitPipelineDurableWaitP99High
+        expr: histogram_quantile(0.99, sum(rate(strait_pipeline_durable_wait_duration_seconds_bucket[5m])) by (le)) > 21600
         for: 15m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Durable workflow waits exceed 6h at p99
+          summary: Durable pipeline waits exceed 6h at p99
           description: |
             Durable wait steps or approvals are completing with very long
             wait durations. Confirm expected business latency versus
             stuck approvals, missing external events, or scheduler lag.
 
-      - alert: StraitWorkflowCompensationFailure
-        expr: increase(strait_workflow_compensation_runs_total{outcome="failure"}[15m]) > 0
+      - alert: StraitPipelineCompensationFailure
+        expr: increase(strait_pipeline_compensation_runs_total{outcome="failure"}[15m]) > 0
         for: 1m
         labels:
           app: strait
           owner: platform
           severity: page
         annotations:
-          summary: Workflow compensation failed to start
+          summary: Undo of a pipeline run ended as failed
           description: |
-            At least one manual compensation attempt failed while loading
-            workflow state, building the plan, or transitioning the run.
-            Operators should inspect the failed run before retrying.
+            At least one undo job of a pipeline run failed all its attempts,
+            so the work of its step is still there. Read the undo steps of
+            the run (compensation-plan) and reverse that work by hand.
 
-      - alert: StraitWorkflowActiveRunsSurge
-        expr: sum(strait_workflow_active_runs) > 1000
+      - alert: StraitPipelineDeadLetter
+        expr: sum by (kind) (increase(strait_pipeline_dead_letters_total[15m])) > 0
+        for: 1m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: A pipeline event used up its retries
+          description: |
+            A pipeline event of kind {{ $labels.kind }} failed on every
+            retry and is now a dead letter, so its pipeline run does not
+            move. Find the cause in the "moved to the dead letters" log
+            line, fix it, and replay the dead letter with
+            POST /v2/pipeline-dead-letters/{pipeline_dead_letter_id}/replay.
+
+      - alert: StraitPipelineActiveRunsSurge
+        expr: sum(strait_pipeline_active_runs) > 1000
         for: 15m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Active workflow runs are unusually high
+          summary: Active pipeline runs are unusually high
           description: |
-            More than 1000 workflow runs are active for a sustained window.
+            More than 1000 pipeline runs are active for a sustained window.
             This can indicate a trigger burst, dependency fan-in stall,
             worker dispatch degradation, or long approval/event waits.
 
-      - alert: StraitWorkflowStalledRuns
-        expr: sum(increase(strait_workflow_stalled_runs_total[10m])) > 0
+      - alert: StraitPipelineStalledRuns
+        expr: sum(increase(strait_pipeline_stalled_runs_total[10m])) > 0
         for: 1m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Workflow stalled-run detector fired
+          summary: Pipeline stalled-run detector fired
           description: |
-            The workflow stalled-run detector found at least one run that
-            could not make progress. Use the scheduler/workflow dashboard
-            and workflow debugger to identify blocked dependencies.
+            The pipeline stalled-run detector found at least one run that
+            could not make progress. Use the scheduler/pipeline dashboard
+            and pipeline debugger to identify blocked dependencies.
+
+  - name: strait.workflows
+    interval: 30s
+    rules:
+      - alert: StraitWorkflowRunsStuck
+        # The gauge counts a run only after it has not moved for 15 minutes past the time it should have, so a
+        # backoff, a lease sweep or a timer that is a little late never fires this.
+        expr: max by (reason) (strait_workflow_runs_stuck) > 0
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: "Workflow runs are stuck ({{ $labels.reason }})"
+          runbook_url: https://docs.strait.dev/operations/workflow-stuck-runs
+          description: |
+            At least one code-first workflow run has not moved for 15 minutes past
+            the time it should have, for 10 minutes more. The reason label says
+            which loop did not move it: queued (no claim), lease (the lease sweep),
+            no_wait (a waiting run that nothing can wake) or overdue_wait (a timer
+            that did not fire).
+
+      - alert: StraitWorkflowCodeChanged
+        # A run that ends code_changed is lost to its deploy until a person replays it, so one is enough. The first
+        # one of a process creates its series, and increase() sees no change in a series that starts at 1.
+        expr: |
+          sum(increase(strait_workflow_runs_code_changed_total[15m])) > 0
+          or sum(strait_workflow_runs_code_changed_total unless strait_workflow_runs_code_changed_total offset 15m) > 0
+        for: 0m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Workflow runs ended in the dead letter queue as code_changed
+          runbook_url: https://docs.strait.dev/operations/workflow-code-changed
+          description: |
+            A deploy changed the steps of a workflow under runs that had already
+            saved steps, and the runs ended in the dead letter queue with the reason
+            code_changed. They do not retry. Fix the code or patch it, then replay
+            them.
+
+      - alert: StraitWorkflowSaveRefusals
+        # claim_lost and run_ended are the answers of an ordinary race: a call that lost its run, or a save after
+        # a cancel. Every other refusal is a bug in the code, a limit, or an overloaded server.
+        expr: |
+          sum(rate(strait_workflow_step_saves_total{outcome!~"saved|claim_lost|run_ended"}[10m])) > 0.1
+          and sum(rate(strait_workflow_step_saves_total{outcome!~"saved|claim_lost|run_ended"}[10m]))
+            > 0.01 * sum(rate(strait_workflow_step_saves_total[10m]))
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Strait refuses step saves of workflow calls
+          runbook_url: https://docs.strait.dev/operations/workflow-save-refusals
+          description: |
+            More than one step save in ten seconds, and more than 1 in 100 of all
+            step saves, was refused or failed for 10 minutes. The outcome label of
+            strait_workflow_step_saves_total names the refusal code.
+
+      - alert: StraitWorkflowJournalGrowth
+        expr: |
+          max(strait_workflow_journal_bytes) > 1073741824
+          and max(strait_workflow_journal_bytes) > 1.2 * max(strait_workflow_journal_bytes offset 1d)
+        for: 1h
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: The journal of workflow runs grew by more than 20% in a day
+          runbook_url: https://docs.strait.dev/operations/workflow-journal-growth
+          description: |
+            The journal of workflow runs is larger than 1 GiB and grew by more than
+            20% in the last day. Each saved step is a row, kept as long as its run.
+            Check which workflows save the most steps and the run retention.
+
+      - alert: StraitWorkflowRunsHeld
+        expr: max(strait_workflow_runs_held_oldest_seconds) > 1800
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Workflow runs wait for a code version that no longer answers
+          runbook_url: https://docs.strait.dev/operations/workflow-held-runs
+          description: |
+            A workflow with the hold policy has a run paused for more than 30
+            minutes because no endpoint or worker runs its code version. It waits
+            until that version is registered again, or a person resumes or cancels
+            it.
 
   - name: strait.execution
     interval: 30s
@@ -474,7 +805,7 @@ groups:
             worker stream connectivity, and retry pressure.
 
       - alert: StraitWorkerPoolSaturated
-        expr: sum(strait_worker_pool_active) / clamp_min(sum(strait_worker_pool_active) + sum(strait_worker_pool_idle), 1) > 0.9
+        expr: sum(strait_worker_pool_active{mode="http"}) / clamp_min(sum(strait_worker_pool_active{mode="http"}) + sum(strait_worker_pool_idle{mode="http"}), 1) > 0.9
         for: 10m
         labels:
           app: strait
@@ -482,13 +813,14 @@ groups:
           severity: warning
         annotations:
           summary: Worker pools are saturated
+          runbook_url: https://docs.strait.dev/operations/worker-fleet-scaling
           description: |
             Active worker pool slots are above 90% of active plus idle
             capacity for 10 minutes. Queue latency and retry pressure may
             increase if enqueue rate remains elevated.
 
       - alert: StraitGRPCWorkerStreamDisconnects
-        expr: sum(increase(strait_grpc_worker_stream_disconnects_total{reason!="graceful"}[10m])) > 0
+        expr: sum(increase(strait_grpc_worker_stream_disconnects_total{reason!~"graceful|draining"}[10m])) > 0
         for: 5m
         labels:
           app: strait
@@ -496,10 +828,29 @@ groups:
           severity: warning
         annotations:
           summary: gRPC worker streams are disconnecting unexpectedly
+          runbook_url: https://docs.strait.dev/operations/worker-fleet-scaling
           description: |
-            One or more connected worker streams disconnected for a reason
-            other than graceful shutdown. Investigate worker process
-            health, network stability, and API-side stream errors.
+            One or more worker streams ended for another reason than a worker
+            that left or a gateway that shut down. Investigate worker process
+            health, network stability, and stream errors on the gateway.
+
+      - alert: StraitWorkerConnectionsDropped
+        expr: |
+          (sum(strait_grpc_worker_streams_open) or on () vector(0))
+          < 0.5 * sum(strait_grpc_worker_streams_open offset 15m)
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Half of the connected workers are gone
+          runbook_url: https://docs.strait.dev/operations/worker-fleet-scaling
+          description: |
+            The gateways hold less than half of the worker streams they held 15
+            minutes ago. Worker-mode runs wait in the queue until workers
+            connect again. A planned scale-down fires this once; it clears when
+            the 15 minutes have passed.
 
       - alert: StraitSchedulerLoopP99High
         expr: histogram_quantile(0.99, sum(rate(strait_scheduler_loop_duration_seconds_bucket[5m])) by (le, loop)) > 30
@@ -512,7 +863,7 @@ groups:
           summary: Scheduler loop p99 duration exceeds 30s
           description: |
             At least one scheduler loop is taking more than 30 seconds at
-            p99. Cron, reaper, retention, pool pruning, or workflow
+            p99. Cron, reaper, retention, pool pruning, or pipeline
             maintenance work may be falling behind.
 
       - alert: StraitEventTriggerTimeouts
@@ -525,6 +876,51 @@ groups:
         annotations:
           summary: Event triggers are timing out
           description: |
-            Workflow or job event triggers are expiring before matching
+            Pipeline or job event triggers are expiring before matching
             events arrive. Check producer delivery, event keys, trigger
             expiration policy, and event wait dashboard panels.
+
+      # The second part finds the first failure of a process: its series starts at 1, which increase()
+      # does not see.
+      - alert: StraitBackgroundTaskFailed
+        expr: |
+          increase(strait_background_task_failures_total[15m]) > 0
+          or
+          (strait_background_task_failures_total > 0 unless strait_background_task_failures_total offset 15m)
+        for: 0m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: A background task failed and nothing handled it
+          runbook_url: https://docs.strait.dev/operations/background-task-failures
+          description: |
+            A background task of a process ended with a panic, returned an error
+            that nothing read, or went on after it was told to stop
+            ({{ $labels.kind }}). The work of that task can be missing until the
+            process restarts. The log of the process names the task.
+
+  - name: strait.audit
+    interval: 30s
+    rules:
+      # The second part finds the first loss of a process: its series starts at 1, which increase()
+      # does not see.
+      - alert: StraitAuditEventsLost
+        expr: |
+          increase(strait_audit_events_dropped_total[15m]) > 0
+          or
+          (strait_audit_events_dropped_total > 0 unless strait_audit_events_dropped_total offset 15m)
+        for: 0m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: An audit entry is lost for good
+          runbook_url: https://docs.strait.dev/operations/crash-data-loss
+          description: |
+            A process could not store an audit entry ({{ $labels.reason }}) and
+            gave it up. The entry is in no table. The log of the process has it
+            in full, in a line that ends with "event lost". Save that line before
+            the log expires, and find out why the database took no write.

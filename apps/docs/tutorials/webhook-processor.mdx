@@ -10,197 +10,177 @@ Receive Stripe payment events, verify their signature, and process them through 
 
 ## Prerequisites
 
-- Strait running (cloud or self-hosted) with a project and API key
-- Node.js 18+ and TypeScript installed
-- A Stripe account with webhook signing secret
+- Strait running, with `STRAIT_BASE_URL` and `STRAIT_API_KEY` exported. See [Set Up a Project](/guides/project-setup).
+- A key with `jobs:write`, `jobs:trigger` and `webhooks:write`
+- Node.js 18 or later and TypeScript
+- A Stripe account with a webhook signing secret
 
-## Step 1: Create the Job
+## Step 1: Create the job
 
-Register a job that processes incoming Stripe webhook events. Five attempts with exponential backoff gives transient failures time to resolve without losing payment events.
-
-```typescript
-import { createClient } from "@strait/ts";
-
-const client = createClient({
-  baseUrl: "https://api.strait.dev",
-  auth: { type: "bearer", token: process.env.STRAIT_API_KEY! },
-});
-
-// Register the job. Config only; your Express handler does the work.
-await client.jobs.create({
-  body: {
-    project_id: process.env.STRAIT_PROJECT_ID!,
-    name: "Process Stripe Webhook",
-    slug: "process-stripe-webhook",
-    endpoint_url: "https://your-api.com/jobs/process-stripe-webhook",
-    webhook_url: "https://your-api.com/webhooks/strait-complete",
-    max_attempts: 5,
-    retry_strategy: "exponential",
-    timeout_secs: 30,
-  },
-});
-```
-
-Or register via curl:
+Create a job that processes one Stripe event. Five attempts with a growing delay give a short failure time to pass.
 
 ```bash
-curl -X POST https://api.strait.dev/v1/jobs \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
-    "slug": "process-stripe-webhook",
     "name": "Process Stripe Webhook",
+    "slug": "process-stripe-webhook",
     "endpoint_url": "https://your-api.com/jobs/process-stripe-webhook",
     "max_attempts": 5,
-    "retry_strategy": "exponential",
-    "timeout_secs": 30,
-    "webhook_url": "https://your-api.com/webhooks/strait-complete"
-  }'
+    "retry_policy": { "backoff": "exponential" },
+    "timeout_secs": 30
+  }' | tee /tmp/strait-job.json | jq
+
+export STRAIT_JOB_ID=$(jq -r '.id' /tmp/strait-job.json)
 ```
 
-## Step 2: Write the Handler
+The calls to your endpoint are signed. To get a secret that you can store, have Strait make a new one. The answer shows it once:
 
-This endpoint receives the callback from Strait when it dispatches the job. The payload contains the original Stripe event you passed in when triggering.
+```bash
+curl -sS -X PATCH "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID/endpoint" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "endpoint_url": "https://your-api.com/jobs/process-stripe-webhook", "rotate_signing_secret": true }' | jq
+```
+
+Keep it as `STRAIT_SIGNING_SECRET`.
+
+## Step 2: Write the handler
+
+Strait calls this endpoint for each run. The body is the payload that you give to the trigger: the Stripe event.
 
 ```typescript
+import { createHmac, timingSafeEqual } from "node:crypto";
 import express from "express";
 
 const app = express();
-app.use(express.json());
+const raw = express.raw({ type: "*/*" });
 
-const STRAIT_URL = process.env.STRAIT_URL ?? "https://api.strait.dev";
+function signatureMatches(secret: string, signed: string, body: Buffer, header?: string) {
+  const digest = createHmac("sha256", secret).update(signed).update(body).digest("hex");
+  const expected = Buffer.from(`v1=${digest}`);
+  const actual = Buffer.from(header ?? "");
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
 
-app.post("/jobs/process-stripe-webhook", async (req, res) => {
-  const { payload, run_id, attempt } = req.body;
-  const token = req.headers["x-sdk-token"] as string;
+function isRecent(timestamp: string) {
+  return Math.abs(Date.now() / 1000 - Number(timestamp)) <= 300;
+}
 
-  await fetch(`${STRAIT_URL}/sdk/v1/runs/${run_id}/log`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      level: "info",
-      message: `Processing ${payload.type} (attempt ${attempt})`,
-    }),
-  });
-
-  switch (payload.type) {
-    case "payment_intent.succeeded":
-      await activateSubscription(payload.data.object.customer);
-      break;
-    case "payment_intent.failed":
-      await notifyPaymentFailure(payload.data.object.customer);
-      break;
-    default:
-      console.log(`Unhandled event type: ${payload.type}`);
+app.post("/jobs/process-stripe-webhook", raw, async (req, res) => {
+  const timestamp = req.header("X-Strait-Timestamp") ?? "";
+  const runId = req.header("X-Run-ID") ?? "";
+  const signed = `${timestamp}.${runId}.`;
+  const secret = process.env.STRAIT_SIGNING_SECRET!;
+  if (!isRecent(timestamp) || !signatureMatches(secret, signed, req.body, req.header("X-Strait-Signature"))) {
+    return res.sendStatus(401);
   }
 
-  res.json({ processed: true, event_type: payload.type });
+  const event = JSON.parse(req.body.toString());
+  switch (event.type) {
+    case "payment_intent.succeeded":
+      await activateSubscription(event.data.object.customer);
+      break;
+    case "payment_intent.payment_failed":
+      await notifyPaymentFailure(event.data.object.customer);
+      break;
+  }
+  res.json({ processed: true, event_type: event.type });
 });
 ```
 
-If your handler throws or returns a non-200 status, Strait retries automatically up to `maxAttempts` with exponential backoff.
+When the handler answers `429` or `5xx`, or does not answer, Strait tries again until the 5 attempts are used. Other `4xx` answers mean that a retry does not help. Your handler can be called twice for one event, so make `activateSubscription` safe to repeat.
 
-## Step 3: Set Up Your Webhook Receiver
+## Step 3: Receive the events of Stripe
 
-Create an endpoint that Stripe sends events to. It verifies the Stripe signature, then triggers Strait to process the event. Return 200 immediately. Strait owns the retries from here.
+This endpoint checks the signature of Stripe and triggers the job. Stripe can send one event more than once. The id of the event as the `Idempotency-Key` makes sure that each event starts one run.
 
 ```typescript
 import Stripe from "stripe";
 
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
-const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET!;
+const TRIGGER_URL = `${process.env.STRAIT_BASE_URL}/v2/jobs/${process.env.STRAIT_JOB_ID}/trigger`;
 
-app.post(
-  "/webhooks/stripe",
-  express.raw({ type: "application/json" }),
-  async (req, res) => {
-    let event: Stripe.Event;
-    try {
-      event = stripe.webhooks.constructEvent(
-        req.body,
-        req.headers["stripe-signature"] as string,
-        STRIPE_WEBHOOK_SECRET,
-      );
-    } catch (err) {
-      console.error("Stripe signature verification failed:", err);
-      return res.status(400).send("Invalid signature");
-    }
+app.post("/webhooks/stripe", raw, async (req, res) => {
+  let event: Stripe.Event;
+  try {
+    event = stripe.webhooks.constructEvent(
+      req.body,
+      req.header("stripe-signature")!,
+      process.env.STRIPE_WEBHOOK_SECRET!
+    );
+  } catch {
+    return res.status(400).send("Invalid signature");
+  }
 
-    const run = await client.triggerJob({
-      pathParams: { jobID: "process-stripe-webhook" },
-      body: { payload: event },
-    });
-
-    res.json({ run_id: run.id });
-  },
-);
+  const answer = await fetch(TRIGGER_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.STRAIT_API_KEY}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": event.id,
+    },
+    body: JSON.stringify({ payload: event }),
+  });
+  if (!answer.ok) {
+    return res.sendStatus(503); // Stripe sends the event again
+  }
+  const run = await answer.json();
+  res.json({ run_id: run.id });
+});
 ```
 
-## Step 4: Verify Strait's Completion Webhook
+Answer Stripe with `2xx` only after Strait has the event. From there, Strait does the retries.
 
-When the job completes or exhausts all retries, Strait sends a signed webhook to the `webhook_url` you configured. Verify the HMAC-SHA256 signature before trusting the payload.
+## Step 4: Hear how the run ended
+
+A webhook subscription calls you when a run ends. The answer shows its `signing_secret` once. Keep it as `STRAIT_WEBHOOK_SECRET`:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "webhook_url": "https://your-api.com/webhooks/strait",
+    "event_types": ["run.completed", "run.failed", "run.timed_out", "run.canceled"],
+    "kinds": ["job"]
+  }' | jq
+```
+
+A subscription covers every job of the project. The body names the job in `target`.
 
 ```typescript
-import crypto from "node:crypto";
-
-const WEBHOOK_SECRET = process.env.STRAIT_WEBHOOK_SECRET!;
-
-app.post("/webhooks/strait-complete", express.json(), (req, res) => {
-  const signature = req.headers["x-strait-signature"] as string;
-  const timestamp = req.headers["x-strait-timestamp"] as string;
-
-  const expected =
-    "v1=" +
-    crypto
-      .createHmac("sha256", WEBHOOK_SECRET)
-      .update(timestamp + "." + JSON.stringify(req.body))
-      .digest("hex");
-
-  if (signature !== expected) {
-    return res.status(401).send("Invalid signature");
+app.post("/webhooks/strait", raw, (req, res) => {
+  const timestamp = req.header("X-Strait-Timestamp") ?? "";
+  const secret = process.env.STRAIT_WEBHOOK_SECRET!;
+  if (
+    !isRecent(timestamp) ||
+    !signatureMatches(secret, `${timestamp}.`, req.body, req.header("X-Strait-Signature"))
+  ) {
+    return res.sendStatus(401);
   }
 
-  const { run_id, status, job_id } = req.body;
-
-  if (status === "failed") {
-    console.error(`Webhook processing failed: run=${run_id} job=${job_id}`);
-    // Alert your team, inspect dead_letter runs, etc.
+  const { run_id, status, error } = JSON.parse(req.body.toString());
+  if (status !== "completed") {
+    console.error(`Run ${run_id} ended as ${status}: ${error}`);
   }
-
   res.sendStatus(200);
 });
 ```
 
-## Step 5: Add idempotency
-
-Stripe can deliver the same event more than once. Pass the Stripe event ID as an idempotency key so Strait deduplicates duplicate triggers instead of processing them twice.
-
-```typescript
-const run = await client.triggerJob({
-  pathParams: { jobID: "process-stripe-webhook" },
-  body: { payload: event },
-  headers: { "X-Idempotency-Key": event.id },
-});
-```
-
-If Strait receives a second trigger with the same idempotency key, it returns the existing run instead of creating a new one.
+Compute the signature over the bytes you received. A body that was parsed and written again can differ. A webhook can arrive twice: use the `X-Strait-Dedupe-Key` header to drop the second one.
 
 ## What you get
 
-With this setup, every Stripe webhook is:
-
-- **Retried automatically**: transient failures like database downtime or rate limits resolve on their own across 5 retry attempts.
-- **Tracked end-to-end**: every run has logs, attempt history, and a terminal status visible in the Strait dashboard.
-- **Idempotent**: duplicate deliveries from Stripe are collapsed into a single run.
-- **Observable**: completion and failure webhooks let your app react to outcomes without polling.
+- **Retries**: a database that is down or a rate limit does not lose an event.
+- **A record**: every event has a run with its attempts, its error and its end.
+- **No repeats from Stripe**: an event that Stripe sends again starts no second run.
+- **A way back**: a run that used all its attempts is a [dead letter](/guides/handle-failed-runs), and you can replay it.
 
 ## Next steps
 
-- [Retry strategies](/concepts/retry-strategies): tune backoff timing and jitter for your workload
-- [Webhooks](/concepts/webhooks): configure additional webhook events and delivery settings
-- [Idempotency](/guides/idempotency): understand deduplication windows and key scoping
-- [Runs](/concepts/runs): understand what happens after retries are exhausted
+- [Retry Strategies](/concepts/retry-strategies): delays, limits and errors that should not be retried
+- [Webhooks](/concepts/webhooks): the webhooks of Strait, and how to rotate their secret
+- [Idempotency](/guides/idempotency): how long a key holds
+- [Events and Event Sources](/concepts/event-sources): let Stripe send its events to Strait directly

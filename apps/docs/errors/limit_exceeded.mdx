@@ -17,5 +17,5 @@ A limit of the project refused the call. Status 429, with the limit in the body:
 
 ## What to do
 
-- For a limit with a period, wait until `reset_at`. The client waits for `Retry-After` only when it is at most `retry.maxDelayMs`.
+- For a limit with a period, wait until `reset_at`. The client waits for `Retry-After` only when it is at most `retry.maxDelay`.
 - For a count, delete what you no longer need, or ask for a higher limit.

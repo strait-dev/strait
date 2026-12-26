@@ -5,36 +5,48 @@ import (
 	"net/http"
 	"time"
 
-	"strait/internal/billing"
+	"github.com/redis/go-redis/v9"
+
 	straitcache "strait/internal/cache"
+	"strait/internal/deadletter"
+	"strait/internal/dispatch"
 	"strait/internal/domain"
-	"strait/internal/pubsub"
+	"strait/internal/httputil"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
-
-	"github.com/redis/go-redis/v9"
 )
 
 // ExecutorConfig holds configuration for the Executor.
 type ExecutorConfig struct {
-	Pool                       *Pool
-	Queue                      queue.Queue
-	Wake                       <-chan struct{}
-	ConcurrencyLimit           ConcurrencyLimitProvider
-	Store                      ExecutorStore
-	TxPool                     store.TxBeginner
-	Publisher                  pubsub.Publisher
-	HTTPClient                 *http.Client
-	PollInterval               time.Duration
-	HeartbeatInterval          time.Duration
-	Metrics                    *telemetry.Metrics
-	WorkflowCallback           WorkflowCallback
-	Partitions                 []string
-	PartitionWeights           string
-	ExecutorHTTPTimeout        time.Duration
+	Pool             *Pool
+	Queue            queue.Queue
+	Wake             <-chan struct{}
+	ConcurrencyLimit ConcurrencyLimitProvider
+	Store            ExecutorStore
+	TxPool           store.TxBeginner
+	HTTPClient       *http.Client
+	PollInterval     time.Duration
+	// WakePollGap is the least time between two polls that wakes caused. Zero polls on every
+	// wake.
+	WakePollGap time.Duration
+	// WakePollGapMax is the widest the gap grows to while polls claim many runs. At or below
+	// WakePollGap the gap does not grow.
+	WakePollGapMax    time.Duration
+	HeartbeatInterval time.Duration
+	Metrics           *telemetry.Metrics
+	PipelineCallback  PipelineCallback
+	Partitions        []string
+	PartitionWeights  string
+	// ExecutorHTTPTimeout is the attempt timeout of a job without one of its own. It does not cap the
+	// timeout a job asks for.
+	ExecutorHTTPTimeout time.Duration
+	// ClaimTimeout bounds one claim pass, whose statements the server bounds one by one. It covers a
+	// server that stops answering. Zero uses 35 seconds.
+	ClaimTimeout               time.Duration
 	ExecutorIdleConnTimeout    time.Duration
 	AllowPrivateEndpoints      bool
+	EndpointRequireTLS         bool
 	AdaptiveTimeoutEnabled     bool
 	WebhookMaxAttempts         int
 	TerminalRetryTimeout       time.Duration
@@ -53,32 +65,27 @@ type ExecutorConfig struct {
 	EndpointHealthSuccessSampleInterval  time.Duration
 	EndpointCircuitSuccessSampleInterval time.Duration
 
-	RedisClient               redis.Cmdable
-	CacheBus                  *straitcache.Bus
-	CacheRegistry             *straitcache.Registry
-	MaxSnoozeCount            int
-	JWTSigningKey             string
-	ExternalAPIURL            string
-	DefaultRegion             string
-	Mode                      string
-	Version                   string
-	Edition                   domain.Edition
-	SentryEnvironment         string
-	BillingEnforcementEnabled bool
-	StripeWebhookSecret       string
-	WorkflowLookup            WorkflowLookup
-	WorkflowTriggerer         WorkflowTriggerer
-	JobLookup                 JobLookup
-	JobEnqueuer               JobEnqueuer
-	BillingEnforcer           *billing.Enforcer            // Optional: org-level billing enforcement (cloud only).
-	StripeUsageReporter       *billing.StripeUsageReporter // Optional: Stripe usage event reporting (cloud only).
-	RunCostRecorder           *billing.RunCostRecorder     // Optional: flat per-run cost recording (cloud only).
-	DLQCapEnforcer            *DLQCapEnforcer              // Optional: enforces DLQ caps before terminal dead-letter transitions.
-	SecretDecryptor           SecretDecryptor              // Optional: decrypts encrypted endpoint signing secrets.
+	RedisClient    redis.Cmdable
+	CacheBus       *straitcache.Bus
+	CacheRegistry  *straitcache.Registry
+	MaxSnoozeCount int
+	JWTSigningKey  string
+	ExternalAPIURL string
+	DefaultRegion  string
+	Mode           string
+	Version        string
+	// Values keeps large payloads and results. Nil refuses them.
+	Values RunValues
+	// RunAdmission, when set, is consulted before each run executes; see RunAdmission.
+	RunAdmission RunAdmission
+	// RunCostRecorder, when set, records the cost of each completed run; see RunCostRecorder.
+	RunCostRecorder RunCostRecorder
+	DeadLetterCap   *deadletter.Cap // Optional: the cap on terminal dead-letter transitions.
+	SecretDecryptor SecretDecryptor // Optional: decrypts encrypted endpoint signing secrets.
 	// QueueSnapshotter provides the set of queue names with active workers on
 	// this replica. When set, the poll loop performs a second dequeue pass
 	// for worker-mode runs filtered to those queues.
-	// Typically injected from grpc.ConnectionRegistry via the QueueSnapshotter
+	// Typically injected from package workers via the QueueSnapshotter
 	// interface to avoid a circular import.
 	QueueSnapshotter QueueSnapshotter
 	// WorkerDispatcher handles gRPC-based dispatch for ExecutionModeWorker runs.
@@ -100,15 +107,18 @@ type ExecutorConfig struct {
 	// run-lifecycle event channel. Zero/negative values fall back to the
 	// default. Values below 16 are clamped to 16.
 	EventChannelSize int
+	// CompletionWindow is how long a finished run waits for others to be written with it.
+	// Zero writes every completion on its own.
+	CompletionWindow time.Duration
 }
 
 const (
-	defaultCircuitFailureThreshold               = 5
-	defaultCircuitOpenDuration                   = time.Minute
+	defaultCircuitFailureThreshold               = dispatch.DefaultCircuitFailureThreshold
+	defaultCircuitOpenDuration                   = dispatch.DefaultCircuitOpenDuration
 	defaultDegradedPollInterval                  = time.Second
-	defaultTerminalRetryTimeout    time.Duration = 120_000_000_000
-	defaultTerminalRetryInitial    time.Duration = 200_000_000
-	defaultTerminalRetryMax        time.Duration = 2_000_000_000
+	defaultTerminalRetryTimeout    time.Duration = 2 * time.Minute
+	defaultTerminalRetryInitial    time.Duration = 200 * time.Millisecond
+	defaultTerminalRetryMax        time.Duration = 2 * time.Second
 )
 
 func resolveDegradedPollInterval(d time.Duration) time.Duration {
@@ -128,7 +138,7 @@ func resolveTerminalRetryTimeout(d time.Duration) time.Duration {
 	return d
 }
 
-func resolveTerminalRetryBackoff(initial, maxDelay time.Duration) (time.Duration, time.Duration) {
+func resolveTerminalRetryBackoff(initial, maxDelay time.Duration) (resolvedInitial, resolvedMax time.Duration) {
 	if initial <= 0 {
 		initial = defaultTerminalRetryInitial
 	}
@@ -141,14 +151,10 @@ func resolveTerminalRetryBackoff(initial, maxDelay time.Duration) (time.Duration
 	return initial, maxDelay
 }
 
+//nolint:gocritic,maintidx // taken by value so a caller cannot change a built executor; wires every field once
 func NewExecutor(cfg ExecutorConfig) *Executor {
 	httpClient := resolveExecutorHTTPClient(cfg)
 	queueMetrics := resolveQueueMetrics()
-
-	whMaxAttempts := cfg.WebhookMaxAttempts
-	if whMaxAttempts <= 0 {
-		whMaxAttempts = 3
-	}
 
 	cacheDeps := workerCacheDeps{
 		Redis:    cfg.RedisClient,
@@ -157,30 +163,35 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 	}
 	jobCache := newTierJobCache(cfg.JobCacheTTL, cacheDeps)
 	jobVersionCache := newTierVersionedJobCache(cfg.VersionCacheTTL, cacheDeps)
-	runVersionCache := newTierWorkflowRunVersionCache(cfg.RunVersionCacheTTL, cacheDeps)
-	stepsVersionCache := newTierWorkflowStepsVersionCache(cfg.VersionCacheTTL, cacheDeps)
-	jobHealthCache := newTierJobHealthCache(cfg.JobHealthCacheTTL, cacheDeps)
+	runVersionCache := newTierPipelineRunVersionCache(cfg.RunVersionCacheTTL, cacheDeps)
+	stepsVersionCache := newTierPipelineStepsVersionCache(cfg.VersionCacheTTL, cacheDeps)
+	jobHealthCache := newTierJobHealthCache(cfg.JobHealthCacheTTL)
 	terminalRetryInitial, terminalRetryMax := resolveTerminalRetryBackoff(cfg.TerminalRetryInitial, cfg.TerminalRetryMax)
 
-	return &Executor{
+	e := &Executor{
 		pool:                     cfg.Pool,
 		concurrencyLimit:         cfg.ConcurrencyLimit,
 		queue:                    cfg.Queue,
+		gates:                    gateParkerOf(cfg.Queue),
 		wake:                     cfg.Wake,
 		store:                    cfg.Store,
-		txPool:                   cfg.TxPool,
+		calls:                    newCallRecorder(cfg.Store),
 		httpClient:               httpClient,
+		defaultAttemptTimeout:    cfg.ExecutorHTTPTimeout,
+		claimTimeout:             cfg.ClaimTimeout,
+		endpointGuard:            httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.EndpointRequireTLS),
+		endpointRequireTLS:       cfg.EndpointRequireTLS,
 		pollInterval:             cfg.PollInterval,
+		wakePollGap:              cfg.WakePollGap,
+		wakePollGapMax:           cfg.WakePollGapMax,
 		heartbeat:                NewHeartbeatSender(cfg.Store, cfg.HeartbeatInterval),
-		publisher:                cfg.Publisher,
 		metrics:                  cfg.Metrics,
-		workflowCallback:         cfg.WorkflowCallback,
+		pipelineCallback:         cfg.PipelineCallback,
 		partitionCycle:           buildPartitionCycle(cfg.Partitions, cfg.PartitionWeights),
 		bulkhead:                 NewShardedBulkhead(cfg.DefaultJobMaxConcurrency),
 		circuitThreshold:         defaultCircuitFailureThreshold,
 		circuitOpenFor:           defaultCircuitOpenDuration,
 		logger:                   slog.Default(),
-		webhookMaxRetry:          whMaxAttempts,
 		terminalRetryTimeout:     resolveTerminalRetryTimeout(cfg.TerminalRetryTimeout),
 		terminalRetryInitial:     terminalRetryInitial,
 		terminalRetryMax:         terminalRetryMax,
@@ -196,15 +207,12 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		runVersionCache:          runVersionCache,
 		stepsVersionCache:        stepsVersionCache,
 		jobHealthCache:           jobHealthCache,
-		endpointGuardCache:       newEndpointGuardCache(cfg.EndpointGuardCacheTTL),
+		endpointGuardCache:       dispatch.NewGuardCache(cfg.EndpointGuardCacheTTL),
 		dispatchSecretsCache: newExecutorMetadataCache(
 			dispatchMetadataCacheTTL,
 			cloneJobSecrets,
 		),
-		webhookSubscriptionsCache: newExecutorMetadataCache(
-			dispatchMetadataCacheTTL,
-			cloneWebhookSubscriptions,
-		),
+		endpointOverrideCache:   newExecutorMetadataCache[string](dispatchMetadataCacheTTL, nil),
 		memoryPressureThreshold: cfg.MemoryPressureThresholdPct,
 		maxSnoozeCount:          cfg.MaxSnoozeCount,
 		jwtSigningKey:           cfg.JWTSigningKey,
@@ -212,38 +220,37 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		defaultRegion:           cfg.DefaultRegion,
 		mode:                    cfg.Mode,
 		version:                 cfg.Version,
-		edition:                 cfg.Edition,
-		sentryEnvironment:       cfg.SentryEnvironment,
-		billingEnforcement:      cfg.BillingEnforcementEnabled,
-		stripeWebhookSecret:     cfg.StripeWebhookSecret,
-		billingEnforcer:         cfg.BillingEnforcer,
-		stripeUsageReporter:     cfg.StripeUsageReporter,
+		runAdmission:            cfg.RunAdmission,
+		values:                  valuesOr(cfg.Values),
 		runCostRecorder:         cfg.RunCostRecorder,
-		dlqCapEnforcer:          cfg.DLQCapEnforcer,
+		deadLetterCap:           cfg.DeadLetterCap,
 		secretDecryptor:         cfg.SecretDecryptor,
 		healthScorer: NewHealthScorer(
 			cfg.Store,
 			WithHealthSuccessSampleInterval(cfg.EndpointHealthSuccessSampleInterval),
+			WithHealthProbeCooldown(domain.EndpointProbeCooldown),
 		),
 		circuitSuccessSampleInterval: cfg.EndpointCircuitSuccessSampleInterval,
 		lastCircuitSuccess:           make(map[string]time.Time),
 		drain:                        newDrainController(queueMetrics),
-		onCompleteTrigger: NewOnCompleteTrigger(
-			cfg.WorkflowLookup,
-			cfg.WorkflowTriggerer,
-			cfg.JobLookup,
-			cfg.JobEnqueuer,
-			slog.Default(),
-		),
-		stop:                 make(chan struct{}),
-		done:                 make(chan struct{}),
-		degradedPollInterval: resolveDegradedPollInterval(cfg.DegradedPollInterval),
-		degraded:             cfg.Degraded,
-		dbCircuit:            queue.NewDBCircuit(cfg.DBCircuitConfig),
-		queueSnapshotter:     cfg.QueueSnapshotter,
-		workerDispatcher:     cfg.WorkerDispatcher,
-		queueMetrics:         queueMetrics,
+		stop:                         make(chan struct{}),
+		done:                         make(chan struct{}),
+		drained:                      make(chan struct{}),
+		degradedPollInterval:         resolveDegradedPollInterval(cfg.DegradedPollInterval),
+		degraded:                     cfg.Degraded,
+		dbCircuit:                    queue.NewDBCircuit(cfg.DBCircuitConfig),
+		queueSnapshotter:             cfg.QueueSnapshotter,
+		workerDispatcher:             cfg.WorkerDispatcher,
+		queueMetrics:                 queueMetrics,
 	}
+	// Completions are written in batches, which needs a handle that runs a statement as well
+	// as opens a transaction; every pool does.
+	if db, ok := cfg.TxPool.(store.DBTX); ok {
+		queries := store.New(db)
+		queries.SetWebhookMaxAttempts(cfg.WebhookMaxAttempts)
+		e.completions = newCompletionCoalescer(queries, cfg.CompletionWindow, cfg.Metrics)
+	}
+	return e
 }
 
 // resolveQueueMetrics fetches the singleton queue metrics handle once at

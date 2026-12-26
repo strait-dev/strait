@@ -9,13 +9,18 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"strait/internal/config"
 )
+
+// modeFlagUsage describes --mode on every command that takes it.
+const modeFlagUsage = "run mode: api, engine, gateway, or all (overrides MODE env)"
 
 func newRootCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:           "strait",
 		Short:         "Strait server runtime",
-		Long:          "Strait job orchestration server. Runs in api, worker, or all mode.",
+		Long:          "Strait job orchestration server. Runs in api, engine, gateway, or all mode.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -28,11 +33,7 @@ func newRootCommand() *cobra.Command {
 	cmd.AddCommand(newMigrateCommand())
 	cmd.AddCommand(newVersionCommand())
 	cmd.AddCommand(newHealthCommand())
-	cmd.AddCommand(newBackfillHistoryCommand())
-	cmd.AddCommand(newBackfillEntitlementsCommand())
-	// Pentest seeding/cleanup commands are compiled in only under the `pentest`
-	// build tag, so production binaries do not ship them.
-	registerPentestCommands(cmd)
+	cmd.AddCommand(newSeedDevCommand())
 
 	rawArgs := os.Args[1:]
 	cmd.SetArgs(normalizeLegacyArgs(rawArgs))
@@ -46,16 +47,13 @@ func normalizeLegacyArgs(args []string) []string {
 	}
 
 	subcommands := map[string]struct{}{
-		"serve":                 {},
-		"server":                {},
-		"migrate":               {},
-		"version":               {},
-		"health":                {},
-		"help":                  {},
-		"backfill-history":      {},
-		"backfill-entitlements": {},
-		"seed-pentest":          {},
-		"revoke-pentest":        {},
+		serveCommand:   {},
+		"server":       {},
+		"migrate":      {},
+		"version":      {},
+		"health":       {},
+		seedDevCommand: {},
+		"help":         {},
 	}
 
 	first := args[0]
@@ -64,7 +62,7 @@ func normalizeLegacyArgs(args []string) []string {
 	}
 
 	if strings.HasPrefix(first, "-") || containsModeFlag(args) {
-		return append([]string{"serve"}, args...)
+		return append([]string{serveCommand}, args...)
 	}
 
 	return args
@@ -84,28 +82,35 @@ func newServeCommand() *cobra.Command {
 	var mode string
 
 	cmd := &cobra.Command{
-		Use:   "serve",
+		Use:   serveCommand,
 		Short: "Start strait server components",
-		Long:  "Starts strait runtime in api, worker, or all mode.",
+		Long:  "Starts strait runtime in api, engine, gateway, or all mode.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runServe(cmd.Context(), mode)
 		},
 	}
 
-	cmd.Flags().StringVar(&mode, "mode", "", "run mode: api, worker, or all (overrides MODE env)")
+	cmd.Flags().StringVar(&mode, "mode", "", modeFlagUsage)
 
 	return cmd
 }
 
 func newHealthCommand() *cobra.Command {
 	var quiet bool
-	var healthURL string
+	var healthURL, mode string
 
 	cmd := &cobra.Command{
 		Use:   "health",
 		Short: "Check strait readiness",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, healthURL, nil)
+			if healthURL == "" {
+				url, err := config.LocalReadinessURL(mode)
+				if err != nil {
+					return err
+				}
+				healthURL = url
+			}
+			req, err := http.NewRequestWithContext(cmd.Context(), http.MethodGet, healthURL, http.NoBody)
 			if err != nil {
 				return fmt.Errorf("create health request: %w", err)
 			}
@@ -128,7 +133,8 @@ func newHealthCommand() *cobra.Command {
 	}
 
 	cmd.Flags().BoolVar(&quiet, "quiet", false, "suppress success output")
-	cmd.Flags().StringVar(&healthURL, "url", "http://localhost:8080/health/ready", "readiness URL")
+	cmd.Flags().StringVar(&healthURL, "url", "", "readiness URL (default: that of the server with this environment)")
+	cmd.Flags().StringVar(&mode, "mode", "", "mode the server was started with (overrides MODE env)")
 
 	return cmd
 }

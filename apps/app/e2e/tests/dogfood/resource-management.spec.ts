@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import type { Page } from "@playwright/test";
 import type { ApiHelper } from "../../fixtures";
 import { expect, test } from "../../fixtures";
+import { selectTab } from "../../support/navigation";
+import { chooseRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Dogfood resource management", () => {
@@ -28,10 +30,10 @@ test.describe("Dogfood resource management", () => {
     ).toBeVisible();
     await page.getByRole("button", { name: "Cancel" }).click();
 
-    await selectCommand(page, "Create workflow");
-    await expect(page).toHaveURL(/\/app\/workflows/);
+    await selectCommand(page, "Create pipeline");
+    await expect(page).toHaveURL(/\/app\/pipelines/);
     await expect(
-      page.getByRole("heading", { name: "Create workflow" })
+      page.getByRole("heading", { name: "Create pipeline" })
     ).toBeVisible();
     await page.getByRole("button", { name: "Cancel" }).click();
   });
@@ -52,7 +54,10 @@ test.describe("Dogfood resource management", () => {
       name,
       endpointUrl: api.fakeEndpoint("/success"),
     });
-    await page.getByRole("button", { name: "Create job" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Create job" })
+      .click();
 
     await searchAndExpect(page, "Search", name);
     const created = await waitForJobIdByName(api, name);
@@ -78,11 +83,11 @@ test.describe("Dogfood resource management", () => {
       .toMatchObject({
         name: editedName,
         description: editedDescription,
-        endpoint_url: editedEndpointUrl,
+        endpoint_url: api.shownURL(editedEndpointUrl),
         max_attempts: 4,
         timeout_secs: 12,
         retry_strategy: "fixed",
-        execution_mode: "http",
+        dispatch_mode: "http",
         queue: editedQueue,
         enabled: false,
       });
@@ -100,138 +105,105 @@ test.describe("Dogfood resource management", () => {
       .toHaveLength(0);
   });
 
-  test("creates, edits, and deletes a schedule from the dashboard", async ({
-    api,
-    page,
-  }) => {
-    const name = `e2e-dogfood-schedule-${Date.now()}`;
-    const editedName = `${name}-edited`;
-    const editedDescription = "Edited schedule from the local dogfood suite";
-    const editedEndpointUrl = api.fakeEndpoint("/echo?name=edited-schedule");
-    const editedQueue = `dogfood-schedule-${Date.now()}`;
-
-    await page.goto("/app/schedules?create=1", {
-      waitUntil: "domcontentloaded",
-    });
-    await expect(
-      page.getByRole("heading", { name: "Create schedule" })
-    ).toBeVisible();
-    await fillJobDialog(page, {
-      name,
-      endpointUrl: api.fakeEndpoint("/success"),
-      cron: "*/10 * * * *",
-    });
-    await page.getByRole("button", { name: "Create schedule" }).click();
-
-    await searchAndExpect(page, "Search", name);
-    const created = await waitForJobIdByName(api, name);
-
-    await openRowAction(page, name, "Edit");
-    await fillJobDialog(page, {
-      name: editedName,
-      description: editedDescription,
-      endpointUrl: editedEndpointUrl,
-      cron: "*/15 * * * *",
-      maxAttempts: "5",
-      timeoutSecs: "11",
-      retryStrategy: "linear",
-      queueName: editedQueue,
-    });
-    await page.getByRole("button", { name: "Save schedule" }).click();
-
-    await searchAndExpect(page, "Search", editedName);
-    await expect
-      .poll(async () => await api.getJob(String(created)), {
-        timeout: 15_000,
-      })
-      .toMatchObject({
-        name: editedName,
-        description: editedDescription,
-        endpoint_url: editedEndpointUrl,
-        cron: "*/15 * * * *",
-        max_attempts: 5,
-        timeout_secs: 11,
-        retry_strategy: "linear",
-        execution_mode: "http",
-        queue: editedQueue,
-        enabled: true,
-      });
-
-    await openRowAction(page, editedName, "Trigger");
-    const runId = await waitForJobRunId(api, String(created), 20_000);
-    await api.waitForRunStatus(runId, ["completed"], 60_000);
-
-    await openRowAction(page, editedName, "Pause / Resume");
-    await expect
-      .poll(async () => (await api.getJob(String(created))).paused, {
-        timeout: 15_000,
-      })
-      .toBe(true);
-
-    await openRowAction(page, editedName, "Pause / Resume");
-    await expect
-      .poll(async () => (await api.getJob(String(created))).paused, {
-        timeout: 15_000,
-      })
-      .toBe(false);
-
-    await openRowAction(page, editedName, "Delete").catch(async () => {
-      const row = page.getByRole("row", { name: new RegExp(editedName) });
-      await row.getByRole("checkbox", { name: "Select row" }).click();
-      await page.getByRole("button", { name: "Delete" }).last().click();
-    });
-    await page.getByRole("button", { name: "Delete schedule" }).click();
-    await expect
-      .poll(
-        async () =>
-          (await api.listJobs({ search: editedName })).data.filter(
-            (job) => job.name === editedName
-          ),
-        { timeout: 15_000 }
-      )
-      .toHaveLength(0);
-  });
-
-  test("creates, triggers, pauses, resumes, and deletes a simple workflow from the dashboard", async ({
+  test("creates, edits, pauses, resumes, and deletes a schedule from the dashboard", async ({
     api,
     page,
   }) => {
     const data = new TestDataFactory(api);
-    const job = await data.job("dogfood-workflow-step", {
-      endpoint_url: api.fakeEndpoint("/success"),
-    });
-    const workflowName = `e2e-dogfood-workflow-${Date.now()}`;
-    let workflowId = "";
+    const job = await data.job("dogfood-schedule-job");
+    const name = `e2e-dogfood-schedule-${Date.now()}`;
+    const editedName = `${name}-edited`;
+    const read = async () => (await api.listSchedules(job.id)).data[0];
 
     try {
-      await page.goto("/app/workflows", { waitUntil: "domcontentloaded" });
-      await openCreateDialog(page, "Create workflow", "Create workflow");
-      await page.getByLabel("Name", { exact: true }).fill(workflowName);
-      await page.getByRole("combobox", { name: "First job step" }).click();
-      await page.getByRole("option", { name: job.name }).click();
-      await page.getByRole("button", { name: "Create workflow" }).click();
-
-      await searchAndExpect(page, "Search", workflowName);
-      workflowId = await waitForWorkflowIdByName(api, workflowName);
-
-      await page.goto(`/app/workflows/${workflowId}`, {
+      await page.goto("/app/schedules?create=1", {
         waitUntil: "domcontentloaded",
       });
-      await expect(page).toHaveURL(new RegExp(`/app/workflows/${workflowId}`));
-      const workflowRunId = await triggerWorkflowThroughUI(
+      const dialog = page.getByRole("dialog");
+      await expect(
+        dialog.getByRole("heading", { name: "Create schedule" })
+      ).toBeVisible();
+      await dialog.getByLabel("Name").fill(name);
+      await dialog.getByLabel("Job", { exact: true }).selectOption(job.id);
+      await dialog.getByLabel("Cron").fill("*/10 * * * *");
+      await dialog.getByRole("button", { name: "Create schedule" }).click();
+      await searchAndExpect(page, "Search", name);
+
+      await openRowAction(page, name, "Edit");
+      await dialog.getByLabel("Name").fill(editedName);
+      await dialog.getByLabel("Cron").fill("*/15 * * * *");
+      await dialog.getByRole("button", { name: "Save schedule" }).click();
+      await searchAndExpect(page, "Search", editedName);
+      await expect
+        .poll(read)
+        .toMatchObject({ name: editedName, cron: "*/15 * * * *" });
+
+      await openRowAction(page, editedName, "Pause");
+      await dialog.getByLabel("Reason").fill("Moving hosts");
+      await dialog.getByRole("button", { name: "Pause schedule" }).click();
+      await expect
+        .poll(async () => (await read()).pause_reason)
+        .toBe("Moving hosts");
+
+      await openRowAction(page, editedName, "Resume");
+      await expect.poll(async () => (await read()).paused_at).toBeNull();
+
+      await openRowAction(page, editedName, "Delete");
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Delete" })
+        .click();
+      await expect
+        .poll(async () => (await api.listSchedules(job.id)).data)
+        .toHaveLength(0);
+    } finally {
+      await data.cleanup.run();
+    }
+  });
+
+  test("creates, triggers, pauses, resumes, and deletes a simple pipeline from the dashboard", async ({
+    api,
+    page,
+  }) => {
+    const data = new TestDataFactory(api);
+    const job = await data.job("dogfood-pipeline-step", {
+      endpoint_url: api.fakeEndpoint("/success"),
+    });
+    const pipelineName = `e2e-dogfood-pipeline-${Date.now()}`;
+    let pipelineId = "";
+
+    try {
+      await page.goto("/app/pipelines", { waitUntil: "domcontentloaded" });
+      await openCreateDialog(page, "Create pipeline", "Create pipeline");
+      await page.getByLabel("Name", { exact: true }).fill(pipelineName);
+      await page.getByRole("combobox", { name: "First job step" }).click();
+      await page.getByRole("option", { name: job.name }).click();
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Create pipeline" })
+        .click();
+
+      await searchAndExpect(page, "Search", pipelineName);
+      pipelineId = await waitForPipelineIdByName(api, pipelineName);
+
+      await page.goto(`/app/pipelines/${pipelineId}`, {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page).toHaveURL(new RegExp(`/app/pipelines/${pipelineId}`));
+      const pipelineRunId = await triggerPipelineThroughUI(
         page,
         api,
-        workflowId
+        pipelineId
       );
-      await api.waitForWorkflowRunStatus(
-        workflowRunId,
+      await api.waitForPipelineRunStatus(
+        pipelineRunId,
         ["completed", "failed"],
         60_000
       );
 
       await page.getByRole("button", { name: "Pause" }).click();
       await expect
-        .poll(async () => (await api.getWorkflow(workflowId)).enabled, {
+        .poll(async () => (await api.getPipeline(pipelineId)).enabled, {
           timeout: 15_000,
         })
         .toBe(false);
@@ -239,79 +211,68 @@ test.describe("Dogfood resource management", () => {
 
       await page.getByRole("button", { name: "Resume" }).click();
       await expect
-        .poll(async () => (await api.getWorkflow(workflowId)).enabled, {
+        .poll(async () => (await api.getPipeline(pipelineId)).enabled, {
           timeout: 15_000,
         })
         .toBe(true);
       await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
 
-      await page.goto("/app/workflows", { waitUntil: "domcontentloaded" });
-      await page.getByLabel("Search").fill(workflowName);
-      await openRowAction(page, workflowName, "Delete").catch(() => undefined);
-      const deleteWorkflowButton = page.getByRole("button", {
-        name: "Delete workflow",
-      });
-      if (
-        await deleteWorkflowButton
-          .isVisible({ timeout: 3000 })
-          .catch(() => false)
-      ) {
-        await deleteWorkflowButton.click();
-      } else {
-        await api.deleteWorkflow(workflowId);
-      }
+      await page.goto("/app/pipelines", { waitUntil: "domcontentloaded" });
+      await page.getByLabel("Search").fill(pipelineName);
+      await openRowAction(page, pipelineName, "Delete");
+      await page.getByRole("button", { name: "Delete pipeline" }).click();
       await expect
         .poll(
           async () =>
-            (await api.listWorkflows({ search: workflowName })).data.filter(
-              (workflow) => workflow.name === workflowName
+            (await api.listPipelines({ search: pipelineName })).data.filter(
+              (pipeline) => pipeline.name === pipelineName
             ),
           { timeout: 15_000 }
         )
         .toHaveLength(0);
 
-      expect(workflowId).toBeTruthy();
+      expect(pipelineId).toBeTruthy();
     } finally {
-      if (workflowId) {
-        await api.deleteWorkflow(workflowId).catch(() => undefined);
+      if (pipelineId) {
+        await api.deletePipeline(pipelineId).catch(() => undefined);
       }
       await data.cleanup.run();
     }
   });
 
-  test("runs a two-step HTTP workflow successfully in dependency order", async ({
+  test("runs a two-step HTTP pipeline successfully in dependency order", async ({
     api,
     page,
   }) => {
     const data = new TestDataFactory(api);
-    const firstJob = await data.job("dogfood-workflow-http-first", {
-      endpoint_url: api.fakeEndpoint("/success?name=workflow-http-first"),
+    const firstJob = await data.job("dogfood-pipeline-http-first", {
+      endpoint_url: api.fakeEndpoint("/success?name=pipeline-http-first"),
     });
-    const secondJob = await data.job("dogfood-workflow-http-second", {
-      endpoint_url: api.fakeEndpoint("/success?name=workflow-http-second"),
+    const secondJob = await data.job("dogfood-pipeline-http-second", {
+      endpoint_url: api.fakeEndpoint("/success?name=pipeline-http-second"),
     });
-    const workflow = await data.workflow("dogfood-workflow-http-success", [
+    const pipeline = await data.pipeline("dogfood-pipeline-http-success", [
       firstJob.id,
       secondJob.id,
     ]);
 
     try {
-      await page.goto(`/app/workflows/${workflow.id}`, {
+      await page.goto(`/app/pipelines/${pipeline.id}`, {
         waitUntil: "domcontentloaded",
       });
-      const workflowRunId = await triggerWorkflowThroughUI(
+      const pipelineRunId = await triggerPipelineThroughUI(
         page,
         api,
-        workflow.id
+        pipeline.id
       );
-      await api.waitForWorkflowRunStatus(workflowRunId, ["completed"], 60_000);
+      await api.waitForPipelineRunStatus(pipelineRunId, ["completed"], 60_000);
 
-      await expectWorkflowRunVisible(page, workflow.id, workflowRunId, {
+      await expectPipelineRunVisible(page, pipeline.id, pipelineRunId, {
         status: "completed",
       });
 
       const stepRuns = orderStepRuns(
-        await waitForWorkflowStepRuns(api, workflowRunId, 2),
+        await waitForPipelineStepRuns(api, pipelineRunId, 2),
         ["step-1", "step-2"]
       );
       expect(stepRuns.map((step) => step.step_ref)).toEqual([
@@ -322,48 +283,48 @@ test.describe("Dogfood resource management", () => {
         "completed",
         "completed",
       ]);
-      expect(stepRuns.every((step) => !!step.job_run_id)).toBe(true);
+      expect(stepRuns.every((step) => !!step.pipeline?.job_run_id)).toBe(true);
     } finally {
       await data.cleanup.run();
     }
   });
 
-  test("surfaces a failed second step in a two-step HTTP workflow", async ({
+  test("surfaces a failed second step in a two-step HTTP pipeline", async ({
     api,
     page,
   }) => {
     const data = new TestDataFactory(api);
-    const firstJob = await data.job("dogfood-workflow-failure-first", {
-      endpoint_url: api.fakeEndpoint("/success?name=workflow-failure-first"),
+    const firstJob = await data.job("dogfood-pipeline-failure-first", {
+      endpoint_url: api.fakeEndpoint("/success?name=pipeline-failure-first"),
     });
-    const secondJob = await data.job("dogfood-workflow-failure-second", {
+    const secondJob = await data.job("dogfood-pipeline-failure-second", {
       endpoint_url: api.fakeEndpoint(
-        "/status/400?name=workflow-failure-second"
+        "/status/400?name=pipeline-failure-second"
       ),
       max_attempts: 1,
     });
-    const workflow = await data.workflow("dogfood-workflow-http-failure", [
+    const pipeline = await data.pipeline("dogfood-pipeline-http-failure", [
       firstJob.id,
       secondJob.id,
     ]);
 
     try {
-      await page.goto(`/app/workflows/${workflow.id}`, {
+      await page.goto(`/app/pipelines/${pipeline.id}`, {
         waitUntil: "domcontentloaded",
       });
-      const workflowRunId = await triggerWorkflowThroughUI(
+      const pipelineRunId = await triggerPipelineThroughUI(
         page,
         api,
-        workflow.id
+        pipeline.id
       );
-      await api.waitForWorkflowRunStatus(workflowRunId, ["failed"], 60_000);
+      await api.waitForPipelineRunStatus(pipelineRunId, ["failed"], 60_000);
 
-      await expectWorkflowRunVisible(page, workflow.id, workflowRunId, {
+      await expectPipelineRunVisible(page, pipeline.id, pipelineRunId, {
         status: "failed",
       });
 
       const stepRuns = orderStepRuns(
-        await waitForWorkflowStepRuns(api, workflowRunId, 2),
+        await waitForPipelineStepRuns(api, pipelineRunId, 2),
         ["step-1", "step-2"]
       );
       expect(stepRuns.map((step) => step.step_ref)).toEqual([
@@ -384,52 +345,52 @@ test.describe("Dogfood resource management", () => {
     }
   });
 
-  test("runs a workflow step through a real local gRPC worker", async ({
+  test("runs a pipeline step through a real local gRPC worker", async ({
     api,
     page,
   }) => {
     const suffix = Date.now();
-    const workerId = `dogfood-workflow-worker-${suffix}`;
-    const queueName = `dogfood-workflow-${suffix}`;
+    const workerId = `dogfood-pipeline-worker-${suffix}`;
+    const queueName = `dogfood-pipeline-${suffix}`;
     const data = new TestDataFactory(api);
     const apiKey = await api.createApiKey({
       expires_in_days: 30,
-      name: `e2e dogfood workflow worker ${suffix}`,
+      name: `e2e dogfood pipeline worker ${suffix}`,
       scopes: ["workers:connect"],
     });
     const worker = startDogfoodWorker(apiKey.key, workerId, queueName);
 
     try {
       await waitForWorker(api, workerId);
-      const workerJob = await data.job("dogfood-workflow-grpc-step", {
+      const workerJob = await data.job("dogfood-pipeline-grpc-step", {
         endpoint_url: undefined,
-        execution_mode: "worker",
+        dispatch_mode: "worker",
         queue_name: queueName,
       });
-      const httpJob = await data.job("dogfood-workflow-http-after-grpc", {
-        endpoint_url: api.fakeEndpoint("/success?name=workflow-after-grpc"),
+      const httpJob = await data.job("dogfood-pipeline-http-after-grpc", {
+        endpoint_url: api.fakeEndpoint("/success?name=pipeline-after-grpc"),
       });
-      const workflow = await data.workflow("dogfood-workflow-grpc-success", [
+      const pipeline = await data.pipeline("dogfood-pipeline-grpc-success", [
         workerJob.id,
         httpJob.id,
       ]);
 
-      await page.goto(`/app/workflows/${workflow.id}`, {
+      await page.goto(`/app/pipelines/${pipeline.id}`, {
         waitUntil: "domcontentloaded",
       });
-      const workflowRunId = await triggerWorkflowThroughUI(
+      const pipelineRunId = await triggerPipelineThroughUI(
         page,
         api,
-        workflow.id
+        pipeline.id
       );
-      await api.waitForWorkflowRunStatus(workflowRunId, ["completed"], 60_000);
+      await api.waitForPipelineRunStatus(pipelineRunId, ["completed"], 60_000);
 
-      await expectWorkflowRunVisible(page, workflow.id, workflowRunId, {
+      await expectPipelineRunVisible(page, pipeline.id, pipelineRunId, {
         status: "completed",
       });
 
       const stepRuns = orderStepRuns(
-        await waitForWorkflowStepRuns(api, workflowRunId, 2),
+        await waitForPipelineStepRuns(api, pipelineRunId, 2),
         ["step-1", "step-2"]
       );
       expect(stepRuns.map((step) => step.step_ref)).toEqual([
@@ -442,10 +403,12 @@ test.describe("Dogfood resource management", () => {
       ]);
 
       const workerStepRun = stepRuns[0];
-      expect(workerStepRun.job_run_id).toBeTruthy();
-      const workerRun = await api.getRun(String(workerStepRun.job_run_id));
+      expect(workerStepRun.pipeline?.job_run_id).toBeTruthy();
+      const workerRun = await api.getRun(
+        String(workerStepRun.pipeline?.job_run_id)
+      );
       expect(workerRun).toMatchObject({
-        job_id: workerJob.id,
+        target: { kind: "job", id: workerJob.id },
         status: "completed",
       });
     } finally {
@@ -456,11 +419,11 @@ test.describe("Dogfood resource management", () => {
   });
 });
 
-type WorkflowStepRun = {
+type PipelineStepRun = {
   id: string;
   step_ref: string;
   status: string;
-  job_run_id?: string;
+  pipeline?: { job_run_id?: string };
   error?: string;
 };
 
@@ -470,7 +433,6 @@ async function fillJobDialog(
     name: string;
     endpointUrl: string;
     description?: string;
-    cron?: string;
     maxAttempts?: string;
     timeoutSecs?: string;
     retryStrategy?: string;
@@ -482,9 +444,6 @@ async function fillJobDialog(
   await page.getByLabel("Endpoint URL").fill(values.endpointUrl);
   if (values.description !== undefined) {
     await page.getByLabel("Description").fill(values.description);
-  }
-  if (values.cron) {
-    await page.getByLabel("Cron").fill(values.cron);
   }
   if (values.maxAttempts) {
     await page.getByLabel("Max attempts").fill(values.maxAttempts);
@@ -510,7 +469,7 @@ async function fillJobDialog(
 async function waitForJobIdByName(api: ApiHelper, name: string) {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const jobs = await api.listJobs({ search: name, limit: 100 });
+    const jobs = await api.listJobs({ search: name });
     const match = jobs.data.find((job) => job.name === name);
     if (match?.id) {
       return match.id;
@@ -518,23 +477,6 @@ async function waitForJobIdByName(api: ApiHelper, name: string) {
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`Job ${name} was not created`);
-}
-
-async function waitForJobRunId(
-  api: ApiHelper,
-  jobId: string,
-  timeout = 20_000
-) {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    const runs = await api.listRuns({ job_id: jobId, limit: 10 });
-    const runId = runs.data[0]?.id;
-    if (runId) {
-      return runId;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error(`No run appeared for job ${jobId}`);
 }
 
 async function openCreateDialog(
@@ -547,81 +489,91 @@ async function openCreateDialog(
   await expect(button).toBeVisible({ timeout: 15_000 });
   for (let attempt = 0; attempt < 3; attempt++) {
     await button.click();
-    if (await heading.isVisible({ timeout: 3000 }).catch(() => false)) {
+    const opened = await expect(heading)
+      .toBeVisible({ timeout: 3000 })
+      .then(() => true)
+      .catch(() => false);
+    if (opened) {
       return;
     }
   }
   await expect(heading).toBeVisible();
 }
 
-async function waitForWorkflowIdByName(api: ApiHelper, name: string) {
+async function waitForPipelineIdByName(api: ApiHelper, name: string) {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const workflows = await api.listWorkflows({ limit: 100 });
-    const match = workflows.data.find((workflow) => workflow.name === name);
+    const pipelines = await api.listPipelines();
+    const match = pipelines.data.find((pipeline) => pipeline.name === name);
     if (match?.id) {
       return match.id;
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  throw new Error(`Workflow ${name} was not created`);
+  throw new Error(`Pipeline ${name} was not created`);
 }
 
-async function waitForWorkflowRunId(api: ApiHelper, workflowId: string) {
+async function waitForPipelineRunId(api: ApiHelper, pipelineId: string) {
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
-    const runs = await api.listWorkflowRuns(workflowId, { limit: 10 });
+    const runs = await api.listPipelineRuns(pipelineId, { limit: 10 });
     const runId = runs.data[0]?.id;
     if (runId) {
       return runId;
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  throw new Error(`No workflow run appeared for workflow ${workflowId}`);
+  throw new Error(`No pipeline run appeared for pipeline ${pipelineId}`);
 }
 
-async function triggerWorkflowThroughUI(
+async function triggerPipelineThroughUI(
   page: Page,
   api: ApiHelper,
-  workflowId: string
+  pipelineId: string
 ) {
   const button = page.getByRole("button", { name: "Trigger" });
   await expect(button).toBeVisible({ timeout: 15_000 });
   for (let attempt = 0; attempt < 3; attempt++) {
     await button.click();
-    const runId = await waitForWorkflowRunId(api, workflowId).catch(
+    const runId = await waitForPipelineRunId(api, pipelineId).catch(
       () => undefined
     );
     if (runId) {
       return runId;
     }
   }
-  return await waitForWorkflowRunId(api, workflowId);
+  return await waitForPipelineRunId(api, pipelineId);
 }
 
-async function expectWorkflowRunVisible(
+async function expectPipelineRunVisible(
   page: Page,
-  workflowId: string,
-  workflowRunId: string,
+  pipelineId: string,
+  pipelineRunId: string,
   options: { status: string }
 ) {
-  await page.goto(`/app/workflows/${workflowId}`, {
+  await page.goto(`/app/pipelines/${pipelineId}`, {
     waitUntil: "domcontentloaded",
   });
-  await page.getByRole("tab", { name: "Recent runs" }).click();
+  // selectTab retries the click until the tab is selected, because a click
+  // that lands before hydration is dropped.
+  await selectTab(page, "Recent runs");
+  // The runs table shows the last eight characters of the id, so match the
+  // row by that suffix and its status.
   await expect(
-    page.getByText(workflowRunId.slice(0, 8), { exact: true })
+    page.getByRole("row", {
+      name: new RegExp(
+        `${pipelineRunId.slice(-8)}.*\\s${options.status}\\s`,
+        "i"
+      ),
+    })
   ).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText(options.status).first()).toBeVisible({
-    timeout: 15_000,
-  });
 }
 
-async function waitForWorkflowStepRuns(
+async function waitForPipelineStepRuns(
   api: ApiHelper,
-  workflowRunId: string,
+  pipelineRunId: string,
   expectedCount: number
-): Promise<WorkflowStepRun[]> {
+): Promise<PipelineStepRun[]> {
   const deadline = Date.now() + 30_000;
   const terminalStatuses = new Set([
     "completed",
@@ -631,29 +583,27 @@ async function waitForWorkflowStepRuns(
   ]);
 
   while (Date.now() < deadline) {
-    const stepRuns = await api.listWorkflowStepRuns(workflowRunId, {
-      limit: expectedCount,
-    });
+    const stepRuns = await api.listPipelineStepRuns(pipelineRunId);
     if (
       stepRuns.data.length >= expectedCount &&
       stepRuns.data
         .slice(0, expectedCount)
         .every((step) => terminalStatuses.has(step.status))
     ) {
-      return stepRuns.data.slice(0, expectedCount) as WorkflowStepRun[];
+      return stepRuns.data.slice(0, expectedCount) as PipelineStepRun[];
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(
-    `Workflow run ${workflowRunId} did not expose ${expectedCount} terminal step runs`
+    `Pipeline run ${pipelineRunId} did not expose ${expectedCount} terminal step runs`
   );
 }
 
-function orderStepRuns(stepRuns: WorkflowStepRun[], stepRefs: string[]) {
+function orderStepRuns(stepRuns: PipelineStepRun[], stepRefs: string[]) {
   return stepRefs.map((stepRef) => {
     const match = stepRuns.find((stepRun) => stepRun.step_ref === stepRef);
-    expect(match, `missing workflow step run ${stepRef}`).toBeTruthy();
-    return match as WorkflowStepRun;
+    expect(match, `missing pipeline step run ${stepRef}`).toBeTruthy();
+    return match as PipelineStepRun;
   });
 }
 
@@ -667,7 +617,7 @@ function startDogfoodWorker(
     resolve(process.cwd(), "../../.context/bin/strait-dogfood-worker");
   if (!fs.existsSync(workerBin)) {
     throw new Error(
-      `Dogfood worker binary was not found at ${workerBin}. Run the suite through \`bun run dogfood -- workflows\` or \`bun run dogfood -- jobs\`.`
+      `Dogfood worker binary was not found at ${workerBin}. Run the suite through \`bun run dogfood -- pipelines\` or \`bun run dogfood -- jobs\`.`
     );
   }
 
@@ -716,79 +666,27 @@ async function searchAndExpect(page: Page, label: string, value: string) {
 
 async function openRowAction(page: Page, rowName: string, actionName: string) {
   const row = page.getByRole("row", { name: new RegExp(rowName) });
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await row.scrollIntoViewIfNeeded();
-    const directAction = row.getByRole("button", { name: actionName });
-    if (await directAction.isVisible({ timeout: 1000 }).catch(() => false)) {
-      await directAction.click();
-      if (await rowActionResultVisible(page, actionName)) {
-        return;
-      }
-    }
-
-    const rowActions = row.getByRole("button", { name: "Row actions" });
-    if (await rowActionResultVisible(page, actionName)) {
-      return;
-    }
-    if (await rowActions.isVisible({ timeout: 1000 }).catch(() => false)) {
-      await rowActions.click();
-      await page.getByRole("menuitem", { name: actionName }).click();
-      if (await rowActionResultVisible(page, actionName)) {
-        return;
-      }
-    }
-  }
-  throw new Error(`Could not open ${actionName} action for row ${rowName}`);
+  await chooseRowAction(row, actionName);
 }
 
-async function rowActionResultVisible(page: Page, actionName: string) {
-  if (actionName === "Edit") {
-    return await page
-      .getByLabel("Name", { exact: true })
-      .isVisible({ timeout: 5000 })
-      .catch(() => false);
-  }
-  if (actionName === "Delete") {
-    if (
-      await page
-        .getByRole("alertdialog")
-        .isVisible({ timeout: 5000 })
-        .catch(() => false)
-    ) {
-      return true;
-    }
-    return await page
-      .getByRole("button", { name: /^Delete (job|schedule|workflow)$/ })
-      .isVisible({ timeout: 5000 })
-      .catch(() => false);
-  }
-  return true;
+async function appearsWithin(
+  locator: ReturnType<Page["locator"]>,
+  timeout: number
+) {
+  return await locator
+    .waitFor({ state: "visible", timeout })
+    .then(() => true)
+    .catch(() => false);
 }
 
 async function selectCommand(page: Page, commandName: string) {
-  const fallbackLink = page.getByRole("link", {
-    exact: true,
-    name: commandName,
-  });
-  const firstFallbackLink = fallbackLink.first();
-  if (
-    await firstFallbackLink
-      .waitFor({ state: "visible", timeout: 15_000 })
-      .then(() => true)
-      .catch(() => false)
-  ) {
-    await page.getByLabel("Command palette").fill(commandName);
-    await firstFallbackLink.click();
-    return;
-  }
-
   for (let attempt = 0; attempt < 3; attempt++) {
     await page.getByRole("button", { name: /search/i }).click();
     if (
-      await page
-        .getByRole("dialog", { name: "Command palette" })
-        .isVisible({ timeout: 3000 })
-        .catch(() => false)
+      await appearsWithin(
+        page.getByRole("dialog", { name: "Command palette" }),
+        3000
+      )
     ) {
       break;
     }

@@ -1,21 +1,18 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@strait/ui/components/card";
-import { CodeBlock } from "@strait/ui/components/code-block";
+import { Button } from "@setluca/ui/components/button";
+import { CodeBlock } from "@setluca/ui/components/code-block";
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
-} from "@strait/ui/components/tabs";
-import { useState } from "react";
-import { ArrowUpRightIcon, CheckCircleIcon, PlusIcon } from "@/lib/icons";
+} from "@setluca/ui/components/tabs";
+import { cn } from "@setluca/ui/utils";
+import { type ReactNode, useState } from "react";
+import { DocsLink } from "@/components/common/docs-link";
+import { PageHeading } from "@/components/common/page-heading";
+import { useOrganizationRole } from "@/hooks/auth/use-permissions";
+import { CheckIcon, PlusIcon } from "@/lib/icons";
 import type { AuthUser } from "@/routes/__root";
 import CreateProjectDialog from "../project/create-project-dialog";
 
@@ -23,203 +20,218 @@ type Props = {
   user: AuthUser;
 };
 
-const SDK_TABS = [
+const INSTALLS = [
+  { value: "npm", label: "npm", install: "npm install @strait/ts zod" },
+  { value: "bun", label: "Bun", install: "bun add @strait/ts zod" },
+  { value: "pnpm", label: "pnpm", install: "pnpm add @strait/ts zod" },
+] as const;
+
+const JOB_CODE = `import { defineJob, serve } from "@strait/ts";
+import { z } from "zod";
+
+const summarize = defineJob(
   {
-    value: "typescript",
-    label: "TypeScript",
-    install: "npm install @strait/sdk",
+    slug: "summarize",
+    name: "Summarize",
+    input: z.object({ text: z.string() }),
   },
-  { value: "python", label: "Python", install: "pip install strait-sdk" },
+  async (input) => ({ summary: input.text.slice(0, 80) })
+);
+
+export const POST = serve({ jobs: [summarize] });`;
+
+const SYNC_COMMANDS = `brew install strait-dev/tap/strait
+strait login
+strait sync --url https://your-app.example.com/api/strait --env production`;
+
+type StepProps = {
+  children: ReactNode;
+  description: ReactNode;
+  state: "done" | "next" | "later";
+  step: number;
+  title: string;
+};
+
+const MARKERS = {
+  done: "border-transparent bg-success/15 text-success",
+  next: "border-transparent bg-foreground text-background",
+  later: "bg-background text-muted-foreground",
+} as const;
+
+/** One step on the line that joins them. The marker says which one is next. */
+const Step = ({ children, description, state, step, title }: StepProps) => (
+  <li
+    aria-current={state === "next" ? "step" : undefined}
+    className="group relative grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-4 pb-10 last:pb-0"
+  >
+    <span
+      aria-hidden="true"
+      className="absolute start-3.5 top-9 bottom-2 w-px -translate-x-1/2 bg-border group-last:hidden"
+    />
+    <span
+      className={cn(
+        "flex size-7 items-center justify-center rounded-full border font-medium text-xs tabular-nums",
+        MARKERS[state]
+      )}
+    >
+      {state === "done" ? (
+        <HugeiconsIcon aria-hidden="true" icon={CheckIcon} size={14} />
+      ) : (
+        <span aria-hidden="true">{step}</span>
+      )}
+      <span className="sr-only">
+        {state === "done" ? `Step ${step}, done` : `Step ${step}`}
+      </span>
+    </span>
+    <div className="flex min-w-0 flex-col gap-3 pt-0.5">
+      <div className="flex flex-col gap-1">
+        <h2 className="type-section">{title}</h2>
+        <p className="max-w-prose text-pretty text-muted-foreground text-sm leading-normal">
+          {description}
+        </p>
+      </div>
+      {children}
+    </div>
+  </li>
+);
+
+const GUIDES = [
   {
-    value: "go",
-    label: "Go",
-    install: "go get github.com/strait-dev/strait-go",
+    path: "/concepts/durable-workflows",
+    title: "Write a workflow",
+    description:
+      "Durable functions that wait, retry and pick up where they stopped.",
   },
-  { value: "rust", label: "Rust", install: "cargo add strait-sdk" },
   {
-    value: "cli",
-    label: "CLI",
-    install: "brew install strait-dev/tap/strait",
+    path: "/concepts/pipelines",
+    title: "Join jobs in a pipeline",
+    description: "A fixed graph of steps, with approvals between them.",
+  },
+  {
+    path: "/guides/private-workers",
+    title: "Run on your own workers",
+    description: "For code that no public address can reach.",
   },
 ] as const;
 
-const SDK_TABS_WITHOUT_CLI = SDK_TABS.filter((t) => t.value !== "cli");
-
-const CODE_EXAMPLES: Record<string, string> = {
-  typescript: `import { Strait } from "@strait/sdk";
-
-const strait = new Strait({ apiKey: "your-api-key" });
-
-strait.job("hello-world", async (payload) => {
-  console.log("Hello from Strait!", payload);
-  return { success: true };
-});`,
-  python: `from strait_sdk import Strait
-
-strait = Strait(api_key="your-api-key")
-
-@strait.job("hello-world")
-async def hello_world(payload):
-    print("Hello from Strait!", payload)
-    return {"success": True}`,
-  go: `package main
-
-import "github.com/strait-dev/strait-go"
-
-func main() {
-    s := strait.New(strait.WithAPIKey("your-api-key"))
-
-    s.Job("hello-world", func(payload any) (any, error) {
-        fmt.Println("Hello from Strait!", payload)
-        return map[string]bool{"success": true}, nil
-    })
-}`,
-  rust: `use strait_sdk::Strait;
-
-#[tokio::main]
-async fn main() {
-    let strait = Strait::new("your-api-key");
-
-    strait.job("hello-world", |payload| async move {
-        println!("Hello from Strait! {:?}", payload);
-        Ok(serde_json::json!({"success": true}))
-    });
-}`,
+const projectText = (hasProject: boolean, mayCreate: boolean) => {
+  if (hasProject) {
+    return "Your project is open. It holds your jobs, pipelines and workflows.";
+  }
+  return mayCreate
+    ? "A project holds your jobs, pipelines and workflows, with their runs and their keys."
+    : "A project holds your jobs, pipelines and workflows. Ask an owner or admin of your organization for a role in one.";
 };
-
-const StepIndicator = ({
-  completed,
-  step,
-}: {
-  completed?: boolean;
-  step: number;
-}) => (
-  <Badge
-    radius="pill"
-    size="lg"
-    variant={completed ? "success-light" : "secondary-outline"}
-  >
-    {completed ? <HugeiconsIcon icon={CheckCircleIcon} size={14} /> : step}
-  </Badge>
-);
 
 export const GettingStarted = ({ user }: Props) => {
   const [createOpen, setCreateOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState("typescript");
   const organizationId = user.defaultOrganizationId;
   const hasProject = !!user.activeProjectId;
+  const { role, isAdmin: canCreateProject } = useOrganizationRole(
+    organizationId,
+    user.id
+  );
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <div>
-        <h1 className="text-balance font-normal text-xl tracking-tight">
-          Get started
-        </h1>
-        <p className="mt-1 text-muted-foreground">
-          Follow these steps to set up your first job.
-        </p>
-      </div>
-
-      <div className="space-y-4">
-        {/* Step 1: Create a project */}
-        <Card>
-          <CardHeader className="flex-row items-center gap-3 space-y-0 pb-2">
-            <StepIndicator completed={hasProject} step={1} />
-            <CardTitle className="text-base">Create a project</CardTitle>
-          </CardHeader>
-          <CardContent className="pl-6 sm:pl-14">
-            <p className="text-muted-foreground text-sm">
-              Projects organize your jobs and workflows.
-            </p>
-            {organizationId && !hasProject ? (
-              <div className="mt-3">
-                <Button onClick={() => setCreateOpen(true)}>
+    <div className="grid min-w-0 gap-x-16 gap-y-10 xl:grid-cols-[minmax(0,44rem)_minmax(0,18rem)]">
+      <div className="flex min-w-0 flex-col gap-8">
+        <PageHeading
+          description="Four steps, from an empty project to a job of yours that Strait runs, retries and records."
+          title="Get your first job running"
+        />
+        <ol className="flex flex-col">
+          <Step
+            description={projectText(hasProject, canCreateProject || !role)}
+            state={hasProject ? "done" : "next"}
+            step={1}
+            title="Create a project"
+          >
+            {canCreateProject && !hasProject ? (
+              <div>
+                <Button
+                  onClick={() => setCreateOpen(true)}
+                  variant="brand-solid"
+                >
                   <HugeiconsIcon className="size-4" icon={PlusIcon} />
                   Create project
                 </Button>
               </div>
             ) : null}
-          </CardContent>
-        </Card>
+          </Step>
 
-        {/* Step 2: Install the SDK */}
-        <Card>
-          <CardHeader className="flex-row items-center gap-3 space-y-0 pb-2">
-            <StepIndicator step={2} />
-            <CardTitle className="text-base">Install the SDK</CardTitle>
-          </CardHeader>
-          <CardContent className="pl-6 sm:pl-14">
-            <p className="text-muted-foreground text-sm">
-              Add the Strait SDK to your application.
-            </p>
-            <Tabs
-              className="mt-3"
-              onValueChange={setActiveTab}
-              value={activeTab}
-            >
+          <Step
+            description="Add it to the app that holds your code. In another language, call the REST API."
+            state={hasProject ? "next" : "later"}
+            step={2}
+            title="Install the TypeScript SDK"
+          >
+            <Tabs defaultValue="npm">
               <TabsList>
-                {SDK_TABS.map((tab) => (
+                {INSTALLS.map((tab) => (
                   <TabsTrigger key={tab.value} value={tab.value}>
                     {tab.label}
                   </TabsTrigger>
                 ))}
               </TabsList>
-              {SDK_TABS.map((tab) => (
+              {INSTALLS.map((tab) => (
                 <TabsContent key={tab.value} value={tab.value}>
                   <CodeBlock code={tab.install} language="bash" />
                 </TabsContent>
               ))}
             </Tabs>
-          </CardContent>
-        </Card>
+            <DocsLink path="/sdks/other-languages">
+              Use another language
+            </DocsLink>
+          </Step>
 
-        {/* Step 3: Deploy your first job */}
-        <Card>
-          <CardHeader className="flex-row items-center gap-3 space-y-0 pb-2">
-            <StepIndicator step={3} />
-            <CardTitle className="text-base">Deploy your first job</CardTitle>
-          </CardHeader>
-          <CardContent className="pl-6 sm:pl-14">
-            <p className="text-muted-foreground text-sm">
-              Register and deploy a job to start processing work.
-            </p>
-            <Tabs
-              className="mt-3"
-              onValueChange={setActiveTab}
-              value={activeTab}
-            >
-              <TabsList>
-                {SDK_TABS_WITHOUT_CLI.map((tab) => (
-                  <TabsTrigger key={tab.value} value={tab.value}>
-                    {tab.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              {SDK_TABS_WITHOUT_CLI.map((tab) => (
-                <TabsContent key={tab.value} value={tab.value}>
-                  <CodeBlock code={CODE_EXAMPLES[tab.value]} language="ts" />
-                </TabsContent>
-              ))}
-            </Tabs>
-          </CardContent>
-        </Card>
+          <Step
+            description={
+              <>
+                Strait calls your app at this route. In Next.js it is{" "}
+                <code className="type-id">app/api/strait/route.ts</code>. Set{" "}
+                <code className="type-id">STRAIT_SIGNING_SECRET</code> where
+                your app runs, to a secret of 32 characters or more.
+              </>
+            }
+            state="later"
+            step={3}
+            title="Write a job and serve it"
+          >
+            <CodeBlock code={JOB_CODE} language="ts" />
+          </Step>
+
+          <Step
+            description="A sync tells Strait which code is live. The first one also needs the signing secret."
+            state="later"
+            step={4}
+            title="Deploy your app and sync it"
+          >
+            <CodeBlock code={SYNC_COMMANDS} language="bash" />
+            <DocsLink path="/guides/sync-endpoint">How a sync works</DocsLink>
+          </Step>
+        </ol>
       </div>
 
-      {/* Docs link */}
-      <div className="flex justify-center pb-4">
-        <a
-          href="https://docs.strait.dev"
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          <Button variant="outline">
-            Read the full documentation
-            <HugeiconsIcon className="size-4" icon={ArrowUpRightIcon} />
-          </Button>
-        </a>
-      </div>
+      <aside
+        aria-labelledby="after-the-first-job"
+        className="flex flex-col gap-4 xl:sticky xl:top-8 xl:self-start xl:pt-2"
+      >
+        <h2 className="type-eyebrow" id="after-the-first-job">
+          After the first job
+        </h2>
+        <ul className="grid gap-5 sm:grid-cols-3 xl:grid-cols-1">
+          {GUIDES.map((guide) => (
+            <li className="flex flex-col items-start gap-1" key={guide.path}>
+              <DocsLink path={guide.path}>{guide.title}</DocsLink>
+              <p className="text-pretty text-muted-foreground text-sm leading-normal">
+                {guide.description}
+              </p>
+            </li>
+          ))}
+        </ul>
+      </aside>
 
-      {organizationId ? (
+      {organizationId && canCreateProject ? (
         <CreateProjectDialog
           onOpenChange={setCreateOpen}
           open={createOpen}

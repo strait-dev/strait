@@ -2,26 +2,27 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
+	"math/rand/v2"
 	"time"
 
+	"strait/internal/dispatch"
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
+	"strait/internal/queue"
 	"strait/internal/store"
 )
 
 // ExecutorStore is the subset of store operations needed by Executor.
 type ExecutorStore interface {
-	GetJob(ctx context.Context, id string) (*domain.Job, error)
-	GetJobAtVersion(ctx context.Context, jobID string, version int) (*domain.Job, error)
-	GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
-	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
-	ListJobSecretsByJob(ctx context.Context, jobID, environment string) ([]domain.JobSecret, error)
-	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error
-	SnoozeRunWithLock(ctx context.Context, id string, from, to domain.RunStatus, fields map[string]any) error
+	GetJobScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.Job, error)
+	GetJobAtVersionScoped(ctx context.Context, scope store.ProjectScope, jobID string, version int) (*domain.Job, error)
+	GetPipelineStepRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.PipelineStepRun, error)
+	GetPipelineRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.PipelineRun, error)
+	ListStepsByPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error)
+	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
+	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	SnoozeRunWithLock(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	UpdateHeartbeat(ctx context.Context, id string) error
-	ScheduleRetry(ctx context.Context, runID string, at time.Time, attempt int) error
-	ClearRetry(ctx context.Context, runID string) error
 	CanDispatchEndpoint(ctx context.Context, endpointURL string, now time.Time) (bool, *time.Time, error)
 	RecordEndpointCircuitFailure(
 		ctx context.Context,
@@ -31,22 +32,28 @@ type ExecutorStore interface {
 		openDuration time.Duration,
 	) error
 	RecordEndpointCircuitSuccess(ctx context.Context, endpointURL string) error
-	GetJobHealthStats(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
-	GetResolvedEnvironmentVariables(ctx context.Context, projectID, id string) (map[string]string, error)
-	GetLatestCheckpoint(ctx context.Context, runID string) (*domain.RunCheckpoint, error)
+	GetJobHealthStatsScoped(ctx context.Context, scope store.ProjectScope, jobID string, since time.Time) (*store.JobHealthStats, error)
+	LookupResolvedEnvironmentVariable(ctx context.Context, scope store.TenantScope, id, name string) (value string, found bool, err error)
+	GetLatestCheckpointScoped(ctx context.Context, scope store.ProjectScope, runID string) (*domain.RunCheckpoint, error)
+	// GetRun reads the run a worker result or the queue names, before its project is known.
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
-	GetProjectQuota(ctx context.Context, projectID string) (*store.ProjectQuota, error)
 	InsertEvent(ctx context.Context, event *domain.RunEvent) error
 	GetEndpointHealthScore(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
 	UpsertEndpointHealthScore(ctx context.Context, score *domain.EndpointHealthScore) error
+	ClaimEndpointHealthProbe(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
 	AtomicRecordHealthResult(
 		ctx context.Context,
 		endpointURL string,
-		successVal, timeoutVal, latencyVal, alpha float64,
+		successVal, timeoutVal, errorVal, latencyVal, alpha float64,
 		weightSuccess, weightTimeout, weightLatency float64,
 		lastLatencyMs float64,
 	) (*domain.EndpointHealthScore, error)
 	CountExecutingRunsByOrg(ctx context.Context, orgID string) (int, error)
+	ListCanceledRunIDs(ctx context.Context, system store.SystemScope, runIDs []string) ([]string, error)
+	RecordCallSent(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) (bool, error)
+	RecordCallsSent(ctx context.Context, system store.SystemScope, calls []store.SentCall) ([]bool, error)
+	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
+	SettleIgnoredWorkerAnswer(ctx context.Context, scope store.ProjectScope, answer store.AnsweredClaim) (held bool, err error)
 }
 
 type existingRunEnqueuer interface {
@@ -54,48 +61,69 @@ type existingRunEnqueuer interface {
 }
 
 type executionPolicy struct {
-	maxAttempts      int
-	timeoutSecs      int
-	retryBackoff     domain.RetryBackoffPolicy
-	retryInitialSecs int
-	retryMaxSecs     int
+	maxAttempts int
+	timeoutSecs int
+	retry       domain.RetryPolicy
+	// timeoutFromTrigger marks a timeout the run's trigger asked for, which nothing stretches.
+	timeoutFromTrigger bool
 }
 
-// WorkflowCallback is called after a job run reaches a terminal state.
+// nextAttempt decides about the attempt after the one of run that failed for reason at now, a
+// time of this process. The policy judges it on the clock of the database, as far as the run
+// tells how far that is from this one.
+func (p executionPolicy) nextAttempt(run *domain.JobRun, reason domain.FailureReason, retryAfter time.Duration, now time.Time) domain.RetryDecision {
+	databaseNow := run.DatabaseTime(now)
+	return p.retry.Next(domain.FailedAttempt{
+		Attempt:        run.Attempt,
+		MaxAttempts:    p.maxAttempts,
+		Reason:         reason,
+		Now:            databaseNow,
+		FirstStartedAt: run.FirstFailureStart(databaseNow),
+		RetryAfter:     retryAfter,
+		Random:         rand.Float64(), //nolint:gosec // jitter does not need a secure source
+	})
+}
+
+// PipelineCallback is called after a job run reaches a terminal state.
 // Nil-safe: if nil, no callback is invoked.
-type WorkflowCallback interface {
+type PipelineCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
 }
 
-// WorkerRunDispatcher is implemented by grpc.WorkerDispatcher to avoid a
-// circular import between internal/worker and internal/api/grpc. Injected
-// via ExecutorConfig.WorkerDispatcher.
-//
-// The return value is an opaque result container; callers cast it to extract
-// the status and error message fields they need. Defined as interface{} to
-// keep the worker package free of grpc proto imports; the actual type is
-// *workerv1.TaskResult.
+// WorkerRunDispatcher is the worker plane as the executor uses it: dispatch
+// sends the run, and the executor closes the assignment once the run holds the
+// result. cmd/strait injects it through ExecutorConfig.WorkerDispatcher:
+// workers.LocalFirst or workers.Sender.
 type WorkerRunDispatcher interface {
-	WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (any, error)
-	// ResultStatus extracts the status string ("success", "failed", or "")
-	// from an opaque TaskResult. Returns "" for nil or wrong type.
-	ResultStatus(opaque any) string
-	// ResultError extracts the error message from a failed TaskResult.
-	// Returns "" for nil, wrong type, or empty error_message.
-	ResultError(opaque any) string
-	// ResultOutput extracts output_json from a successful TaskResult.
-	// Returns nil for nil, wrong type, or empty output_json.
-	ResultOutput(opaque any) json.RawMessage
-}
-
-type workerTaskCompletionDispatcher interface {
-	CompleteWorkerTask(ctx context.Context, opaque any, status domain.WorkerTaskStatus) error
+	dispatch.Workers
+	CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error
 }
 
 type SecretDecryptor interface {
-	Decrypt([]byte) ([]byte, error)
+	Decrypt(ciphertext []byte) ([]byte, error)
 }
 
+// ConcurrencyLimitProvider is how many runs may be going at once. The executor tells it how many
+// are after each claim.
 type ConcurrencyLimitProvider interface {
 	CurrentLimit() int
+	ObserveActive(active int)
+	// WorkerShare and ObserveWorkers are for the calls of workers with slots of their own; see AdaptiveConcurrency.
+	WorkerShare(total int) int
+	ObserveWorkers(active, total int)
+}
+
+var _ ConcurrencyLimitProvider = (*AdaptiveConcurrency)(nil)
+
+// GateParker is a queue that holds a run its endpoint's gate refused until the
+// gate lets it through.
+type GateParker interface {
+	ParkBehindGate(ctx context.Context, run *domain.JobRun, gate, reason string) error
+}
+
+var _ GateParker = (*queue.PgQueQueue)(nil)
+
+func gateParkerOf(q queue.Queue) GateParker {
+	gates, _ := q.(GateParker)
+	return gates
 }

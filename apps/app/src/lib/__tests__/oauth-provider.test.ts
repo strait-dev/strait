@@ -18,25 +18,15 @@ vi.mock("pg", () => ({
   },
 }));
 
-vi.mock("@react-email/render", () => ({
-  render: vi.fn().mockResolvedValue("<html></html>"),
-}));
-
-vi.mock("@strait/transactional", () => ({
-  ConfirmAccount: vi.fn(),
-  MagicLink: vi.fn(),
-  OrganizationInvite: vi.fn(),
-  ResetPassword: vi.fn(),
-}));
-
 vi.mock("@/lib/resend.server", () => ({
-  getResend: () => ({ emails: { send: vi.fn() } }),
+  sendEmail: vi.fn(),
 }));
 
 // Set required env vars before importing auth.server
 vi.stubEnv("AUTH_DATABASE_URL", "postgresql://test:test@localhost/test");
 vi.stubEnv("BETTER_AUTH_URL", "http://localhost:5173");
 vi.stubEnv("BETTER_AUTH_SECRET", "test-secret-at-least-32-chars-long");
+vi.stubEnv("OAUTH_APPS_ENABLED", "true");
 
 describe("OAuth provider configuration", () => {
   it("auth module exports auth instance", { timeout: 15_000 }, async () => {

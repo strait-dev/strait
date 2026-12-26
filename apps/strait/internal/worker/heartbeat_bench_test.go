@@ -36,7 +36,7 @@ func BenchmarkHeartbeatManagerCollectActiveIDs(b *testing.B) {
 
 			b.ReportAllocs()
 			for b.Loop() {
-				ids := h.collectActiveIDs()
+				ids, _ := h.activeRuns()
 				if len(ids) != size {
 					b.Fatal("unexpected active ids")
 				}

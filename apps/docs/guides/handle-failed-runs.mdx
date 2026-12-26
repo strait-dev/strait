@@ -4,7 +4,9 @@ description: "Find failed work, understand what happened, and replay it safely."
 icon: "rotate-ccw"
 ---
 
-Failed runs are normal. A dependency may be down, a payload may be invalid, or an endpoint may time out. Strait keeps run history within your plan's retention window so you can fix the cause and retry the work.
+Failed runs are normal. A dependency may be down, a payload may be invalid, or an endpoint may time out. Strait keeps the history of runs for the [retention](/concepts/projects#settings) of the project, so you can fix the cause and retry the work.
+
+Operators land here from two alerts: `StraitDLQGrowing` (the dead letters of a job past its alert threshold keep rising) and `StraitDLQOldestUnmaskedAged` (a dead letter has waited for more than a day).
 
 For the broader run inspection flow, including events, outputs, checkpoints, and live streams, read [Inspect Runs and Logs](/guides/inspect-runs).
 
@@ -13,23 +15,25 @@ For the broader run inspection flow, including events, outputs, checkpoints, and
 List recent failed runs:
 
 ```bash
-curl "https://api.strait.dev/v1/runs?status=failed&limit=20" \
+curl "http://localhost:8080/v2/runs?status=failed&limit=20" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 List runs that exhausted retries:
 
 ```bash
-curl "https://api.strait.dev/v1/runs/dlq?limit=20" \
+curl "http://localhost:8080/v2/dead-letters?limit=20" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
+
+A dead letter that the caps or the age limit of the queue hid is in this list only for a caller with `dead-letters:replay`, and answers `404` until that caller [shows it again](/concepts/runs#hidden-dead-letters).
 
 ## 2. Inspect the Error
 
 Fetch the run:
 
 ```bash
-curl https://api.strait.dev/v1/runs/run_abc123 \
+curl "http://localhost:8080/v2/runs/$STRAIT_RUN_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -37,11 +41,11 @@ Check these fields first:
 
 | Field | Why it matters |
 |---|---|
-| `status` | Shows whether the run is still retrying or terminal. |
+| `status` | Shows whether the run is still retrying or has ended. |
 | `attempt` | Shows how many attempts have run. |
 | `error` | Shows the last failure. |
 | `payload` | Confirms what was sent to your endpoint. |
-| `execution_trace` | Shows whether the run waited, connected, or timed out. |
+| `dispatch_trace` | Shows whether the run waited, connected, or timed out. |
 
 ## 3. Decide Whether to Replay
 
@@ -63,27 +67,30 @@ Do not replay blindly when:
 ## 4. Replay the Run
 
 ```bash
-curl -X POST https://api.strait.dev/v1/runs/run_abc123/replay \
-  -H "Authorization: Bearer $STRAIT_API_KEY"
-```
-
-For `dead_letter` runs, replay after the underlying issue is fixed:
-
-```bash
-curl -X POST https://api.strait.dev/v1/runs/run_abc123/dlq-replay \
-  -H "Authorization: Bearer $STRAIT_API_KEY"
-```
-
-For many `dead_letter` runs:
-
-The request body fixture lives at `apps/docs/examples/requests/bulk-dlq-replay.json`.
-
-```bash
-curl -X POST https://api.strait.dev/v1/runs/bulk-dlq-replay \
+curl -X POST "http://localhost:8080/v2/runs/$STRAIT_RUN_ID/replay" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
-  --data @apps/docs/examples/requests/bulk-dlq-replay.json
+  -d '{ "from": "start" }'
 ```
+
+The answer is `201` with a new run. The old run does not change. A new run of a job uses the version that the old one ran. If the fix is in the settings of the job, name the newer version with `"version"` in the body.
+
+A pipeline run can keep the steps that completed: send `"from": "unfinished"`. To run one step and everything after it again, send `"from": "step"` with the ref in `"step"`. See [Replay](/concepts/runs#replay).
+
+A replay takes a `dead_letter` run out of the list of dead letters.
+
+To replay many runs at once:
+
+The request body fixture lives at `apps/docs/examples/requests/bulk-replay.json`.
+
+```bash
+curl -X POST http://localhost:8080/v2/runs/bulk-replay \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data @apps/docs/examples/requests/bulk-replay.json
+```
+
+The answer has a result for each run. A run that is refused does not stop the others.
 
 ## 5. Prevent the Same Failure
 

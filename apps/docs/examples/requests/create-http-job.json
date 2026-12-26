@@ -1,8 +1,7 @@
 {
-  "project_id": "proj_acme_production",
   "name": "Send Welcome Email",
   "slug": "send-welcome-email",
-  "execution_mode": "http",
+  "dispatch_mode": "http",
   "endpoint_url": "https://jobs.example.com/strait/send-welcome-email",
   "timeout_secs": 60,
   "max_attempts": 5,

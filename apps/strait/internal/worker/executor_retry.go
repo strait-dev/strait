@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/queue"
 )
@@ -22,9 +23,8 @@ func recordRetryAttempt(ctx context.Context, attempt int) {
 }
 
 type retryRequeueLogMessages struct {
-	scheduleFailure string
-	updateFailure   string
-	success         string
+	updateFailure string
+	success       string
 }
 
 func (e *Executor) requeueRunForRetry(
@@ -36,23 +36,24 @@ func (e *Executor) requeueRunForRetry(
 	execTrace *domain.ExecutionTrace,
 	logs retryRequeueLogMessages,
 ) bool {
-	// Side-table schedule write keeps the indexed job_runs.next_retry_at
-	// column untouched so the requeue UPDATE stays HOT-eligible.
-	if scheduleErr := e.store.ScheduleRetry(ctx, run.ID, retryAt, run.Attempt+1); scheduleErr != nil {
-		e.logger.Error(logs.scheduleFailure,
-			"run_id", run.ID, "job_id", run.JobID, "error", scheduleErr)
-		return false
-	}
-	err := e.store.UpdateRunStatus(ctx, run.ID, domain.StatusExecuting, domain.StatusQueued, fields)
-	if err != nil {
+	crashpoint.Hit(crashpoint.WorkerBeforeRetrySchedule)
+	// One write requeues the run and sets its retry time, so a crash cannot
+	// leave one without the other.
+	fields[fieldNextRetryAt] = retryAt
+	if err := e.retryRunWrite(ctx, run, func(ctx context.Context) error {
+		return e.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, fields)
+	}); err != nil {
 		e.logger.Error(
 			logs.updateFailure,
 			"run_id", run.ID,
 			"job_id", run.JobID,
 			"error", err,
 		)
+		errMsg, _ := fields[fieldError].(string)
+		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateFailed), Error: errMsg})
 		return false
 	}
+	crashpoint.Hit(crashpoint.WorkerAfterRetrySchedule)
 	if logs.success != "" {
 		e.logger.Info(
 			logs.success,

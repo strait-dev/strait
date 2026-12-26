@@ -5,7 +5,9 @@ import {
   createIsolatedOrgProject,
   type IsolatedOrgProject,
 } from "../../support/auth-db";
+import { expectNoRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow } from "../../support/webhooks";
 
 test.describe("Dogfood limited-user permissions and project isolation", () => {
   test.describe.configure({ timeout: 180_000 });
@@ -19,11 +21,11 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
   let isolatedData: TestDataFactory;
   let isolated: IsolatedOrgProject | null = null;
   let readableJob: { id: string; name: string };
-  let readableWorkflow: { id: string; name: string };
-  let readableWebhook: { id: string; webhook_url: string };
+  let readablePipeline: { id: string; name: string };
+  let readableWebhook: { id: string };
   let readableApiKey: { id: string; name: string };
   let readableFailedRun: { id: string; status: string };
-  let readableSchedule: { id: string; name: string; enabled: boolean };
+  let readableSchedule: { id: string; name: string };
   let readableDlqRun: { id: string };
   let isolatedJobName: string;
 
@@ -38,15 +40,13 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       description: "Visible to limited dogfood member",
     });
     readableJob = { id: job.id, name: job.name };
-    const workflow = await data.workflow("dogfood-limited-workflow", [job.id]);
-    readableWorkflow = { id: workflow.id, name: workflow.name };
-    const webhook = await data.webhook("dogfood-limited-webhook", [
-      "run.completed",
-    ]);
-    readableWebhook = {
-      id: webhook.id,
-      webhook_url: api.fakeEndpoint("/echo?name=dogfood-limited-webhook"),
-    };
+    const pipeline = await data.pipeline("dogfood-limited-pipeline", [job.id]);
+    readablePipeline = { id: pipeline.id, name: pipeline.name };
+    // The subscription URL is unique per project, and each Playwright worker
+    // runs this hook, so the URL carries a per-run suffix.
+    const webhookName = data.name("dogfood-limited-webhook");
+    const webhook = await data.webhook(webhookName, ["run.completed"]);
+    readableWebhook = { id: webhook.id };
     const apiKey = await api.createApiKey({
       expires_in_days: 30,
       name: data.name("dogfood-limited-api-key"),
@@ -55,23 +55,16 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     readableApiKey = { id: apiKey.id, name: apiKey.name };
     data.cleanup.add(() => api.revokeApiKey(apiKey.id));
     const failedRun = await data.failedJobRun("dogfood-limited-run");
-    const failedRunState = await api.getRun(failedRun.run.id);
+    const failedRunNow = await api.getRun(failedRun.run.id);
     readableFailedRun = {
       id: failedRun.run.id,
-      status: failedRunState.status,
+      status: failedRunNow.status,
     };
-    const schedule = await api.createSchedule({
-      name: data.name("dogfood-limited-schedule"),
-      endpoint_url: api.fakeEndpoint("/success"),
-      cron: "*/20 * * * *",
-      timeout_secs: 10,
-    });
-    readableSchedule = {
-      id: schedule.id,
-      name: schedule.name,
-      enabled: true,
-    };
-    data.cleanup.add(() => api.deleteSchedule(schedule.id));
+    const { schedule } = await data.schedule(
+      "dogfood-limited-schedule",
+      "*/20 * * * *"
+    );
+    readableSchedule = { id: schedule.id, name: schedule.name };
     const dlq = await data.deadLetterRun("dogfood-limited-dlq");
     readableDlqRun = { id: dlq.run.id };
 
@@ -119,9 +112,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await expect
       .poll(
         async () =>
-          (await api.listJobs({ limit: 100 })).data.filter(
-            (job) => job.name === deniedName
-          ),
+          (await api.listJobs()).data.filter((job) => job.name === deniedName),
         { timeout: 10_000 }
       )
       .toHaveLength(0);
@@ -145,34 +136,32 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await expect
       .poll(
         async () =>
-          (await api.listJobs({ limit: 100 })).data.filter(
-            (job) => job.name === deniedName
-          ),
+          (await api.listJobs()).data.filter((job) => job.name === deniedName),
         { timeout: 10_000 }
       )
       .toHaveLength(0);
   });
 
-  test("direct workflow create route fails cleanly for a limited member", async ({
+  test("direct pipeline create route fails cleanly for a limited member", async ({
     page,
   }) => {
-    const deniedName = `e2e-dogfood-denied-workflow-${Date.now()}`;
+    const deniedName = `e2e-dogfood-denied-pipeline-${Date.now()}`;
 
-    await page.goto("/app/workflows?create=1", {
+    await page.goto("/app/pipelines?create=1", {
       waitUntil: "domcontentloaded",
     });
-    await expect(page).toHaveURL(/\/app\/workflows$/);
+    await expect(page).toHaveURL(/\/app\/pipelines$/);
     await expect(
-      page.getByRole("heading", { name: "Create workflow" })
+      page.getByRole("heading", { name: "Create pipeline" })
     ).toBeHidden();
     await expect(
-      page.getByRole("button", { name: "Create workflow" })
+      page.getByRole("button", { name: "Create pipeline" })
     ).toBeHidden();
     await expect
       .poll(
         async () =>
-          (await api.listWorkflows({ limit: 100 })).data.filter(
-            (workflow) => workflow.name === deniedName
+          (await api.listPipelines()).data.filter(
+            (pipeline) => pipeline.name === deniedName
           ),
         { timeout: 10_000 }
       )
@@ -181,7 +170,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
 
   test("limited member cannot trigger or delete jobs", async ({ page }) => {
     const beforeRuns = await api.listRuns({
-      job_id: readableJob.id,
+      target_id: readableJob.id,
       limit: 100,
     });
 
@@ -196,7 +185,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await expect
       .poll(
         async () =>
-          (await api.listRuns({ job_id: readableJob.id, limit: 100 })).data
+          (await api.listRuns({ target_id: readableJob.id, limit: 100 })).data
             .length,
         { timeout: 10_000 }
       )
@@ -216,32 +205,23 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       .toBe(readableJob.id);
   });
 
-  test("limited member can view runs but cannot retry them", async ({
+  test("limited member can view runs but cannot replay them", async ({
     page,
   }) => {
     await page.goto(`/app/runs/${readableFailedRun.id}`, {
       waitUntil: "domcontentloaded",
     });
-    await expect(
-      page.getByRole("heading", { name: readableFailedRun.id })
-    ).toBeVisible();
+    await expect(page.getByText(readableFailedRun.id).first()).toBeVisible();
 
-    const retryButton = page.getByRole("button", { name: "Retry" });
-    await expect(retryButton).toBeHidden();
+    const replayButton = page.getByRole("button", { name: "Replay" });
+    await expect(replayButton).toBeHidden();
 
     await page.goto("/app/runs", { waitUntil: "domcontentloaded" });
     await page.getByLabel("Search").fill(readableFailedRun.id);
     const row = page.getByRole("row", {
-      name: new RegExp(readableFailedRun.id),
+      name: new RegExp(readableFailedRun.id.slice(-8)),
     });
-    await expect(row.getByRole("button", { name: "Retry" })).toBeHidden();
-    await expect(row.getByRole("button", { name: "Cancel" })).toBeHidden();
-    const rowActions = row.first().getByRole("button", { name: "Row actions" });
-    if (await rowActions.isVisible({ timeout: 1000 }).catch(() => false)) {
-      await rowActions.click();
-      await expect(page.getByRole("menuitem", { name: "Retry" })).toBeHidden();
-      await expect(page.getByRole("menuitem", { name: "Cancel" })).toBeHidden();
-    }
+    await expectNoRowAction(row, ["Replay", "Cancel", "Purge"]);
     await expect
       .poll(async () => (await api.getRun(readableFailedRun.id)).status, {
         timeout: 10_000,
@@ -249,56 +229,32 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       .toBe(readableFailedRun.status);
   });
 
-  test("limited member can view schedules but cannot trigger, pause, or delete them", async ({
+  test("limited member can view schedules but cannot change, pause, or delete them", async ({
     page,
   }) => {
-    const beforeRuns = await api.listRuns({
-      job_id: readableSchedule.id,
-      limit: 100,
-    });
-
+    const actions = ["Edit", "Pause", "Resume", "Delete"];
     await page.goto(`/app/schedules/${readableSchedule.id}`, {
       waitUntil: "domcontentloaded",
     });
     await expect(
       page.getByRole("heading", { name: readableSchedule.name })
     ).toBeVisible();
-
-    await expect(page.getByRole("button", { name: "Trigger" })).toBeHidden();
-    await expect
-      .poll(
-        async () =>
-          (await api.listRuns({ job_id: readableSchedule.id, limit: 100 })).data
-            .length,
-        { timeout: 10_000 }
-      )
-      .toBe(beforeRuns.data.length);
-
-    await expect(page.getByRole("button", { name: "Pause" })).toBeHidden();
-    await expect
-      .poll(async () => (await api.getJob(readableSchedule.id)).enabled, {
-        timeout: 10_000,
-      })
-      .toBe(readableSchedule.enabled);
+    for (const name of actions) {
+      await expect(
+        page.getByRole("button", { name, exact: true })
+      ).toBeHidden();
+    }
 
     await page.goto("/app/schedules", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill(readableSchedule.name);
     const row = page.getByRole("row", {
       name: new RegExp(readableSchedule.name),
     });
-    await row.getByRole("button", { name: "Row actions" }).click();
-    await expect(page.getByRole("menuitem", { name: "Trigger" })).toBeHidden();
-    await expect(page.getByRole("menuitem", { name: "Pause" })).toBeHidden();
-    await expect(page.getByRole("menuitem", { name: "Edit" })).toBeHidden();
-    await expect(page.getByRole("menuitem", { name: "Delete" })).toBeHidden();
-    await expect
-      .poll(async () => (await api.getJob(readableSchedule.id)).id, {
-        timeout: 10_000,
-      })
-      .toBe(readableSchedule.id);
+    await expect(row).toBeVisible();
+    await expectNoRowAction(row, actions);
+    expect((await api.getSchedule(readableSchedule.id)).paused_at).toBeNull();
   });
 
-  test("limited member can view DLQ but cannot retry or discard dead-letter runs", async ({
+  test("limited member can view DLQ but cannot replay or purge dead-letter runs", async ({
     page,
   }) => {
     await page.goto("/app/dlq", { waitUntil: "domcontentloaded" });
@@ -308,8 +264,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     });
     await expect(row).toBeVisible({ timeout: 15_000 });
 
-    await expect(row.getByRole("button", { name: "Retry" })).toBeHidden();
-    await expect(row.getByRole("button", { name: "Discard" })).toBeHidden();
+    await expectNoRowAction(row, ["Replay", "Cancel", "Purge"]);
     await expect
       .poll(
         async () =>
@@ -331,44 +286,44 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       .toBe(true);
   });
 
-  test("limited member can view workflows but cannot trigger or delete them", async ({
+  test("limited member can view pipelines but cannot trigger or delete them", async ({
     page,
   }) => {
-    const beforeRuns = await api.listWorkflowRuns(readableWorkflow.id, {
+    const beforeRuns = await api.listPipelineRuns(readablePipeline.id, {
       limit: 100,
     });
 
-    await page.goto(`/app/workflows/${readableWorkflow.id}`, {
+    await page.goto(`/app/pipelines/${readablePipeline.id}`, {
       waitUntil: "domcontentloaded",
     });
     await expect(
-      page.getByRole("heading", { name: readableWorkflow.name })
+      page.getByRole("heading", { name: readablePipeline.name })
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Trigger" })).toBeHidden();
     await expect(page.getByRole("button", { name: "Pause" })).toBeHidden();
     await expect
       .poll(
         async () =>
-          (await api.listWorkflowRuns(readableWorkflow.id, { limit: 100 })).data
+          (await api.listPipelineRuns(readablePipeline.id, { limit: 100 })).data
             .length,
         { timeout: 10_000 }
       )
       .toBe(beforeRuns.data.length);
 
-    await page.goto("/app/workflows", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill(readableWorkflow.name);
+    await page.goto("/app/pipelines", { waitUntil: "domcontentloaded" });
+    await page.getByLabel("Search").fill(readablePipeline.name);
     const row = page.getByRole("row", {
-      name: new RegExp(readableWorkflow.name),
+      name: new RegExp(readablePipeline.name),
     });
     await row.getByRole("button", { name: "Row actions" }).click();
     await expect(page.getByRole("menuitem", { name: "Trigger" })).toBeHidden();
     await expect(page.getByRole("menuitem", { name: "Pause" })).toBeHidden();
     await expect(page.getByRole("menuitem", { name: "Delete" })).toBeHidden();
     await expect
-      .poll(async () => (await api.getWorkflow(readableWorkflow.id)).id, {
+      .poll(async () => (await api.getPipeline(readablePipeline.id)).id, {
         timeout: 10_000,
       })
-      .toBe(readableWorkflow.id);
+      .toBe(readablePipeline.id);
   });
 
   test("limited member can view webhooks but cannot create or delete them", async ({
@@ -378,8 +333,8 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     const deniedUrl = api.fakeEndpoint(`/echo?name=${deniedName}`);
 
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill("dogfood-limited-webhook");
-    await expect(page.getByText(readableWebhook.webhook_url)).toBeVisible({
+    await page.getByLabel("Search").fill(api.shownURL(api.fakeEndpoint()));
+    await expect(webhookRow(page, readableWebhook.id)).toBeVisible({
       timeout: 15_000,
     });
     await expect(
@@ -388,33 +343,25 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
 
     await page.goto("/app/webhooks/new", { waitUntil: "domcontentloaded" });
     await page.getByLabel("URL").fill(deniedUrl);
-    await page.getByText("Run completed").click();
+    await page.getByText("Run completed", { exact: true }).click();
     await page.getByRole("button", { name: "Create webhook" }).last().click();
     await expect(
-      page.getByText(/Failed to create webhook/i).first()
+      page.getByText(/Unable to create webhook/i).first()
     ).toBeVisible({
       timeout: 15_000,
     });
-    await expect
-      .poll(
-        async () =>
-          (await api.listWebhooks({ limit: 100 })).data.filter(
-            (webhook) => webhook.webhook_url === deniedUrl
-          ),
-        { timeout: 10_000 }
-      )
-      .toHaveLength(0);
+    // The API returns webhook URLs as scheme and host, which every
+    // subscription on the fake endpoint shares, so the list cannot show that
+    // the denied URL was not stored; the refused create above is the check.
 
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill("dogfood-limited-webhook");
-    const row = page.getByRole("row", {
-      name: /dogfood-limited-webhook/,
-    });
-    await expect(row.getByRole("button", { name: "Delete" })).toBeHidden();
+    await page.getByLabel("Search").fill(api.shownURL(api.fakeEndpoint()));
+    const row = webhookRow(page, readableWebhook.id);
+    await expectNoRowAction(row, ["Delete"]);
     await expect
       .poll(
         async () =>
-          (await api.listWebhooks({ limit: 100 })).data.filter(
+          (await api.listWebhooks()).data.filter(
             (webhook) => webhook.id === readableWebhook.id
           ).length,
         { timeout: 10_000 }
@@ -422,39 +369,24 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       .toBeGreaterThan(0);
   });
 
-  test("limited member can view API key metadata but cannot create or revoke keys", async ({
+  // Listing API keys needs api-keys:manage, so a limited member sees no key,
+  // not even its metadata, and has nothing to create or revoke.
+  test("limited member cannot list, create or revoke API keys", async ({
     page,
   }) => {
-    const deniedKeyName = `e2e-dogfood-denied-api-key-${Date.now()}`;
-
     await page.goto(`/app/org/${api.getOrgId()}`, {
       waitUntil: "domcontentloaded",
     });
     await page.getByRole("tab", { name: "API keys" }).click();
     await expect(page.getByText("Manage API keys")).toBeVisible();
+    await expect(page.getByText("Loading API keys…")).toBeHidden({
+      timeout: 15_000,
+    });
     await expect(
       page.getByRole("row", { name: new RegExp(readableApiKey.name) })
-    ).toBeVisible({ timeout: 15_000 });
-
+    ).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Create key" })).toBeHidden();
-    await expect
-      .poll(async () => (await api.listApiKeys({ limit: 100 })).data, {
-        timeout: 10_000,
-      })
-      .not.toContainEqual(expect.objectContaining({ name: deniedKeyName }));
-
-    await page.goto(`/app/org/${api.getOrgId()}`, {
-      waitUntil: "domcontentloaded",
-    });
-    await page.getByRole("tab", { name: "API keys" }).click();
-    const readableKeyRow = page.getByRole("row", {
-      name: new RegExp(readableApiKey.name),
-    });
-    await expect(readableKeyRow).toBeVisible({ timeout: 15_000 });
-    const revokeButton = readableKeyRow.getByRole("button", {
-      name: "Revoke",
-    });
-    await expect(revokeButton).toBeHidden();
+    await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
 
     await expect
       .poll(async () => (await api.listApiKeys({ limit: 100 })).data, {

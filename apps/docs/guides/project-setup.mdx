@@ -1,0 +1,132 @@
+---
+title: "Set Up a Project"
+description: "Create a project on your Strait instance, issue an API key, and export the variables used by the docs."
+icon: "folder-plus"
+---
+
+Use this guide when you are starting a new project on your Strait instance or preparing a CI environment.
+
+The dashboard is the usual path. The API path is included for automation and mirrors the same project and API key resources.
+
+## Prerequisites
+
+- A running Strait instance and its dashboard (see [Self-Hosting](/guides/self-hosting)), at `http://localhost:3000` in the default stack
+- An organization in the dashboard, of which you are an owner or an admin
+- `curl`
+- `jq`
+
+## 1. Create the Project
+
+In the dashboard:
+
+1. Open your dashboard, for example `http://localhost:3000`.
+2. Select the organization.
+3. Open **Projects**.
+4. Select **Create project**.
+5. Copy the project ID.
+
+You become the admin of the project you create.
+
+Whoever runs the installation can also create a project with the internal secret. The request body fixture lives at `apps/docs/examples/requests/create-project.json`.
+
+```bash
+curl -sS -X POST "http://localhost:8080/v2/projects" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "Content-Type: application/json" \
+  --data @apps/docs/examples/requests/create-project.json | jq
+```
+
+Expected result: the project exists and has an id that begins with `prj_`.
+
+## 2. Create an API Key
+
+In the dashboard:
+
+1. Open the project.
+2. Open **Settings**.
+3. Open **API keys**.
+4. Select **Create API key**.
+5. Choose the fewest permissions your service needs.
+6. Copy the key. Strait shows the key value only once.
+
+On a server without the dashboard, make the first key [with the internal secret](/api-reference/admin-ops#the-first-api-key).
+
+For automation, use `POST /v2/api-keys` with a key that has `api-keys:manage`. The request body fixture lives at `apps/docs/examples/requests/create-api-key.json`.
+
+```bash
+curl -sS -X POST "http://localhost:8080/v2/api-keys" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data @apps/docs/examples/requests/create-api-key.json | jq
+```
+
+Create short-lived keys for CI and production deploy systems. Rotate keys before `expires_at`.
+
+Expected result: the response returns a key value once. Store it before closing the page or terminal.
+
+## 3. Export Connection Variables
+
+A key belongs to one project, so requests do not name the project.
+
+Every task guide uses the same variables:
+
+```bash
+export STRAIT_BASE_URL=http://localhost:8080
+export STRAIT_API_KEY=strait_replace_with_your_key
+```
+
+Check the API:
+
+```bash
+curl -sS "$STRAIT_BASE_URL/health" | jq
+```
+
+Expected response:
+
+```json
+{
+  "status": "ok"
+}
+```
+
+Expected result: the API reports `status: "ok"`.
+
+## 4. Choose Permissions
+
+Start with the narrowest set that can perform the task.
+
+| Task | Typical permissions |
+|---|---|
+| Trigger jobs | `jobs:trigger`, `runs:read` |
+| Create and update jobs | `jobs:read`, `jobs:write` |
+| Inspect runs | `runs:read` |
+| Replay runs | `runs:read`, `runs:write` |
+| Manage webhooks | `webhooks:read`, `webhooks:write` |
+| Send events | `events:send` |
+| Manage event sources and event triggers | `events:read`, `events:write`, and the `trigger` permission of the targets |
+| Manage schedules | `schedules:read`, `schedules:write`, and the `trigger` permission of the targets |
+
+If a request answers `403`, the key lacks a permission. `GET /v2/me` shows what it has. All permissions are in [Roles and Permissions](/guides/rbac#permissions).
+
+Expected result: each service has only the permissions it needs.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| Project creation is blocked | Confirm you have permission to create projects in the organization. |
+| API key is shown once and lost | Revoke it and create a new key. |
+| `401 Unauthorized` | Confirm the key was copied without whitespace. |
+| `403 Forbidden` | Check the permissions of the key with `GET /v2/me`. |
+| Health check fails | Check `STRAIT_BASE_URL`. |
+
+## Next
+
+- [Quick Start](/quickstart)
+- [Create a Production Job](/guides/production-job)
+- [Inspect Runs and Logs](/guides/inspect-runs)
+- [Create Webhooks and Event Sources](/guides/webhooks-and-events)
+
+## Related Concepts
+
+- [Projects](/concepts/projects): how projects organize jobs, pipelines, and settings, and how they relate to the organization you created this project under.

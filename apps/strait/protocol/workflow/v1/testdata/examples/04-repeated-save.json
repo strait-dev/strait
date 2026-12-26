@@ -1,0 +1,106 @@
+{
+  "title": "The answer to a save is lost, and the client sends it again",
+  "exchange": [
+    {
+      "from": "strait",
+      "method": "POST",
+      "path": "/api/strait",
+      "schema": "call",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "from": "client",
+      "method": "POST",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "schema": "save-request",
+      "body": {
+        "met": 0,
+        "steps": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": {
+              "charge_id": "ch_1"
+            },
+            "took_ms": 412
+          }
+        ]
+      }
+    },
+    {
+      "from": "strait",
+      "note": "The step is saved. The connection breaks before the answer arrives."
+    },
+    {
+      "from": "client",
+      "note": "The same bytes again. Strait does not compare met again for a repeat.",
+      "method": "POST",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "schema": "save-request",
+      "body": {
+        "met": 0,
+        "steps": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": {
+              "charge_id": "ch_1"
+            },
+            "took_ms": 412
+          }
+        ]
+      }
+    },
+    {
+      "from": "strait",
+      "note": "fresh is absent: the row was there. The client goes on with this result.",
+      "status": 200,
+      "schema": "save-reply",
+      "body": {
+        "saved": [
+          {
+            "state": "completed",
+            "result": {
+              "charge_id": "ch_1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "from": "client",
+      "status": 200,
+      "schema": "outcome",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "completed",
+        "met": 1,
+        "output": {
+          "charge_id": "ch_1"
+        }
+      }
+    }
+  ]
+}

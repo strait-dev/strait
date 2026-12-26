@@ -9,11 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestTenantSimulator_TimeOfDayMultiplierUsesConfiguredTrough(t *testing.T) {
+	t.Parallel()
+
 	sim := NewTenantSimulator(TenantSimulatorConfig{
 		PeakHourUTC:   14,
 		TroughHourUTC: 4,
@@ -28,18 +31,17 @@ func TestTenantSimulator_TimeOfDayMultiplierUsesConfiguredTrough(t *testing.T) {
 		Abs(trough-
 			0.2),
 		0.0001)
-	require.False(t, legacySymmetricTrough <=
-		trough,
-	)
+	require.Greater(t, legacySymmetricTrough, trough)
 	require.LessOrEqual(t, math.
 		Abs(peak-
 			1.0), 0.0001,
 	)
-
 }
 
 func TestTenantSimulator_RunWaitsForInFlightTriggers(t *testing.T) {
-	var concWG conc.WaitGroup
+	t.Parallel()
+
+	concWG := tasks.New(t)
 	defer concWG.Wait()
 	started := make(chan struct{})
 	release := make(chan struct{})

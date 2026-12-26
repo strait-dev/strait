@@ -4,8 +4,13 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/store"
 )
 
 type testAdvisoryLocker struct {
@@ -27,11 +32,12 @@ func (l *testAdvisoryLocker) ReleaseAdvisoryLock(context.Context, int64) error {
 
 type testAdvisoryRunner struct {
 	testAdvisoryLocker
+
 	acquired bool
 	runCalls int
 }
 
-func (r *testAdvisoryRunner) RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func(context.Context) error) (bool, error) {
+func (r *testAdvisoryRunner) RunWithAdvisoryLock(ctx context.Context, _ int64, fn func(context.Context) error) (bool, error) {
 	r.runCalls++
 	if !r.acquired {
 		return false, nil
@@ -122,5 +128,54 @@ func TestRunWithOptionalAdvisoryLock_FallbackReleasesAfterPanic(t *testing.T) {
 
 	_, _ = runWithOptionalAdvisoryLock(t.Context(), locker, 123, func(context.Context) error {
 		panic("locked section failed")
+	})
+}
+
+// leaderScript answers each ask for the lock in turn, and then that another process holds it.
+type leaderScript struct {
+	testAdvisoryLocker
+
+	start time.Time
+	asked []time.Duration
+	turns []func(context.Context, func(context.Context) error) (bool, error)
+}
+
+func (l *leaderScript) RunWithAdvisoryLock(ctx context.Context, _ int64, fn func(context.Context) error) (bool, error) {
+	l.asked = append(l.asked, time.Since(l.start))
+	if len(l.turns) == 0 {
+		return false, nil
+	}
+	turn := l.turns[0]
+	l.turns = l.turns[1:]
+	return turn(ctx, fn)
+}
+
+func TestRunAsLeader(t *testing.T) {
+	t.Parallel()
+	t.Run("DUR-437 a process that does not lead asks every second, and leads again after a lost session", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			standby := func(context.Context, func(context.Context) error) (bool, error) { return false, nil }
+			lose := func(ctx context.Context, fn func(context.Context) error) (bool, error) {
+				held, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				return true, errors.Join(fn(held), store.ErrLockSessionLost)
+			}
+			hold := func(ctx context.Context, fn func(context.Context) error) (bool, error) { return true, fn(ctx) }
+			locker := &leaderScript{start: time.Now(), turns: []func(context.Context, func(context.Context) error) (bool, error){standby, standby, lose, hold}}
+
+			led := 0
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			RunAsLeader(ctx, locker, 123, "test", func(ctx context.Context) error {
+				led++
+				<-ctx.Done()
+				return nil
+			})
+
+			assert.Equal(t, 2, led)
+			assert.Equal(t, []time.Duration{0, time.Second, 2 * time.Second, 13 * time.Second}, locker.asked)
+			assert.Equal(t, time.Minute, time.Since(locker.start), "it returns when its context ends")
+		})
 	})
 }

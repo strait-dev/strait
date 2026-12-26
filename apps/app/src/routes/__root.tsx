@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import { Toaster } from "@strait/ui/components/toast";
+import { Toaster } from "@setluca/ui/components/toast";
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import type { QueryClient } from "@tanstack/react-query";
 import { ReactQueryDevtoolsPanel } from "@tanstack/react-query-devtools";
@@ -12,6 +12,7 @@ import {
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { ThemeProvider } from "next-themes";
+import { MotionProvider } from "@/components/providers/motion-provider";
 import { getSession } from "@/lib/auth-handler";
 import { captureException } from "@/lib/sentry";
 import { seo, siteStructuredData } from "@/lib/seo";
@@ -81,36 +82,15 @@ export const Route = createRootRouteWithContext<RouterContext>()({
         content: "black-translucent",
       },
       { name: "format-detection", content: "telephone=no" },
-      { name: "theme-color", content: "#ffffff" },
+      { name: "theme-color", content: "#0A0A0A" },
       { "script:ld+json": siteStructuredData() },
     ],
     links: [
       { rel: "stylesheet", href: css },
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Geist:wght@100;200;300;400;500;600;700;800;900&family=Geist+Mono:wght@100;200;300;400;500;600;700;800;900&display=swap",
-      },
-      { rel: "icon", href: "/favicon.ico", sizes: "32x32" },
+      { rel: "icon", href: "/favicon.ico", sizes: "48x48" },
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
-      {
-        rel: "icon",
-        type: "image/png",
-        sizes: "32x32",
-        href: "/favicon-32x32.png",
-      },
-      {
-        rel: "icon",
-        type: "image/png",
-        sizes: "16x16",
-        href: "/favicon-16x16.png",
-      },
-      {
-        rel: "apple-touch-icon",
-        sizes: "180x180",
-        href: "/apple-touch-icon.png",
-      },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+      { rel: "mask-icon", href: "/safari-pinned-tab.svg", color: "#FE5722" },
       { rel: "manifest", href: "/site.webmanifest" },
     ],
   }),
@@ -128,7 +108,7 @@ function RootComponent() {
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
     <html
-      className="light min-h-dvh bg-background antialiased"
+      className="dark min-h-dvh bg-background antialiased"
       lang="en"
       suppressHydrationWarning
     >
@@ -136,12 +116,12 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body
-        className="h-full bg-background text-foreground selection:bg-foreground selection:text-background"
+        className="h-full bg-background text-foreground"
         suppressHydrationWarning
       >
         <ThemeProvider
           attribute="class"
-          defaultTheme="light"
+          defaultTheme="dark"
           disableTransitionOnChange
           enableColorScheme={false}
           enableSystem={false}
@@ -149,7 +129,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           storageKey="strait-theme"
           themes={["light", "dark"]}
         >
-          {children}
+          <MotionProvider>{children}</MotionProvider>
           <Toaster position="bottom-right" />
           {import.meta.env.DEV &&
             import.meta.env.VITE_DISABLE_DEVTOOLS !== "1" && (

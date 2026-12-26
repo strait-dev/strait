@@ -60,9 +60,20 @@ export class TestDataFactory {
     return job;
   }
 
+  /**
+   * A failing endpoint of its own. Strait scores endpoint health per URL and
+   * holds runs for an endpoint whose score drops, so jobs that fail on purpose
+   * must not share a URL with the jobs that are expected to run.
+   */
+  private failingEndpoint(prefix: string) {
+    return this.api.fakeEndpoint(
+      `/status/400?name=${encodeURIComponent(this.name(prefix))}`
+    );
+  }
+
   async failedJobRun(prefix: string) {
     const job = await this.job(prefix, {
-      endpoint_url: this.api.fakeEndpoint("/status/400"),
+      endpoint_url: this.failingEndpoint(prefix),
       max_attempts: 1,
       timeout_secs: 5,
     });
@@ -73,7 +84,7 @@ export class TestDataFactory {
 
   async deadLetterRun(prefix: string) {
     const job = await this.job(prefix, {
-      endpoint_url: this.api.fakeEndpoint("/status/400"),
+      endpoint_url: this.failingEndpoint(prefix),
       max_attempts: 1,
       timeout_secs: 5,
     });
@@ -116,8 +127,8 @@ export class TestDataFactory {
     return { job, run };
   }
 
-  async workflow(prefix: string, jobIds: string[]) {
-    const workflow = await this.api.createWorkflow({
+  async pipeline(prefix: string, jobIds: string[]) {
+    const pipeline = await this.api.createPipeline({
       name: this.name(prefix),
       steps: jobIds.map((jobId, index) => ({
         job_id: jobId,
@@ -125,8 +136,36 @@ export class TestDataFactory {
         depends_on: index === 0 ? [] : [`step-${index}`],
       })),
     });
-    this.cleanup.add(() => this.api.deleteWorkflow(workflow.id));
-    return workflow;
+    this.cleanup.add(() => this.api.deletePipeline(pipeline.id));
+    return pipeline;
+  }
+
+  async approval(
+    prefix: string,
+    overrides: Partial<Parameters<ApiHelper["insertApproval"]>[0]> = {}
+  ) {
+    const approval = {
+      approvers: [],
+      summary: this.name(prefix),
+      ...overrides,
+    };
+    const id = await this.api.insertApproval(approval);
+    this.cleanup.add(() => this.api.deleteApproval(id));
+    return { id, summary: approval.summary };
+  }
+
+  /** A job and a schedule that starts it. */
+  async schedule(prefix: string, cron: string) {
+    const job = await this.job(`${prefix}-job`);
+    const schedule = await this.api.createSchedule({
+      name: this.name(prefix),
+      cron,
+      target: { kind: "job", id: job.id },
+    });
+    this.cleanup.add(() =>
+      this.api.deleteSchedule(schedule.id).catch(() => undefined)
+    );
+    return { job, schedule };
   }
 
   async webhook(prefix: string, eventTypes = ["run.completed"]) {

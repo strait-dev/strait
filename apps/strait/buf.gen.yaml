@@ -1,12 +1,15 @@
 version: v2
 inputs:
   - directory: proto
+# The plugins are pinned here, so `buf generate` writes the same code everywhere:
+# protoc-gen-go at the protobuf version in go.mod, the gRPC one at its tag. Each
+# file goes to the directory its go_package names.
 plugins:
-  - local: protoc-gen-go
-    out: internal/api/grpc/proto
-    opt: paths=source_relative
-  - local: protoc-gen-go-grpc
-    out: internal/api/grpc/proto
+  - local: [go, run, google.golang.org/protobuf/cmd/protoc-gen-go]
+    out: .
+    opt: module=strait
+  - local: [go, run, google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2]
+    out: .
     opt:
-      - paths=source_relative
+      - module=strait
       - require_unimplemented_servers=false

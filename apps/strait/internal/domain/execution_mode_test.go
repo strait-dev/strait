@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestExecutionMode_IsValid(t *testing.T) {
+func TestExecutionMode_IsValid_DOM078(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		mode ExecutionMode

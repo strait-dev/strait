@@ -96,12 +96,12 @@ func TestAuditMetrics_Registered(t *testing.T) {
 	assert.NotNil(t, m.AuditChainVerifyFailed)
 
 	// Validate that the InitMetrics struct actually exposes the four
-	// counter handles — protects against future refactors that might
+	// counter handles: protects against future refactors that might
 	// drop an assignment from the struct literal.
 }
 
 // TestObserveAuditDrainer_CallbackReflectsLiveState asserts that each
-// SDK Collect reads the drainer's current depth — i.e. the callback is
+// SDK Collect reads the drainer's current depth, i.e. the callback is
 // re-invoked per scrape rather than capturing a stale snapshot.
 func TestObserveAuditDrainer_CallbackReflectsLiveState(t *testing.T) {
 	t.Parallel()

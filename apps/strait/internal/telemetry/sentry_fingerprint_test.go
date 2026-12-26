@@ -14,7 +14,7 @@ import (
 	"strait/internal/domain"
 )
 
-func TestBuildSentryRelease(t *testing.T) {
+func TestBuildSentryRelease_OBS037(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -67,26 +67,26 @@ func TestApplySentryFingerprint_Rules(t *testing.T) {
 			want: []string{"grpc", "strait.worker.v1.WorkerService", "StreamTasks", "Unavailable"},
 		},
 		{
-			name: "workflow uses step breadcrumb and error class",
+			name: "pipeline uses step breadcrumb and failure reason",
 			event: &sentry.Event{
 				Tags: map[string]string{
-					"subsystem":   "workflow",
-					"error_class": "server",
+					"subsystem":      "pipeline",
+					"failure_reason": "job_error",
 				},
 				Breadcrumbs: []*sentry.Breadcrumb{{
-					Category: "workflow.step",
+					Category: "pipeline.step",
 					Data: map[string]any{
 						"step_type": "job",
 					},
 				}},
 			},
 			err:  errors.New("step failed"),
-			want: []string{"workflow", "job", "server"},
+			want: []string{"pipeline", "job", "job_error"},
 		},
 		{
 			name:  "domain transition error",
 			event: &sentry.Event{},
-			err:   &domain.TransitionError{From: domain.StatusQueued, To: domain.StatusCompleted},
+			err:   &domain.InvalidTransitionError{From: "queued", To: "completed"},
 			want:  []string{"domain.transition", "queued", "completed"},
 		},
 		{

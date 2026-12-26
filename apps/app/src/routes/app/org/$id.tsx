@@ -1,39 +1,41 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Shell } from "@strait/ui/components/shell";
+import { Shell } from "@setluca/ui/components/shell";
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
-} from "@strait/ui/components/tabs";
+} from "@setluca/ui/components/tabs";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
-import { Suspense } from "react";
+import { createFileRoute, notFound } from "@tanstack/react-router";
 import ApiKeysManagement from "@/components/(settings)/api-keys-management";
 import DeleteOrganization from "@/components/(settings)/delete-organization";
 import OrganizationInfo from "@/components/(settings)/organization-info";
 import PendingInvitations from "@/components/(settings)/pending-invitations";
-import SubscriptionOverview from "@/components/(settings)/subscription-overview";
 import TeamMembers from "@/components/(settings)/team-members";
-import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
+import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
+import { PageHeading } from "@/components/common/page-heading";
 import { organizationQueryOptions } from "@/hooks/auth/use-organization";
 import { useOrganizationRole } from "@/hooks/auth/use-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import { BuildingIcon, CreditCardIcon, KeyIcon, UsersIcon } from "@/lib/icons";
+import { BuildingIcon, KeyIcon, UsersIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/org/$id")({
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await context.queryClient.ensureQueryData(
+    const organization = await context.queryClient.ensureQueryData(
       organizationQueryOptions(params.id)
     );
+    if (!organization) {
+      throw notFound();
+    }
     return { session };
   },
   head: () => ({ meta: seo({ title: "Organization" }) }),
-  errorComponent: DefaultCatchBoundary,
+  errorComponent: ErrorComponent,
   notFoundComponent: () => <NotFound />,
   component: RouteComponent,
 });
@@ -46,11 +48,17 @@ function RouteComponent() {
   const { data: organization } = useQuery(
     organizationQueryOptions(organizationId)
   );
-  const { isAdmin } = useOrganizationRole(organizationId, session.user.id);
+  const { isAdmin, isOwner } = useOrganizationRole(
+    organizationId,
+    session.user.id
+  );
 
   return (
     <Shell>
-      <h1 className="sr-only">Organization</h1>
+      <PageHeading
+        description="Its name, its API keys and the people in it."
+        title="Organization"
+      />
       <div className="flex w-full flex-col gap-6">
         <Tabs className="w-full" defaultValue="organization">
           <TabsList>
@@ -61,14 +69,6 @@ function RouteComponent() {
             >
               <HugeiconsIcon className="size-4" icon={BuildingIcon} />
               Organization
-            </TabsTrigger>
-            <TabsTrigger
-              className="flex items-center gap-2"
-              disabled={!isHydrated}
-              value="subscription"
-            >
-              <HugeiconsIcon className="size-4" icon={CreditCardIcon} />
-              Subscription
             </TabsTrigger>
             <TabsTrigger
               className="flex items-center gap-2"
@@ -88,29 +88,20 @@ function RouteComponent() {
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent className="mt-6 space-y-6" value="organization">
+          <TabsContent
+            className="mt-6 max-w-3xl space-y-6"
+            value="organization"
+          >
             <OrganizationInfo
               canEdit={isAdmin}
               organizationId={organizationId}
             />
-            {isAdmin && organization && (
+            {isOwner && organization && (
               <DeleteOrganization
                 organizationId={organizationId}
                 organizationName={organization.name}
               />
             )}
-          </TabsContent>
-
-          <TabsContent className="mt-6 space-y-6" value="subscription">
-            <Suspense
-              fallback={
-                <div className="flex items-center justify-center py-12 text-muted-foreground text-sm">
-                  Loading subscription...
-                </div>
-              }
-            >
-              <SubscriptionOverview />
-            </Suspense>
           </TabsContent>
 
           <TabsContent className="mt-6 space-y-6" value="api-keys">

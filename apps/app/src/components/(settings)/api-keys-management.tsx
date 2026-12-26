@@ -9,23 +9,23 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@strait/ui/components/alert-dialog";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert-dialog";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { Checkbox } from "@strait/ui/components/checkbox";
+} from "@setluca/ui/components/card";
+import { Checkbox } from "@setluca/ui/components/checkbox";
 import {
   DataGrid,
   DataGridContainer,
   DataGridScrollArea,
   DataGridTable,
-} from "@strait/ui/components/data-grid";
+} from "@setluca/ui/components/data-grid";
 import {
   Dialog,
   DialogContent,
@@ -34,30 +34,31 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@strait/ui/components/dialog";
+} from "@setluca/ui/components/dialog";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
-} from "@strait/ui/components/empty";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
-import { SecretInput } from "@strait/ui/components/secret-input";
+} from "@setluca/ui/components/empty";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
+import { SecretInput } from "@setluca/ui/components/secret-input";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@strait/ui/components/select";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/select";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useForm } from "@tanstack/react-form";
 import { useQuery } from "@tanstack/react-query";
-import { type ColumnDef, getCoreRowModel } from "@tanstack/react-table";
 import { useState } from "react";
 import { z } from "zod/v4";
+import { RotateApiKey } from "@/components/(settings)/rotate-api-key";
+import { BadgeList } from "@/components/common/badge-list";
 import type { APIKey } from "@/hooks/api/types";
 import {
   apiKeysQueryOptions,
@@ -65,22 +66,14 @@ import {
   useRevokeApiKey,
 } from "@/hooks/api/use-api-keys";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
-import { useAppReactTable } from "@/hooks/use-app-react-table";
+import {
+  type AppColumnDef,
+  useAppReactTable,
+} from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
+import { API_KEY_PERMISSIONS } from "@/lib/api-key-permissions";
 import { formatFieldErrors } from "@/lib/form-errors";
 import { PlusIcon, TrashIcon } from "@/lib/icons";
-
-const AVAILABLE_SCOPES = [
-  "jobs:read",
-  "jobs:write",
-  "jobs:trigger",
-  "runs:read",
-  "workflows:read",
-  "workflows:write",
-  "webhooks:read",
-  "webhooks:write",
-  "api-keys:manage",
-] as const;
 
 const EXPIRATION_OPTIONS = [
   { label: "Never", value: "" },
@@ -118,6 +111,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
   const { permissions } = useProjectPermissions(projectId);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [rotating, setRotating] = useState<APIKey | null>(null);
 
   const keys = data?.data ?? [];
   const tableData = useHydratedTableData(keys);
@@ -145,7 +139,9 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
         form.reset();
       } catch (error) {
         toast.error(
-          error instanceof Error ? error.message : "Failed to create API key."
+          error instanceof Error
+            ? error.message
+            : "Unable to create API key. Try again."
         );
       }
     },
@@ -157,12 +153,14 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
       toast.success(`API key "${keyName}" revoked.`);
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to revoke API key."
+        error instanceof Error
+          ? error.message
+          : "Unable to revoke API key. Try again."
       );
     }
   };
 
-  const columns: ColumnDef<APIKey>[] = [
+  const columns: AppColumnDef<APIKey>[] = [
     {
       accessorKey: "name",
       header: "Name",
@@ -175,22 +173,14 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
       header: "Key",
       cell: ({ row }) => (
         <Badge className="font-mono" variant="secondary">
-          {row.original.key_prefix}...
+          {row.original.key_prefix}…
         </Badge>
       ),
     },
     {
       accessorKey: "scopes",
       header: "Scopes",
-      cell: ({ row }) => (
-        <div className="flex flex-wrap gap-1">
-          {(row.original.scopes ?? []).map((scope) => (
-            <Badge key={scope} variant="outline">
-              {scope}
-            </Badge>
-          ))}
-        </div>
-      ),
+      cell: ({ row }) => <BadgeList values={row.original.scopes ?? []} />,
     },
     {
       accessorKey: "created_at",
@@ -222,11 +212,17 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
               const isRevoking =
                 revokeKey.isPending && revokeKey.variables === row.original.id;
               return (
-                <div className="flex justify-end">
+                <div className="flex justify-end gap-2">
+                  <Button
+                    onClick={() => setRotating(row.original)}
+                    variant="outline"
+                  >
+                    Rotate
+                  </Button>
                   <AlertDialog>
                     <AlertDialogTrigger
                       render={
-                        <Button disabled={isRevoking} variant="destructive" />
+                        <Button disabled={isRevoking} variant="outline" />
                       }
                     >
                       {isRevoking ? (
@@ -242,8 +238,8 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
                           Revoke "{row.original.name}"?
                         </AlertDialogTitle>
                         <AlertDialogDescription>
-                          This will permanently revoke this API key.
-                          Applications using it will lose access immediately.
+                          Code that uses this key is refused from now on. A
+                          revoked key cannot come back.
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
@@ -252,6 +248,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
                           onClick={() =>
                             handleRevoke(row.original.id, row.original.name)
                           }
+                          variant="destructive"
                         >
                           Revoke key
                         </AlertDialogAction>
@@ -262,7 +259,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
               );
             },
             enableSorting: false,
-          } satisfies ColumnDef<APIKey>,
+          } satisfies AppColumnDef<APIKey>,
         ]
       : []),
   ];
@@ -270,20 +267,20 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
   const table = useAppReactTable({
     data: tableData.data,
     columns,
-    getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
     getRowId: (row) => row.id,
   });
 
   return (
     <div className="space-y-6">
+      <RotateApiKey apiKey={rotating} onClose={() => setRotating(null)} />
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <CardTitle>API keys</CardTitle>
+              <CardTitle level={2}>API keys</CardTitle>
               <CardDescription>
-                Manage API keys for programmatic access to your organization.
+                Manage API keys. Your code and the CLI use one to call Strait.
               </CardDescription>
             </div>
             {canManageApiKeys && (
@@ -335,7 +332,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
                       <DialogHeader>
                         <DialogTitle>Create API key</DialogTitle>
                         <DialogDescription>
-                          Create a new API key for programmatic access.
+                          Your code and the CLI use a key to call Strait.
                         </DialogDescription>
                       </DialogHeader>
                       <div className="flex flex-col gap-4 py-4">
@@ -380,7 +377,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
                             <Field>
                               <FieldLabel>Scopes</FieldLabel>
                               <div className="grid grid-cols-2 gap-2">
-                                {AVAILABLE_SCOPES.map((scope) => (
+                                {API_KEY_PERMISSIONS.map((scope) => (
                                   <div
                                     className="flex items-center gap-2"
                                     key={scope}
@@ -500,16 +497,15 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
           {isLoading && (
             <div className="flex items-center gap-2 text-muted-foreground text-sm">
               <Spinner />
-              Loading API keys...
+              Loading API keys…
             </div>
           )}
           {!isLoading && keys.length === 0 && (
             <Empty border={false} className="py-4">
               <EmptyHeader>
-                <EmptyTitle>No API keys created yet</EmptyTitle>
+                <EmptyTitle>No API keys yet</EmptyTitle>
                 <EmptyDescription>
-                  Create an API key to authenticate requests from your own
-                  services.
+                  Your code and the CLI use a key to call Strait.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

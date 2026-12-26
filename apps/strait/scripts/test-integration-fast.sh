@@ -92,7 +92,7 @@ for shard in "${requested[@]}"; do
 			run_shard db ./internal/store ./internal/queue ./internal/scheduler
 			;;
 		api)
-			run_shard api ./internal/api ./internal/api/grpc
+			run_shard api ./internal/rest ./internal/workers
 			;;
 		services)
 			run_shard services ./internal/worker ./internal/webhook ./internal/logdrain ./internal/notification ./internal/ratelimit

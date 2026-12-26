@@ -4,13 +4,16 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeaders } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { getAuth } from "@/lib/auth.server";
+import {
+  listAppConsents,
+  oauthAppsEnabled,
+  revokeAppConsent,
+} from "@/lib/oauth-apps.server";
 import { parseAndFilterScopes } from "@/lib/oauth-scopes";
-import { captureException } from "@/lib/sentry";
 import { authMiddleware } from "@/middlewares/auth";
 
 export type OAuthConsentItem = {
@@ -19,55 +22,39 @@ export type OAuthConsentItem = {
   clientName: string;
   scopes: string;
   createdAt: string;
-  updatedAt: string;
 };
+
+export type AuthorizedApps = {
+  /** Whether apps can ask for access, from OAUTH_APPS_ENABLED. */
+  enabled: boolean;
+  consents: OAuthConsentItem[];
+};
+
+/** Shown while apps can ask for access, and while one still has it. */
+export const showAuthorizedApps = (apps: AuthorizedApps | undefined) =>
+  !!apps && (apps.enabled || apps.consents.length > 0);
 
 const fetchOAuthConsents = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
-  .handler(async () => {
-    const headers = getRequestHeaders();
-    const consents =
-      (await (await getAuth()).api.getOAuthConsents({ headers })) ?? [];
-    const items: OAuthConsentItem[] = [];
-    for (const consent of consents as any[]) {
-      let clientName = "Unknown application";
-      try {
-        const client = await (
-          (await getAuth()).api as any
-        ).getOAuthClientPublic({
-          query: { client_id: consent.clientId },
-          headers,
-        });
-        if (client?.client_name) {
-          clientName = client.client_name;
-        }
-      } catch (err) {
-        captureException(err, {
-          tags: { feature: "oauth", action: "fetch_client" },
-        });
-      }
-      items.push({
-        id: consent.id,
-        clientId: consent.clientId,
-        clientName,
+  .handler(async ({ context }): Promise<AuthorizedApps> => {
+    const { adapter } = await (await getAuth()).$context;
+    const consents = await listAppConsents(adapter, context.user.id);
+    return {
+      enabled: oauthAppsEnabled(),
+      consents: consents.map((consent) => ({
+        ...consent,
         scopes: parseAndFilterScopes(consent.scopes).join(","),
-        createdAt:
-          consent.createdAt?.toISOString?.() ?? String(consent.createdAt),
-        updatedAt:
-          consent.updatedAt?.toISOString?.() ?? String(consent.updatedAt),
-      });
-    }
-    return items;
+      })),
+    };
   });
 
+/** Ends the consent and every token that the app has from the person. */
 const revokeOAuthConsentFn = createServerFn({ method: "POST" })
-  .inputValidator(z.object({ consentId: z.string().min(1) }))
+  .validator(z.object({ consentId: z.string().min(1) }))
   .middleware([authMiddleware])
-  .handler(async ({ data }) => {
-    await (await getAuth()).api.deleteOAuthConsent({
-      body: { id: data.consentId },
-      headers: getRequestHeaders(),
-    });
+  .handler(async ({ context, data }) => {
+    const { adapter } = await (await getAuth()).$context;
+    await revokeAppConsent(adapter, context.user.id, data.consentId);
     return { success: true };
   });
 

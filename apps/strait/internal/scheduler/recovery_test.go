@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGo_NoPanic_RunsNormally(t *testing.T) {
 	// Not parallel: mutates package-level exitFunc.
 	origExit := exitFunc
@@ -23,8 +25,8 @@ func TestSafeGo_NoPanic_RunsNormally(t *testing.T) {
 	defer func() { exitFunc = origExit }()
 
 	var ran bool
-	var wg conc.WaitGroup
-	safeGo(&wg, "no-panic", func() {
+	wg := tasks.New(t)
+	safeGo(wg, "no-panic", func() {
 		ran = true
 	})
 	wg.Wait()
@@ -37,8 +39,8 @@ func TestSafeGoWithContext_AddsSchedulerBreadcrumb(t *testing.T) {
 	hub := sentry.NewHub(nil, sentry.NewScope())
 	ctx := sentry.SetHubOnContext(context.Background(), hub)
 
-	var wg conc.WaitGroup
-	safeGoWithContext(ctx, sentrySchedulerMetadata{mode: "all", region: "iad", version: "test-version"}, &wg, "breadcrumb-component", func(context.Context) {})
+	wg := tasks.New(t)
+	safeGoWithContext(ctx, sentrySchedulerMetadata{mode: "all", region: "iad", version: "test-version"}, wg, "breadcrumb-component", func(context.Context) {})
 	wg.Wait()
 
 	event := hub.Scope().ApplyToEvent(&sentry.Event{}, nil, nil)
@@ -53,6 +55,7 @@ func TestSafeGoWithContext_AddsSchedulerBreadcrumb(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // replaces the package variable captureSchedulerCheckIn
 func TestSafeGoWithContext_CapturesSchedulerCheckIns(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn.
 	origCapture := captureSchedulerCheckIn
@@ -65,11 +68,11 @@ func TestSafeGoWithContext_CapturesSchedulerCheckIns(t *testing.T) {
 		return &id
 	}
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	safeGoWithContext(context.Background(), sentrySchedulerMetadata{
 		checkInsEnabled:      true,
 		checkInMonitorPrefix: "Strait Scheduler",
-	}, &wg, "Clean Component", func(context.Context) {})
+	}, wg, "Clean Component", func(context.Context) {})
 	wg.Wait()
 	require.Len(t, got,
 		2)
@@ -97,13 +100,13 @@ func TestSafeGoWithContext_PassesSentryContextToComponent(t *testing.T) {
 	hub := sentry.NewHub(nil, sentry.NewScope())
 	ctx := sentry.SetHubOnContext(context.Background(), hub)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var gotHub *sentry.Hub
 	var gotCheckIn schedulerCheckInContext
 	safeGoWithContext(ctx, sentrySchedulerMetadata{
 		checkInsEnabled:      true,
 		checkInMonitorPrefix: "strait",
-	}, &wg, "component", func(componentCtx context.Context) {
+	}, wg, "component", func(componentCtx context.Context) {
 		gotHub = sentry.GetHubFromContext(componentCtx)
 		gotCheckIn, _ = componentCtx.Value(schedulerCheckInContextKey{}).(schedulerCheckInContext)
 	})
@@ -115,6 +118,7 @@ func TestSafeGoWithContext_PassesSentryContextToComponent(t *testing.T) {
 	)
 }
 
+//nolint:paralleltest // replaces the package variable captureSchedulerCheckIn
 func TestRunSchedulerCycleCheckIn_CapturesConfiguredCycle(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn.
 	origCapture := captureSchedulerCheckIn
@@ -164,6 +168,7 @@ func TestRunSchedulerCycleCheckIn_CapturesConfiguredCycle(t *testing.T) {
 			Status)
 }
 
+//nolint:paralleltest // replaces the package variable captureSchedulerCheckIn
 func TestRunSchedulerCycleCheckInWithError_CapturesFailedCycle(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn.
 	origCapture := captureSchedulerCheckIn
@@ -181,7 +186,7 @@ func TestRunSchedulerCycleCheckInWithError_CapturesFailedCycle(t *testing.T) {
 			checkInsEnabled:      true,
 			checkInMonitorPrefix: "strait",
 		},
-		component: "outbox_flusher",
+		component: "batch_flusher",
 	})
 	err := runSchedulerCycleCheckInWithError(ctx, time.Minute, func() error {
 		return errors.New("flush failed")
@@ -194,13 +199,14 @@ func TestRunSchedulerCycleCheckInWithError_CapturesFailedCycle(t *testing.T) {
 
 		got[1].Status,
 	)
-	require.Equal(t, "strait-outbox-flusher-cycle",
+	require.Equal(t, "strait-batch-flusher-cycle",
 
 		got[1].
 			MonitorSlug,
 	)
 }
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGoWithContext_CapturesErrorCheckInOnPanic(t *testing.T) {
 	// Not parallel: mutates package-level captureSchedulerCheckIn and exitFunc.
 	origCapture := captureSchedulerCheckIn
@@ -217,12 +223,13 @@ func TestSafeGoWithContext_CapturesErrorCheckInOnPanic(t *testing.T) {
 		return &id
 	}
 	exitFunc = func(int) {}
+	useOnePanicBudget(t)
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	safeGoWithContext(context.Background(), sentrySchedulerMetadata{
 		checkInsEnabled:      true,
 		checkInMonitorPrefix: "strait",
-	}, &wg, "panic_component", func(context.Context) {
+	}, wg, "panic_component", func(context.Context) {
 		panic("boom")
 	})
 	wg.Wait()
@@ -267,6 +274,7 @@ func TestApplySchedulerSentryScopeAddsRuntimeTags(t *testing.T) {
 			Contexts["scheduler.component"]["component"])
 }
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGo_Panic_CallsExit(t *testing.T) {
 	// Not parallel: mutates package-level exitFunc.
 	var exitCode atomic.Int32
@@ -276,9 +284,10 @@ func TestSafeGo_Panic_CallsExit(t *testing.T) {
 		exitCode.Store(int32(code))
 	}
 	defer func() { exitFunc = origExit }()
+	useOnePanicBudget(t)
 
-	var wg conc.WaitGroup
-	safeGo(&wg, "crash-component", func() {
+	wg := tasks.New(t)
+	safeGo(wg, "crash-component", func() {
 		panic("something broke")
 	})
 	wg.Wait()
@@ -287,6 +296,7 @@ func TestSafeGo_Panic_CallsExit(t *testing.T) {
 			Load())
 }
 
+//nolint:paralleltest // replaces the package variable exitFunc
 func TestSafeGo_Panic_NilValue(t *testing.T) {
 	// Not parallel: mutates package-level exitFunc.
 	var called atomic.Bool
@@ -295,9 +305,10 @@ func TestSafeGo_Panic_NilValue(t *testing.T) {
 		called.Store(true)
 	}
 	defer func() { exitFunc = origExit }()
+	useOnePanicBudget(t)
 
-	var wg conc.WaitGroup
-	safeGo(&wg, "nil-panic", func() {
+	wg := tasks.New(t)
+	safeGo(wg, "nil-panic", func() {
 		panic(nil)
 	})
 	wg.Wait()
@@ -308,4 +319,14 @@ func TestSafeGo_Panic_NilValue(t *testing.T) {
 	// panic(nil) is still caught by recover() in Go 1.21+; in older Go it returns nil.
 	// Either way, exitFunc should be called because the deferred recover fires.
 	// Note: In Go 1.21+ panic(nil) wraps into a *runtime.PanicNilError.
+}
+
+// useOnePanicBudget makes the first panic of a component end the process, so a
+// test of the crash path does not wait out restart backoffs. Not for parallel
+// tests: the policy is package state.
+func useOnePanicBudget(t *testing.T) {
+	t.Helper()
+	orig := componentRestartPolicy
+	componentRestartPolicy.maxPanics = 1
+	t.Cleanup(func() { componentRestartPolicy = orig })
 }

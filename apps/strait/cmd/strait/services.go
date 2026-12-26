@@ -1,8 +1,8 @@
 package main
 
 import (
+	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,45 +12,59 @@ import (
 	"strconv"
 	"time"
 
-	"strait/internal/api"
-	grpcserver "strait/internal/api/grpc"
-	"strait/internal/billing"
-	straitcache "strait/internal/cache"
-	"strait/internal/cdc"
-	"strait/internal/clickhouse"
-	"strait/internal/config"
-	"strait/internal/debug"
-	"strait/internal/domain"
-	"strait/internal/health"
-	"strait/internal/httputil"
-	"strait/internal/logdrain"
-	"strait/internal/notification"
-	"strait/internal/pubsub"
-	"strait/internal/queue"
-	"strait/internal/ratelimit"
-	"strait/internal/scheduler"
-	"strait/internal/store"
-	"strait/internal/telemetry"
-	"strait/internal/transactional"
-	"strait/internal/webhook"
-	"strait/internal/worker"
-	"strait/internal/workflow"
-	"strait/migrations"
-
+	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5/multitracer"
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/leonardomso/tick"
+	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/exaring/otelpgx"
-	"github.com/golang-migrate/migrate/v4"
-	pgmigrate "github.com/golang-migrate/migrate/v4/database/postgres"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/multitracer"
-	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/redis/go-redis/v9"
-	"github.com/sourcegraph/conc/pool"
+	"strait/internal/approvals"
+	"strait/internal/bigvalue"
+	straitcache "strait/internal/cache"
+	"strait/internal/clickhouse"
+	"strait/internal/config"
+	"strait/internal/crypto"
+	"strait/internal/deadletter"
+	"strait/internal/debug"
+	"strait/internal/domain"
+	"strait/internal/eventfilter"
+	"strait/internal/events"
+	"strait/internal/health"
+	"strait/internal/httputil"
+	"strait/internal/insights"
+	"strait/internal/logdrain"
+	"strait/internal/notification"
+	"strait/internal/pgtuning"
+	"strait/internal/pipelines"
+	"strait/internal/projects"
+	"strait/internal/pubsub"
+	"strait/internal/queue"
+	"strait/internal/ratelimit"
+	"strait/internal/record"
+	"strait/internal/redisadapter"
+	"strait/internal/rest"
+	"strait/internal/runs"
+	"strait/internal/scheduler"
+	"strait/internal/store"
+	"strait/internal/telemetry"
+	"strait/internal/usage"
+	"strait/internal/wake"
+	"strait/internal/webhook"
+	"strait/internal/worker"
+	"strait/internal/workers"
+	"strait/internal/workflows"
+)
+
+const (
+	logDrainRetryDelay    = 500 * time.Millisecond
+	logDrainRetryMaxDelay = 2 * time.Second
+	samplerInterval       = 15 * time.Second
+	queueHealthInterval   = 30 * time.Second
+	anomalyCheckInterval  = 15 * time.Minute
 )
 
 func shutdownReason(err error) string {
@@ -61,13 +75,6 @@ func shutdownReason(err error) string {
 		return "timeout"
 	}
 	return "forced"
-}
-
-func newTransactionalEmailClient(cfg *config.Config) *transactional.Client {
-	if cfg == nil {
-		return nil
-	}
-	return transactional.NewClient(cfg.AppInternalURL, cfg.InternalSecret, cfg.TransactionalEmailTimeout, slog.Default())
 }
 
 func logWorkerShutdownStart(logger *slog.Logger, startedAt time.Time, inFlightRuns int64, drainTimeout time.Duration) {
@@ -133,59 +140,39 @@ func logProfilingStartup(logger *slog.Logger, cfg *config.Config) {
 	logger.Warn("pprof profiling enabled", args...)
 }
 
-// connectDatabase creates and verifies a Postgres connection pool.
-// It retries with exponential backoff up to 5 times on transient failures.
-func connectDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
-	poolConfig, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+// connectDatabase creates and verifies a Postgres connection pool of
+// DB_MAX_CONNS connections.
+func connectDatabase(ctx context.Context, cfg *config.Config, instrument ...func(*pgxpool.Config)) (*pgxpool.Pool, error) {
+	poolConfig, err := store.NewPoolConfig(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("parse postgres config: %w", err)
+		return nil, err
 	}
-	if cfg.DBPgBouncerMode && !cfg.DBPgBouncerPrepared {
-		poolConfig.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
-	}
-	poolConfig.MaxConns = cfg.DBMaxConns
-	poolConfig.MinConns = cfg.DBMinConns
-	poolConfig.MaxConnLifetime = cfg.DBMaxConnLifetime
-	poolConfig.MaxConnIdleTime = cfg.DBMaxConnIdleTime
-	if cfg.DBHealthCheckPeriod > 0 {
-		poolConfig.HealthCheckPeriod = cfg.DBHealthCheckPeriod
-	}
-	if cfg.DBTraceStatements {
-		poolConfig.ConnConfig.Tracer = multitracer.New(
-			otelpgx.NewTracer(otelpgx.WithTrimSQLInSpanName()),
-			telemetry.SentryPGXTracer{},
-		)
-	}
+	return connectPool(ctx, cfg, poolConfig, instrument...)
+}
 
-	// These MVCC horizon guardrails and timeouts are applied to every connection in the pool via pgx's
-	// StartupMessage. They prevent stray long transactions from pinning pg_xmin
-	// and blocking autovacuum on hot queue tables.
-	if poolConfig.ConnConfig.RuntimeParams == nil {
-		poolConfig.ConnConfig.RuntimeParams = make(map[string]string)
+// connectPool opens and verifies a pool, whose config each instrument may
+// extend. It retries with exponential backoff up to 5 times on transient
+// failures.
+func connectPool(
+	ctx context.Context,
+	cfg *config.Config,
+	poolConfig *pgxpool.Config,
+	instrument ...func(*pgxpool.Config),
+) (*pgxpool.Pool, error) {
+	if cfg.DBTraceStatements {
+		poolConfig.ConnConfig.Tracer = multitracer.New(otelpgx.NewTracer(), telemetry.SentryPGXTracer{})
 	}
-	config.ApplyDBRuntimeParams(poolConfig.ConnConfig.RuntimeParams, cfg)
-	// transaction_timeout is Postgres 17+; set via AfterConnect and ignore errors
-	// so the pool still boots on older servers.
-	if cfg.DBTransactionTimeout > 0 {
-		prevAfterConnect := poolConfig.AfterConnect
-		timeoutMs := cfg.DBTransactionTimeout.Milliseconds()
-		poolConfig.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-			if prevAfterConnect != nil {
-				if err := prevAfterConnect(ctx, conn); err != nil {
-					return err
-				}
-			}
-			if _, err := conn.Exec(ctx, fmt.Sprintf("SET transaction_timeout = %d", timeoutMs)); err != nil {
-				slog.Debug("transaction_timeout unsupported on this postgres version", "error", err)
-			}
-			return nil
-		}
+	for _, hook := range instrument {
+		hook(poolConfig)
 	}
 
 	const maxRetries = 5
-	var pool *pgxpool.Pool
+	var (
+		dbPool *pgxpool.Pool
+		err    error
+	)
 	for attempt := range maxRetries {
-		pool, err = pgxpool.NewWithConfig(ctx, poolConfig)
+		dbPool, err = pgxpool.NewWithConfig(ctx, poolConfig)
 		if err != nil {
 			slog.Warn("failed to connect to postgres, retrying",
 				"attempt", attempt+1,
@@ -198,8 +185,8 @@ func connectDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, er
 			continue
 		}
 
-		if err := pool.Ping(ctx); err != nil {
-			pool.Close()
+		if err := dbPool.Ping(ctx); err != nil {
+			dbPool.Close()
 			slog.Warn("failed to ping postgres, retrying",
 				"attempt", attempt+1,
 				"max_retries", maxRetries,
@@ -211,22 +198,92 @@ func connectDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, er
 			continue
 		}
 
-		slog.Info("connected to postgres",
-			"max_conns", cfg.DBMaxConns,
-			"min_conns", cfg.DBMinConns,
-			"max_conn_lifetime", cfg.DBMaxConnLifetime,
-			"max_conn_idle_time", cfg.DBMaxConnIdleTime,
-			"health_check_period", cfg.DBHealthCheckPeriod,
-		)
-		return pool, nil
+		if err := store.CheckPoolTimeouts(ctx, dbPool, cfg); err != nil {
+			slog.Warn("database timeouts are not applied to pooled connections", "error", err,
+				"pgbouncer_mode", cfg.DBPgBouncerMode)
+		}
+
+		logPoolConnected(cfg, poolConfig)
+		return dbPool, nil
 	}
 
 	return nil, fmt.Errorf("connect to postgres: failed after %d retries: %w", maxRetries, err)
 }
 
+func logPoolConnected(cfg *config.Config, poolConfig *pgxpool.Config) {
+	slog.Info("connected to postgres",
+		"application_name", poolConfig.ConnConfig.RuntimeParams["application_name"],
+		"max_conns", poolConfig.MaxConns,
+		"min_conns", poolConfig.MinConns,
+		"max_conn_lifetime", cfg.DBMaxConnLifetime,
+		"max_conn_idle_time", cfg.DBMaxConnIdleTime,
+		"health_check_period", cfg.DBHealthCheckPeriod,
+	)
+}
+
+// setQueryKeys gives queries the keys that open stored secrets and sign Record
+// entries, and the attempts of the job webhook that the end of a run writes. Every Queries that
+// appends to the Record or ends a run needs them.
+func setQueryKeys(queries *store.Queries, cfg *config.Config) error {
+	queries.SetSecretEncryptionKey(cfg.SecretEncryptionKey)
+	queries.SetOldSecretEncryptionKeys(cfg.EncryptionKeyOld)
+	queries.SetWebhookMaxAttempts(cfg.WebhookMaxAttempts)
+	if cfg.InternalSecret == "" {
+		return nil
+	}
+	auditKey, err := store.DeriveAuditSigningKey(cfg.InternalSecret)
+	if err != nil {
+		return fmt.Errorf("derive audit signing key: %w", err)
+	}
+	queries.SetAuditSigningKey(auditKey)
+	return nil
+}
+
+// purgePoolConns is all the scheduler's one purge loop needs.
+const purgePoolConns = 2
+
+// newProjectPurger builds the purge of deleted projects. With DATABASE_PURGE_URL
+// it also removes their Records, on a pool of its own as the strait_purge role;
+// without it they are kept. The returned func closes that pool.
+func newProjectPurger(ctx context.Context, cfg *config.Config, queries *store.Queries) (projects.Purger, func(), error) {
+	purger := projects.NewPurger(queries)
+	if cfg.DatabasePurgeURL == "" {
+		slog.Info("records of purged projects are kept: DATABASE_PURGE_URL is not set")
+		return purger, func() {}, nil
+	}
+	purgeCfg := *cfg
+	purgeCfg.DatabaseURL = cfg.DatabasePurgeURL
+	purgeCfg.DBMaxConns = purgePoolConns
+	purgeCfg.DBMinConns = 0
+	dbPool, err := connectDatabase(ctx, &purgeCfg)
+	if err != nil {
+		return projects.Purger{}, nil, fmt.Errorf("connect with DATABASE_PURGE_URL: %w", err)
+	}
+	records := store.New(dbPool)
+	if err := setQueryKeys(records, cfg); err != nil {
+		dbPool.Close()
+		return projects.Purger{}, nil, err
+	}
+	return purger.WithRecordStore(records), dbPool.Close, nil
+}
+
+// connectProbeDatabase opens the one connection the database health check runs
+// on. Its own pool means a node whose request pool is full still answers its
+// probes, so load does not take nodes out of rotation.
+func connectProbeDatabase(ctx context.Context, cfg *config.Config) (*pgxpool.Pool, error) {
+	probeCfg := *cfg
+	probeCfg.DBMaxConns = 1
+	probeCfg.DBMinConns = 1
+	dbPool, err := connectDatabase(ctx, &probeCfg)
+	if err != nil {
+		return nil, fmt.Errorf("connect the health probe: %w", err)
+	}
+	return dbPool, nil
+}
+
 // connectRedis creates and verifies the required Redis client for pub/sub.
 // It retries with exponential backoff up to 5 times on transient failures.
-func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *redis.Client, error) {
+func connectRedis(ctx context.Context, cfg *config.Config, taskHook *tick.Hook) (pubsub.Publisher, *redis.Client, error) {
 	rdb, err := pubsub.NewRedisClient(cfg.RedisURL, cfg.RedisSentinelMaster, cfg.RedisSentinelAddrs, pubsub.RedisPoolOptions{
 		PoolSize:        cfg.RedisPoolSize,
 		MinIdleConns:    cfg.RedisMinIdleConns,
@@ -259,33 +316,20 @@ func connectRedis(ctx context.Context, cfg *config.Config) (pubsub.Publisher, *r
 		}
 		rdb.AddHook(telemetry.RedisBreadcrumbHook{})
 		rdb.AddHook(telemetry.NewRedisMetricsHook("default", rdb))
-		pub := pubsub.NewRedisPublisher(rdb)
+		// Added last, so the metrics hook also counts the calls it refuses.
+		rdb.AddHook(redisadapter.New(redisadapter.Config{ //nolint:contextcheck // breaker state changes have no caller context
+			CallTimeout:        cfg.RedisCallTimeout,
+			GuardedCallTimeout: cfg.RedisGuardedCallTimeout,
+			PatientCallTimeout: cfg.RedisReadTimeout,
+			Failures:           cfg.RedisBreakerFailures,
+			Cooldown:           cfg.RedisBreakerCooldown,
+			Connections:        rdb.Options().PoolSize,
+		}))
+		pub := pubsub.NewRedisPublisher(rdb, pubsub.WithTaskHook(taskHook))
 		return pub, rdb, nil
 	}
 
 	return nil, nil, fmt.Errorf("ping redis: failed after %d retries", maxRetries)
-}
-
-func waitForSequin(ctx context.Context, client *cdc.Client) error {
-	const maxRetries = 5
-	var lastErr error
-	for attempt := range maxRetries {
-		if err := client.Health(ctx); err != nil {
-			lastErr = err
-			slog.Warn("failed to reach sequin, retrying",
-				"attempt", attempt+1,
-				"max_retries", maxRetries,
-				"error", err,
-			)
-			if err := retrySleep(ctx, attempt); err != nil {
-				return fmt.Errorf("sequin health check cancelled: %w", err)
-			}
-			continue
-		}
-		slog.Info("connected to sequin")
-		return nil
-	}
-	return fmt.Errorf("connect to sequin: failed after %d retries: %w", maxRetries, lastErr)
 }
 
 // retrySleep sleeps with exponential backoff: 1s, 2s, 4s, 8s, 16s.
@@ -300,107 +344,163 @@ func retrySleep(ctx context.Context, attempt int) error {
 	}
 }
 
-type cdcHandlerRegistrar interface {
-	RegisterHandler(cdc.Handler)
-	RegisterAdditionalHandler(cdc.Handler)
+// newOutboxRelay wires the event outbox relay. A sink that is not configured is
+// left nil: a typed nil in an interface would read as configured.
+func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
+	cfg := deps.config
+	directURL := sessionURL(cfg)
+	relayCfg := events.Config{
+		Store: events.NewStore(deps.queries),
+		Dial: func(ctx context.Context) (events.Listener, error) {
+			listener, err := store.DialOutboxListener(ctx, directURL)
+			if err != nil {
+				return nil, err
+			}
+			return listener, nil
+		},
+		WebhookMaxAttempts: cfg.WebhookMaxAttempts,
+		BatchSize:          cfg.OutboxRelayBatchSize,
+		Logger:             slog.Default(),
+	}
+	if deps.publisher != nil {
+		relayCfg.Realtime = deps.publisher
+	}
+	if deps.cacheBus != nil {
+		relayCfg.Cache = deps.cacheBus
+	}
+	if deps.redisClient != nil {
+		ttls := barrierTTLs(cfg)
+		relayCfg.Barrier = straitcache.NewBarrierWriter(deps.redisClient, ttls)
+		relayCfg.Permissions = straitcache.NewProjectEntries(deps.redisClient, permissionNamespace, ttls[permissionNamespace])
+	}
+	if deps.sloEvaluator != nil {
+		relayCfg.SLO = deps.sloEvaluator
+	}
+	relayCfg.ExportConfigured = cfg.ClickHouseEnabled && cfg.ClickHouseExportEnabled
+	if deps.clickHouseExporter != nil {
+		relayCfg.Analytics = deps.clickHouseExporter
+	}
+	if deps.auditDrain != nil {
+		relayCfg.Drain = deps.auditDrain
+	}
+	return events.NewRelay(relayCfg)
 }
 
-func registerCDCDeliveryHandlers(registrar cdcHandlerRegistrar, pub pubsub.Publisher, queries *store.Queries, chExporter *clickhouse.Exporter, cacheHandlers cdc.CacheReadModelHandlers, cacheBus *straitcache.Bus, sharedDedupe *cdc.SharedDedupeStore) {
-	for _, handler := range cdc.NewRuntimeFanoutHandlers(pub, slog.Default()) {
-		registrar.RegisterHandler(handler)
-	}
+// permissionNamespace holds the permission entries of internal/rest in Redis.
+const permissionNamespace = "permission"
 
-	// CDC-driven observers: execution-critical side effects are written through
-	// transactional stores, not CDC redelivery.
-	registrar.RegisterAdditionalHandler(cdc.NewNotificationTriggerHandler(queries, slog.Default()))
-	registrar.RegisterAdditionalHandler(cdc.NewSLOHandler(queries, slog.Default()).WithSharedDedupe(sharedDedupe))
-	if chExporter != nil {
-		registrar.RegisterAdditionalHandler(cdc.NewAnalyticsHandler(chExporter, slog.Default()).WithSharedDedupe(sharedDedupe))
+// defaultPermissionCacheTTL is the lifetime internal/rest gives a permission
+// entry when PERMISSION_CACHE_TTL is unset.
+const defaultPermissionCacheTTL = 30 * time.Second
+
+// barrierTTLs are the namespaces whose staleness is a risk to access, each with
+// a barrier lifetime past the TTL of the tier that holds its entries. The tiers
+// are in internal/rest, which falls back to the same defaults.
+func barrierTTLs(cfg *config.Config) map[string]time.Duration {
+	permission := cfg.PermissionCacheTTL
+	if permission <= 0 {
+		permission = defaultPermissionCacheTTL
 	}
-	if cacheHandlers.JobRuns != nil {
-		registrar.RegisterAdditionalHandler(cacheHandlers.JobRuns)
-		registrar.RegisterAdditionalHandler(cacheHandlers.WorkflowRuns)
-		registrar.RegisterAdditionalHandler(cacheHandlers.WorkflowStepRuns)
-	}
-	for _, h := range cdc.NewCacheInvalidationHandlers(cacheBus, slog.Default()) {
-		registrar.RegisterAdditionalHandler(h)
+	return map[string]time.Duration{
+		permissionNamespace: max(2*permission, time.Minute),
+		"authn_keys":        max(2*cfg.APIKeyCacheTTL, time.Minute),
 	}
 }
 
-// startCDCConsumer registers and starts the required Sequin CDC consumer.
-func startCDCConsumer(ctx context.Context, g *pool.ContextPool, cfg *config.Config, pub pubsub.Publisher, queries *store.Queries, chExporter *clickhouse.Exporter, rdb *redis.Client, cacheBus *straitcache.Bus) (*cdc.WebhookReceiver, error) {
-	cdcClient := cdc.NewClient(
-		cfg.SequinBaseURL,
-		cfg.SequinConsumerName,
-		cfg.SequinAPIToken,
-		cdc.WithDatabaseName(cfg.SequinDatabaseName),
-	)
-	if err := waitForSequin(ctx, cdcClient); err != nil {
-		return nil, err
-	}
+// sessionURL is where everything that needs a server session of its own connects:
+// migrations, and the sessions that listen for wakes, which are the relay's, the
+// executors', the timer leader's and the due run leader's. LISTEN, like an advisory lock, belongs to one
+// server session, which a transaction-mode pooler does not keep, so the direct URL
+// wins when one is set.
+func sessionURL(cfg *config.Config) string {
+	return cmp.Or(cfg.DatabaseDirectURL, cfg.DatabaseURL)
+}
 
-	// Auto-provision the Sequin consumer if it does not exist.
-	if err := cdcClient.EnsureConsumer(ctx, cdc.RequiredConsumerTables()); err != nil {
-		return nil, fmt.Errorf("ensure sequin consumer %q: %w", cfg.SequinConsumerName, err)
-	}
-
-	cdcConsumer := cdc.NewConsumer(cdcClient, cdc.ConsumerConfig{
-		BaseURL:      cfg.SequinBaseURL,
-		ConsumerName: cfg.SequinConsumerName,
-		Credential:   cfg.SequinAPIToken,
-		BatchSize:    cfg.CDCBatchSize,
-		WaitTimeMs:   cfg.CDCWaitTimeMs,
-	}, slog.Default())
-	cdcConsumer.SetPublisher(pub)
-	sharedDedupe := cdc.NewSharedDedupeStore(rdb, cfg.SharedDedupeTTL)
-	cacheHandlers := cdc.NewCacheReadModelHandlers(rdb, cfg.StatusReadModelTTL, slog.Default())
-	registerCDCDeliveryHandlers(cdcConsumer, pub, queries, chExporter, cacheHandlers, cacheBus, sharedDedupe)
-
-	g.Go(func(ctx context.Context) error {
-		cdcConsumer.Run(ctx)
-		return nil
-	})
-
-	g.Go(func(ctx context.Context) error {
-		<-ctx.Done()
-		slog.Info("draining cdc consumer")
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), cfg.WorkerDrainTimeout)
-		defer drainCancel()
-		if err := cdcConsumer.Shutdown(drainCtx); err != nil {
-			return err
+func startOutboxRelay(deps workerRuntimeDeps) {
+	deps.auditDrain = buildAuditSIEMDrain(deps.config, deps.metrics)
+	goPlatform(deps.group, "outbox relay", store.PlatformRelay, func(ctx context.Context) error {
+		// The drain outlives the relay's context: it is flushed once the relay
+		// has stopped feeding it.
+		deps.auditDrain.Start(context.WithoutCancel(ctx))
+		defer stopAuditSIEMDrain(context.WithoutCancel(ctx), deps.auditDrain)
+		relay, err := newOutboxRelay(deps)
+		if err != nil {
+			return fmt.Errorf("start outbox relay: %w", err)
 		}
-		slog.Info("cdc consumer drained")
+		return relay.Run(ctx)
+	})
+}
+
+func newSLOEvaluator(queries *store.Queries) *scheduler.SLOEvaluator {
+	return scheduler.NewSLOEvaluator(queries, slog.Default(),
+		scheduler.WithSLOEvaluatorAdvisoryLocker(queries),
+	)
+}
+
+// startJobDependentsListener drops the cached dependents of a job when another
+// process changes them.
+func startJobDependentsListener(g *serviceGroup, cfg *config.Config, dependents *pipelines.StepCallback) {
+	goPlatform(g, "job dependents listener", store.PlatformPipeline, func(ctx context.Context) error {
+		dependents.ListenForJobDependencies(ctx, sessionURL(cfg))
+		return nil
+	})
+}
+
+// newEventNotifier builds the worker that delivers webhooks.
+func newEventNotifier(p *process) *webhook.DeliveryWorker {
+	cfg := p.cfg
+	webhookBreaker := webhook.NewRedisWebhookCircuitBreaker(p.redis, true)
+	if err := p.metrics.ObserveWebhookBreakers(otel.Meter("strait"), webhookBreaker); err != nil {
+		slog.Warn("failed to register webhook breaker metrics", "error", err)
+	}
+	webhookOptions := []webhook.DeliveryWorkerOption{
+		webhook.WithCircuitBreaker(webhookBreaker),
+		webhook.WithMetrics(p.metrics),
+		webhook.WithMaxPayloadBytes(cfg.WebhookMaxPayloadBytes),
+		webhook.WithConcurrency(cfg.WebhookConcurrency),
+		webhook.WithHostConcurrency(cfg.WebhookHostConcurrency),
+		webhook.WithChExporter(p.analytics),
+		webhook.WithAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
+		webhook.WithRequireTLS(cfg.WebhookRequireTLS),
+		webhook.WithHTTPTransport(cfg.WebhookTimeout, cfg.WebhookIdleConnTimeout, cfg.WebhookMaxIdleConns, cfg.WebhookMaxIdleConnsPerHost),
+		webhook.WithBatchByURL(cfg.WebhookBatchEnabled),
+		webhook.WithMaxBatchSize(cfg.WebhookMaxBatchSize),
+		webhook.WithProjectWebhookSecrets(p.paths.background.queries),
+	}
+	// Webhook signing secrets are stored encrypted at rest when an
+	// encryption key is configured, so the delivery worker must decrypt
+	// before computing the outbound HMAC. Without this the signature is
+	// computed over the AES-GCM ciphertext and cannot be verified by
+	// subscribers.
+	if webhookEnc, encErr := crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...); cfg.EncryptionKey != "" && encErr == nil {
+		webhookOptions = append(webhookOptions, webhook.WithSecretDecryptor(webhookEnc))
+	} else if cfg.EncryptionKey != "" && encErr != nil {
+		slog.Warn("failed to create encryptor for webhook secrets; webhook signature decryption disabled", "error", encErr)
+	}
+	return webhook.NewEventNotifier(p.paths.background.queries, slog.Default(), webhookOptions...)
+}
+
+func startWebhookWorker(g *serviceGroup, cfg *config.Config, eventNotifier *webhook.DeliveryWorker) {
+	goPlatform(g, "webhook delivery", store.PlatformDelivery, func(ctx context.Context) error {
+		return eventNotifier.RunWorker(ctx, webhook.DefaultPollInterval)
+	})
+
+	// A committed delivery wakes this node's worker at once. The poll covers a
+	// lost wake and the deliveries that fall due later.
+	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.WebhookQueue)
+	g.Go("webhook wakes", func(ctx context.Context) error {
+		listener.Run(ctx)
+		return nil
+	})
+	g.Go("webhook wake forwarding", func(ctx context.Context) error {
+		forwardWakes(ctx, listener.Wake(), eventNotifier.Wake)
 		return nil
 	})
 
-	// Create webhook receiver for push-based CDC delivery.
-	receiverOpts := []cdc.WebhookReceiverOption{}
-	if cfg.SequinWebhookSecret != "" {
-		receiverOpts = append(receiverOpts, cdc.WithWebhookSecret(cfg.SequinWebhookSecret))
-	} else {
-		slog.Warn("cdc webhook signature verification disabled: SEQUIN_WEBHOOK_SECRET is not set")
-	}
-	receiverOpts = append(receiverOpts, cdc.WithWebhookSharedDedupe(sharedDedupe))
-	webhookReceiver := cdc.NewWebhookReceiver(pub, slog.Default(), receiverOpts...)
-	registerCDCDeliveryHandlers(webhookReceiver, pub, queries, chExporter, cacheHandlers, cacheBus, sharedDedupe)
-
-	slog.Info("cdc consumer enabled",
-		"base_url", httputil.RedactURLForLog(cfg.SequinBaseURL),
-		"consumer", cfg.SequinConsumerName,
-	)
-
-	return webhookReceiver, nil
-}
-
-func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *webhook.DeliveryWorker) {
-	g.Go(func(ctx context.Context) error {
-		return eventNotifier.RunWorker(ctx, 5*time.Second)
-	})
-
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, "webhook drain", store.PlatformDelivery, func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("draining webhook delivery worker")
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), cfg.WorkerDrainTimeout)
+		drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.WorkerDrainTimeout)
 		defer drainCancel()
 		if err := eventNotifier.Shutdown(drainCtx); err != nil {
 			return err
@@ -410,18 +510,23 @@ func startWebhookWorker(g *pool.ContextPool, cfg *config.Config, eventNotifier *
 	})
 }
 
-func notificationWorkerEnabled(mode string) bool {
-	return mode == "worker" || mode == "all"
+// forwardWakes calls wakeWorker for every wake until ctx ends.
+func forwardWakes(ctx context.Context, wakes <-chan struct{}, wakeWorker func()) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wakes:
+			wakeWorker()
+		}
+	}
 }
 
-func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
-	if cfg == nil || !notificationWorkerEnabled(cfg.Mode) {
-		return
-	}
-
+func startNotificationWorker(g *serviceGroup, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
+	guard := httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.WebhookRequireTLS)
 	httpClient := &http.Client{
 		Timeout:   15 * time.Second,
-		Transport: httputil.NewExternalTransport(cfg.AllowPrivateEndpoints),
+		Transport: httputil.NewExternalTransport(guard),
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -429,41 +534,91 @@ func startNotificationWorker(g *pool.ContextPool, cfg *config.Config, queries *s
 	notifWorker := notification.NewWorkerWithEmail(
 		queries,
 		httpClient,
-		newTransactionalEmailClient(cfg),
+		guard,
+		newEmailClient(cfg),
 		cfg.ResendFromEmail,
-		notification.WithWebhookAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
 	)
 	if metrics != nil {
 		notifWorker.WithDeliveriesCounter(metrics.NotificationDeliveriesTotal)
 	}
 
-	g.Go(func(ctx context.Context) error {
+	// A committed notification wakes this node's worker at once. The poll covers
+	// a lost wake and the retries.
+	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.NotificationQueue)
+	g.Go("notification wakes", func(ctx context.Context) error {
+		listener.Run(ctx)
+		return nil
+	})
+	g.Go("notification wake forwarding", func(ctx context.Context) error {
+		forwardWakes(ctx, listener.Wake(), notifWorker.Wake)
+		return nil
+	})
+
+	goPlatform(g, "notification delivery", store.PlatformDelivery, func(ctx context.Context) error {
 		notifWorker.Start(ctx)
 		<-ctx.Done()
 		slog.Info("stopping notification worker")
-		notifWorker.Stop()
+		notifWorker.Stop() //nolint:contextcheck // ctx has ended, and the grace period of the worker ends its sends
 		slog.Info("notification worker stopped")
 		return nil
 	})
 }
 
-func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
-	if cfg == nil || !notificationWorkerEnabled(cfg.Mode) {
-		return
+// newEmailClient returns the Resend transport when RESEND_API_KEY is set and
+// nil otherwise. A nil client leaves the email channel without a sender, so
+// its deliveries end failed with a stated reason.
+func newEmailClient(cfg *config.Config) notification.EmailClient {
+	if cfg == nil || cfg.ResendAPIKey == "" {
+		slog.Info("email notification transport not configured; email channels cannot be created")
+		return nil
 	}
+	client, err := notification.NewResendClient(cfg.ResendAPIKey)
+	if err != nil {
+		slog.Warn("email notification transport disabled", "error", err)
+		return nil
+	}
+	return client
+}
 
-	svc := logdrain.NewService()
-	w := logdrain.NewWorker(queries, svc, 30*time.Second)
+// parseLogDrainAllowlist reads LOG_DRAIN_ALLOWED_PRIVATE_HOSTS, the private
+// destinations a log drain may reach. It runs once at startup and its result is
+// handed to the API server and the log drain worker. A bad entry refuses the
+// start and names the setting, as a bad CORS origin does, so nothing downstream
+// has to decide what to do with a list it cannot read. No entries is a nil list,
+// which refuses every private destination.
+func parseLogDrainAllowlist(cfg *config.Config) (*httputil.PrivateAllowlist, error) {
+	allow, err := httputil.ParsePrivateAllowlist(cfg.LogDrainAllowedPrivateHosts)
+	if err != nil {
+		return nil, &domain.ConfigError{Field: "LOG_DRAIN_ALLOWED_PRIVATE_HOSTS", Message: err.Error()}
+	}
+	return allow, nil
+}
+
+func startLogDrainWorker(g *serviceGroup, cfg *config.Config, allow *httputil.PrivateAllowlist, queries *store.Queries, metrics *telemetry.Metrics) {
+	svc := logdrain.NewService(httputil.Allowing(allow)).WithRetryBackoff(logDrainRetryDelay, logDrainRetryMaxDelay)
+	w := logdrain.NewWorker(queries, svc, cfg.LogDrainWorkerInterval)
 	if metrics != nil {
 		w.WithEventsCounter(metrics.LogDrainEventsTotal)
 	}
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, "log drain delivery", store.PlatformDelivery, func(ctx context.Context) error {
 		w.Run(ctx)
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
+	// A committed feed wakes this node's worker at once. The poll covers a lost
+	// wake and the drains that are waiting to try again.
+	listener := queue.NewQueueNotifier(sessionURL(cfg), slog.Default()).ForChannel(wake.LogDrainQueue)
+	g.Go("log drain wakes", func(ctx context.Context) error {
+		listener.Run(ctx)
+		return nil
+	})
+	g.Go("log drain wake forwarding", func(ctx context.Context) error {
+		forwardWakes(ctx, listener.Wake(), w.Wake)
+		return nil
+	})
+
+	g.Go("log drain stop", func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("stopping log drain worker")
 		w.Stop()
@@ -473,39 +628,45 @@ func startLogDrainWorker(g *pool.ContextPool, cfg *config.Config, queries *store
 }
 
 type apiServerDeps struct {
-	group              *pool.ContextPool
-	config             *config.Config
-	queries            *store.Queries
-	txPool             store.TxBeginner
-	dbPool             *pgxpool.Pool
-	queue              queue.Queue
+	group   *serviceGroup
+	config  *config.Config
+	queries *store.Queries
+	txPool  store.TxBeginner
+	// pools are the ones requests wait on.
+	pools              *databasePools
+	analyticsDB        *store.ScopedPool
+	queue              *queue.PgQueQueue
 	publisher          pubsub.Publisher
 	cacheRegistry      *straitcache.Registry
 	cacheBus           *straitcache.Bus
 	metricsHandler     http.Handler
 	metrics            *telemetry.Metrics
-	stepCallback       *workflow.StepCallback
-	workflowEngine     *workflow.WorkflowEngine
+	taskHook           *tick.Hook
+	stepCallback       *pipelines.StepCallback
+	pipelineEngine     *pipelines.PipelineEngine
 	healthRegistry     *health.Registry
 	redisClient        *redis.Client
-	encryptor          api.Encryptor
-	billingEnforcer    *billing.Enforcer
-	analyticsStore     api.AnalyticsStore
+	encryptor          rest.Encryptor
+	approvals          rest.ApprovalService
+	workflows          *workflows.Service
+	analyticsStore     rest.AnalyticsStore
 	clickHouseExporter *clickhouse.Exporter
-	cdcWebhookReceiver *cdc.WebhookReceiver
+	usage              *usageRuntime
+	logDrainAllow      *httputil.PrivateAllowlist
+	values             *bigvalue.Values
 }
 
 type pgxPoolStatter struct {
 	pool *pgxpool.Pool
 }
 
-var _ api.PoolBackpressureSnapshotter = pgxPoolStatter{}
+var _ rest.PoolBackpressureSnapshotter = pgxPoolStatter{}
 
-func poolStatterFromPgxPool(pool *pgxpool.Pool) api.PoolStatter {
-	if pool == nil {
+func poolStatterFromPgxPool(dbPool *pgxpool.Pool) rest.PoolStatter {
+	if dbPool == nil {
 		return nil
 	}
-	return pgxPoolStatter{pool: pool}
+	return pgxPoolStatter{pool: dbPool}
 }
 
 func (s pgxPoolStatter) AcquiredConns() int32 {
@@ -524,10 +685,11 @@ func (s pgxPoolStatter) EmptyAcquireWaitTime() time.Duration {
 	return s.BackpressureStats().EmptyAcquireWaitTime
 }
 
-func (s pgxPoolStatter) BackpressureStats() api.PoolBackpressureStats {
+func (s pgxPoolStatter) BackpressureStats() rest.PoolBackpressureStats {
 	stat := s.pool.Stat()
-	return api.PoolBackpressureStats{
+	return rest.PoolBackpressureStats{
 		AcquiredConns:        stat.AcquiredConns(),
+		TotalConns:           stat.TotalConns(),
 		MaxConns:             stat.MaxConns(),
 		EmptyAcquireCount:    stat.EmptyAcquireCount(),
 		EmptyAcquireWaitTime: stat.EmptyAcquireWaitTime(),
@@ -535,23 +697,23 @@ func (s pgxPoolStatter) BackpressureStats() api.PoolBackpressureStats {
 }
 
 // startAPIServer starts the HTTP API server and its graceful shutdown goroutine.
-func startAPIServer(deps apiServerDeps) {
+//
+//nolint:maintidx // wires every server dependency once, then its shutdown, in order
+func startAPIServer(deps apiServerDeps) error {
 	g := deps.group
 	cfg := deps.config
 	queries := deps.queries
-	billingEnforcer := deps.billingEnforcer
 
-	if cfg.Mode != "api" && cfg.Mode != "all" {
-		return
+	costService := usage.NewCostService(usage.NewCostPGStore(deps.analyticsDB))
+
+	apiStats, triggerStats, analyticsStats := deps.pools.requestPoolStats()
+	if deps.analyticsStore != nil {
+		// ClickHouse answers these requests, so the size of the Postgres pool says nothing
+		// about them.
+		analyticsStats = nil
 	}
 
-	billingStore := billing.NewPgStore(deps.dbPool)
-	stripeWebhook := buildStripeWebhook(g, cfg, queries, billingStore, billingEnforcer)
-	usageEnforcer := buildUsageEnforcer(billingStore, billingEnforcer, deps.redisClient, deps.cacheBus, deps.cacheRegistry)
-	usageSvc := buildUsageService(billingStore, usageEnforcer)
-	siemDrain := buildAuditSIEMDrain(cfg)
-
-	srv := api.NewServer(api.ServerDeps{
+	srv := rest.NewServer(rest.ServerDeps{
 		Config:               cfg,
 		Store:                queries,
 		AnalyticsStore:       deps.analyticsStore,
@@ -559,27 +721,47 @@ func startAPIServer(deps apiServerDeps) {
 		PubSub:               deps.publisher,
 		MetricsHandler:       deps.metricsHandler,
 		Metrics:              deps.metrics,
-		Pinger:               pingerFromPublisher(deps.publisher),
+		TaskHook:             deps.taskHook,
 		HealthRegistry:       deps.healthRegistry,
-		WorkflowCallback:     deps.stepCallback,
-		WorkflowEngine:       deps.workflowEngine,
+		PipelineCallback:     deps.stepCallback,
+		PipelineEngine:       deps.pipelineEngine,
 		TxPool:               deps.txPool,
-		PoolStatter:          poolStatterFromPgxPool(deps.dbPool),
+		Values:               deps.values,
+		PoolStatter:          apiStats,
+		TriggerPoolStatter:   triggerStats,
+		AnalyticsPoolStatter: analyticsStats,
+		AnalyticsDB:          deps.analyticsDB,
 		RedisClient:          deps.redisClient,
 		CacheBus:             deps.cacheBus,
 		CacheRegistry:        deps.cacheRegistry,
 		Encryptor:            deps.encryptor,
-		StripeWebhook:        stripeWebhook,
-		BillingEnforcer:      nilSafeBillingEnforcer(billingEnforcer),
-		UsageService:         usageSvc,
+		UsageReader:          usageReader(deps.usage),
+		ResourceLimit:        usageResourceLimit(deps.usage),
+		RetentionLimit:       usageRetentionLimit(deps.usage),
+		RunAdmission:         usageRunAdmission(deps.usage),
+		ProjectLimit:         usageProjectLimit(deps.usage),
+		PriorityLimit:        usagePriorityLimit(deps.usage),
+		CostService:          nilSafeCostService(costService),
+		BudgetService:        budgetServiceFor(cfg, queries),
+		AnomalyService:       newAnomalyAPI(deps.analyticsDB, deps.txPool),
+		Approvals:            deps.approvals,
+		Workflows:            deps.workflows,
 		CHExporter:           deps.clickHouseExporter,
-		Edition:              domain.ParseEdition(cfg.Edition),
 		Version:              version,
-		CDCWebhookReceiver:   deps.cdcWebhookReceiver,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
-		SIEMDrain:            siemDrain,
+		LogDrainAllowlist:    deps.logDrainAllow,
 	})
-	registerAPIMetrics(deps.metrics, srv, siemDrain)
+	saver, err := newWorkflowSaver(queries, deps.values)
+	if err != nil {
+		return err
+	}
+	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(saver, cfg.JWTSigningKey))
+	if err := srv.SetRunControls(rest.RunControlsDeps{
+		Store: queries, Queue: deps.queue, Engine: deps.pipelineEngine, Callback: deps.stepCallback,
+	}); err != nil {
+		return fmt.Errorf("run controls: %w", err)
+	}
+	registerAPIMetrics(deps.metrics, srv)
 
 	httpServer := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
@@ -590,7 +772,7 @@ func startAPIServer(deps apiServerDeps) {
 		IdleTimeout:       120 * time.Second,
 	}
 
-	g.Go(func(context.Context) error {
+	g.Go("api server", func(context.Context) error {
 		slog.Info("api server listening", "addr", httpServer.Addr)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			return fmt.Errorf("http server: %w", err)
@@ -598,158 +780,112 @@ func startAPIServer(deps apiServerDeps) {
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
+	g.Go("api shutdown", func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("shutting down api server")
-		srv.Close()
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer shutdownCancel()
-		return httpServer.Shutdown(shutdownCtx)
+		return shutdownAPIServer(srv, httpServer, apiShutdownTimeout) //nolint:contextcheck // shutdown runs after ctx is cancelled
 	})
+	return nil
 }
 
-func pingerFromPublisher(pub pubsub.Publisher) api.Pinger {
-	redisPub, ok := pub.(*pubsub.RedisPublisher)
-	if !ok {
-		return nil
-	}
-	return redisPub
+// apiShutdownTimeout bounds how long open requests get to finish.
+const apiShutdownTimeout = 10 * time.Second
+
+// apiLifecycle is what shutting down the API server needs of the API handler.
+type apiLifecycle interface {
+	EndStreams()
+	Close()
 }
 
-func buildStripeWebhook(
-	g *pool.ContextPool,
-	cfg *config.Config,
-	queries *store.Queries,
-	billingStore *billing.PgStore,
-	billingEnforcer *billing.Enforcer,
-) http.Handler {
-	if cfg.StripeWebhookSecret == "" {
-		return nil
-	}
-
-	stripeMapping := billing.NewStripeMappingFromOptions(
-		billing.WithStarterPrices(cfg.StripeStarterMonthlyPriceID, cfg.StripeStarterYearlyPriceID),
-		billing.WithProPrices(cfg.StripeProMonthlyPriceID, cfg.StripeProYearlyPriceID),
-		billing.WithScalePrices(cfg.StripeScaleMonthlyPriceID, cfg.StripeScaleYearlyPriceID),
-		billing.WithBusinessPrices(cfg.StripeBusinessMonthlyPriceID, cfg.StripeBusinessYearlyPriceID),
-		billing.WithEnterpriseStarterPrice(cfg.StripeEnterpriseStarterYearlyPriceID),
-		billing.WithEnterpriseGrowthPrice(cfg.StripeEnterpriseGrowthYearlyPriceID),
-		billing.WithEnterpriseLargePrice(cfg.StripeEnterpriseLargeYearlyPriceID),
-		billing.WithStarterFlatPrice(cfg.StripeStarterPriceID),
-		billing.WithProFlatPrice(cfg.StripeProPriceID),
-		billing.WithScaleFlatPrice(cfg.StripeScalePriceID),
-		billing.WithEnterpriseFlatPrice(cfg.StripeEnterprisePriceID),
-	)
-	wh := billing.NewWebhookHandler(
-		billingStore,
-		stripeMapping,
-		cfg.StripeWebhookSecret,
-		slog.Default(),
-		billingEnforcer,
-		queries,
-		stripeWebhookOptions(cfg, billingStore)...,
-	)
-	g.Go(func(ctx context.Context) error {
-		wh.StartReplayCleanup(ctx)
-		<-ctx.Done()
-		return nil
-	})
-	slog.Info("stripe webhook handler enabled")
-	return wh
+// httpShutdowner is the part of *http.Server that stops intake and waits for
+// open requests.
+type httpShutdowner interface {
+	Shutdown(ctx context.Context) error
 }
 
-func stripeWebhookOptions(cfg *config.Config, billingStore *billing.PgStore) []billing.WebhookOption {
-	opts := []billing.WebhookOption{}
-	if posthogClient := billing.NewPostHogClient(cfg.PostHogAPIKey, cfg.PostHogHost, slog.Default()); posthogClient != nil {
-		opts = append(opts, billing.WithPostHog(posthogClient))
+// shutdownAPIServer stops the API in the order that loses no request's work:
+// open streams are ended so they do not hold the HTTP drain, the HTTP server
+// stops intake and waits for requests in flight, and only then is the handler
+// closed. Closing the handler first would stop the audit drainer, the caches and
+// the background pool under requests that are still running.
+func shutdownAPIServer(srv apiLifecycle, httpServer httpShutdowner, timeout time.Duration) error {
+	srv.EndStreams()
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), timeout)
+	defer shutdownCancel()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		// Requests are still in flight past the drain budget. Closing the handler
+		// now would stop the audit drainer, caches and background pool under
+		// them, so leave it open and report the timeout to the caller.
+		slog.Warn("api shutdown timed out with requests still in flight; handler left open", "error", err)
+		return err
 	}
-	emailClient := newTransactionalEmailClient(cfg)
-	if welcomeEmail := billing.NewTransactionalWelcomeEmailFunc(emailClient, cfg.ResendFromEmail); welcomeEmail != nil {
-		opts = append(opts, billing.WithWelcomeEmail(welcomeEmail))
-	}
-	if billingEmailSender := billing.NewBillingEmailSender(emailClient, "billing@strait.dev", slog.Default()); billingEmailSender != nil {
-		opts = append(opts, billing.WithBillingEmails(billingEmailSender))
-	}
-	opts = append(opts, billing.WithEdition(cfg.Edition))
-	opts = append(opts, billing.WithDunningStore(billingStore))
-	return opts
+	srv.Close()
+	return nil
 }
 
-func buildUsageService(billingStore *billing.PgStore, billingEnforcer *billing.Enforcer) api.UsageService {
-	if billingStore == nil || billingEnforcer == nil {
-		return nil
-	}
-
-	usageService := billing.NewUsageService(billingStore, billingEnforcer)
-	if usageService == nil {
-		return nil
-	}
-	return usageService
-}
-
-func buildUsageEnforcer(
-	billingStore *billing.PgStore,
-	billingEnforcer *billing.Enforcer,
-	rdb redis.Cmdable,
-	cacheBus *straitcache.Bus,
-	cacheRegistry *straitcache.Registry,
-) *billing.Enforcer {
-	if billingEnforcer != nil {
-		return billingEnforcer
-	}
-	if billingStore == nil {
-		return nil
-	}
-
-	return billing.NewEnforcer(
-		billingStore,
-		rdb,
-		slog.Default(),
-		billing.WithCacheBus(cacheBus, cacheRegistry),
-	)
-}
-
-func buildAuditSIEMDrain(cfg *config.Config) *logdrain.AuditSIEMDrain {
+// buildAuditSIEMDrain returns the forwarder of Record entries to the SIEM
+// endpoint, or nil when none is configured.
+func buildAuditSIEMDrain(cfg *config.Config, metrics *telemetry.Metrics) *logdrain.AuditSIEMDrain {
 	siemDrain := logdrain.NewAuditSIEMDrain(
 		cfg.AuditSIEMEndpoint,
 		cfg.AuditSIEMAuthToken,
 		cfg.AuditSIEMBatchSize,
 		cfg.AuditSIEMFlushInterval,
 	)
-	if siemDrain != nil {
-		slog.Info("audit SIEM drain enabled",
-			"endpoint", httputil.RedactURLForLog(cfg.AuditSIEMEndpoint),
-			"batch_size", cfg.AuditSIEMBatchSize,
-			"flush_interval", cfg.AuditSIEMFlushInterval)
+	if siemDrain == nil {
+		return nil
+	}
+	slog.Info("audit SIEM drain enabled",
+		"endpoint", httputil.RedactURLForLog(cfg.AuditSIEMEndpoint),
+		"batch_size", cfg.AuditSIEMBatchSize,
+		"flush_interval", cfg.AuditSIEMFlushInterval)
+	if metrics == nil {
+		return siemDrain
+	}
+	siemDrain.SetDroppedCounter(metrics.AuditSIEMDropped)
+	siemDrain.SetMetrics(
+		metrics.AuditSIEMForwarded,
+		metrics.AuditSIEMFailed,
+		metrics.AuditSIEMCircuitOpen,
+		metrics.AuditSIEMBatchSize,
+	)
+	if err := metrics.ObserveSIEMBreakerState(otel.Meter("strait"), siemDrain); err != nil {
+		slog.Warn("failed to register SIEM breaker state metrics callback", "error", err)
 	}
 	return siemDrain
 }
 
-func registerAPIMetrics(metrics *telemetry.Metrics, srv *api.Server, siemDrain *logdrain.AuditSIEMDrain) {
+// stopAuditSIEMDrain sends what is buffered and stops the drain. The explicit
+// flush matters: Stop waits less than one flush interval.
+func stopAuditSIEMDrain(ctx context.Context, siemDrain *logdrain.AuditSIEMDrain) {
+	flushCtx, flushCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer flushCancel()
+	if err := siemDrain.FlushNow(flushCtx); err != nil {
+		slog.Warn("audit SIEM drain final flush failed", "error", err)
+	}
+	stopCtx, stopCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer stopCancel()
+	siemDrain.Stop(stopCtx)
+}
+
+func registerAPIMetrics(metrics *telemetry.Metrics, srv *rest.Server) {
 	if metrics == nil {
 		return
 	}
 	if err := metrics.ObserveAuditDrainer(otel.Meter("strait"), srv); err != nil {
 		slog.Warn("failed to register audit drainer metrics callback", "error", err)
 	}
-	if siemDrain == nil {
-		return
-	}
-	if err := metrics.ObserveSIEMBreakerState(otel.Meter("strait"), siemDrain); err != nil {
-		slog.Warn("failed to register SIEM breaker state metrics callback", "error", err)
-	}
 }
 
-func startProfilingServer(g *pool.ContextPool, cfg *config.Config, rdb *redis.Client, metrics *telemetry.Metrics, version string) {
+func startProfilingServer(g *serviceGroup, cfg *config.Config, rdb *redis.Client, metrics *telemetry.Metrics, version string) {
 	if !profilingManagementListenerEnabled(cfg) {
 		return
 	}
 
-	handler := api.NewProfilingHandler(api.ProfilingHandlerDeps{
+	handler := rest.NewProfilingHandler(rest.ProfilingHandlerDeps{
 		Config:      cfg,
 		RedisClient: rdb,
 		Metrics:     metrics,
-		Edition:     domain.ParseEdition(cfg.Edition),
 		Version:     version,
 	})
 	httpServer := &http.Server{
@@ -761,7 +897,7 @@ func startProfilingServer(g *pool.ContextPool, cfg *config.Config, rdb *redis.Cl
 		IdleTimeout:       120 * time.Second,
 	}
 
-	g.Go(func(context.Context) error {
+	g.Go("profiling server", func(context.Context) error {
 		slog.Info("profiling management server listening", "addr", httpServer.Addr)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			return fmt.Errorf("profiling management server: %w", err)
@@ -769,12 +905,12 @@ func startProfilingServer(g *pool.ContextPool, cfg *config.Config, rdb *redis.Cl
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
+	g.Go("profiling shutdown", func(ctx context.Context) error {
 		<-ctx.Done()
 		slog.Info("shutting down profiling management server")
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer shutdownCancel()
-		return httpServer.Shutdown(shutdownCtx)
+		return httpServer.Shutdown(shutdownCtx) //nolint:contextcheck // shutdown runs after ctx is cancelled
 	})
 }
 
@@ -796,23 +932,18 @@ func profilingManagementAddr(cfg *config.Config) string {
 	return net.JoinHostPort(cfg.ProfilingManagementBindAddr, strconv.Itoa(cfg.ProfilingManagementPort))
 }
 
-// startGRPCServer starts the gRPC server for the Worker streaming API.
-// It is symmetric to startAPIServer: the server shuts down before the HTTP
-// server on SIGTERM so that connected workers can reconnect to other replicas
-// before the HTTP surface disappears.
-func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, billingEnforcer *billing.Enforcer, version string, decryptor grpcserver.SecretDecryptor) (*grpcserver.Server, error) {
-	if cfg.Mode != "api" && cfg.Mode != "all" {
-		return nil, nil
-	}
+// startGRPCServer starts the gRPC server for the Worker streaming API. On SIGTERM
+// it tells connected workers to leave, so they reconnect to other replicas.
+func startGRPCServer(g *serviceGroup, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor workers.SecretDecryptor, values *bigvalue.Values, extra ...workers.ServerOption) (*workers.Server, error) {
 	if !cfg.GRPCEnabled {
-		return nil, nil
+		return nil, nil //nolint:nilnil // no server and no error means the worker plane is off
 	}
 	if pub == nil {
 		// Refuse to boot rather than serve a worker stream that will panic
 		// the first time a worker connects (subscribe / publish on a nil
 		// publisher). Operators see a clear cause instead of a recovered
 		// internal error after the fact.
-		return nil, fmt.Errorf("grpc worker plane is enabled but no pubsub publisher is configured: set REDIS_URL or disable GRPC_ENABLED")
+		return nil, errors.New("grpc worker plane is enabled but no pubsub publisher is configured: set REDIS_URL or disable GRPC_ENABLED")
 	}
 	if err := waitForPubsubReady(context.Background(), pub, cfg.GRPCPubsubStartupTimeout); err != nil {
 		slog.Error("service.startup.gate", "component", "pubsub", "result", "timeout", "error", err)
@@ -820,23 +951,27 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 	}
 	slog.Info("service.startup.gate", "component", "pubsub", "result", "ok")
 
-	opts := []grpcserver.ServerOption{
-		grpcserver.WithAuthLimiter(ratelimit.NewAuthLimiter(rdb, true)),
-		grpcserver.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
-		grpcserver.WithVersion(version),
-		grpcserver.WithSecretDecryptor(decryptor),
+	saver, err := newWorkflowSaver(queries, values)
+	if err != nil {
+		return nil, err
 	}
-	if billingEnforcer != nil {
-		opts = append(opts, grpcserver.WithBillingEnforcer(billingEnforcer))
+	opts := []workers.ServerOption{
+		workers.WithAuthLimiter(ratelimit.NewAuthLimiter(rdb, true)),
+		workers.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
+		workers.WithVersion(version),
+		workers.WithSecretDecryptor(decryptor),
+		workers.WithStepSaver(saver),
 	}
-	if readyRunQueue, ok := q.(grpcserver.ReadyRunEnqueuer); ok {
-		opts = append(opts, grpcserver.WithReadyRunEnqueuer(readyRunQueue))
+	if readyRunQueue, ok := q.(workers.ReadyRunEnqueuer); ok {
+		opts = append(opts, workers.WithReadyRunEnqueuer(readyRunQueue))
 	}
-	srv, err := grpcserver.NewServer(cfg, queries, pub, opts...)
+	opts = append(opts, extra...)
+	srv, err := workers.NewServer(cfg, queries, pub, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("grpc server: %w", err)
 	}
-	g.Go(func(ctx context.Context) error {
+	// Serve also runs the sweeps and syncs of connected workers.
+	goPlatform(g, "grpc server", store.PlatformWorkerStream, func(ctx context.Context) error {
 		if err := srv.Serve(ctx); err != nil {
 			return fmt.Errorf("grpc server: %w", err)
 		}
@@ -846,16 +981,19 @@ func startGRPCServer(g *pool.ContextPool, cfg *config.Config, queries *store.Que
 }
 
 type pubsubPinger interface {
-	Ping(context.Context) error
+	Ping(ctx context.Context) error
 }
+
+// defaultPubsubReadyBudget bounds the wait for pubsub when the caller sets none.
+const defaultPubsubReadyBudget = 30 * time.Second
 
 func waitForPubsubReady(ctx context.Context, pub pubsub.Publisher, budget time.Duration) error {
 	pinger, ok := pub.(pubsubPinger)
 	if !ok {
-		return fmt.Errorf("grpc worker plane pubsub publisher does not support readiness ping")
+		return errors.New("grpc worker plane pubsub publisher does not support readiness ping")
 	}
 	if budget <= 0 {
-		budget = 30 * time.Second
+		budget = defaultPubsubReadyBudget
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -877,59 +1015,83 @@ func waitForPubsubReady(ctx context.Context, pub pubsub.Publisher, budget time.D
 	}
 }
 
+// workerRuntimeDeps is what a worker runs on. The database fields are the
+// background path; the executor runs on dispatch, and what is due at a time on timer.
 type workerRuntimeDeps struct {
-	group              *pool.ContextPool
+	group              *serviceGroup
 	config             *config.Config
 	queries            *store.Queries
 	txPool             store.TxBeginner
-	dbPool             *pgxpool.Pool
-	queue              queue.Queue
+	db                 *store.ScopedPool
+	analyticsDB        *store.ScopedPool
+	dispatch           pathRuntime
+	timer              pathRuntime
+	queue              scheduler.CronQueue
 	backpressure       *queue.Backpressure
 	publisher          pubsub.Publisher
 	cacheRegistry      *straitcache.Registry
 	cacheBus           *straitcache.Bus
 	redisClient        *redis.Client
 	metrics            *telemetry.Metrics
-	stepCallback       *workflow.StepCallback
-	workflowEngine     *workflow.WorkflowEngine
+	stepCallback       *pipelines.StepCallback
+	pipelineEngine     *pipelines.PipelineEngine
 	healthRegistry     *health.Registry
-	billingEnforcer    *billing.Enforcer
-	billingDispatcher  *webhook.BillingDispatcher
 	clickHouseExporter *clickhouse.Exporter
-	workerPlane        *grpcserver.Server
-	encryptor          api.Encryptor
+	workerPlane        *workers.Server
+	encryptor          rest.Encryptor
+	usage              *usageRuntime
+	values             bigValues
+	// lateResults is set by the executor and used by the scheduler.
+	lateResults *lateResultFinalizer
+	// sloEvaluator is shared by the scheduler, which runs it, and the outbox
+	// relay, which wakes it.
+	sloEvaluator *scheduler.SLOEvaluator
+	// auditDrain receives new Record entries from the outbox relay. It is nil
+	// when no SIEM endpoint is configured.
+	auditDrain *logdrain.AuditSIEMDrain
 }
 
-func startCacheBus(g *pool.ContextPool, pub pubsub.Publisher) (*straitcache.Registry, *straitcache.Bus) {
+func newCacheBus(pub pubsub.Publisher) (*straitcache.Registry, *straitcache.Bus) {
 	registry := straitcache.NewRegistry(straitcache.RegistryConfig{})
-	bus := straitcache.NewBus(pub, straitcache.BusConfig{Origin: registry.Origin()})
-	g.Go(func(ctx context.Context) error {
+	return registry, straitcache.NewBus(pub, straitcache.BusConfig{Origin: registry.Origin()})
+}
+
+// startCacheBus applies the invalidations of other processes to registry.
+func startCacheBus(g *serviceGroup, registry *straitcache.Registry, bus *straitcache.Bus) {
+	g.Go("cache bus", func(ctx context.Context) error {
 		return bus.Run(ctx, registry)
 	})
 	slog.Info("cachebus subscriber enabled",
 		"channel", bus.Channel(),
 		"origin", registry.Origin(),
 	)
-	return registry, bus
 }
 
-// startWorker starts the job executor, worker pool, and scheduler goroutines.
-func startWorker(deps workerRuntimeDeps) {
+// startScheduler starts the scheduler and every loop that has one owner.
+func startScheduler(deps workerRuntimeDeps) {
+	goPlatform(deps.group, "scheduler", store.PlatformScheduler, func(ctx context.Context) error {
+		return runWorkerScheduler(ctx, deps)
+	})
+}
+
+// observeExecutor registers the health checks and backlog metrics of a process
+// that runs an executor. Neither check decides readiness.
+func observeExecutor(deps workerRuntimeDeps, p *worker.Pool) {
+	registerWorkerHealthChecks(deps.healthRegistry, p, deps.dispatch.queries, deps.config.WorkerConcurrency)
+	registerWorkerMetrics(deps.group, deps.metrics, deps.queries, deps.clickHouseExporter)
+}
+
+// startExecutor starts the executor, its pool, and the drain that stops them,
+// and returns the pool.
+//
+//nolint:maintidx // the start order of one executor and the drain that stops it
+func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	g := deps.group
 	cfg := deps.config
-	queries := deps.queries
-	pub := deps.publisher
 	metrics := deps.metrics
-	healthReg := deps.healthRegistry
-	billingEnforcer := deps.billingEnforcer
-	chExporter := deps.clickHouseExporter
 	workerPlane := deps.workerPlane
 
-	if cfg.Mode != "worker" && cfg.Mode != "all" {
-		return
-	}
-
-	var poolOpts []worker.PoolOption
+	poolOpts := []worker.PoolOption{worker.WithWorkerCalls(worker.MaxWorkerCalls)}
 	if cfg.WorkerQueueSize > 0 {
 		poolOpts = append(poolOpts, worker.WithQueueSize(cfg.WorkerQueueSize))
 	}
@@ -944,97 +1106,73 @@ func startWorker(deps workerRuntimeDeps) {
 	)
 
 	p := worker.NewPool(poolConcurrency, poolOpts...)
-	notifier := queue.NewQueueNotifier(cfg.DatabaseURL, slog.Default())
-	wake := notifier.Wake()
-	g.Go(func(ctx context.Context) error {
+	notifier := queue.NewQueueNotifier(sessionURL(cfg), slog.Default())
+	wakeCh := notifier.Wake()
+	g.Go("queue wakes", func(ctx context.Context) error {
 		notifier.Run(ctx)
 		return nil
 	})
 	slog.Info("worker queue listen/notify enabled", "channel", queue.QueueWakeChannel)
 
-	execCfg := buildExecutorConfig(deps, p, wake, notifier, adaptive)
-	applyWorkerBillingConfig(&execCfg, cfg, billingEnforcer, metrics)
+	execCfg := buildExecutorConfig(deps, p, wakeCh, notifier, adaptive)
+	stopGateways := applyWorkersToExecutorConfig(&execCfg, deps)
 
 	exec := worker.NewExecutor(execCfg)
+	setWorkflowEngine(exec, cfg, deps.dispatch.queries, workflowWorkersOf(execCfg.WorkerDispatcher),
+		workflows.NewLimitsCache(workflows.StoreRunLimits(deps.dispatch.queries)))
 	if workerPlane != nil {
 		workerPlane.SetRunResultFinalizer(exec)
 	}
+	deps.lateResults.set(exec)
 
-	registerWorkerSubscribers(exec, pub, metrics, chExporter, queries)
-	registerWorkerHealthChecks(healthReg, p, queries, cfg.WorkerConcurrency)
-	registerWorkerMetrics(g, metrics, p, queries, chExporter)
+	registerWorkerSubscribers(exec, metrics)
+	registerPoolMetrics(metrics, p)
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, "adaptive concurrency", store.PlatformExecutor, func(ctx context.Context) error {
 		if adaptive != nil {
+			pressure := newWorkerPressure(deps.dispatch.pool, cfg)
 			adaptive.Run(ctx, 3*time.Second, func(probeCtx context.Context) (int, float64, bool, error) {
-				stats, err := queries.QueueStats(probeCtx)
+				queued, err := deps.dispatch.queries.QueuedRunsUpTo(probeCtx, int64(adaptive.DepthOfInterest()))
 				if err != nil {
 					return 0, 0, false, err
 				}
-				current := adaptive.CurrentLimit()
-				current = max(current, 1)
-				utilization := float64(p.ActiveCount()) / float64(current)
-				return stats.Queued, utilization, workerDBPressure(deps.dbPool, cfg), nil
+				//nolint:contextcheck // a gauge read has no request context
+				return int(queued), adaptive.PeakUtilization(p.ActiveCount()), pressure.high(), nil
 			}, slog.Default())
 		}
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, "executor", store.PlatformExecutor, func(ctx context.Context) error {
 		exec.Run(ctx)
 		return nil
 	})
 
-	g.Go(func(ctx context.Context) error {
-		<-ctx.Done()
-		slog.Info("draining executor")
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), cfg.WorkerDrainTimeout)
-		defer drainCancel()
-		if err := exec.Shutdown(drainCtx); err != nil {
-			return err
-		}
-		slog.Info("executor drained")
-		return nil
-	})
-
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, "executor drain", store.PlatformExecutor, func(ctx context.Context) error {
+		defer stopGateways()
 		<-ctx.Done()
 		shutdownStartedAt := time.Now()
 		inFlightRuns := p.RunningWorkers()
 		runCompletedBefore := p.CompletedTasks()
 		logWorkerShutdownStart(slog.Default(), shutdownStartedAt, inFlightRuns, cfg.WorkerDrainTimeout)
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), cfg.WorkerDrainTimeout)
-		defer shutdownCancel()
-		err := p.Shutdown(shutdownCtx)
+		drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.WorkerDrainTimeout)
+		defer drainCancel()
+		poolErr, err := exec.Drain(drainCtx)
 		runCompletedAfter := p.CompletedTasks()
 		runsDrainedU64 := uint64(0)
 		if runCompletedAfter >= runCompletedBefore {
 			runsDrainedU64 = runCompletedAfter - runCompletedBefore
 		}
 		runsDrained := int64(min(runsDrainedU64, uint64(math.MaxInt64)))
-		logWorkerShutdownComplete(slog.Default(), metrics, time.Now(), runsDrained, shutdownReason(err), err)
-		return nil
+		logWorkerShutdownComplete(slog.Default(), metrics, time.Now(), runsDrained, shutdownReason(poolErr), poolErr) //nolint:contextcheck // logged after ctx is cancelled
+		// Runs still in flight at the deadline are left to lease recovery, which is not a
+		// service failure.
+		if poolErr != nil {
+			return nil
+		}
+		return err
 	})
-
-	g.Go(func(ctx context.Context) error {
-		return runWorkerScheduler(ctx, deps)
-	})
-}
-
-func workerDBPressure(dbPool *pgxpool.Pool, cfg *config.Config) bool {
-	if dbPool == nil || cfg == nil || cfg.DBBackpressureDisabled {
-		return false
-	}
-	stat := dbPool.Stat()
-	maxConns := stat.MaxConns()
-	if maxConns <= 0 {
-		return false
-	}
-	threshold := cfg.DBBackpressureOccupancyThreshold
-	if threshold <= 0 || threshold > 1 {
-		threshold = 0.9
-	}
-	return stat.AcquiredConns() >= int32(float64(maxConns)*threshold)
+	return p
 }
 
 func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
@@ -1043,115 +1181,182 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 
 	schedOpts := baseSchedulerOptions(deps)
 	schedOpts = appendPartitionReclaimer(schedOpts, cfg, queries)
-	schedOpts = appendBillingSchedulerOptions(schedOpts, deps)
+	schedOpts = appendAnomalySchedulerOptions(schedOpts, deps)
 	schedOpts = appendBackpressureSampler(schedOpts, deps)
 	if deps.encryptor != nil {
 		schedOpts = append(schedOpts, scheduler.WithRotationSecretDecryptor(deps.encryptor))
 	}
 	schedOpts = append(schedOpts, scheduler.WithSentryRuntime(cfg.Mode, cfg.DefaultRegion, version))
+	purger, closePurger, err := newProjectPurger(ctx, cfg, queries)
+	if err != nil {
+		return err
+	}
+	// Deferred past sched.Stop, so a purge in flight keeps its connection.
+	defer closePurger()
+	approvalTimers, err := newApprovals(deps.timer.queries, deps.timer.stepCallback, false)
+	if err != nil {
+		return err
+	}
+	scheduled, err := newWorkflows(deps.timer.queries, cfg, deps.timer.queue)
+	if err != nil {
+		return err
+	}
+	schedOpts = append(schedOpts,
+		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
+		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers,
+			workflows.NewWaitTimers(deps.timer.queries, eventfilter.Eval, slog.Default()).
+				AdmitChildren(runs.Admission{Store: deps.timer.queries}.AdmitChild(runs.TxProjectQuotas)).
+				CountChildren(usageChildMeter(deps.usage)),
+			workflows.NewChildCancels(deps.timer.queries, slog.Default())).
+			OnWaitEnded(func(ctx context.Context, trigger *domain.EventTrigger) {
+				rest.PublishTriggerStatusChange(ctx, deps.publisher, trigger)
+			})),
+		scheduler.WithDueRunLeader(sessionURL(cfg)),
+		scheduler.WithWorkflowLeases(workflows.NewLeaseSweep(queries)),
+		scheduler.WithWorkflowHealth(queries),
+		scheduler.WithTimerPath(scheduler.TimerPath{
+			Store: deps.timer.queries, Queue: deps.timer.queue, PipelineTrigger: deps.timer.engine,
+			PipelineCallback: deps.timer.stepCallback, WorkflowTrigger: scheduledWorkflows{service: scheduled},
+		}))
 
-	sched := scheduler.New(ctx, cfg, queries, deps.queue, deps.stepCallback, deps.workflowEngine, schedOpts...)
+	sched := scheduler.New(ctx, cfg, queries, deps.queue, deps.stepCallback, deps.pipelineEngine, schedOpts...)
 	if err := sched.Start(ctx); err != nil {
 		return fmt.Errorf("start scheduler: %w", err)
 	}
 	<-ctx.Done()
 	slog.Info("shutting down scheduler")
-	sched.Stop()
+	sched.Stop() //nolint:contextcheck // shutdown runs after ctx is cancelled
 	return nil
+}
+
+// newWorkflowSaver builds the saver of workflow steps, which evaluates the filters of event waits as the timers
+// of waits and the delivery of events do, and reads the input of an invoke sent by reference from values, to hold
+// it to the child's input schema. Nil values read nothing. The limits of a run come from the settings of its project.
+func newWorkflowSaver(queries *store.Queries, values *bigvalue.Values) (*workflows.Saver, error) {
+	saver := workflows.NewSaver(queries)
+	saver.SetEventFilter(eventfilter.Eval)
+	if err := saver.SetLimits(workflows.NewLimitsCache(workflows.StoreRunLimits(queries))); err != nil {
+		return nil, fmt.Errorf("workflow step saver: %w", err)
+	}
+	if values.Configured() {
+		saver.SetValueLoader(func(ctx context.Context, projectID, runID string, ref domain.ValueRef) ([]byte, error) {
+			return values.Load(ctx, bigvalue.Run(projectID, runID), ref)
+		})
+	}
+	return saver, nil
+}
+
+// newWorkflows builds the code-first workflows service on queries. An endpoint address passes the outbound guard of the deployment at registration, as at every call, and must be https
+// when ENDPOINT_REQUIRE_TLS is on. A new run, from a trigger, is counted once on the usage meter and gets its ready event in the transaction that creates
+// it (runs).
+func newWorkflows(queries *store.Queries, cfg *config.Config, runQueue *queue.PgQueQueue) (*workflows.Service, error) {
+	created := func(ctx context.Context, tx store.DBTX, run *domain.WorkflowRun) error {
+		return runQueue.WorkflowRunCreatedInTx(ctx, tx, queue.WorkflowRunReady{
+			RunID: run.ID, ProjectID: run.ProjectID, Priority: run.Priority, Mode: run.DispatchMode,
+		})
+	}
+	service, err := workflows.New(workflows.Config{
+		Store:      queries,
+		CheckURL:   httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.EndpointRequireTLS).Validate,
+		RunCreated: created,
+		// The describe call of a sync dials through the same guard as every call of a run.
+		AllowPrivateEndpoints: cfg.AllowPrivateEndpoints,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("workflows: %w", err)
+	}
+	return service, nil
+}
+
+// newApprovals builds the approvals module on queries. An answer and an expiry move the
+// pipeline runs of callback on, in their own transaction. inRequest says the calls come
+// inside the transaction of a request, which a refusal rolls back.
+func newApprovals(queries *store.Queries, callback *pipelines.StepCallback, inRequest bool) (*approvals.Service, error) {
+	service, err := approvals.New(approvals.Config{
+		Permission: domain.PermissionApprovalsDecide,
+		Reads:      queries,
+		Runs:       callback.ApprovalRuns(),
+		Channels:   approvals.BuiltInChannels(),
+
+		CallerRecordsRefusals: inRequest,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("approvals: %w", err)
+	}
+	return service, nil
+}
+
+// newRetention builds the background deletes of the scheduler.
+func newRetention(deps workerRuntimeDeps, purger scheduler.ProjectPurger) *scheduler.Retention {
+	var alerts scheduler.ProjectDeleteNotifier
+	if endpoint := deps.config.OperatorAlertWebhookURL; endpoint != "" {
+		alerts = logdrain.NewOperatorWebhook(endpoint)
+	}
+	return scheduler.NewRetention(scheduler.RetentionConfig{
+		Alerts:          alerts,
+		Store:           deps.queries,
+		Projects:        purger,
+		Connections:     projects.NewConnections(deps.queries),
+		RunDaysLimit:    usageRunDaysLimit(deps.usage),
+		PipelineDefault: deps.config.PipelineRetention,
+		Records: record.NewRetention(
+			deps.queries, deps.queries, deps.config.AuditRetentionDefaultDays),
+		RecordsInterval: deps.config.ReaperInterval,
+		Locker:          deps.queries,
+		Metrics:         deps.metrics,
+		Logger:          slog.Default(),
+	})
+}
+
+// newDeadLetterCap builds the cap every path that dead-letters a run applies.
+func newDeadLetterCap(cfg *config.Config, queries *store.Queries) *deadletter.Cap {
+	return deadletter.NewCap(queries, cfg.DeadLetterLimits(), slog.Default())
 }
 
 func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 	queries := deps.queries
-	dbPool := deps.dbPool
-	opts := []scheduler.SchedulerOption{
-		scheduler.WithSchedulerMetrics(deps.metrics),
-		scheduler.WithChExporter(deps.clickHouseExporter),
-		scheduler.WithReaperAdvisoryLocker(queries),
-		scheduler.WithIndexMaintainerAdvisoryLocker(queries),
-		scheduler.WithPriorityPromoter(
-			scheduler.NewPriorityPromoter(dbPool, scheduler.PriorityPromoterConfig{
-				Interval:     60 * time.Second,
-				AgeThreshold: 5 * time.Minute,
-				MaxPriority:  1000,
-				BatchLimit:   500,
-				Logger:       slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithCounterReconciler(
-			scheduler.NewCounterReconciler(dbPool, scheduler.CounterReconcilerConfig{
-				Interval: time.Hour,
-				Logger:   slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithPartitionEnsurer(
-			scheduler.NewPartitionEnsurer(queries, scheduler.PartitionEnsurerConfig{
-				Interval:    24 * time.Hour,
-				MonthsAhead: 2,
-				Logger:      slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithPartitionTuner(
-			scheduler.NewPartitionTuner(queries, scheduler.PartitionTunerConfig{
-				Interval: 7 * 24 * time.Hour,
-				Logger:   slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithDLQAgeOut(
-			scheduler.NewDLQAgeOut(queries, scheduler.DLQAgeOutConfig{
-				Interval:   24 * time.Hour,
-				Retention:  30 * 24 * time.Hour,
-				BatchLimit: 1000,
-				Logger:     slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithOutboxFlusher(
-			scheduler.NewOutboxFlusher(dbPool, deps.queue, scheduler.OutboxFlusherConfig{
-				Interval:  time.Second,
-				BatchSize: 500,
-				Logger:    slog.Default(),
-			}),
-		),
-		scheduler.WithOutboxArchiver(
-			scheduler.NewOutboxArchiver(queries, scheduler.OutboxArchiverConfig{
-				Interval:  time.Second,
-				BatchSize: 500,
-				Logger:    slog.Default(),
-			}),
-		),
-		scheduler.WithPlanDriftMonitor(
-			scheduler.NewPlanDriftMonitor(queries, scheduler.PlanDriftMonitorConfig{
-				Queries:  scheduler.DefaultWatchedQueries(),
-				Interval: 24 * time.Hour,
-				Logger:   slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithIdempotencyGC(
-			scheduler.NewIdempotencyGC(queries, scheduler.IdempotencyGCConfig{
-				Interval:   time.Hour,
-				BatchLimit: 10000,
-				Logger:     slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithHeartbeatGC(
-			scheduler.NewHeartbeatGC(queries, scheduler.HeartbeatGCConfig{
-				Interval:   time.Hour,
-				BatchLimit: 10000,
-				Logger:     slog.Default(),
-			}).WithAdvisoryLocker(queries),
-		),
-		scheduler.WithSLOEvaluator(
-			scheduler.NewSLOEvaluator(queries, slog.Default(),
-				scheduler.WithSLOWebhookNotifier(scheduler.NewSLOWebhookAdapter(queries)),
-				scheduler.WithSLOEvaluatorAdvisoryLocker(queries),
-			),
-		),
+	db := deps.db
+	jobs := []scheduler.Job{
+		scheduler.NewPriorityPromoter(db, scheduler.PriorityPromoterConfig{
+			Interval:     60 * time.Second,
+			AgeThreshold: 5 * time.Minute,
+			MaxPriority:  1000,
+			BatchLimit:   500,
+			Logger:       slog.Default(),
+		}).WithAdvisoryLocker(queries).Job(),
+		scheduler.NewPartitionEnsurer(queries, scheduler.PartitionEnsurerConfig{
+			Interval:    24 * time.Hour,
+			MonthsAhead: 2,
+			Logger:      slog.Default(),
+		}).WithAdvisoryLocker(queries).WithWorkflowJournal(queries).Job(),
+		scheduler.NewDLQAgeOut(queries, scheduler.DLQAgeOutConfig{
+			Interval:   24 * time.Hour,
+			Retention:  30 * 24 * time.Hour,
+			BatchLimit: 1000,
+			Logger:     slog.Default(),
+		}).WithAdvisoryLocker(queries).Job(),
+		scheduler.NewDependencyRelease(queries, scheduler.DependencyReleaseConfig{
+			Logger: slog.Default(),
+		}).WithAdvisoryLocker(queries).Job(),
+		scheduler.NewPlanDriftMonitor(queries, scheduler.PlanDriftMonitorConfig{
+			Queries:  scheduler.DefaultWatchedQueries(),
+			Interval: 24 * time.Hour,
+			Logger:   slog.Default(),
+		}).WithAdvisoryLocker(queries).Job(),
+		scheduler.CanaryJob(pipelines.NewCanaryEvaluator(queries, slog.Default())),
+		newLateResultsJob(deps),
+		bigValueSweepJob(deps.values.background, queries),
 	}
 	if repairer, ok := deps.queue.(scheduler.ReadyRunRepairer); ok {
-		opts = append(opts, scheduler.WithReadyRunReconciler(
-			scheduler.NewReadyRunReconciler(repairer, 5*time.Minute, 1000),
-		))
+		jobs = append(jobs,
+			scheduler.NewReadyRunReconciler(repairer, scheduler.DefaultReadyRunReconcileInterval, 1000).Job())
 	}
-	return opts
+	return []scheduler.SchedulerOption{
+		scheduler.WithSchedulerMetrics(deps.metrics),
+		scheduler.WithSLOEvaluator(deps.sloEvaluator),
+		scheduler.WithDeadLetterCap(newDeadLetterCap(deps.config, queries)),
+		scheduler.WithJobs(jobs...),
+	}
 }
 
 func appendPartitionReclaimer(
@@ -1167,158 +1372,11 @@ func appendPartitionReclaimer(
 		SafetyMonths: cfg.PartitionReclaimSafety,
 		Logger:       slog.Default(),
 	}).WithAdvisoryLocker(queries)
-	opts = append(opts, scheduler.WithPartitionReclaimer(reclaimer))
+	opts = append(opts, scheduler.WithJobs(reclaimer.Job()))
 	slog.Info("partition reclaimer enabled",
 		"interval", cfg.PartitionReclaimInterval,
 		"safety_months", cfg.PartitionReclaimSafety,
 	)
-	return opts
-}
-
-func appendBillingSchedulerOptions(opts []scheduler.SchedulerOption, deps workerRuntimeDeps) []scheduler.SchedulerOption {
-	cfg := deps.config
-	queries := deps.queries
-	billingCostAccountingEnabled := cfg.BillingEnforcementEnabled || cfg.StripeWebhookSecret != ""
-	if !billingCostAccountingEnabled {
-		return opts
-	}
-
-	schedulerBillingStore := billing.NewPgStore(deps.dbPool)
-	if cfg.BillingEnforcementEnabled && deps.billingEnforcer != nil {
-		opts = appendBillingEnforcementSchedulerOptions(opts, deps, schedulerBillingStore)
-	}
-	opts = append(opts,
-		scheduler.WithUsageFlusher(
-			scheduler.NewUsageFlusher(schedulerBillingStore, time.Hour).WithAdvisoryLocker(queries),
-		),
-	)
-	slog.Info("billing usage flusher enabled")
-	return opts
-}
-
-func appendBillingEnforcementSchedulerOptions(
-	opts []scheduler.SchedulerOption,
-	deps workerRuntimeDeps,
-	schedulerBillingStore *billing.PgStore,
-) []scheduler.SchedulerOption {
-	cfg := deps.config
-	queries := deps.queries
-	billingEnforcer := deps.billingEnforcer
-	billingDispatcher := deps.billingDispatcher
-
-	reconciler := scheduler.NewConcurrentReconciler(billingEnforcer, queries, 5*time.Minute)
-	opts = append(opts, scheduler.WithConcurrentReconciler(reconciler))
-	slog.Info("concurrent run reconciler enabled")
-
-	budgetStore := newBudgetMonitorStore(schedulerBillingStore, queries)
-	opts = append(opts, scheduler.WithBudgetMonitoringStores(budgetStore, budgetStore, billingEnforcer))
-	slog.Info("billing budget monitors enabled")
-
-	downgradeApplier := scheduler.NewDowngradeApplier(schedulerBillingStore, billingEnforcer, 5*time.Minute)
-	if billingDispatcher != nil {
-		downgradeApplier.WithBillingDispatcher(billingDispatcher)
-	}
-	opts = append(opts, scheduler.WithDowngradeApplier(downgradeApplier))
-	slog.Info("downgrade applier enabled")
-
-	gracePeriodEnforcer := scheduler.NewGracePeriodEnforcer(schedulerBillingStore, billingEnforcer, time.Hour).
-		WithAdvisoryLocker(queries)
-	opts = append(opts, scheduler.WithGracePeriodEnforcer(gracePeriodEnforcer))
-	slog.Info("grace period enforcer enabled")
-
-	opts = append(opts, scheduler.WithWebhookMessageCleanup(
-		scheduler.NewWebhookMessageCleanup(schedulerBillingStore, slog.Default()),
-	))
-
-	emailClient := newTransactionalEmailClient(cfg)
-	billingEmailSender := billing.NewBillingEmailSender(emailClient, "billing@strait.dev", slog.Default())
-	contractExpiryChecker := scheduler.NewContractExpiryChecker(schedulerBillingStore, billingEmailSender, 24*time.Hour).
-		WithOrgCacheInvalidator(billingEnforcer)
-	opts = append(opts, scheduler.WithContractExpiryChecker(contractExpiryChecker))
-	slog.Info("contract expiry checker enabled")
-
-	opts = appendUsageReportEmailer(opts, schedulerBillingStore, emailClient)
-	opts = append(opts, scheduler.WithOrgRetentionResolver(billing.NewPlanRetentionResolver(schedulerBillingStore)))
-	slog.Info("per-org plan retention enabled")
-
-	quotaResumeEnforcer := scheduler.NewQuotaResumeEnforcer(schedulerBillingStore, billingEnforcer, time.Hour).
-		WithAdvisoryLocker(queries)
-	opts = append(opts, scheduler.WithQuotaResumeEnforcer(quotaResumeEnforcer))
-	slog.Info("quota resume enforcer enabled")
-
-	anomalyMonitor := scheduler.NewAnomalyMonitor(
-		&anomalyMonitorStore{PgStore: schedulerBillingStore, queries: queries},
-		15*time.Minute,
-	).WithAdvisoryLocker(queries)
-	opts = append(opts, scheduler.WithAnomalyMonitor(anomalyMonitor))
-	slog.Info("anomaly monitor enabled")
-
-	opts = appendDunner(opts, schedulerBillingStore, billingEmailSender, billingDispatcher)
-	opts = appendSLACalculator(opts, deps, schedulerBillingStore)
-	return opts
-}
-
-func appendUsageReportEmailer(
-	opts []scheduler.SchedulerOption,
-	schedulerBillingStore *billing.PgStore,
-	emailClient scheduler.TransactionalEmailSender,
-) []scheduler.SchedulerOption {
-	if emailClient == nil {
-		return opts
-	}
-	usageReportEmailer := scheduler.NewUsageReportEmailer(
-		schedulerBillingStore,
-		emailClient,
-		"billing@strait.dev",
-		24*time.Hour,
-	)
-	opts = append(opts, scheduler.WithUsageReportEmailer(usageReportEmailer))
-	slog.Info("usage report emailer enabled")
-	return opts
-}
-
-func appendDunner(
-	opts []scheduler.SchedulerOption,
-	schedulerBillingStore *billing.PgStore,
-	billingEmailSender *billing.BillingEmailSender,
-	billingDispatcher *webhook.BillingDispatcher,
-) []scheduler.SchedulerOption {
-	dunnerOpts := []billing.DunnerOption{
-		billing.WithDunnerEmails(billingEmailSender),
-		billing.WithDunnerAdminLookup(schedulerBillingStore),
-		billing.WithDunnerLogger(slog.Default()),
-	}
-	if billingDispatcher != nil {
-		dunnerOpts = append(dunnerOpts, billing.WithDunnerDispatcher(billingDispatcher))
-	}
-	dunner := billing.NewDunner(schedulerBillingStore, dunnerOpts...)
-	opts = append(opts, scheduler.WithDunner(dunner))
-	slog.Info("dunning state machine enabled")
-	return opts
-}
-
-func appendSLACalculator(
-	opts []scheduler.SchedulerOption,
-	deps workerRuntimeDeps,
-	schedulerBillingStore *billing.PgStore,
-) []scheduler.SchedulerOption {
-	cfg := deps.config
-	slaCreditStore := billing.NewPgSLACreditStore(deps.dbPool)
-	slaCalculator := billing.NewSLACalculator(
-		&slaCalculatorStore{PgStore: schedulerBillingStore, slaCreditStore: slaCreditStore},
-		newUptimeSource(cfg, slog.Default()),
-		24*time.Hour,
-		slog.Default(),
-	)
-	if deps.billingDispatcher != nil {
-		slaCalculator.WithDispatcher(deps.billingDispatcher)
-	}
-	if issuer := newSLAIssuer(cfg, schedulerBillingStore, slog.Default()); issuer != nil {
-		slaCalculator.WithIssuer(issuer)
-		slog.Info("sla credit stripe issuer enabled")
-	}
-	opts = append(opts, scheduler.WithSLACalculator(slaCalculator))
-	slog.Info("sla credit calculator enabled")
 	return opts
 }
 
@@ -1340,23 +1398,29 @@ func appendBackpressureSampler(opts []scheduler.SchedulerOption, deps workerRunt
 		deps.backpressure,
 		qm,
 		cfg.BackpressureSamplerInterval,
-		cfg.BackpressureSamplerN,
 	)
 	if sampler == nil {
 		return opts
 	}
-	opts = append(opts, scheduler.WithBackpressureSampler(sampler))
-	slog.Info("backpressure sampler enabled",
-		"interval", cfg.BackpressureSamplerInterval,
-		"sample_n", cfg.BackpressureSamplerN,
-	)
+	opts = append(opts, scheduler.WithJobs(sampler.Job()))
+	slog.Info("backpressure sampler enabled", "interval", cfg.BackpressureSamplerInterval)
 	return opts
 }
 
+// claimTimeout is above the statement timeout of the database, so the server ends a slow claim statement
+// first and rolls it back. Zero, for a database without one, leaves the default of the executor.
+func claimTimeout(statement time.Duration) time.Duration {
+	if statement <= 0 {
+		return 0
+	}
+	return statement + 5*time.Second
+}
+
+//nolint:maintidx // wires every executor field once, in one flat list
 func buildExecutorConfig(
 	deps workerRuntimeDeps,
 	p *worker.Pool,
-	wake <-chan struct{},
+	wakeCh <-chan struct{},
 	notifier queue.DegradedNotifier,
 	adaptive *worker.AdaptiveConcurrency,
 ) worker.ExecutorConfig {
@@ -1369,24 +1433,29 @@ func buildExecutorConfig(
 
 	execCfg := worker.ExecutorConfig{
 		Pool:                    p,
-		Queue:                   deps.queue,
-		Wake:                    wake,
+		Queue:                   deps.dispatch.queue,
+		Wake:                    wakeCh,
 		Degraded:                notifier,
 		ConcurrencyLimit:        adaptive,
-		Store:                   deps.queries,
-		TxPool:                  deps.txPool,
+		Store:                   deps.dispatch.queries,
+		TxPool:                  deps.dispatch.db,
+		CompletionWindow:        cfg.WorkerCompletionWindow,
 		PollInterval:            cfg.PollerInterval,
+		WakePollGap:             cfg.QueueWakePollGap,
+		WakePollGapMax:          cfg.QueueWakePollGapMax,
 		HeartbeatInterval:       cfg.HeartbeatInterval,
-		Publisher:               deps.publisher,
 		Metrics:                 deps.metrics,
-		WorkflowCallback:        deps.stepCallback,
+		PipelineCallback:        deps.dispatch.stepCallback,
+		Values:                  deps.values.dispatch,
 		Partitions:              partitions,
 		PartitionWeights:        partitionWeights,
 		ExecutorHTTPTimeout:     cfg.ExecutorHTTPTimeout,
+		ClaimTimeout:            claimTimeout(cfg.DBStatementTimeout),
 		ExecutorIdleConnTimeout: cfg.ExecutorIdleConnTimeout,
 		ExecutionTraceMode:      cfg.ExecutionTraceMode,
 		AdaptiveTimeoutEnabled:  cfg.AdaptiveTimeoutEnabled,
 		AllowPrivateEndpoints:   cfg.AllowPrivateEndpoints,
+		EndpointRequireTLS:      cfg.EndpointRequireTLS,
 		WebhookMaxAttempts:      cfg.WebhookMaxAttempts,
 		JobCacheTTL:             cfg.JobCacheTTL,
 		VersionCacheTTL:         cfg.VersionCacheTTL,
@@ -1397,67 +1466,32 @@ func buildExecutorConfig(
 		EndpointHealthSuccessSampleInterval:  cfg.EndpointHealthSuccessSampleInterval,
 		EndpointCircuitSuccessSampleInterval: cfg.EndpointCircuitSuccessSampleInterval,
 
-		RedisClient:               deps.redisClient,
-		CacheRegistry:             deps.cacheRegistry,
-		CacheBus:                  deps.cacheBus,
-		MaxDequeueBatchSize:       cfg.MaxDequeueBatchSize,
-		DefaultJobMaxConcurrency:  cfg.DefaultJobMaxConcurrency,
-		MaxSnoozeCount:            cfg.MaxSnoozeCount,
-		JWTSigningKey:             cfg.JWTSigningKey,
-		ExternalAPIURL:            cfg.ExternalAPIURL,
-		DefaultRegion:             cfg.DefaultRegion,
-		Mode:                      cfg.Mode,
-		Version:                   version,
-		Edition:                   domain.ParseEdition(cfg.Edition),
-		SentryEnvironment:         cfg.SentryEnvironment,
-		BillingEnforcementEnabled: cfg.BillingEnforcementEnabled,
-		StripeWebhookSecret:       cfg.StripeWebhookSecret,
-		EventChannelSize:          cfg.WorkerEventChannelSize,
-		SecretDecryptor:           deps.encryptor,
-		DLQCapEnforcer: worker.NewDLQCapEnforcer(deps.queries, worker.DLQCapConfig{
-			MaxPerJob:     cfg.DLQMaxPerJob,
-			MaxPerProject: cfg.DLQMaxPerProject,
-			Policy:        worker.DLQOverflowPolicy(cfg.DLQOverflowPolicy),
-		}, slog.Default()),
+		RedisClient:              deps.redisClient,
+		CacheRegistry:            deps.cacheRegistry,
+		CacheBus:                 deps.cacheBus,
+		MaxDequeueBatchSize:      cfg.MaxDequeueBatchSize,
+		DefaultJobMaxConcurrency: cfg.DefaultJobMaxConcurrency,
+		MaxSnoozeCount:           cfg.MaxSnoozeCount,
+		JWTSigningKey:            cfg.JWTSigningKey,
+		ExternalAPIURL:           cfg.ExternalAPIURL,
+		DefaultRegion:            cfg.DefaultRegion,
+		Mode:                     cfg.Mode,
+		Version:                  version,
+		EventChannelSize:         cfg.WorkerEventChannelSize,
+		SecretDecryptor:          deps.encryptor,
+		DeadLetterCap:            newDeadLetterCap(cfg, deps.dispatch.queries),
 	}
-	applyWorkerPlaneToExecutorConfig(&execCfg, deps.workerPlane, cfg.JWTSigningKey)
+	applyUsageToExecutorConfig(&execCfg, deps)
 	return execCfg
 }
 
-func applyWorkerBillingConfig(execCfg *worker.ExecutorConfig, cfg *config.Config, billingEnforcer *billing.Enforcer, metrics *telemetry.Metrics) {
-	if cfg.BillingEnforcementEnabled && billingEnforcer != nil {
-		execCfg.BillingEnforcer = billingEnforcer
-		slog.Info("billing enforcement enabled for worker")
-	}
-
-	if cfg.StripeSecretKey == "" {
-		return
-	}
-
-	execCfg.StripeUsageReporter = billing.NewStripeUsageReporter(
-		cfg.StripeSecretKey,
-		slog.Default(),
-		billing.WithUsageReporterMetrics(metrics),
-	)
-	slog.Info("stripe usage reporting enabled")
-}
-
-func registerWorkerSubscribers(
-	exec *worker.Executor,
-	pub pubsub.Publisher,
-	metrics *telemetry.Metrics,
-	chExporter *clickhouse.Exporter,
-	queries *store.Queries,
-) {
+// registerWorkerSubscribers registers what the executor does with its own
+// lifecycle events: traces and metrics. Live updates and analytics come from the
+// event outbox relay.
+func registerWorkerSubscribers(exec *worker.Executor, metrics *telemetry.Metrics) {
 	exec.Use(worker.TracingMiddleware())
 	if metrics != nil {
 		exec.Subscribe(worker.MetricsSubscriber(metrics))
-		exec.Subscribe(worker.PubSubSubscriber(pub, metrics.PubSubPublishErrors))
-	} else {
-		exec.Subscribe(worker.PubSubSubscriber(pub))
-	}
-	if chExporter != nil {
-		exec.Subscribe(worker.ClickHouseSubscriber(chExporter, queries))
 	}
 }
 
@@ -1471,18 +1505,24 @@ func registerWorkerHealthChecks(
 
 	queueDepthThreshold := int64(max(workerConcurrency*100, 1000))
 	healthReg.Register(health.NewQueueDepthChecker(func(checkCtx context.Context) (int64, error) {
-		stats, err := queries.QueueStats(checkCtx)
-		if err != nil {
-			return 0, err
-		}
-		return int64(stats.Queued), nil
+		return queries.QueuedRunsUpTo(store.PlatformContext(checkCtx, store.PlatformMonitoring), queueDepthThreshold+1)
 	}, queueDepthThreshold))
 }
 
+func registerPoolMetrics(metrics *telemetry.Metrics, p *worker.Pool) {
+	if metrics == nil {
+		return
+	}
+	if err := metrics.ObservePool(otel.Meter("strait"), p); err != nil {
+		slog.Warn("failed to register pool metrics callback", "error", err)
+	}
+}
+
+// registerWorkerMetrics records what a process with an executor measures about the whole
+// queue and delivery backlog.
 func registerWorkerMetrics(
-	g *pool.ContextPool,
+	g *serviceGroup,
 	metrics *telemetry.Metrics,
-	p *worker.Pool,
 	queries *store.Queries,
 	chExporter *clickhouse.Exporter,
 ) {
@@ -1491,23 +1531,20 @@ func registerWorkerMetrics(
 	}
 
 	meter := otel.Meter("strait")
-	if err := metrics.ObservePool(meter, p); err != nil {
-		slog.Warn("failed to register pool metrics callback", "error", err)
-	}
 	if _, err := meter.RegisterCallback(func(callbackCtx context.Context, observer metric.Observer) error {
-		stats, err := queries.QueueStats(callbackCtx)
+		stats, err := queries.QueueStats(store.PlatformContext(callbackCtx, store.PlatformMonitoring))
 		if err != nil {
 			return fmt.Errorf("load queue stats for queue depth metrics: %w", err)
 		}
 		observer.ObserveInt64(metrics.QueueDepth, int64(stats.Queued), metric.WithAttributes(attribute.String("status", "queued")))
-		observer.ObserveInt64(metrics.QueueDepth, int64(stats.Executing), metric.WithAttributes(attribute.String("status", "executing")))
-		observer.ObserveInt64(metrics.QueueDepth, int64(stats.Delayed), metric.WithAttributes(attribute.String("status", "delayed")))
+		observer.ObserveInt64(metrics.QueueDepth, int64(stats.Running), metric.WithAttributes(attribute.String("status", "running")))
+		observer.ObserveInt64(metrics.QueueDepth, int64(stats.Scheduled), metric.WithAttributes(attribute.String("status", "scheduled")))
 		return nil
 	}, metrics.QueueDepth); err != nil {
 		slog.Warn("failed to register queue depth metrics callback", "error", err)
 	}
 
-	g.Go(func(ctx context.Context) error {
+	goPlatform(g, "worker backlog metrics", store.PlatformMonitoring, func(ctx context.Context) error {
 		recordWorkerBacklogMetrics(ctx, metrics, queries, chExporter)
 		return nil
 	})
@@ -1519,30 +1556,135 @@ func recordWorkerBacklogMetrics(
 	queries *store.Queries,
 	chExporter *clickhouse.Exporter,
 ) {
-	ticker := time.NewTicker(15 * time.Second)
+	ticker := time.NewTicker(samplerInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if chExporter != nil {
-				metrics.ClickHouseExporterPending.Record(ctx, int64(chExporter.PendingCount()))
-			}
-			count, err := queries.CountPendingWebhookDeliveries(ctx)
-			if err == nil {
-				metrics.WebhookBacklogDepth.Record(ctx, count)
-			}
+			telemetry.RunRecovered("worker backlog metrics", func() {
+				if chExporter != nil {
+					metrics.ClickHouseExporterPending.Record(ctx, int64(chExporter.PendingCount()))
+				}
+				count, err := queries.CountPendingWebhookDeliveries(ctx)
+				if err == nil {
+					metrics.WebhookBacklogDepth.Record(ctx, count)
+				}
+				recordDeliveryLag(ctx, metrics, queries)
+			})
 		}
 	}
 }
 
-// anomalyMonitorStore composes the billing store with the notification-channel
-// methods on the main queries store so the scheduler's anomaly monitor can
-// resolve subscriber orgs (billing) and dispatch notifications (queries) via a
-// single dependency.
+var deliveryLagScope = store.NewSystemScope("delivery-lag")
+
+// recordDeliveryLag reports every sink, so that one that has caught up reads 0.
+func recordDeliveryLag(ctx context.Context, metrics *telemetry.Metrics, queries *store.Queries) {
+	lag, err := queries.ReadDeliveryLag(ctx, deliveryLagScope)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("read how late deliveries are", "error", err)
+		}
+		return
+	}
+	for sink, late := range map[string]time.Duration{
+		"webhook": lag.Webhook, "notification": lag.Notification, "log_drain": lag.LogDrain,
+	} {
+		metrics.DeliveriesOldestDue.Record(ctx, late.Seconds(), metric.WithAttributes(attribute.String("sink", sink)))
+	}
+	metrics.DeliveriesPaused.Record(ctx, lag.Paused.Seconds())
+}
+
+func runMigrations(databaseURL, mode string, lockTimeout time.Duration) error {
+	return store.RunMigrations(context.Background(), store.MigrationOptions{
+		DatabaseURL: databaseURL,
+		Mode:        mode,
+		LockTimeout: lockTimeout,
+	})
+}
+
+// startQueueHealthSampler reads pg_stat_user_tables for the run tables
+// every 30s and publishes live/
+// dead tuple counts, HOT ratio, and oldest queued age gauges.
+func startQueueHealthSampler(g *serviceGroup, db *store.ScopedPool) {
+	sampler, err := queue.NewHealthSampler(db, queueHealthInterval, slog.Default())
+	if err != nil {
+		slog.Warn("failed to create queue health sampler, skipping", "error", err)
+		return
+	}
+	goPlatform(g, "queue health sampler", store.PlatformMonitoring, func(ctx context.Context) error {
+		slog.Info("queue health sampler started")
+		sampler.Run(ctx)
+		return nil
+	})
+}
+
+// startDBPoolSamplers records the connection statistics of every pool every 15s
+// as OTel gauges labeled with the pool's name.
+func startDBPoolSamplers(g *serviceGroup, pools *databasePools) {
+	for _, opened := range pools.opened {
+		sampler, err := telemetry.NewPoolSampler(opened.pool, samplerInterval, slog.Default())
+		if err != nil {
+			slog.Warn("failed to create db pool sampler, skipping", "pool", opened.class, "error", err)
+			continue
+		}
+		sampler.Named(string(opened.class))
+		g.Go("database pool sampler", func(ctx context.Context) error {
+			slog.Info("db pool sampler started", "pool", opened.class)
+			sampler.Run(ctx)
+			return nil
+		})
+	}
+}
+
+// logPostgresSettings logs the server settings that differ from the recommendation in
+// internal/pgtuning. It never stops the start: a managed database may not let its operator change
+// a setting, and the log is how they learn what it costs.
+func logPostgresSettings(ctx context.Context, queries *store.Queries) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pgtuning.Log(ctx, func(ctx context.Context, names []string) ([]pgtuning.Observed, error) {
+		settings, err := queries.PostgresSettings(ctx, names)
+		if err != nil {
+			return nil, err
+		}
+		observed := make([]pgtuning.Observed, len(settings))
+		for i, s := range settings {
+			observed[i] = pgtuning.Observed{Name: s.Name, Setting: s.Setting, Unit: s.Unit, Shown: s.Shown}
+		}
+		return observed, nil
+	}, slog.Default())
+}
+
+// startDBWatchdog launches the MVCC-horizon watchdog.
+func startDBWatchdog(g *serviceGroup, cfg *config.Config, dbPool *pgxpool.Pool) {
+	if !cfg.DBWatchdogEnabled {
+		slog.Info("db watchdog disabled via config")
+		return
+	}
+	watchdog, err := telemetry.NewDBWatchdog(dbPool, cfg.DBWatchdogInterval, cfg.DBLongTxnAlertThreshold, slog.Default())
+	if err != nil {
+		slog.Warn("failed to create db watchdog, skipping", "error", err)
+		return
+	}
+	g.Go("database watchdog", func(ctx context.Context) error {
+		slog.Info("db watchdog started",
+			"interval", cfg.DBWatchdogInterval,
+			"alert_threshold", cfg.DBLongTxnAlertThreshold,
+		)
+		watchdog.Run(ctx)
+		return nil
+	})
+}
+
+// anomalyMonitorStore composes the Insights store with the notification-channel
+// methods on the main queries store, so the scheduler's anomaly monitor
+// resolves orgs and cost data (insights) and dispatches notifications (queries)
+// through a single dependency.
 type anomalyMonitorStore struct {
-	*billing.PgStore
+	*insights.PgStore
+
 	queries *store.Queries
 }
 
@@ -1558,187 +1700,175 @@ func (a *anomalyMonitorStore) CreateNotificationDelivery(ctx context.Context, d 
 	return a.queries.CreateNotificationDelivery(ctx, d)
 }
 
-// slaCalculatorStore composes the billing store (active enterprise contract
-// listing) with the dedicated SLA credit store (read/insert) so the
-// scheduler's SLA calculator can satisfy a single dependency.
-type slaCalculatorStore struct {
-	*billing.PgStore
-	slaCreditStore *billing.PgSLACreditStore
-}
-
-func (s *slaCalculatorStore) InsertSLACredit(ctx context.Context, row billing.SLACreditRow) error {
-	return s.slaCreditStore.InsertSLACredit(ctx, row)
-}
-
-func (s *slaCalculatorStore) GetSLACredit(ctx context.Context, orgID string, periodStart, periodEnd time.Time) (*billing.SLACreditRow, error) {
-	return s.slaCreditStore.GetSLACredit(ctx, orgID, periodStart, periodEnd)
-}
-
-func (s *slaCalculatorStore) MarkSLACreditWebhookDispatched(ctx context.Context, orgID string, periodStart, periodEnd, dispatchedAt time.Time) (bool, error) {
-	return s.slaCreditStore.MarkSLACreditWebhookDispatched(ctx, orgID, periodStart, periodEnd, dispatchedAt)
-}
-
-func applyWorkerPlaneToExecutorConfig(execCfg *worker.ExecutorConfig, workerPlane *grpcserver.Server, jwtSigningKey string) {
-	if execCfg == nil || workerPlane == nil {
-		return
+// appendAnomalySchedulerOptions registers the monitor of cost and of jobs that
+// Insights owns. It runs in every deployment: it reads cost data and run counts.
+func appendAnomalySchedulerOptions(opts []scheduler.SchedulerOption, deps workerRuntimeDeps) []scheduler.SchedulerOption {
+	anomalyMonitor := scheduler.NewAnomalyMonitor(
+		&anomalyMonitorStore{PgStore: insights.NewPgStore(deps.analyticsDB), queries: deps.queries},
+		anomalyCheckInterval,
+	).WithAdvisoryLocker(deps.queries).WithJobAlerts(deps.queries)
+	if deps.redisClient != nil {
+		// Share the cooldown through Redis so a restart or a second node does
+		// not repeat an alert.
+		anomalyMonitor.WithCooldown(scheduler.NewRedisCooldown(goRedisCooldownClient{rdb: deps.redisClient}, 0))
 	}
-	execCfg.QueueSnapshotter = workerPlane.Registry()
-	execCfg.WorkerDispatcher = workerPlane.WorkerDispatcher(jwtSigningKey)
+	opts = append(opts, scheduler.WithJobs(anomalyMonitor.Job()))
+	slog.Info("anomaly monitor enabled")
+	return opts
 }
 
-func runMigrations(databaseURL, mode string, lockTimeout time.Duration) error {
-	switch mode {
-	case "manual":
-		slog.Info("migration mode is manual, skipping migrations")
+// goRedisCooldownClient adapts a go-redis client to the anomaly cooldown seam.
+type goRedisCooldownClient struct {
+	rdb *redis.Client
+}
+
+func (c goRedisCooldownClient) Get(ctx context.Context, key string) (string, error) {
+	val, err := c.rdb.Get(ctx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", scheduler.ErrCooldownKeyMissing
+	}
+	return val, err
+}
+
+func (c goRedisCooldownClient) Set(ctx context.Context, key string, value any, ttl time.Duration) error {
+	return c.rdb.Set(ctx, key, value, ttl).Err()
+}
+
+// nilSafeCostService prevents the typed-nil interface trap for the optional
+// cost service seam.
+func nilSafeCostService(c *usage.CostService) rest.CostService {
+	if c == nil {
 		return nil
-	case "validate", "auto":
-		// continue below
+	}
+	return c
+}
+
+// anomalyAPI reads costs on the analytics pool and writes the settings of an organization on the pool of the API, in the
+// transaction of the request, which also has the Record entry of the change.
+type anomalyAPI struct {
+	*insights.Service
+
+	settings *insights.Service
+}
+
+// newAnomalyAPI returns a nil interface without a pool to read costs on.
+func newAnomalyAPI(analytics *store.ScopedPool, api store.TxBeginner) rest.AnomalyService {
+	if analytics == nil {
+		return nil
+	}
+	reads := insights.NewService(insights.NewPgStore(analytics))
+	if pool, ok := api.(store.DBTX); ok {
+		if routed, ok := store.RouteByContext(pool).(usage.CostDB); ok {
+			return anomalyAPI{Service: reads, settings: insights.NewService(insights.NewPgStore(routed))}
+		}
+	}
+	return reads
+}
+
+// SetAnomalyConfig implements rest.AnomalyService.
+func (a anomalyAPI) SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64, minAmountMicroUSD *int64) error {
+	return a.settings.SetAnomalyConfig(ctx, orgID, warning, critical, minAmountMicroUSD)
+}
+
+// budgetServiceFor returns the cost budgets the API manages, or a nil interface.
+func budgetServiceFor(cfg *config.Config, queries *store.Queries) rest.BudgetService {
+	if queries == nil {
+		return nil
+	}
+	return usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default()).
+		WithEstimator(queries).
+		WithDeadLetterCap(newDeadLetterCap(cfg, queries))
+}
+
+// budgetAdmission adapts the cost budgets to the executor's RunAdmission seam.
+// A reservation is settled with the run's cost, so release is nil.
+type budgetAdmission struct {
+	budgets *usage.Budgets
+}
+
+func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, run *domain.JobRun) (func(), error) {
+	if run == nil || run.NoCostBudget {
+		// A claim that found no budget of the run's project, organization or job left nothing to
+		// read or reserve.
+		return nil, nil //nolint:nilnil // nothing was reserved, so there is nothing to release
+	}
+	claim := usage.RunClaim{RunID: run.ID, Generation: run.ClaimGeneration, State: run.Status}
+	switch {
+	case run.Kind == domain.RunKindWorkflow:
+		// One call of a workflow run, whose definition is its workflow: it has no job, so its project and
+		// budget scope come from the run, and it has no job budget.
+		claim.ProjectID, claim.WorkflowID = run.ProjectID, run.JobID
+	case job != nil:
+		claim.ProjectID, claim.JobID = job.ProjectID, job.ID
 	default:
-		return fmt.Errorf("unknown migration mode: %s", mode)
+		return nil, nil //nolint:nilnil // a job run with no job has no budget to read, so nothing was reserved
 	}
-
-	// Use pgx/v5/stdlib shim for database/sql compatibility
-	db, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		return fmt.Errorf("open sql connection: %w", err)
+	err := b.budgets.Admit(ctx, claim)
+	switch {
+	case errors.Is(err, usage.ErrBudgetHeld):
+		return nil, fmt.Errorf("%w: %w", worker.ErrRunHeld, err)
+	case errors.Is(err, usage.ErrBudgetExhausted):
+		return nil, fmt.Errorf("%w: %w", worker.ErrRunRefused, err)
+	default:
+		return nil, err
 	}
-	defer db.Close()
-
-	ctx := context.Background()
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return fmt.Errorf("open migration connection: %w", err)
-	}
-	defer conn.Close()
-
-	// Set lock_timeout on the same connection used by golang-migrate's
-	// PostgreSQL driver. A pool-level SET can land on a different connection
-	// and leave migration DDL waiting indefinitely on locks.
-	if lockTimeout > 0 {
-		lockTimeoutMs := lockTimeout.Milliseconds()
-		if _, execErr := conn.ExecContext(ctx, fmt.Sprintf("SET lock_timeout = '%dms'", lockTimeoutMs)); execErr != nil {
-			return fmt.Errorf("set lock_timeout: %w", execErr)
-		}
-		slog.Info("migration lock timeout set", "timeout_ms", lockTimeoutMs)
-	}
-
-	driver, err := pgmigrate.WithConnection(ctx, conn, &pgmigrate.Config{
-		MigrationsTable: "strait_schema_migrations",
-	})
-	if err != nil {
-		return fmt.Errorf("create migration driver: %w", err)
-	}
-
-	source, err := iofs.New(migrations.FS, ".")
-	if err != nil {
-		return fmt.Errorf("create migration source: %w", err)
-	}
-
-	m, err := migrate.NewWithInstance("iofs", source, "postgres", driver)
-	if err != nil {
-		return fmt.Errorf("create migrator: %w", err)
-	}
-
-	version, dirty, vErr := m.Version()
-	if vErr != nil && !errors.Is(vErr, migrate.ErrNilVersion) {
-		return fmt.Errorf("check migration version: %w", vErr)
-	}
-	slog.Info("current migration state", "version", version, "dirty", dirty)
-
-	if dirty {
-		return fmt.Errorf("database has dirty migration at version %d; resolve manually", version)
-	}
-
-	if mode == "validate" {
-		slog.Info("migration mode is validate, skipping apply")
-		return nil
-	}
-
-	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("apply migrations: %w", err)
-	}
-
-	slog.Info("migrations applied")
-	return nil
 }
 
-func startMaintenanceWorker(g *pool.ContextPool, queries *store.Queries) {
-	g.Go(func(ctx context.Context) error {
-		ticker := time.NewTicker(1 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-ticker.C:
-				if n, err := queries.CleanExpiredIdempotencyKeys(ctx); err != nil {
-					slog.Warn("failed to clean expired idempotency keys", "error", err)
-				} else if n > 0 {
-					slog.Info("cleaned expired idempotency keys", "count", n)
-				}
-			}
-		}
-	})
-}
-
-// startQueueHealthSampler reads pg_stat_user_tables for job_runs partitions
-// every 30s and publishes live/
-// dead tuple counts, HOT ratio, and oldest queued age gauges.
-func startQueueHealthSampler(g *pool.ContextPool, dbPool *pgxpool.Pool) {
-	sampler, err := queue.NewHealthSampler(dbPool, 30*time.Second, slog.Default())
-	if err != nil {
-		slog.Warn("failed to create queue health sampler, skipping", "error", err)
+// applyUsageToExecutorConfig wires run cost recording and cost budget admission
+// into the executor.
+func applyUsageToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRuntimeDeps) {
+	if deps.dispatch.db == nil {
 		return
 	}
-	g.Go(func(ctx context.Context) error {
-		slog.Info("queue health sampler started")
-		sampler.Run(ctx)
-		return nil
-	})
-}
-
-// startDBPoolSampler launches a goroutine that samples pgxpool connection
-// statistics every 15s and records them as OTel gauges.
-func startDBPoolSampler(g *pool.ContextPool, dbPool *pgxpool.Pool) {
-	sampler, err := telemetry.NewPoolSampler(dbPool, 15*time.Second, slog.Default())
-	if err != nil {
-		slog.Warn("failed to create db pool sampler, skipping", "error", err)
-		return
+	var rdb redis.Cmdable
+	if deps.redisClient != nil {
+		rdb = deps.redisClient
 	}
-	g.Go(func(ctx context.Context) error {
-		slog.Info("db pool sampler started")
-		sampler.Run(ctx)
-		return nil
-	})
-}
-
-// startDBWatchdog launches the MVCC-horizon watchdog.
-func startDBWatchdog(g *pool.ContextPool, cfg *config.Config, dbPool *pgxpool.Pool) {
-	if !cfg.DBWatchdogEnabled {
-		slog.Info("db watchdog disabled via config")
-		return
-	}
-	watchdog, err := telemetry.NewDBWatchdog(dbPool, cfg.DBWatchdogInterval, cfg.DBLongTxnAlertThreshold, slog.Default())
-	if err != nil {
-		slog.Warn("failed to create db watchdog, skipping", "error", err)
-		return
-	}
-	g.Go(func(ctx context.Context) error {
-		slog.Info("db watchdog started",
-			"interval", cfg.DBWatchdogInterval,
-			"alert_threshold", cfg.DBLongTxnAlertThreshold,
+	execCfg.RunCostRecorder = usage.NewRunCostRecorder(usage.NewCostPGStore(deps.dispatch.db), rdb, slog.Default())
+	var sink usage.ThresholdSink = func(_ context.Context, ev usage.ThresholdEvent) error {
+		slog.Info("usage threshold reached",
+			"project_id", ev.ProjectID,
+			"metric", ev.Metric,
+			"percent", ev.Percent,
 		)
-		watchdog.Run(ctx)
-		return nil
-	})
-}
-
-// nilSafeBillingEnforcer prevents the classic Go nil-interface trap where a
-// typed nil (*billing.Enforcer)(nil) assigned to an interface makes the
-// interface value non-nil, causing nil-pointer dereferences on method calls.
-func nilSafeBillingEnforcer(e *billing.Enforcer) api.BillingEnforcer {
-	if e == nil {
 		return nil
 	}
-	return e
+	queries := deps.dispatch.queries
+	if queries == nil {
+		queries = store.New(deps.dispatch.db)
+	} else {
+		sink = usage.NewThresholdDeliverySink(queries, slog.Default())
+	}
+	budgets := usage.NewBudgets(usage.NewPGBudgetStore(queries), slog.Default()).
+		WithEstimator(queries).
+		WithThresholds(usage.NewThresholdNotifier(rdb, sink, slog.Default()))
+	execCfg.RunAdmission = budgetAdmission{budgets: budgets}
+}
+
+func usageChildMeter(rt *usageRuntime) store.WorkflowChildMeter {
+	if rt == nil {
+		return nil
+	}
+	return queue.UsageChildMeter(rt.svc)
+}
+
+// scheduledWorkflows starts the workflow runs of schedules with the trigger that every workflow run goes through.
+type scheduledWorkflows struct {
+	service *workflows.Service
+}
+
+var _ scheduler.WorkflowTrigger = scheduledWorkflows{}
+
+// TriggerScheduledWorkflow implements scheduler.WorkflowTrigger. The scheduler reads the errors of Admit and of the
+// store from the chain, so they go back as they came.
+func (w scheduledWorkflows) TriggerScheduledWorkflow(ctx context.Context, fire scheduler.WorkflowFire) (*domain.WorkflowRun, error) {
+	scope, err := store.NewProjectScope(fire.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	run, _, err := w.service.Trigger(ctx, scope, &workflows.TriggerRequest{
+		WorkflowID: fire.WorkflowID, Payload: fire.Payload, IdempotencyKey: fire.Key,
+		TriggeredBy: domain.TriggerCron, CreatedBy: fire.CreatedBy, Admit: fire.Admit,
+	})
+	return run, err
 }

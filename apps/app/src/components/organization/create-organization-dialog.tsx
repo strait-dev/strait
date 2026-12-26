@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Dialog,
   DialogClose,
@@ -8,12 +8,12 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@strait/ui/components/dialog";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { Textarea } from "@strait/ui/components/textarea";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/dialog";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { Textarea } from "@setluca/ui/components/textarea";
+import { toast } from "@setluca/ui/components/toast";
 import { useForm } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
@@ -61,7 +61,7 @@ const CreateOrganizationDialog = ({
     validators: { onChange: insertOrganizationSchema },
     onSubmit: ({ value }) => {
       if (!user.id) {
-        toast.error("User not found, please contact support.");
+        toast.error("Unable to create organization. Sign in again.");
         return;
       }
 
@@ -84,14 +84,13 @@ const CreateOrganizationDialog = ({
       })();
 
       toast.promise(createPromise, {
-        loading: "Creating organization...",
+        loading: "Creating organization…",
         success: () => {
           form.reset();
           onClose();
-          return "Organization created successfully!";
+          return "Organization created";
         },
-        error:
-          "Error creating organization. Please try again. If the problem persists, contact support.",
+        error: "Unable to create organization. Try again.",
       });
     },
   });

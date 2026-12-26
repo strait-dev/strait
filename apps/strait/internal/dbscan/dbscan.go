@@ -3,6 +3,8 @@ package dbscan
 
 import (
 	"encoding/json"
+	"fmt"
+	"time"
 
 	"strait/internal/domain"
 )
@@ -12,18 +14,49 @@ type Scanner interface {
 	Scan(dest ...any) error
 }
 
-// ScanRun scans a single job_runs row into a domain.JobRun.
+// ScanRun scans a single run row into a domain.JobRun.
 func ScanRun(scanner Scanner) (*domain.JobRun, error) {
-	return scanRun(scanner, false)
+	return scanRun(scanner, nil)
 }
 
 // ScanRunWithCacheVersion scans a job run row with cache_version appended as
 // the final selected column.
 func ScanRunWithCacheVersion(scanner Scanner) (*domain.JobRun, error) {
-	return scanRun(scanner, true)
+	return scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.CacheVersion} })
 }
 
-func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) {
+// ScanRunWith scans a run row with more columns after those of the run, in the order of extra.
+func ScanRunWith(scanner Scanner, extra ...any) (*domain.JobRun, error) {
+	return scanRun(scanner, func(*domain.JobRun) []any { return extra })
+}
+
+// ScanRunWithClock scans a job run row with the time of the database appended as the final
+// selected column, and takes the clock sample of the run from it.
+func ScanRunWithClock(scanner Scanner) (*domain.JobRun, error) {
+	run, err := scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.Clock.Database} })
+	if err != nil {
+		return nil, err
+	}
+	run.Clock.Process = time.Now()
+	return run, nil
+}
+
+// ScanClaimedRun scans a job run row a claim returned, with the claim
+// generation as the final selected column.
+func ScanClaimedRun(scanner Scanner) (*domain.JobRun, error) {
+	return scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.ClaimGeneration} })
+}
+
+// ScanQueueClaimedRun is ScanClaimedRun for the row the queue's claim returns, which ends with
+// the kind of the run, whether no cost budget could apply to the run when it was claimed and how long it was ready.
+func ScanQueueClaimedRun(scanner Scanner) (*domain.JobRun, error) {
+	return scanRun(scanner, func(run *domain.JobRun) []any {
+		return []any{&run.ClaimGeneration, &run.Kind, &run.NoCostBudget, &run.QueueWait}
+	})
+}
+
+//nolint:cyclop,gocognit,gocyclo,maintidx // one nil check per nullable column
+func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun, error) {
 	var run domain.JobRun
 	var payload []byte
 	var result []byte
@@ -31,10 +64,9 @@ func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) 
 	var executionTrace []byte
 	var tagsJSON []byte
 	var runError *string
-	var errorClass *string
 	var parentRunID *string
 	var idempotencyKey *string
-	var workflowStepRunID *string
+	var pipelineStepRunID *string
 	var continuationOf *string
 	var jobVersionID *string
 	var createdBy *string
@@ -42,7 +74,10 @@ func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) 
 	var concurrencyKey *string
 	var executionMode *string
 	var isRollback bool
-	var replayedRunID *string
+	var replayOfRunID *string
+	var declaredError []byte
+	var payloadRef, resultRef []byte
+	var scheduleID, scheduleName *string
 	dest := []any{
 		&run.ID,
 		&run.JobID,
@@ -53,7 +88,7 @@ func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) 
 		&result,
 		&metadata,
 		&runError,
-		&errorClass,
+		&run.FailureReason,
 		&run.TriggeredBy,
 		&run.ScheduledAt,
 		&run.StartedAt,
@@ -66,7 +101,7 @@ func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) 
 		&idempotencyKey,
 		&run.JobVersion,
 		&run.CreatedAt,
-		&workflowStepRunID,
+		&pipelineStepRunID,
 		&executionTrace,
 		&run.DebugMode,
 		&continuationOf,
@@ -78,10 +113,19 @@ func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) 
 		&concurrencyKey,
 		&executionMode,
 		&isRollback,
-		&replayedRunID,
+		&replayOfRunID,
+		&run.MaxAttempts,
+		&run.DeadlineAt,
+		&run.TimeoutSecsOverride,
+		&run.RetryingSince,
+		&declaredError,
+		&payloadRef,
+		&resultRef,
+		&scheduleID,
+		&scheduleName,
 	}
-	if includeCacheVersion {
-		dest = append(dest, &run.CacheVersion)
+	if extra != nil {
+		dest = append(dest, extra(&run)...)
 	}
 
 	err := scanner.Scan(dest...)
@@ -95,10 +139,26 @@ func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) 
 	if result != nil {
 		run.Result = json.RawMessage(result)
 	}
+	if declaredError != nil {
+		if err := json.Unmarshal(declaredError, &run.DeclaredError); err != nil {
+			return nil, fmt.Errorf("unmarshal declared error: %w", err)
+		}
+	}
+	if payloadRef != nil {
+		if err := json.Unmarshal(payloadRef, &run.PayloadRef); err != nil {
+			return nil, fmt.Errorf("unmarshal payload reference: %w", err)
+		}
+	}
+	if resultRef != nil {
+		if err := json.Unmarshal(resultRef, &run.ResultRef); err != nil {
+			return nil, fmt.Errorf("unmarshal result reference: %w", err)
+		}
+	}
 	if metadata != nil {
 		if err := json.Unmarshal(metadata, &run.Metadata); err != nil {
 			return nil, err
 		}
+		run.TraceID = domain.RunTraceID(run.Metadata)
 	}
 	if executionTrace != nil {
 		var trace domain.ExecutionTrace
@@ -110,17 +170,14 @@ func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) 
 	if runError != nil {
 		run.Error = *runError
 	}
-	if errorClass != nil {
-		run.ErrorClass = *errorClass
-	}
 	if parentRunID != nil {
 		run.ParentRunID = *parentRunID
 	}
 	if idempotencyKey != nil {
 		run.IdempotencyKey = *idempotencyKey
 	}
-	if workflowStepRunID != nil {
-		run.WorkflowStepRunID = *workflowStepRunID
+	if pipelineStepRunID != nil {
+		run.PipelineStepRunID = *pipelineStepRunID
 	}
 	if continuationOf != nil {
 		run.ContinuationOf = *continuationOf
@@ -146,8 +203,14 @@ func scanRun(scanner Scanner, includeCacheVersion bool) (*domain.JobRun, error) 
 		run.ExecutionMode = domain.ExecutionMode(*executionMode)
 	}
 	run.IsRollback = isRollback
-	if replayedRunID != nil {
-		run.ReplayedRunID = *replayedRunID
+	if scheduleID != nil {
+		run.ScheduleID = *scheduleID
+	}
+	if scheduleName != nil {
+		run.ScheduleName = *scheduleName
+	}
+	if replayOfRunID != nil {
+		run.ReplayOfRunID = *replayOfRunID
 	}
 
 	return &run, nil

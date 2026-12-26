@@ -1,0 +1,217 @@
+{
+  "title": "A run from its first call to its end: a step, a wait for an event, a step",
+  "exchange": [
+    {
+      "from": "strait",
+      "note": "First call. The journal is empty.",
+      "method": "POST",
+      "path": "/api/strait",
+      "schema": "call",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        },
+        "deadline": "2026-12-21T10:00:00.000Z"
+      }
+    },
+    {
+      "from": "client",
+      "note": "Runs the function of charge."
+    },
+    {
+      "from": "client",
+      "note": "The first save of a call carries met.",
+      "method": "POST",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "schema": "save-request",
+      "body": {
+        "met": 0,
+        "steps": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": {
+              "charge_id": "ch_1"
+            },
+            "took_ms": 412
+          }
+        ]
+      }
+    },
+    {
+      "from": "strait",
+      "status": 200,
+      "schema": "save-reply",
+      "body": {
+        "saved": [
+          {
+            "fresh": true,
+            "state": "completed"
+          }
+        ]
+      }
+    },
+    {
+      "from": "client",
+      "note": "The next step is a wait, so the client opens it.",
+      "method": "POST",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "schema": "save-request",
+      "body": {
+        "steps": [
+          {
+            "name": "shipped",
+            "type": "wait_for_event",
+            "state": "waiting",
+            "wait": {
+              "event": "order.shipped:ord_123",
+              "timeout_ms": 604800000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "from": "strait",
+      "status": 200,
+      "schema": "save-reply",
+      "body": {
+        "saved": [
+          {
+            "fresh": true,
+            "state": "waiting"
+          }
+        ]
+      }
+    },
+    {
+      "from": "client",
+      "note": "Nothing else can run. The run sleeps and holds no slot.",
+      "status": 200,
+      "schema": "outcome",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "waiting",
+        "met": 2,
+        "blocked": ["1b9261390f098d1fab646b52f6eb167b"]
+      }
+    },
+    {
+      "from": "strait",
+      "note": "The event order.shipped:ord_123 arrives. Strait writes its payload into the row of the step, and the run goes to the queue."
+    },
+    {
+      "from": "strait",
+      "note": "Second call, a new claim.",
+      "method": "POST",
+      "path": "/api/strait",
+      "schema": "call",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 2,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": {
+              "charge_id": "ch_1"
+            }
+          },
+          {
+            "name": "shipped",
+            "type": "wait_for_event",
+            "state": "completed",
+            "result": {
+              "tracking": "TR-9"
+            }
+          }
+        ],
+        "steps": 2,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        },
+        "seen": 1,
+        "deadline": "2026-12-21T10:00:00.000Z"
+      }
+    },
+    {
+      "from": "client",
+      "note": "Takes both saved results. Runs the function of email, which returns nothing."
+    },
+    {
+      "from": "client",
+      "method": "POST",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "schema": "save-request",
+      "body": {
+        "met": 2,
+        "seen": 1,
+        "steps": [
+          {
+            "name": "email",
+            "type": "run",
+            "state": "completed",
+            "took_ms": 95
+          }
+        ]
+      }
+    },
+    {
+      "from": "strait",
+      "status": 200,
+      "schema": "save-reply",
+      "body": {
+        "saved": [
+          {
+            "fresh": true,
+            "state": "completed"
+          }
+        ],
+        "seen": 1
+      }
+    },
+    {
+      "from": "client",
+      "status": 200,
+      "schema": "outcome",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "completed",
+        "met": 3,
+        "output": {
+          "ok": true
+        }
+      }
+    }
+  ]
+}

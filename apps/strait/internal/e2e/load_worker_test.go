@@ -10,23 +10,24 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestLoadWorker_BulkTriggerThroughput(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lw-bulk-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lw-bulk-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume()
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"worker-bulk","slug":"worker-bulk-%d","endpoint_url":"https://example.com/bulk","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -34,13 +35,12 @@ func TestLoadWorker_BulkTriggerThroughput(t *testing.T) {
 
 	start := time.Now()
 	for i := range volume {
-		resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
+		resp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger",
 			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
-		require.EqualValues(t, 201,
+		require.Equal(t, 201,
 
 			resp.Code,
 		)
-
 	}
 	elapsed := time.Since(start)
 	t.Logf("Triggered %d runs in %v (%.0f/sec)", volume, elapsed, float64(volume)/elapsed.Seconds())
@@ -48,13 +48,13 @@ func TestLoadWorker_BulkTriggerThroughput(t *testing.T) {
 
 func TestLoadWorker_ConcurrentTriggers(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lw-conc-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lw-conc-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"worker-conc","slug":"worker-conc-%d","endpoint_url":"https://example.com/conc","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -62,14 +62,14 @@ func TestLoadWorker_ConcurrentTriggers(t *testing.T) {
 
 	const workers = 20
 	perWorker := loadVolume() / workers
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var successes, failures atomic.Int64
 	start := time.Now()
 
 	for range workers {
 		wg.Go(func() {
 			for i := range perWorker {
-				resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
+				resp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger",
 					fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 				if resp.Code == 201 {
 					successes.Add(1)
@@ -90,26 +90,25 @@ func TestLoadWorker_ConcurrentTriggers(t *testing.T) {
 		failures.
 			Load(), total/
 			10)
-
 }
 
 func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 	mustClean(t)
 	ctx := context.Background()
-	projectID := "proj-lw-hb-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lw-hb-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"worker-hb","slug":"worker-hb-%d","endpoint_url":"https://example.com/hb","max_attempts":1,"timeout_secs":60}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
 	jobID := asString(t, mustDecodeObject(t, w), "id")
 
-	trigResp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger", `{"payload":{}}`)
-	require.EqualValues(t, 201,
+	trigResp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger", `{"payload":{}}`)
+	require.Equal(t, 201,
 
 		trigResp.
 			Code)
@@ -118,24 +117,21 @@ func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 	runID := asString(t, runData, "id")
 	runToken := makeE2ERunToken(t, runID)
 
-	err := testStore.UpdateRunStatus(ctx, runID, domain.StatusQueued, domain.StatusDequeued, map[string]any{
+	err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
 		"started_at": time.Now().UTC(),
 	})
 	require.NoError(t, err)
 
-	err = testStore.UpdateRunStatus(ctx, runID, domain.StatusDequeued, domain.StatusExecuting, map[string]any{})
-	require.NoError(t, err)
-
 	const heartbeats = 1000
 	const workers = 10
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	var successes atomic.Int64
 	start := time.Now()
 
 	for range workers {
 		wg.Go(func() {
 			for range heartbeats / workers {
-				resp := doSDKRequest(t, "POST", "/sdk/v1/runs/"+runID+"/heartbeat", runToken, "")
+				resp := doSDKRequest(t, "POST", "/v2/sdk/runs/"+runID+"/heartbeat", runToken, "")
 				if resp.Code == 200 {
 					successes.Add(1)
 				}
@@ -151,21 +147,21 @@ func TestLoadWorker_SDKHeartbeatFlood(t *testing.T) {
 
 func TestLoadWorker_RunCreationAndListing(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lw-list-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lw-list-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume()
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"worker-list","slug":"worker-list-%d","endpoint_url":"https://example.com/list","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
 	jobID := asString(t, mustDecodeObject(t, w), "id")
 
 	for i := range volume {
-		doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger", fmt.Sprintf(`{"payload":{"i":%d}}`, i))
+		doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger", fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 	}
 
 	start := time.Now()
@@ -173,12 +169,12 @@ func TestLoadWorker_RunCreationAndListing(t *testing.T) {
 	var requests int
 	cursor := ""
 	for {
-		path := "/v1/runs/?limit=100"
+		path := "/v2/runs/?limit=100"
 		if cursor != "" {
 			path += "&cursor=" + cursor
 		}
 		resp := doRequest(t, "GET", path, "", projectID)
-		require.EqualValues(t, 200,
+		require.Equal(t, 200,
 
 			resp.Code,
 		)

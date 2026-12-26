@@ -1,11 +1,11 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+import { Button } from "@setluca/ui/components/button";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useState } from "react";
 import { getPostHog } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
-import { GlobeIcon, WorkflowIcon } from "@/lib/icons";
+import { GlobeIcon, PipelineIcon } from "@/lib/icons";
 import { captureSentryAuthError } from "@/lib/sentry";
 
 type SocialProvidersProps = {
@@ -39,14 +39,12 @@ const SocialProviders = ({
           operation: "signin",
           provider,
         });
-        toast.error(
-          result.error.message ?? "Failed to sign in. Please try again."
-        );
+        toast.error(result.error.message ?? "Unable to sign in. Try again.");
         setLoadingProvider(null);
       }
     } catch (error) {
       captureSentryAuthError(error, { operation: "signin", provider });
-      toast.error("Failed to sign in. Please try again.");
+      toast.error("Unable to sign in. Try again.");
       setLoadingProvider(null);
     }
   };
@@ -64,7 +62,7 @@ const SocialProviders = ({
           className="w-full"
           disabled={disabled || isLoading}
           onClick={() => handleSocialSignIn("google")}
-          variant="secondary-outline"
+          variant="outline"
         >
           {loadingProvider === "google" ? (
             <Spinner />
@@ -82,13 +80,13 @@ const SocialProviders = ({
           className="w-full"
           disabled={disabled || isLoading}
           onClick={() => handleSocialSignIn("github")}
-          variant="secondary-outline"
+          variant="outline"
         >
           {loadingProvider === "github" ? (
             <Spinner />
           ) : (
             <span data-icon="inline-start">
-              <HugeiconsIcon aria-hidden="true" icon={WorkflowIcon} size={18} />
+              <HugeiconsIcon aria-hidden="true" icon={PipelineIcon} size={18} />
             </span>
           )}
           Continue with GitHub

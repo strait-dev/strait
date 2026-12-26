@@ -1,36 +1,26 @@
 import { expect, test } from "../../fixtures";
 
-test.describe("Project settings", () => {
-  test("project settings page loads", async ({ page }) => {
-    // Find project ID from the sidebar or session
-    await page.goto("/app/dashboard");
-    const settingsLink = page.locator("a[href*='/app/projects/']").first();
-    if (await settingsLink.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await settingsLink.click();
-      await expect(page).toHaveURL(/\/app\/projects\//);
-    }
+test("renames the project, and the menu shows the new name", async ({
+  api,
+  page,
+}) => {
+  await page.goto(`/app/projects/${api.getProjectId()}/settings`, {
+    waitUntil: "domcontentloaded",
   });
+  const name = page.getByLabel("Name");
+  const save = page.getByRole("button", { name: "Save name" });
+  await expect(name).toBeEnabled();
+  const before = await name.inputValue();
+  const renamed = `${before} renamed`;
 
-  test("404 for invalid project ID", async ({ page }) => {
-    await page.goto("/app/projects/nonexistent-project-12345/settings");
-    await expect(page.locator("body")).toBeVisible({ timeout: 10_000 });
-  });
+  await expect(save).toBeDisabled();
+  await name.fill(renamed);
+  await save.click();
+  await expect(page.getByRole("button", { name: renamed })).toBeVisible();
 
-  test("project settings renders content", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    const settingsLink = page.locator("a[href*='/app/projects/']").first();
-    if (await settingsLink.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await settingsLink.click();
-      await expect(page.locator("main")).toBeVisible();
-    }
-  });
-
-  test("page renders without crashing", async ({ page }) => {
-    await page.goto("/app/dashboard");
-    const settingsLink = page.locator("a[href*='/app/projects/']").first();
-    if (await settingsLink.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await settingsLink.click();
-      await expect(page.locator("body")).toBeVisible();
-    }
-  });
+  await name.fill(before);
+  await save.click();
+  await expect(
+    page.getByRole("button", { name: before, exact: true })
+  ).toBeVisible();
 });

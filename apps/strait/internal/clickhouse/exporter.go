@@ -2,18 +2,20 @@ package clickhouse
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"strait/internal/httputil"
-
-	"github.com/sourcegraph/conc"
+	"github.com/leonardomso/tick"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"strait/internal/httputil"
+	"strait/internal/telemetry"
 )
 
 // ExporterConfig controls the async export worker behavior.
@@ -26,15 +28,16 @@ type ExporterConfig struct {
 
 // RunEventRecord maps to the run_events ClickHouse table.
 type RunEventRecord struct {
-	EventID   string
-	RunID     string
-	ProjectID string
-	JobID     string
-	EventType string
-	Level     string
-	Message   string
-	Metadata  string
-	CreatedAt time.Time
+	EventID       string
+	RunID         string
+	ProjectID     string
+	EnvironmentID string // empty for the whole project
+	JobID         string
+	EventType     string
+	Level         string
+	Message       string
+	Metadata      string
+	CreatedAt     time.Time
 }
 
 // RunAnalyticsRecord maps to the run_analytics ClickHouse table.
@@ -42,8 +45,9 @@ type RunAnalyticsRecord struct {
 	RunID               string
 	JobID               string
 	ProjectID           string
+	EnvironmentID       string // empty for the whole project
 	Status              string
-	ExecutionMode       string
+	DispatchMode        string
 	Attempt             int
 	DurationMs          uint64
 	QueueWaitMs         uint64
@@ -57,12 +61,13 @@ type RunAnalyticsRecord struct {
 	FinishedAt          *time.Time
 }
 
-// WorkflowApprovalEventRecord maps to the workflow_approval_events ClickHouse table.
-type WorkflowApprovalEventRecord struct {
+// PipelineApprovalEventRecord maps to the pipeline_approval_events ClickHouse table.
+type PipelineApprovalEventRecord struct {
 	ApprovalID    string
-	WorkflowRunID string
+	PipelineRunID string
 	StepRunID     string
 	ProjectID     string
+	EnvironmentID string // empty for the whole project
 	Status        string
 	RequestedAt   time.Time
 	ApprovedAt    *time.Time
@@ -80,6 +85,7 @@ type EventTriggerEventRecord struct {
 	TriggerID      string
 	EventKey       string
 	ProjectID      string
+	EnvironmentID  string // empty for the whole project
 	SourceType     string
 	Status         string
 	TimeoutSecs    uint32
@@ -88,11 +94,12 @@ type EventTriggerEventRecord struct {
 	ReceivedAt     *time.Time
 }
 
-// WorkflowRunAnalyticsRecord maps to the workflow_run_analytics ClickHouse table.
-type WorkflowRunAnalyticsRecord struct {
-	WorkflowRunID string
-	WorkflowID    string
+// PipelineRunAnalyticsRecord maps to the pipeline_run_analytics ClickHouse table.
+type PipelineRunAnalyticsRecord struct {
+	PipelineRunID string
+	PipelineID    string
 	ProjectID     string
+	EnvironmentID string // empty for the whole project
 	Status        string
 	TriggeredBy   string
 	StepCount     uint16
@@ -102,12 +109,13 @@ type WorkflowRunAnalyticsRecord struct {
 	FinishedAt    *time.Time
 }
 
-// WorkflowStepAnalyticsRecord maps to the workflow_step_analytics ClickHouse table.
-type WorkflowStepAnalyticsRecord struct {
+// PipelineStepAnalyticsRecord maps to the pipeline_step_analytics ClickHouse table.
+type PipelineStepAnalyticsRecord struct {
 	StepRunID     string
-	WorkflowRunID string
-	WorkflowID    string
+	PipelineRunID string
+	PipelineID    string
 	ProjectID     string
+	EnvironmentID string // empty for the whole project
 	StepRef       string
 	Status        string
 	DurationMs    uint64
@@ -134,8 +142,8 @@ type WebhookDeliveryEventRecord struct {
 	DeliveredAt    *time.Time
 }
 
-// BillingEventRecord maps to the billing_events ClickHouse table.
-type BillingEventRecord struct {
+// UsageEventRecord maps to the usage_events ClickHouse table.
+type UsageEventRecord struct {
 	Timestamp time.Time
 	OrgID     string
 	ProjectID string
@@ -146,6 +154,11 @@ type BillingEventRecord struct {
 }
 
 const (
+	// defaultFlushTimeout bounds one periodic insert; defaultFinalFlushTimeout
+	// bounds the last one, which Stop and the shutdown wait for.
+	defaultFlushTimeout      = 15 * time.Second
+	defaultFinalFlushTimeout = 10 * time.Second
+
 	// maxFlushRetries is the maximum number of consecutive flush failures before
 	// a batch is dropped to prevent unbounded growth.
 	maxFlushRetries = 2
@@ -155,6 +168,18 @@ const (
 	// exporter from large event metadata or failure messages.
 	defaultMaxBufferBytes = 16 << 20
 )
+
+// The reasons a record is dropped, as the attribute of the drop counter. The
+// options are built once so that counting a drop allocates nothing.
+var (
+	dropOverflow    = dropReason("overflow")
+	dropOversize    = dropReason("oversize")
+	dropFlushFailed = dropReason("flush_failed")
+)
+
+func dropReason(reason string) []metric.AddOption {
+	return []metric.AddOption{metric.WithAttributeSet(attribute.NewSet(attribute.String("reason", reason)))}
+}
 
 // ExporterMetrics holds optional OTel counters for exporter observability.
 type ExporterMetrics struct {
@@ -170,14 +195,22 @@ type Exporter struct {
 	metrics *ExporterMetrics
 
 	mu                  sync.Mutex
-	pending             []any // buffered records
-	pendingBytes        int
+	queue               recordRing
 	consecutiveFailures int
-	stopping            atomic.Bool
-	stopOnce            sync.Once
-	stopCh              chan struct{}
-	done                chan struct{}
+	// unreportedDrops counts drops since the last flush logged them.
+	unreportedDrops atomic.Int64
+	stopping        atomic.Bool
+	stopOnce        sync.Once
+	stopCh          chan struct{}
+	// loop holds the flush loop from Start on. It is nil before.
+	loop *tick.Scope
+
+	// flushTimeout and finalFlushTimeout override the defaults when set.
+	flushTimeout      time.Duration
+	finalFlushTimeout time.Duration
 }
+
+const defaultFlushInterval = 5 * time.Second
 
 // NewExporter creates a new async exporter. Returns nil if client is nil or disabled.
 func NewExporter(client *Client, config ExporterConfig, logger *slog.Logger) *Exporter {
@@ -188,7 +221,7 @@ func NewExporter(client *Client, config ExporterConfig, logger *slog.Logger) *Ex
 		config.BatchSize = 1000
 	}
 	if config.FlushInterval <= 0 {
-		config.FlushInterval = 5 * time.Second
+		config.FlushInterval = defaultFlushInterval
 	}
 	if config.MaxBufferBytes <= 0 {
 		config.MaxBufferBytes = defaultMaxBufferBytes
@@ -196,18 +229,11 @@ func NewExporter(client *Client, config ExporterConfig, logger *slog.Logger) *Ex
 	if logger == nil {
 		logger = slog.Default()
 	}
-	// done is initialized as a closed channel so that Stop() without Start()
-	// does not block forever waiting for a goroutine that was never launched.
-	done := make(chan struct{})
-	close(done)
-
 	return &Exporter{
-		client:  client,
-		config:  config,
-		logger:  logger,
-		pending: make([]any, 0, config.BatchSize),
-		stopCh:  make(chan struct{}),
-		done:    done,
+		client: client,
+		config: config,
+		logger: logger,
+		stopCh: make(chan struct{}),
 	}
 }
 
@@ -220,79 +246,50 @@ func (e *Exporter) WithMetrics(m *ExporterMetrics) *Exporter {
 	return e
 }
 
-// Enqueue adds a record to the export buffer. Safe for concurrent use.
-// Returns false if the exporter is stopping or the record is too large to
-// retain within the byte-size buffer cap.
+// Enqueue adds a record to the export buffer, dropping the oldest records when
+// the buffer is at its cap. Safe for concurrent use. Returns false if the
+// exporter is stopping or the record is too large to retain within the
+// byte-size buffer cap.
 func (e *Exporter) Enqueue(record any) bool {
 	if e == nil || e.stopping.Load() {
 		return false
 	}
-	recordBytes := estimateRecordBytes(record)
-	maxBufferBytes := e.maxBufferBytes()
-	if recordBytes > maxBufferBytes {
-		e.logger.Warn("clickhouse exporter record exceeds byte buffer cap, dropped record", "bytes", recordBytes, "max_bytes", maxBufferBytes)
-		if e.metrics != nil && e.metrics.DroppedRecords != nil {
-			e.metrics.DroppedRecords.Add(context.Background(), 1)
-		}
+	size := estimateRecordBytes(record)
+	if size > e.maxBufferBytes() {
+		e.countDropped(dropOversize, 1)
 		return false
 	}
+
 	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	e.pending = append(e.pending, record)
-	e.pendingBytes += recordBytes
-
-	if dropped := e.trimPendingOldestLocked(); dropped > 0 {
-		e.logger.Warn(
-			"clickhouse exporter buffer overflow, dropped oldest records",
-			"dropped", dropped,
-			"pending_bytes", e.pendingBytes,
-			"max_bytes", e.maxBufferBytes(),
-		)
-		if e.metrics != nil && e.metrics.DroppedRecords != nil {
-			e.metrics.DroppedRecords.Add(context.Background(), int64(dropped))
-		}
+	e.queue.pushBack(queuedRecord{record: record, size: size})
+	dropped := 0
+	for e.overCapLocked() {
+		e.queue.popFront()
+		dropped++
 	}
+	e.mu.Unlock()
+
+	e.countDropped(dropOverflow, dropped)
 	return true
 }
 
-// Start begins the background flush loop.
+// Start begins the background flush loop. Only the first call starts one.
 func (e *Exporter) Start(ctx context.Context) {
-	if e == nil {
+	if e == nil || e.loop != nil {
 		return
 	}
-	// Replace the pre-closed done channel with a fresh one so Stop() can
-	// wait for the goroutine to finish.
-	e.done = make(chan struct{})
-	var wg conc.WaitGroup
-	wg.Go(func() {
-		defer close(e.done)
-		defer func() {
-			if r := recover(); r != nil {
-				slog.Error("clickhouse exporter panic recovered", "panic", r)
-			}
-		}()
-		ticker := time.NewTicker(e.config.FlushInterval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				e.flush(ctx)
-			case <-e.stopCh:
-				e.flush(ctx) // Final flush.
-				return
-			case <-ctx.Done():
-				e.flush(context.Background()) // Use background ctx for final flush.
-				return
-			}
-		}
+	// The loop watches ctx itself and flushes once more after it ended, so its scope must not end
+	// with ctx.
+	e.loop = tick.Open(context.WithoutCancel(ctx), 1)
+	e.loop.Go("clickhouse exporter", func(context.Context) (tick.None, error) {
+		e.run(ctx)
+		return tick.None{}, nil
 	})
 }
 
 // Stop signals the exporter to flush remaining records and shut down.
 // Records enqueued after Stop() returns are silently dropped.
-// Safe to call multiple times; subsequent calls are no-ops.
+// Safe to call multiple times, and without Start; each call waits for the loop.
 func (e *Exporter) Stop() {
 	if e == nil {
 		return
@@ -301,55 +298,171 @@ func (e *Exporter) Stop() {
 		e.stopping.Store(true)
 		close(e.stopCh)
 	})
-	<-e.done
-}
-
-func (e *Exporter) flush(ctx context.Context) {
-	e.mu.Lock()
-	if len(e.pending) == 0 {
-		e.mu.Unlock()
+	if e.loop == nil {
 		return
 	}
-	batch := e.pending
-	batchBytes := e.pendingBytes
-	e.pending = make([]any, 0, e.config.BatchSize)
-	e.pendingBytes = 0
-	e.mu.Unlock()
+	// The timeout of the last flush bounds this wait.
+	if err := e.loop.Close(context.Background()); err != nil {
+		e.logger.Error("clickhouse exporter loop failed", "error", err)
+	}
+}
 
-	if err := e.insertBatch(ctx, batch); err != nil {
+// PendingCount returns the number of records waiting to be flushed.
+func (e *Exporter) PendingCount() int {
+	if e == nil {
+		return 0
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.queue.count
+}
+
+// PendingSnapshot returns a copy of queued records for diagnostics and tests.
+func (e *Exporter) PendingSnapshot() []any {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.queue.records()
+}
+
+// run flushes until ctx ends or Stop is called, and then once more. A flush that panics loses its
+// batch and not the loop.
+func (e *Exporter) run(ctx context.Context) {
+	ticker := time.NewTicker(e.config.FlushInterval)
+	defer ticker.Stop()
+
+	flush := func(ctx context.Context, timeout time.Duration) {
+		telemetry.RunRecovered("clickhouse exporter", func() { e.flushWithin(ctx, timeout) })
+	}
+	for {
+		select {
+		case <-ticker.C:
+			flush(ctx, e.flushTimeoutOrDefault())
+		case <-e.stopCh:
+			// ctx can have ended in the same moment, and must not fail the last flush.
+			flush(context.WithoutCancel(ctx), e.finalFlushTimeoutOrDefault())
+			return
+		case <-ctx.Done():
+			flush(context.WithoutCancel(ctx), e.finalFlushTimeoutOrDefault())
+			return
+		}
+	}
+}
+
+// countDropped counts dropped records. It does not log: while ClickHouse is
+// stalled every Enqueue drops, so the next flush reports the total once.
+func (e *Exporter) countDropped(reason []metric.AddOption, n int) {
+	if n == 0 {
+		return
+	}
+	e.unreportedDrops.Add(int64(n))
+	if e.metrics != nil && e.metrics.DroppedRecords != nil {
+		e.metrics.DroppedRecords.Add(context.Background(), int64(n), reason...)
+	}
+}
+
+func (e *Exporter) logDropped() {
+	if n := e.unreportedDrops.Swap(0); n > 0 {
+		e.logger.Warn("clickhouse exporter dropped records",
+			"dropped", n,
+			"max_records", e.maxBufferRecords(),
+			"max_bytes", e.maxBufferBytes(),
+		)
+	}
+}
+
+// flush sends the buffered records within the periodic flush timeout.
+func (e *Exporter) flush(ctx context.Context) { e.flushWithin(ctx, e.flushTimeoutOrDefault()) }
+
+func (e *Exporter) flushTimeoutOrDefault() time.Duration {
+	if e.flushTimeout > 0 {
+		return e.flushTimeout
+	}
+	return defaultFlushTimeout
+}
+
+func (e *Exporter) finalFlushTimeoutOrDefault() time.Duration {
+	if e.finalFlushTimeout > 0 {
+		return e.finalFlushTimeout
+	}
+	return defaultFinalFlushTimeout
+}
+
+// flushWithin sends the buffered records and gives the insert at most timeout.
+// ClickHouse is never required for correctness, so a stalled server must cost
+// this loop one timeout and must never hold Stop, and so the shutdown, open.
+func (e *Exporter) flushWithin(ctx context.Context, timeout time.Duration) {
+	e.logDropped()
+
+	e.mu.Lock()
+	taken := e.queue
+	if taken.count > 0 {
+		e.queue = recordRing{}
+	}
+	e.mu.Unlock()
+	if taken.count == 0 {
+		return
+	}
+
+	batch := taken.records()
+	flushCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	err := e.client.EnsureSchema(flushCtx)
+	if err == nil {
+		err = e.insertBatch(flushCtx, batch)
+	}
+	if err != nil {
 		e.logger.Error("clickhouse exporter flush failed", "count", len(batch), "error", err)
 		if e.metrics != nil && e.metrics.FlushFailures != nil {
 			e.metrics.FlushFailures.Add(ctx, 1)
 		}
-		e.mu.Lock()
-		e.consecutiveFailures++
-		if e.consecutiveFailures <= maxFlushRetries {
-			combined := append(batch, e.pending...) //nolint:gocritic // intentional prepend of failed batch
-			e.pendingBytes += batchBytes
-			e.pending = combined
-			dropped := e.trimPendingNewestLocked()
-			e.logger.Warn(
-				"clickhouse requeued failed batch",
-				"attempt", e.consecutiveFailures,
-				"dropped", dropped,
-				"pending_bytes", e.pendingBytes,
-				"max_bytes", e.maxBufferBytes(),
-			)
-			if dropped > 0 && e.metrics != nil && e.metrics.DroppedRecords != nil {
-				e.metrics.DroppedRecords.Add(ctx, int64(dropped))
-			}
-		} else {
-			e.logger.Error("clickhouse dropping batch after max retries", "dropped", len(batch))
-			if e.metrics != nil && e.metrics.DroppedRecords != nil {
-				e.metrics.DroppedRecords.Add(ctx, int64(len(batch)))
-			}
-		}
-		e.mu.Unlock()
+		e.retryOrDrop(taken) //nolint:contextcheck // a drop is counted even when the flush context ended
 		return
 	}
 	e.mu.Lock()
 	e.consecutiveFailures = 0
 	e.mu.Unlock()
+}
+
+// retryOrDrop requeues a batch that failed to insert, until it has failed too
+// often in a row.
+func (e *Exporter) retryOrDrop(failed recordRing) {
+	e.mu.Lock()
+	e.consecutiveFailures++
+	attempt := e.consecutiveFailures
+	if attempt > maxFlushRetries {
+		e.mu.Unlock()
+		e.logger.Error("clickhouse dropping batch after max retries", "dropped", failed.count)
+		e.countDropped(dropFlushFailed, failed.count)
+		return
+	}
+	dropped := e.requeueLocked(failed)
+	e.mu.Unlock()
+
+	e.logger.Warn("clickhouse requeued failed batch", "attempt", attempt, "dropped", dropped)
+	e.countDropped(dropOverflow, dropped)
+}
+
+// requeueLocked puts a failed batch back ahead of what arrived during its
+// flush, and drops the newest records until the bounds hold, so the batch keeps
+// its place for the retry.
+func (e *Exporter) requeueLocked(failed recordRing) int {
+	for e.queue.count > 0 {
+		failed.pushBack(e.queue.popFront())
+	}
+	e.queue = failed
+	dropped := 0
+	for e.overCapLocked() {
+		e.queue.popBack()
+		dropped++
+	}
+	return dropped
+}
+
+func (e *Exporter) overCapLocked() bool {
+	return e.queue.count > 0 && (e.queue.count > e.maxBufferRecords() || e.queue.bytes > e.maxBufferBytes())
 }
 
 func (e *Exporter) maxBufferRecords() int {
@@ -359,120 +472,16 @@ func (e *Exporter) maxBufferRecords() int {
 	return e.config.BatchSize * 10
 }
 
-func (e *Exporter) maxBufferBytes() int {
-	if e == nil || e.config.MaxBufferBytes <= 0 {
-		return defaultMaxBufferBytes
-	}
-	return e.config.MaxBufferBytes
-}
-
-func (e *Exporter) trimPendingOldestLocked() int {
-	return e.trimPendingLocked(true)
-}
-
-func (e *Exporter) trimPendingNewestLocked() int {
-	return e.trimPendingLocked(false)
-}
-
-func (e *Exporter) trimPendingLocked(dropOldest bool) int {
-	maxRecords := e.maxBufferRecords()
-	maxBytes := e.maxBufferBytes()
-	dropped := 0
-	for len(e.pending) > 0 && (len(e.pending) > maxRecords || e.pendingBytes > maxBytes) {
-		dropIndex := len(e.pending) - 1
-		if dropOldest {
-			dropIndex = 0
-		}
-		e.pendingBytes -= estimateRecordBytes(e.pending[dropIndex])
-		if e.pendingBytes < 0 {
-			e.pendingBytes = 0
-		}
-		e.pending = append(e.pending[:dropIndex], e.pending[dropIndex+1:]...)
-		dropped++
-	}
-	if dropped > 0 {
-		kept := make([]any, len(e.pending))
-		copy(kept, e.pending)
-		e.pending = kept
-	}
-	return dropped
-}
-
-func estimateRecordsBytes(records []any) int {
-	total := 0
-	for _, record := range records {
-		total += estimateRecordBytes(record)
-	}
-	return total
-}
-
-func estimateRecordBytes(record any) int {
-	return estimateRecordValueBytes(reflect.ValueOf(record)) + 64
-}
-
-func estimateRecordValueBytes(v reflect.Value) int {
-	if !v.IsValid() {
-		return 0
-	}
-	if v.Type() == reflect.TypeFor[time.Time]() {
-		return 24
-	}
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Interface:
-		if v.IsNil() {
-			return 8
-		}
-		return 8 + estimateRecordValueBytes(v.Elem())
-	case reflect.String:
-		return v.Len()
-	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return 8
-	case reflect.Struct:
-		size := 0
-		for _, field := range v.Fields() {
-			size += estimateRecordValueBytes(field)
-		}
-		return size
-	case reflect.Slice, reflect.Array:
-		size := 0
-		for i := range v.Len() {
-			size += estimateRecordValueBytes(v.Index(i))
-		}
-		return size
-	default:
-		return 16
-	}
-}
-
-// insertBatch writes a batch of records to ClickHouse, grouped by record type.
-func (e *Exporter) insertBatch(ctx context.Context, batch []any) error {
-	if len(batch) == 0 || e.client == nil {
-		return nil
-	}
-
-	records := exportRecordBatch{}
-	for _, rec := range batch {
-		records.add(e.logger, rec)
-	}
-
-	if err := records.insert(ctx, e); err != nil {
-		return err
-	}
-	records.logFlush(e.logger)
-	return nil
-}
-
 type exportRecordBatch struct {
 	events            []RunEventRecord
 	analytics         []RunAnalyticsRecord
-	approvals         []WorkflowApprovalEventRecord
+	approvals         []PipelineApprovalEventRecord
 	jobMeta           []JobMetadataRecord
 	webhookDeliveries []WebhookDeliveryEventRecord
-	workflowRuns      []WorkflowRunAnalyticsRecord
-	workflowSteps     []WorkflowStepAnalyticsRecord
+	pipelineRuns      []PipelineRunAnalyticsRecord
+	pipelineSteps     []PipelineStepAnalyticsRecord
 	eventTriggers     []EventTriggerEventRecord
-	billing           []BillingEventRecord
+	usage             []UsageEventRecord
 }
 
 func (b *exportRecordBatch) add(logger *slog.Logger, rec any) {
@@ -481,45 +490,46 @@ func (b *exportRecordBatch) add(logger *slog.Logger, rec any) {
 		b.events = append(b.events, sanitizeRunEventRecord(r))
 	case RunAnalyticsRecord:
 		b.analytics = append(b.analytics, r)
-	case WorkflowApprovalEventRecord:
+	case PipelineApprovalEventRecord:
 		b.approvals = append(b.approvals, r)
 	case JobMetadataRecord:
 		b.jobMeta = append(b.jobMeta, r)
 	case WebhookDeliveryEventRecord:
 		b.webhookDeliveries = append(b.webhookDeliveries, sanitizeWebhookDeliveryEventRecord(r))
-	case WorkflowRunAnalyticsRecord:
-		b.workflowRuns = append(b.workflowRuns, r)
-	case WorkflowStepAnalyticsRecord:
-		b.workflowSteps = append(b.workflowSteps, r)
+	case PipelineRunAnalyticsRecord:
+		b.pipelineRuns = append(b.pipelineRuns, r)
+	case PipelineStepAnalyticsRecord:
+		b.pipelineSteps = append(b.pipelineSteps, r)
 	case EventTriggerEventRecord:
 		b.eventTriggers = append(b.eventTriggers, r)
-	case BillingEventRecord:
-		b.billing = append(b.billing, r)
+	case UsageEventRecord:
+		b.usage = append(b.usage, r)
 	default:
 		logger.Warn("clickhouse exporter: unknown record type", "type", fmt.Sprintf("%T", rec))
 	}
 }
 
-func (b *exportRecordBatch) insert(ctx context.Context, e *Exporter) error {
+func (b *exportRecordBatch) insert(ctx context.Context, e *Exporter, insertedAt time.Time) error {
 	var errs []error
-	errs = appendBatchInsertError(ctx, errs, "run_events", b.events, e.insertRunEvents)
-	errs = appendBatchInsertError(ctx, errs, "run_analytics", b.analytics, e.insertRunAnalytics)
-	errs = appendBatchInsertError(ctx, errs, "workflow_approval_events", b.approvals, e.insertWorkflowApprovalEvents)
+	errs = appendBatchInsertError(ctx, errs, tableRunEvents, b.events, at(insertedAt, e.insertRunEvents))
+	errs = appendBatchInsertError(ctx, errs, tableRunAnalytics, b.analytics, at(insertedAt, e.insertRunAnalytics))
+	errs = appendBatchInsertError(ctx, errs, tablePipelineApprovals, b.approvals, at(insertedAt, e.insertPipelineApprovalEvents))
 	errs = appendBatchInsertError(ctx, errs, "job_metadata", b.jobMeta, e.insertJobMetadata)
 	errs = appendBatchInsertError(ctx, errs, "webhook_delivery_events", b.webhookDeliveries, e.insertWebhookDeliveryEvents)
-	errs = appendBatchInsertError(ctx, errs, "workflow_run_analytics", b.workflowRuns, e.insertWorkflowRunAnalytics)
-	errs = appendBatchInsertError(ctx, errs, "workflow_step_analytics", b.workflowSteps, e.insertWorkflowStepAnalytics)
-	errs = appendBatchInsertError(ctx, errs, "event_trigger_events", b.eventTriggers, e.insertEventTriggerEvents)
-	errs = appendBatchInsertError(ctx, errs, "billing_events", b.billing, e.insertBillingEvents)
+	errs = appendBatchInsertError(ctx, errs, tablePipelineRuns, b.pipelineRuns, at(insertedAt, e.insertPipelineRunAnalytics))
+	errs = appendBatchInsertError(ctx, errs, tablePipelineSteps, b.pipelineSteps, at(insertedAt, e.insertPipelineStepAnalytics))
+	errs = appendBatchInsertError(ctx, errs, tableEventTriggers, b.eventTriggers, at(insertedAt, e.insertEventTriggerEvents))
+	errs = appendBatchInsertError(ctx, errs, tableUsageEvents, b.usage, e.insertUsageEvents)
 
 	if len(errs) > 0 {
-		msgs := make([]string, len(errs))
-		for i, err := range errs {
-			msgs[i] = err.Error()
-		}
-		return fmt.Errorf("batch insert errors: %s", strings.Join(msgs, "; "))
+		return fmt.Errorf("batch insert errors: %w", errors.Join(errs...))
 	}
 	return nil
+}
+
+// at gives an insert the time its rows are filed under.
+func at[T any](insertedAt time.Time, insert func(context.Context, time.Time, []T) error) func(context.Context, []T) error {
+	return func(ctx context.Context, records []T) error { return insert(ctx, insertedAt, records) }
 }
 
 func appendBatchInsertError[T any](
@@ -545,56 +555,87 @@ func (b *exportRecordBatch) logFlush(logger *slog.Logger) {
 		"approvals", len(b.approvals),
 		"job_metadata", len(b.jobMeta),
 		"webhook_deliveries", len(b.webhookDeliveries),
-		"workflow_runs", len(b.workflowRuns),
-		"workflow_steps", len(b.workflowSteps),
+		"pipeline_runs", len(b.pipelineRuns),
+		"pipeline_steps", len(b.pipelineSteps),
 		"event_triggers", len(b.eventTriggers),
-		"billing_events", len(b.billing),
+		"usage_events", len(b.usage),
 	)
 }
 
-func (e *Exporter) insertRunEvents(ctx context.Context, records []RunEventRecord) error {
+func (e *Exporter) maxBufferBytes() int {
+	if e == nil || e.config.MaxBufferBytes <= 0 {
+		return defaultMaxBufferBytes
+	}
+	return e.config.MaxBufferBytes
+}
+
+// insertBatch writes a batch of records to ClickHouse, grouped by record type.
+func (e *Exporter) insertBatch(ctx context.Context, batch []any) error {
+	return e.insertBatchAt(ctx, time.Now(), batch)
+}
+
+func (e *Exporter) insertBatchAt(ctx context.Context, insertedAt time.Time, batch []any) error {
+	if len(batch) == 0 || e.client == nil {
+		return nil
+	}
+
+	records := exportRecordBatch{}
+	for _, rec := range batch {
+		records.add(e.logger, rec)
+	}
+
+	if err := records.insert(ctx, e, insertedAt); err != nil {
+		return err
+	}
+	records.logFlush(e.logger)
+	return nil
+}
+
+func (e *Exporter) insertRunEvents(ctx context.Context, insertedAt time.Time, records []RunEventRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	query := "INSERT INTO run_events (event_id, run_id, project_id, environment_id, job_id, event_type, level, message_class, metadata_redacted, created_at, inserted_at) VALUES "
+	placeholders := make([]string, len(records))
+	args := make([]any, 0, len(records)*11)
+
+	for i := range records {
+		r := sanitizeRunEventRecord(records[i])
+		placeholders[i] = row
+		args = append(args, r.EventID, r.RunID, r.ProjectID, r.EnvironmentID, r.JobID, r.EventType, r.Level, r.Message, r.Metadata, r.CreatedAt, insertedAt)
+	}
+
+	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
+}
+
+func (e *Exporter) insertRunAnalytics(ctx context.Context, insertedAt time.Time, records []RunAnalyticsRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	query := "INSERT INTO run_analytics " +
+		"(run_id, job_id, project_id, environment_id, status, dispatch_mode, attempt, duration_ms, queue_wait_ms, " +
+		"cost_microusd, compute_cost_microusd, triggered_by, tags, job_version_id, created_at, started_at, finished_at, inserted_at) VALUES "
+	placeholders := make([]string, len(records))
+	args := make([]any, 0, len(records)*18)
+
+	for i := range records {
+		r := &records[i]
+		placeholders[i] = row
+		args = append(args, r.RunID, r.JobID, r.ProjectID, r.EnvironmentID, r.Status, r.DispatchMode,
+			r.Attempt, r.DurationMs, r.QueueWaitMs, r.CostMicrousd, r.ComputeCostMicrousd, r.TriggeredBy,
+			r.Tags, r.JobVersionID, r.CreatedAt, r.StartedAt, r.FinishedAt, insertedAt)
+	}
+
+	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
+}
+
+func (e *Exporter) insertPipelineApprovalEvents(ctx context.Context, insertedAt time.Time, records []PipelineApprovalEventRecord) error {
 	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO run_events (event_id, run_id, project_id, job_id, event_type, level, message_class, metadata_redacted, created_at) VALUES "
+	query := "INSERT INTO pipeline_approval_events (approval_id, pipeline_run_id, step_run_id, project_id, environment_id, status, requested_at, approved_at, inserted_at) VALUES "
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*9)
 
-	for i, r := range records {
-		r = sanitizeRunEventRecord(r)
+	for i := range records {
+		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.EventID, r.RunID, r.ProjectID, r.JobID, r.EventType, r.Level, r.Message, r.Metadata, r.CreatedAt)
-	}
-
-	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
-}
-
-func (e *Exporter) insertRunAnalytics(ctx context.Context, records []RunAnalyticsRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO run_analytics " +
-		"(run_id, job_id, project_id, status, execution_mode, attempt, duration_ms, queue_wait_ms, " +
-		"cost_microusd, compute_cost_microusd, triggered_by, tags, job_version_id, created_at, started_at, finished_at) VALUES "
-	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*16)
-
-	for i, r := range records {
-		placeholders[i] = row
-		args = append(args, r.RunID, r.JobID, r.ProjectID, r.Status, r.ExecutionMode,
-			r.Attempt, r.DurationMs, r.QueueWaitMs, r.CostMicrousd, r.ComputeCostMicrousd, r.TriggeredBy,
-			r.Tags, r.JobVersionID, r.CreatedAt, r.StartedAt, r.FinishedAt)
-	}
-
-	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
-}
-
-func (e *Exporter) insertWorkflowApprovalEvents(ctx context.Context, records []WorkflowApprovalEventRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO workflow_approval_events (approval_id, workflow_run_id, step_run_id, project_id, status, requested_at, approved_at) VALUES "
-	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*7)
-
-	for i, r := range records {
-		placeholders[i] = row
-		args = append(args, r.ApprovalID, r.WorkflowRunID, r.StepRunID, r.ProjectID,
-			r.Status, r.RequestedAt, r.ApprovedAt)
+		args = append(args, r.ApprovalID, r.PipelineRunID, r.StepRunID, r.ProjectID, r.EnvironmentID,
+			r.Status, r.RequestedAt, r.ApprovedAt, insertedAt)
 	}
 
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
@@ -614,80 +655,52 @@ func (e *Exporter) insertJobMetadata(ctx context.Context, records []JobMetadataR
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertEventTriggerEvents(ctx context.Context, records []EventTriggerEventRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?)"
+func (e *Exporter) insertEventTriggerEvents(ctx context.Context, insertedAt time.Time, records []EventTriggerEventRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 	query := "INSERT INTO event_trigger_events " +
-		"(trigger_id, event_key, project_id, source_type, status, timeout_secs, wait_duration_ms, created_at, received_at) VALUES "
+		"(trigger_id, event_key, project_id, environment_id, source_type, status, timeout_secs, wait_duration_ms, created_at, received_at, inserted_at) VALUES "
 	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*9)
+	args := make([]any, 0, len(records)*11)
 
-	for i, r := range records {
+	for i := range records {
+		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.TriggerID, r.EventKey, r.ProjectID, r.SourceType,
-			r.Status, r.TimeoutSecs, r.WaitDurationMs, r.CreatedAt, r.ReceivedAt)
+		args = append(args, r.TriggerID, r.EventKey, r.ProjectID, r.EnvironmentID, r.SourceType,
+			r.Status, r.TimeoutSecs, r.WaitDurationMs, r.CreatedAt, r.ReceivedAt, insertedAt)
 	}
 
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertWorkflowRunAnalytics(ctx context.Context, records []WorkflowRunAnalyticsRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO workflow_run_analytics " +
-		"(workflow_run_id, workflow_id, project_id, status, triggered_by, step_count, duration_ms, created_at, started_at, finished_at) VALUES "
-	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*10)
-
-	for i, r := range records {
-		placeholders[i] = row
-		args = append(args, r.WorkflowRunID, r.WorkflowID, r.ProjectID, r.Status, r.TriggeredBy,
-			r.StepCount, r.DurationMs, r.CreatedAt, r.StartedAt, r.FinishedAt)
-	}
-
-	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
-}
-
-func (e *Exporter) insertWorkflowStepAnalytics(ctx context.Context, records []WorkflowStepAnalyticsRecord) error {
+func (e *Exporter) insertPipelineRunAnalytics(ctx context.Context, insertedAt time.Time, records []PipelineRunAnalyticsRecord) error {
 	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO workflow_step_analytics " +
-		"(step_run_id, workflow_run_id, workflow_id, project_id, step_ref, status, duration_ms, attempt, error, created_at, started_at, finished_at) VALUES "
+	query := "INSERT INTO pipeline_run_analytics " +
+		"(pipeline_run_id, pipeline_id, project_id, environment_id, status, triggered_by, step_count, duration_ms, created_at, started_at, finished_at, inserted_at) VALUES "
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*12)
 
-	for i, r := range records {
+	for i := range records {
+		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.StepRunID, r.WorkflowRunID, r.WorkflowID, r.ProjectID, r.StepRef,
-			r.Status, r.DurationMs, r.Attempt, r.Error, r.CreatedAt, r.StartedAt, r.FinishedAt)
+		args = append(args, r.PipelineRunID, r.PipelineID, r.ProjectID, r.EnvironmentID, r.Status, r.TriggeredBy,
+			r.StepCount, r.DurationMs, r.CreatedAt, r.StartedAt, r.FinishedAt, insertedAt)
 	}
 
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertWebhookDeliveryEvents(ctx context.Context, records []WebhookDeliveryEventRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO webhook_delivery_events " +
-		"(delivery_id, run_id, job_id, project_id, webhook_host, status, attempts, last_status_code, duration_ms, event_type, created_at, delivered_at) VALUES "
+func (e *Exporter) insertPipelineStepAnalytics(ctx context.Context, insertedAt time.Time, records []PipelineStepAnalyticsRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	query := "INSERT INTO pipeline_step_analytics " +
+		"(step_run_id, pipeline_run_id, pipeline_id, project_id, environment_id, step_ref, status, duration_ms, attempt, error, created_at, started_at, finished_at, inserted_at) VALUES "
 	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*12)
+	args := make([]any, 0, len(records)*14)
 
-	for i, r := range records {
-		r = sanitizeWebhookDeliveryEventRecord(r)
+	for i := range records {
+		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.DeliveryID, r.RunID, r.JobID, r.ProjectID, r.WebhookURL,
-			r.Status, r.Attempts, r.LastStatusCode, r.DurationMs, r.EventType, r.CreatedAt, r.DeliveredAt)
-	}
-
-	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
-}
-
-func (e *Exporter) insertBillingEvents(ctx context.Context, records []BillingEventRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO billing_events (timestamp, org_id, project_id, event_type, feature, plan_tier, details) VALUES "
-	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*7)
-
-	for i, r := range records {
-		placeholders[i] = row
-		args = append(args, r.Timestamp, r.OrgID, r.ProjectID, r.EventType, r.Feature, r.PlanTier, r.Details)
+		args = append(args, r.StepRunID, r.PipelineRunID, r.PipelineID, r.ProjectID, r.EnvironmentID, r.StepRef,
+			r.Status, r.DurationMs, r.Attempt, r.Error, r.CreatedAt, r.StartedAt, r.FinishedAt, insertedAt)
 	}
 
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
@@ -736,24 +749,33 @@ func sanitizeWebhookDeliveryEventRecord(r WebhookDeliveryEventRecord) WebhookDel
 	return r
 }
 
-// PendingCount returns the number of records waiting to be flushed.
-func (e *Exporter) PendingCount() int {
-	if e == nil {
-		return 0
+func (e *Exporter) insertWebhookDeliveryEvents(ctx context.Context, records []WebhookDeliveryEventRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	query := "INSERT INTO webhook_delivery_events " +
+		"(delivery_id, run_id, job_id, project_id, webhook_host, status, attempts, last_status_code, duration_ms, event_type, created_at, delivered_at) VALUES "
+	placeholders := make([]string, len(records))
+	args := make([]any, 0, len(records)*12)
+
+	for i := range records {
+		r := sanitizeWebhookDeliveryEventRecord(records[i])
+		placeholders[i] = row
+		args = append(args, r.DeliveryID, r.RunID, r.JobID, r.ProjectID, r.WebhookURL,
+			r.Status, r.Attempts, r.LastStatusCode, r.DurationMs, r.EventType, r.CreatedAt, r.DeliveredAt)
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return len(e.pending)
+
+	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-// PendingSnapshot returns a copy of queued records for diagnostics and tests.
-func (e *Exporter) PendingSnapshot() []any {
-	if e == nil {
-		return nil
+func (e *Exporter) insertUsageEvents(ctx context.Context, records []UsageEventRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?)"
+	query := "INSERT INTO usage_events (timestamp, org_id, project_id, event_type, feature, plan_tier, details) VALUES "
+	placeholders := make([]string, len(records))
+	args := make([]any, 0, len(records)*7)
+
+	for i, r := range records {
+		placeholders[i] = row
+		args = append(args, r.Timestamp, r.OrgID, r.ProjectID, r.EventType, r.Feature, r.PlanTier, r.Details)
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	out := make([]any, len(e.pending))
-	copy(out, e.pending)
-	return out
+
+	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }

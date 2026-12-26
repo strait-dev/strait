@@ -8,13 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestUnmarshalYAML_NormalSize_Passes(t *testing.T) {
+func TestUnmarshalYAML_NormalSize_Passes_BUN029(t *testing.T) {
 	t.Parallel()
 
-	yaml := `version: "1"
-jobs:
-  - name: test-job
-    endpoint_url: https://example.com/webhook
+	yaml := `version: "2"
+resources:
+  jobs:
+    - name: test-job
+      endpoint_url: https://example.com/webhook
 `
 	_, err := UnmarshalYAML([]byte(yaml))
 	require.NoError(t, err)
@@ -24,11 +25,12 @@ func TestUnmarshalYAML_AtMaxSize_Passes(t *testing.T) {
 	t.Parallel()
 
 	// Create YAML just at the 1MB boundary.
-	header := `version: "1"
-jobs:
-  - name: test-job
-    endpoint_url: https://example.com/webhook
-    description: "`
+	header := `version: "2"
+resources:
+  jobs:
+    - name: test-job
+      endpoint_url: https://example.com/webhook
+      description: "`
 	footer := `"
 `
 	padding := strings.Repeat("x", maxBundleYAMLSize-len(header)-len(footer))
@@ -36,11 +38,8 @@ jobs:
 
 	require.LessOrEqual(t, len(yaml), maxBundleYAMLSize)
 
-	// Should not error on size (may error on content, but that's fine).
 	_, err := UnmarshalYAML([]byte(yaml))
-	if err != nil {
-		assert.NotContains(t, err.Error(), "exceeds maximum size")
-	}
+	require.NoError(t, err)
 }
 
 func TestUnmarshalYAML_OverMaxSize_Rejected(t *testing.T) {
@@ -56,14 +55,14 @@ func TestUnmarshalYAML_OverMaxSize_Rejected(t *testing.T) {
 	assert.Contains(t, err.Error(), "exceeds maximum size")
 }
 
-func FuzzUnmarshalYAML(f *testing.F) {
-	f.Add([]byte(`version: "1"`))
+func FuzzUnmarshalYAML_BUN031(f *testing.F) {
+	f.Add([]byte(`version: "2"`))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(``))
 	f.Add([]byte(`invalid yaml: [`))
 	f.Add([]byte(`version: "99"`))
 
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		// Should never panic regardless of input.
 		_, _ = UnmarshalYAML(data)
 	})

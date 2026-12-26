@@ -8,17 +8,17 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@strait/ui/components/alert-dialog";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+} from "@setluca/ui/components/alert-dialog";
+import { Badge } from "@setluca/ui/components/badge";
+import { Button } from "@setluca/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@strait/ui/components/dropdown-menu";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/dropdown-menu";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useState } from "react";
 import { useUpdateMemberRole } from "@/hooks/auth/use-member";
 import { CheckIcon } from "@/lib/icons";
@@ -75,7 +75,9 @@ const ChangeRoleDropdown = ({
       toast.success(`Role updated to ${role}.`);
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to update role."
+        error instanceof Error
+          ? error.message
+          : "Unable to update role. Try again."
       );
     }
   };
@@ -87,17 +89,23 @@ const ChangeRoleDropdown = ({
         role: "owner",
         organizationId,
       });
-      toast.success("Ownership transferred successfully.");
+      toast.success("Ownership transferred.");
       setOwnerConfirmOpen(false);
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : "Failed to transfer ownership."
+        error instanceof Error
+          ? error.message
+          : "Unable to transfer ownership. Try again."
       );
     }
   };
 
   if (disabled) {
-    return <Badge variant={roleBadgeVariant(currentRole)}>{currentRole}</Badge>;
+    return (
+      <Badge className="capitalize" variant={roleBadgeVariant(currentRole)}>
+        {currentRole}
+      </Badge>
+    );
   }
 
   return (
@@ -107,7 +115,7 @@ const ChangeRoleDropdown = ({
           disabled={isUpdating}
           render={<Button size="xs" variant="ghost" />}
         >
-          <Badge variant={roleBadgeVariant(currentRole)}>
+          <Badge className="capitalize" variant={roleBadgeVariant(currentRole)}>
             {isUpdating ? <Spinner size="xs" /> : currentRole}
           </Badge>
         </DropdownMenuTrigger>

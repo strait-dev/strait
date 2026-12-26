@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestEndpointHealthScore_HealthLevel_Boundaries(t *testing.T) {
+func TestEndpointHealthScore_HealthLevel_Boundaries_INS037(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		score float64
@@ -29,14 +29,6 @@ func TestEndpointHealthScore_HealthLevel_Boundaries(t *testing.T) {
 	}
 }
 
-func TestTriggerJobCompletion_Constant(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t,
-		"job_completion",
-
-		TriggerJobCompletion)
-}
-
 func TestSLOMetricConstants_Values(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t,
@@ -56,12 +48,10 @@ func TestSLOMetricConstants_Values(t *testing.T) {
 func TestJobSLOStatus_NilEvaluation(t *testing.T) {
 	t.Parallel()
 	status := JobSLOStatus{
-		JobSLO: JobSLO{
-			ID:          "slo-1",
-			Metric:      SLOMetricSuccessRate,
-			Target:      0.99,
-			WindowHours: 24,
-		},
+		ID:          "slo-1",
+		Metric:      SLOMetricSuccessRate,
+		Target:      0.99,
+		WindowHours: 24,
 	}
 	assert.Nil(t, status.CurrentValue)
 	assert.Nil(t, status.BudgetRemaining)
@@ -72,11 +62,9 @@ func TestJobSLOStatus_WithEvaluation(t *testing.T) {
 	cv := 0.95
 	br := 0.6
 	status := JobSLOStatus{
-		JobSLO: JobSLO{
-			ID:     "slo-1",
-			Metric: SLOMetricP95LatencySecs,
-			Target: 2.0,
-		},
+		ID:              "slo-1",
+		Metric:          SLOMetricP95LatencySecs,
+		Target:          2.0,
 		CurrentValue:    &cv,
 		BudgetRemaining: &br,
 	}
@@ -103,7 +91,7 @@ func TestEndpointHealthScore_DefaultValues(t *testing.T) {
 		h.HealthLevel())
 }
 
-func TestJobSLO_ValidWindowHours(t *testing.T) {
+func TestJobSLO_ValidWindowHours_INS054(t *testing.T) {
 	t.Parallel()
 	valid := []int{24, 168, 720}
 	for _, w := range valid {

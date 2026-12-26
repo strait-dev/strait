@@ -3,7 +3,7 @@ import {
   Avatar,
   AvatarFallback,
   AvatarImage,
-} from "@strait/ui/components/avatar";
+} from "@setluca/ui/components/avatar";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -13,9 +13,9 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@strait/ui/components/dropdown-menu";
-import { SidebarMenuButton } from "@strait/ui/components/sidebar";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/dropdown-menu";
+import { SidebarMenuButton } from "@setluca/ui/components/sidebar";
+import { toast } from "@setluca/ui/components/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
@@ -93,9 +93,9 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
     })();
 
     toast.promise(switchPromise, {
-      loading: "Switching organization...",
-      success: "Organization switched successfully!",
-      error: "Error switching organization",
+      loading: "Switching organization…",
+      success: "Organization switched",
+      error: "Unable to switch organization. Try again.",
     });
 
     try {
@@ -118,20 +118,8 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
           onClick={() => setCreateDialogOpen(true)}
           size="lg"
         >
-          <Avatar className="size-10">
-            <AvatarFallback>
-              <HugeiconsIcon className="size-4" icon={PlusIcon} />
-            </AvatarFallback>
-          </Avatar>
-          <div className="grid flex-1 text-left text-sm leading-tight">
-            <span className="truncate font-normal">
-              Create first organization
-            </span>
-            <span className="truncate text-muted-foreground text-xs">
-              You don't have any organizations yet
-            </span>
-          </div>
-          <HugeiconsIcon className="ml-auto size-4" icon={UnfoldMoreIcon} />
+          <HugeiconsIcon aria-hidden="true" icon={PlusIcon} />
+          <span>Create an organization</span>
         </SidebarMenuButton>
         <CreateOrganizationDialog
           onClose={() => setCreateDialogOpen(false)}
@@ -153,38 +141,36 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
     <>
       <DropdownMenu onOpenChange={setDropdownOpen} open={dropdownOpen}>
         <DropdownMenuTrigger
-          render={<SidebarMenuButton className="w-full" size="lg" />}
+          render={
+            <SidebarMenuButton
+              className="w-full data-popup-open:bg-sidebar-accent"
+              size="lg"
+            />
+          }
         >
-          <Avatar className="size-10">
+          <Avatar className="size-6">
             {activeOrganization.logo ? (
               <AvatarImage src={activeOrganization.logo} />
             ) : null}
             <AvatarFallback>
-              <HugeiconsIcon className="size-4" icon={BuildingIcon} />
+              <HugeiconsIcon className="size-3.5" icon={BuildingIcon} />
             </AvatarFallback>
           </Avatar>
-
-          <div className="grid flex-1 text-left text-sm leading-tight">
-            <span className="truncate font-normal">
-              {activeOrganization.name}
-            </span>
-            <span className="truncate text-muted-foreground text-xs">
-              {activeOrganization.slug}
-            </span>
-          </div>
-
-          <HugeiconsIcon className="size-4" icon={UnfoldMoreIcon} />
+          <span className="min-w-0 flex-1 truncate">
+            {activeOrganization.name}
+          </span>
+          <HugeiconsIcon aria-hidden="true" icon={UnfoldMoreIcon} />
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
-          className="w-[--radix-dropdown-menu-trigger-width] min-w-56"
+          className="min-w-56"
           side="bottom"
           sideOffset={4}
         >
           <DropdownMenuGroup>
             <DropdownMenuLabel className="p-0 font-normal">
               <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
-                <Avatar className="size-10">
+                <Avatar className="size-8">
                   {activeOrganization.logo ? (
                     <AvatarImage src={activeOrganization.logo} />
                   ) : null}
@@ -194,7 +180,7 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
                 </Avatar>
 
                 <div className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-normal">
+                  <span className="truncate font-medium text-foreground">
                     {activeOrganization.name}
                   </span>
                   <span className="truncate text-muted-foreground text-xs">
@@ -211,8 +197,7 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
               checked={organization.id === activeOrganization?.id}
               disabled={setActiveOrganization.isPending}
               key={organization.id}
-              onSelect={(e) => {
-                e.preventDefault();
+              onClick={() => {
                 onSetActiveOrganization(organization);
               }}
             >
@@ -227,12 +212,11 @@ const OrganizationDropdownMenu = ({ user, session }: Props) => {
             }}
           >
             <HugeiconsIcon className="size-4" icon={SettingsOutlineIcon} />
-            Settings
+            Organization settings
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            onSelect={(e) => {
-              e.preventDefault();
+            onClick={() => {
               setDropdownOpen(false);
               setCreateDialogOpen(true);
             }}

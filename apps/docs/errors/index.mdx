@@ -22,7 +22,7 @@ A `StraitError`. The page name drops the `strait.` prefix of the code.
 | [`strait.replay_exhausted`](/errors/replay_exhausted) | The code under test sent more requests than the recording has. |
 | [`strait.replay_mismatch`](/errors/replay_mismatch) | The code under test sent a request of another method or URL than the next one in the recording. |
 | [`strait.run_failed`](/errors/run_failed) | The run ended without an output, with an error that its definition does not declare. |
-| [`strait.timeout`](/errors/timeout) | One attempt of a call took longer than the client's timeout. |
+| [`strait.timeout`](/errors/timeout) | One attempt of a call took longer than the client's timeout, or a run did not end while you waited for it. |
 | [`strait.transport`](/errors/transport) | The request did not reach the Strait API, or the connection broke before an answer. |
 | [`strait.trigger_buffered`](/errors/trigger_buffered) | Strait accepted the trigger, but the job buffers it, so there is no run yet. |
 | [`strait.trigger_many_failed`](/errors/trigger_many_failed) | triggerMany started runs for some inputs, but not for all of them. |
@@ -107,7 +107,7 @@ From `serve()`, its adapters and `verifyRequest`.
 | [`strait.call_too_large`](/errors/strait.call_too_large) | The body of the call is larger than the handler takes, or could not be read. |
 | [`strait.deadline_exceeded`](/errors/strait.deadline_exceeded) | The attempt reached its deadline (`Strait-Deadline`). |
 | [`strait.duplicate_job`](/errors/strait.duplicate_job) | Two jobs passed to `serve({ jobs })` have one slug. |
-| [`strait.duplicate_workflow`](/errors/strait.duplicate_workflow) | Two workflows passed to `serve({ workflows })` have one name. |
+| [`strait.duplicate_workflow`](/errors/strait.duplicate_workflow) | Two workflows passed to `serve({ workflows })` have one slug. |
 | [`strait.invalid_call`](/errors/strait.invalid_call) | The call is not one `serve()` can read. |
 | [`strait.invalid_code_version`](/errors/strait.invalid_code_version) | The code version is not one the protocol takes. |
 | [`strait.invalid_workflow`](/errors/strait.invalid_workflow) | A workflow in `serve({ workflows })` cannot be registered with Strait. |

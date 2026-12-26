@@ -1,324 +1,95 @@
-import { HugeiconsIcon } from "@hugeicons/react";
-import { Badge } from "@strait/ui/components/badge";
-import { Button } from "@strait/ui/components/button";
+import { Button } from "@setluca/ui/components/button";
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
-} from "@strait/ui/components/card";
-import { ConfigRow } from "@strait/ui/components/config-row";
+} from "@setluca/ui/components/card";
 import {
-  DataGrid,
-  DataGridContainer,
-  DataGridPagination,
-  DataGridScrollArea,
-  DataGridTable,
-} from "@strait/ui/components/data-grid";
+  DescriptionDetails,
+  DescriptionList,
+  DescriptionTerm,
+} from "@setluca/ui/components/description-list";
+import { Shell } from "@setluca/ui/components/shell";
+import { Skeleton } from "@setluca/ui/components/skeleton";
 import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@strait/ui/components/empty";
-import { FeatureLock } from "@strait/ui/components/feature-lock";
-import { IdCell } from "@strait/ui/components/id-cell";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemGroup,
-  ItemTitle,
-} from "@strait/ui/components/item";
-import { MetricCard } from "@strait/ui/components/metric-card";
-import { Shell } from "@strait/ui/components/shell";
-import { StatusBadge } from "@strait/ui/components/status-badge";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@strait/ui/components/tabs";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import {
-  type ColumnDef,
-  getCoreRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
-import { formatDistanceToNow } from "date-fns";
-import { useState } from "react";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@setluca/ui/components/table";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
-import WorkflowDAGFlow from "@/components/dashboard/workflow-dag-flow";
-import {
-  RESOURCE_TABLE_CLASS_NAMES,
-  RESOURCE_TABLE_EMPTY_CLASS_NAME,
-} from "@/components/tables/resource-table";
+import InlineError from "@/components/common/inline-error";
+import { PageHeading } from "@/components/common/page-heading";
+import { RelativeTime } from "@/components/common/relative-time";
+import { numbersOfRuns } from "@/components/run-history/health-numbers";
+import { RunHealth } from "@/components/run-history/run-health";
+import { RunRows } from "@/components/runs/recent-runs";
+import { TargetSchedules } from "@/components/schedules/target-schedules";
+import { TriggerWorkflow } from "@/components/workflows/trigger-workflow";
+import { WorkflowStatus } from "@/components/workflows/workflow-status";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type {
-  PaginatedResponse,
-  Workflow,
-  WorkflowRun,
-  WorkflowRunStatus,
-  WorkflowStep,
-} from "@/hooks/api/types";
+import type { PaginatedResponse, RunSummary } from "@/hooks/api/types";
+import { runsQueryOptions } from "@/hooks/api/use-runs";
 import {
-  usePauseWorkflow,
-  useResumeWorkflow,
-  useTriggerWorkflow,
+  useSetWorkflowArchived,
+  useSetWorkflowEnabled,
+  type Workflow,
+  type WorkflowVersion,
   workflowQueryOptions,
-  workflowRunsQueryOptions,
-  workflowStepsQueryOptions,
+  workflowVersionsQueryOptions,
 } from "@/hooks/api/use-workflows";
 import {
   type ProjectPermissionFlags,
   useProjectPermissions,
 } from "@/hooks/auth/use-project-permissions";
-import { useCurrentPlan } from "@/hooks/billing/use-current-plan";
-import { useAppReactTable } from "@/hooks/use-app-react-table";
-import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import {
-  ActivityIcon,
-  CheckCircleIcon,
-  ClockIcon,
-  PauseActionIcon,
-  PlayActionIcon,
-  RefreshIcon,
-  TagIcon,
-  WorkflowIcon,
-} from "@/lib/icons";
-import { canUseFeature } from "@/lib/plan-tiers";
+import { formatLimit } from "@/lib/format";
+import { loadEntityOrNotFound } from "@/lib/missing-entity";
+import { idParams } from "@/lib/public-id";
+import { scheduleResourcePermissions } from "@/lib/resource-permissions";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
+/** How many of the newest runs the page reads. */
+const SHOWN_RUNS = 100;
+
 export const Route = createFileRoute("/app/workflows/$id")({
+  params: idParams("wf"),
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await Promise.all([
-      context.queryClient.ensureQueryData(workflowQueryOptions(params.id)),
-      context.queryClient.ensureQueryData(workflowStepsQueryOptions(params.id)),
-      context.queryClient.ensureQueryData(workflowRunsQueryOptions(params.id)),
-    ]);
+    // Not waited for: the page has its name and its buttons before the runs come.
+    context.queryClient.prefetchQuery(
+      runsQueryOptions({ target_id: params.id, limit: SHOWN_RUNS })
+    );
+    await loadEntityOrNotFound("wf", params.id, () =>
+      context.queryClient.ensureQueryData(workflowQueryOptions(params.id))
+    );
     return { session };
   },
   head: () => ({ meta: seo({ title: "Workflow" }) }),
   pendingComponent: DetailPageSkeleton,
   errorComponent: ErrorComponent,
+  notFoundComponent: () => (
+    <Shell>
+      <EntityNotFound backTo="/app/workflows" entity="Workflow" />
+    </Shell>
+  ),
   component: WorkflowDetailPage,
 });
 
-function formatDurationMs(ms: number) {
-  if (!Number.isFinite(ms) || ms < 0) {
-    return "--";
-  }
-  if (ms < 1000) {
-    return `${ms}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
+const VERSION_GONE = {
+  move_on: "Moves on to the version that answers",
+  hold: "Waits for its version",
+} as const satisfies Record<Workflow["version_gone_policy"], string>;
 
-  const minutes = Math.floor(ms / 60_000);
-  const seconds = Math.round((ms % 60_000) / 1000);
-  return `${minutes}m ${seconds}s`;
-}
-
-function formatWorkflowRunDuration(run: WorkflowRun) {
-  if (!(run.started_at && run.finished_at)) {
-    return "--";
-  }
-
-  return formatDurationMs(
-    new Date(run.finished_at).getTime() - new Date(run.started_at).getTime()
-  );
-}
-
-function averageWorkflowRunDuration(runs: WorkflowRun[]) {
-  const durations = runs
-    .map((run) => {
-      if (!(run.started_at && run.finished_at)) {
-        return null;
-      }
-      const ms =
-        new Date(run.finished_at).getTime() -
-        new Date(run.started_at).getTime();
-      return Number.isFinite(ms) && ms >= 0 ? ms : null;
-    })
-    .filter((duration): duration is number => duration !== null);
-
-  if (durations.length === 0) {
-    return "--";
-  }
-
-  const avg =
-    durations.reduce((sum, duration) => sum + duration, 0) / durations.length;
-  return formatDurationMs(avg);
-}
-
-const workflowRunColumns: ColumnDef<WorkflowRun>[] = [
-  {
-    accessorKey: "id",
-    header: "Run ID",
-    cell: ({ row }) => <IdCell id={row.original.id} length={8} />,
-  },
-  {
-    accessorKey: "status",
-    header: "Status",
-    cell: ({ row }) => (
-      <StatusBadge status={row.original.status as WorkflowRunStatus} />
-    ),
-  },
-  {
-    accessorKey: "triggered_by",
-    header: "Trigger",
-    cell: ({ row }) => (
-      <Badge className="capitalize" variant="outline">
-        {row.original.triggered_by}
-      </Badge>
-    ),
-  },
-  {
-    id: "duration",
-    header: "Duration",
-    cell: ({ row }) => formatWorkflowRunDuration(row.original),
-  },
-  {
-    accessorKey: "error",
-    header: "Error",
-    cell: ({ row }) => (
-      <span className="line-clamp-1 text-muted-foreground text-xs">
-        {row.original.error || "--"}
-      </span>
-    ),
-  },
-  {
-    accessorKey: "workflow_version",
-    header: "Version",
-    cell: ({ row }) => (
-      <Badge mono size="xs" variant="secondary-light">
-        v{row.original.workflow_version}
-      </Badge>
-    ),
-  },
-  {
-    accessorKey: "created_at",
-    header: "Started",
-    cell: ({ row }) =>
-      formatDistanceToNow(new Date(row.original.created_at), {
-        addSuffix: true,
-      }),
-  },
-];
-
-type WorkflowDagStep = {
-  dependencies: string[];
-  id: string;
-  name: string;
-  status: "pending";
-  type: string;
-};
-
-function WorkflowStepsCard({ steps }: { steps: WorkflowDagStep[] }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">Workflow steps</CardTitle>
-      </CardHeader>
-      <CardContent>
-        {steps.length === 0 ? (
-          <p className="text-muted-foreground text-sm">
-            No workflow steps are available for the current version.
-          </p>
-        ) : (
-          <ItemGroup>
-            {steps.map((step, index) => {
-              const dependencies = step.dependencies.filter(Boolean);
-              return (
-                <Item key={step.id} size="xs" variant="ghost">
-                  <Badge mono size="xs" variant="secondary-light">
-                    {index + 1}
-                  </Badge>
-                  <ItemContent>
-                    <ItemTitle>{step.name}</ItemTitle>
-                    <p className="text-muted-foreground text-xs">
-                      {step.type}
-                      {dependencies.length > 0
-                        ? ` after ${dependencies.join(", ")}`
-                        : " with no dependencies"}
-                    </p>
-                  </ItemContent>
-                  <ItemActions>
-                    <Badge size="xs" variant="outline">
-                      {dependencies.length > 0
-                        ? `${dependencies.length} dependency${
-                            dependencies.length === 1 ? "" : "ies"
-                          }`
-                        : "root step"}
-                    </Badge>
-                  </ItemActions>
-                </Item>
-              );
-            })}
-          </ItemGroup>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function FailureSummaryCard({ failedRuns }: { failedRuns: number }) {
-  if (failedRuns === 0) {
-    return null;
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">Failure summary</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <p className="text-muted-foreground text-sm">
-          {failedRuns} recent workflow run
-          {failedRuns === 1 ? " has" : "s have"} failed or timed out. Open the
-          Recent runs tab to inspect the failed run rows and errors.
-        </p>
-      </CardContent>
-    </Card>
-  );
-}
-
-type LockedDAGFeature = {
-  title: string;
-  description: string;
-};
-
-function getLockedDAGFeature(
-  currentPlan: string,
-  hasApprovalGate: boolean,
-  hasSubWorkflow: boolean
-): LockedDAGFeature | null {
-  if (hasApprovalGate && !canUseFeature(currentPlan, "approval_gates")) {
-    return {
-      title: "Approval gates",
-      description: "Requires the Pro plan or higher",
-    };
-  }
-
-  if (hasSubWorkflow && !canUseFeature(currentPlan, "sub_workflows")) {
-    return {
-      title: "Sub-Workflows",
-      description: "Requires the Pro plan or higher",
-    };
-  }
-
-  return null;
-}
-
+/** The buttons that start a run and that take the workflow in and out of use. */
 function WorkflowActions({
   permissions,
   workflow,
@@ -327,40 +98,35 @@ function WorkflowActions({
   workflow: Workflow;
 }) {
   const isHydrated = useIsHydrated();
-  const triggerWorkflow = useTriggerWorkflow();
-  const pauseWorkflow = usePauseWorkflow();
-  const resumeWorkflow = useResumeWorkflow();
+  const setEnabled = useSetWorkflowEnabled();
+  const setArchived = useSetWorkflowArchived();
+  const { id, enabled } = workflow;
+  const isArchived = !!workflow.archived_at;
+  const disabled = !isHydrated || setEnabled.isPending || setArchived.isPending;
 
   return (
-    <div className="flex gap-2">
-      {permissions.canTriggerWorkflows && (
+    <div className="flex flex-wrap gap-2">
+      {permissions.canWriteWorkflows && !isArchived ? (
         <Button
-          disabled={!isHydrated || triggerWorkflow.isPending}
-          onClick={() => triggerWorkflow.mutate({ workflowId: workflow.id })}
-        >
-          <HugeiconsIcon className="mr-1.5 size-3.5" icon={PlayActionIcon} />
-          Trigger
-        </Button>
-      )}
-      {permissions.canWriteWorkflows && (
-        <Button
-          disabled={
-            !isHydrated || pauseWorkflow.isPending || resumeWorkflow.isPending
-          }
-          onClick={() =>
-            workflow.enabled
-              ? pauseWorkflow.mutate({ workflowId: workflow.id })
-              : resumeWorkflow.mutate({ workflowId: workflow.id })
-          }
+          disabled={disabled}
+          onClick={() => setEnabled.mutate({ id, enabled: !enabled })}
           variant="outline"
         >
-          <HugeiconsIcon
-            className="mr-1.5 size-3.5"
-            icon={workflow.enabled ? PauseActionIcon : PlayActionIcon}
-          />
-          {workflow.enabled ? "Pause" : "Resume"}
+          {enabled ? "Turn off" : "Turn on"}
         </Button>
-      )}
+      ) : null}
+      {permissions.canWriteWorkflows ? (
+        <Button
+          disabled={disabled}
+          onClick={() => setArchived.mutate({ id, archived: !isArchived })}
+          variant="outline"
+        >
+          {isArchived ? "Unarchive" : "Archive"}
+        </Button>
+      ) : null}
+      {permissions.canTriggerWorkflows && enabled && !isArchived ? (
+        <TriggerWorkflow workflow={workflow} />
+      ) : null}
     </div>
   );
 }
@@ -368,311 +134,198 @@ function WorkflowActions({
 function WorkflowDetailPage() {
   const { id } = Route.useParams();
   const { session } = Route.useLoaderData();
-  const navigate = useNavigate();
-  const currentPlan = useCurrentPlan();
   usePageEvent("workflow_detail_viewed", { workflow_id: id });
   const { data: workflow } = useSuspenseQuery(workflowQueryOptions(id)) as {
-    data: Workflow | undefined;
+    data: Workflow;
   };
-  const { data: apiSteps } = useSuspenseQuery(
-    workflowStepsQueryOptions(id)
-  ) as { data: WorkflowStep[] | undefined };
-  const { data: runsData } = useSuspenseQuery(workflowRunsQueryOptions(id)) as {
-    data: PaginatedResponse<WorkflowRun> | undefined;
-  };
-  const runs = runsData?.data ?? [];
-  const tableData = useHydratedTableData(runs);
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
-  const [activeTab, setActiveTab] = useState("overview");
-
-  // Map API steps to the shape WorkflowDAGFlow expects
-  const dagSteps = (apiSteps ?? []).map((s: WorkflowStep) => ({
-    id: s.step_ref || s.id,
-    name: s.step_ref,
-    type: s.step_type ?? "job",
-    status: "pending" as const,
-    dependencies: s.depends_on ?? [],
-  }));
-
-  const runsTable = useAppReactTable({
-    data: tableData.data,
-    columns: workflowRunColumns,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-  });
-
-  // Compute overview stats from runs
-  const totalRuns = runs?.length ?? 0;
-  const successfulRuns =
-    runs?.filter((r) => r.status === "completed").length ?? 0;
-  const failedRuns =
-    runs?.filter((r) => r.status === "failed" || r.status === "timed_out")
-      .length ?? 0;
-  const successRate =
-    totalRuns > 0 ? Math.round((successfulRuns / totalRuns) * 100) : 0;
-  const avgDuration = averageWorkflowRunDuration(runs);
-  const recentRuns = (runs ?? []).slice(0, 5);
-  const hasApprovalGate = dagSteps.some((step) => step.type === "approval");
-  const hasSubWorkflow = dagSteps.some((step) => step.type === "sub_workflow");
-  const lockedDAGFeature = getLockedDAGFeature(
-    currentPlan,
-    hasApprovalGate,
-    hasSubWorkflow
-  );
-
-  if (!workflow) {
-    return (
-      <Shell>
-        <EntityNotFound backTo="/app/workflows" entity="Workflow" />
-      </Shell>
-    );
-  }
+  const {
+    data: runs,
+    isError,
+    refetch,
+  } = useQuery({
+    ...runsQueryOptions({ target_id: id, limit: SHOWN_RUNS }),
+    // The runs of the workflow shown before must not stand in for these.
+    placeholderData: undefined,
+    throwOnError: false,
+  }) as {
+    data: PaginatedResponse<RunSummary> | undefined;
+    isError: boolean;
+    refetch: () => void;
+  };
+  const version = workflow.current_version;
+  const isArchived = !!workflow.archived_at;
 
   return (
     <Shell>
-      {/* Header */}
-      <div className="flex items-start justify-between pt-4 pb-6">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-3">
-            <h1 className="text-balance font-normal text-xl tracking-tight">
-              {workflow.name}
-            </h1>
-            <StatusBadge
-              showDot
-              status={workflow.enabled ? "completed" : "paused"}
-            />
-          </div>
-          {workflow.description && (
-            <p className="text-pretty text-muted-foreground text-sm">
-              {workflow.description}
-            </p>
-          )}
-        </div>
-        <WorkflowActions permissions={permissions} workflow={workflow} />
-      </div>
+      <PageHeading
+        actions={
+          <WorkflowActions permissions={permissions} workflow={workflow} />
+        }
+        badge={<WorkflowStatus workflow={workflow} />}
+        description={
+          version?.description || (
+            <span className="font-mono">{workflow.slug}</span>
+          )
+        }
+        title={version?.name || workflow.slug}
+      />
 
-      {/* Tabs */}
-      <Tabs className="w-full" onValueChange={setActiveTab} value={activeTab}>
-        <TabsList>
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="dag">DAG</TabsTrigger>
-          <TabsTrigger value="runs">Recent runs</TabsTrigger>
-          <TabsTrigger value="settings">Settings</TabsTrigger>
-        </TabsList>
+      {isArchived || !workflow.enabled ? (
+        <p className="pb-4 text-muted-foreground text-sm">
+          This workflow takes no triggers and its schedules do not fire. Runs
+          that started before go on.
+        </p>
+      ) : null}
 
-        {/* Overview Tab */}
-        <TabsContent className="mt-6 space-y-6" value="overview">
-          {/* Stats row */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-            <MetricCard
-              icon={CheckCircleIcon}
-              size="sm"
-              title="Success rate"
-              value={`${successRate}%`}
-            />
-            <MetricCard
-              icon={ActivityIcon}
-              size="sm"
-              title="Total runs"
-              value={totalRuns}
-            />
-            <MetricCard
-              icon={WorkflowIcon}
-              size="sm"
-              title="Steps"
-              value={dagSteps.length}
-            />
-            <MetricCard
-              icon={ClockIcon}
-              size="sm"
-              title="Avg duration"
-              value={avgDuration}
-            />
-          </div>
+      <RunHealth
+        emptyHint="Trigger the workflow to start one."
+        isError={isError}
+        numbers={runs ? numbersOfRuns(runs.data, runs.has_more) : undefined}
+        onRetry={refetch}
+        runs={runs?.data}
+      />
 
-          <WorkflowStepsCard steps={dagSteps} />
-
-          {/* Recent activity timeline */}
+      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="flex flex-col gap-6">
           <Card>
-            <CardHeader>
-              <CardTitle className="text-sm">Recent activity</CardTitle>
+            <CardHeader className="flex flex-row items-center justify-between pb-1">
+              <CardTitle level={2}>Latest runs</CardTitle>
+              <Button
+                render={
+                  <Link
+                    search={{ kind: "workflow", target: id, nested: true }}
+                    to="/app/runs"
+                  />
+                }
+                variant="outline"
+              >
+                See all runs
+              </Button>
             </CardHeader>
             <CardContent>
-              {recentRuns.length === 0 ? (
-                <p className="text-muted-foreground text-sm">
-                  No recent activity.
-                </p>
+              {runs ? (
+                <RunRows runs={runs.data} />
               ) : (
-                <ItemGroup>
-                  {recentRuns.map((run) => (
-                    <Item key={run.id} size="xs" variant="ghost">
-                      <StatusBadge
-                        showDot
-                        size="xs"
-                        status={run.status as WorkflowRunStatus}
-                      />
-                      <ItemContent>
-                        <ItemTitle className="font-mono">
-                          {run.id.slice(0, 8)}
-                        </ItemTitle>
-                      </ItemContent>
-                      <Badge size="xs" variant="outline">
-                        {run.triggered_by}
-                      </Badge>
-                      {run.error ? (
-                        <Badge size="xs" variant="destructive">
-                          {run.error}
-                        </Badge>
-                      ) : null}
-                      <ItemActions>
-                        <span className="text-muted-foreground">
-                          {formatWorkflowRunDuration(run)}
-                        </span>
-                        <span>
-                          {formatDistanceToNow(new Date(run.created_at), {
-                            addSuffix: true,
-                          })}
-                        </span>
-                      </ItemActions>
-                    </Item>
-                  ))}
-                </ItemGroup>
+                <Skeleton className="h-40 w-full" />
               )}
             </CardContent>
           </Card>
-          <FailureSummaryCard failedRuns={failedRuns} />
-        </TabsContent>
-
-        {/* DAG Tab */}
-        <TabsContent className="mt-6 space-y-4" value="dag">
-          <FeatureLock
-            action={
-              lockedDAGFeature ? (
-                <Button
-                  onClick={() => navigate({ to: "/app/upgrade" })}
-                  variant="default"
-                >
-                  Upgrade
-                </Button>
-              ) : null
-            }
-            description={lockedDAGFeature?.description}
-            locked={Boolean(lockedDAGFeature)}
-            planLabel={lockedDAGFeature ? "Pro" : undefined}
-            title={lockedDAGFeature?.title}
-          >
-            <Card>
-              <CardContent className="p-0">
-                <WorkflowDAGFlow steps={dagSteps} />
-              </CardContent>
-            </Card>
-          </FeatureLock>
-        </TabsContent>
-
-        {/* Recent runs Tab */}
-        <TabsContent className="mt-6" value="runs">
-          <DataGrid
-            emptyMessage={
-              <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-                <EmptyHeader>
-                  <EmptyMedia media="icon" size="lg">
-                    <HugeiconsIcon
-                      className="size-6 text-foreground"
-                      icon={ActivityIcon}
-                    />
-                  </EmptyMedia>
-                  <EmptyTitle>No runs found</EmptyTitle>
-                  <EmptyDescription>
-                    No runs yet. Trigger this workflow to start an execution.
-                  </EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            }
-            loading={tableData.isLoading}
-            recordCount={tableData.isHydrated ? runs.length : 0}
-            table={runsTable}
-            tableClassNames={RESOURCE_TABLE_CLASS_NAMES}
-          >
-            <DataGridContainer>
-              <DataGridScrollArea>
-                <DataGridTable />
-              </DataGridScrollArea>
-              <DataGridPagination />
-            </DataGridContainer>
-          </DataGrid>
-        </TabsContent>
-
-        {/* Settings Tab */}
-        <TabsContent className="mt-6 space-y-6" value="settings">
-          {/* Configuration */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="font-medium text-muted-foreground text-xs uppercase tracking-wider">
-                Configuration
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2.5">
-              <ConfigRow
-                icon={ClockIcon}
-                label="Timeout"
-                value={`${workflow.timeout_secs}s`}
-              />
-              <ConfigRow
-                icon={RefreshIcon}
-                label="Max concurrent runs"
-                value={String(workflow.max_concurrent_runs)}
-              />
-              <ConfigRow
-                icon={RefreshIcon}
-                label="Max parallel steps"
-                value={String(workflow.max_parallel_steps)}
-              />
-              <ConfigRow
-                icon={ClockIcon}
-                label="Schedule"
-                value={workflow.cron || "Manual"}
-              />
-              {workflow.cron_timezone && (
-                <ConfigRow
-                  icon={ClockIcon}
-                  label="Timezone"
-                  value={workflow.cron_timezone}
-                />
+          <TargetSchedules
+            canCreate={scheduleResourcePermissions(permissions).kinds.includes(
+              "workflow"
+            )}
+            target={{ kind: "workflow", id }}
+          />
+          <WorkflowVersions current={version?.id} id={id} />
+        </div>
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle level={2}>Configuration</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <DescriptionList orientation="horizontal" size="sm">
+              <DescriptionTerm>Slug</DescriptionTerm>
+              <DescriptionDetails className="font-mono">
+                {workflow.slug}
+              </DescriptionDetails>
+              <DescriptionTerm>Code version</DescriptionTerm>
+              <DescriptionDetails className="break-all font-mono">
+                {version?.code_version ?? "-"}
+              </DescriptionDetails>
+              {version?.mode === "worker" ? (
+                <>
+                  <DescriptionTerm>Worker queue</DescriptionTerm>
+                  <DescriptionDetails className="font-mono">
+                    {version.queue ?? "-"}
+                  </DescriptionDetails>
+                </>
+              ) : (
+                <>
+                  <DescriptionTerm>Endpoint</DescriptionTerm>
+                  <DescriptionDetails className="break-all font-mono">
+                    {version?.url ?? "-"}
+                  </DescriptionDetails>
+                </>
               )}
-              <ConfigRow
-                icon={RefreshIcon}
-                label="Skip if running"
-                value={workflow.skip_if_running ? "Yes" : "No"}
-              />
-              <ConfigRow
-                icon={RefreshIcon}
-                label="Version policy"
-                value={workflow.version_policy}
-              />
-            </CardContent>
-          </Card>
-
-          {/* Tags */}
-          {workflow.tags && Object.keys(workflow.tags).length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs uppercase tracking-wider">
-                  <HugeiconsIcon icon={TagIcon} size={12} />
-                  Tags
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="flex flex-wrap gap-1.5">
-                {Object.entries(workflow.tags).map(([key, val]) => (
-                  <Badge key={key} variant="secondary">
-                    {key}: {val}
-                  </Badge>
-                ))}
-              </CardContent>
-            </Card>
-          )}
-        </TabsContent>
-      </Tabs>
+              <DescriptionTerm>Runs at once</DescriptionTerm>
+              <DescriptionDetails>
+                {formatLimit(workflow.max_concurrency)}
+              </DescriptionDetails>
+              <DescriptionTerm>Runs at once per key</DescriptionTerm>
+              <DescriptionDetails>
+                {formatLimit(workflow.max_concurrency_per_key)}
+              </DescriptionDetails>
+              <DescriptionTerm>When its version is gone</DescriptionTerm>
+              <DescriptionDetails>
+                {VERSION_GONE[workflow.version_gone_policy]}
+              </DescriptionDetails>
+            </DescriptionList>
+          </CardContent>
+        </Card>
+      </div>
     </Shell>
+  );
+}
+
+/** The code versions that were deployed, newest first. */
+function WorkflowVersions({ id, current }: { id: string; current?: string }) {
+  const { data, isError, refetch } = useQuery({
+    ...workflowVersionsQueryOptions(id),
+    throwOnError: false,
+  }) as {
+    data: PaginatedResponse<WorkflowVersion> | undefined;
+    isError: boolean;
+    refetch: () => void;
+  };
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle level={2}>Code versions</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {isError ? (
+          <InlineError
+            message="The versions could not be read"
+            onRetry={() => refetch()}
+          />
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Version</TableHead>
+                <TableHead>Runs on</TableHead>
+                <TableHead>Deployed</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(data?.data ?? []).map((version) => (
+                <TableRow key={version.id}>
+                  <TableCell className="font-mono text-sm">
+                    {version.code_version}
+                    {version.id === current ? (
+                      <span className="ml-2 font-sans text-muted-foreground text-xs">
+                        current
+                      </span>
+                    ) : null}
+                  </TableCell>
+                  <TableCell>
+                    {version.mode === "worker" ? "Worker" : "HTTP"}
+                  </TableCell>
+                  <TableCell>
+                    <RelativeTime value={version.created_at} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+        {data?.has_more ? (
+          <p className="mt-3 text-muted-foreground text-sm">
+            Only the newest {data.data.length} are shown.
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
   );
 }

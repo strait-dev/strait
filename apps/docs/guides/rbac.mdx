@@ -1,91 +1,132 @@
 ---
-title: "RBAC"
-description: "Control what users can do with roles, permissions, and policies."
+title: "Roles and Permissions"
+description: "Decide what people and API keys may do, with roles, permissions and policies."
 icon: "users"
 ---
 
-RBAC controls what users can do in your Strait project. Assign built-in roles for common access patterns, create custom roles for specific needs, and use policies for fine-grained per-resource control.
+Every call to the API needs a permission. A person gets permissions from a role in the project and from policies. An API key has its own list, its `scopes`. Both use the same names.
 
-## Plan Availability
+## Permissions
 
-RBAC is plan gated in cloud:
+A permission is the name of a resource and what may be done with it.
 
-| RBAC level | Included on | Capability |
+| Area | Permissions | Covers |
 | --- | --- | --- |
-| Basic | Starter and above | Built-in roles, role assignment, and member management |
-| Full | Pro and Scale | Custom roles and role inheritance |
-| Advanced | Business | Resource policies, tag policies, and workflow policies |
+| Jobs | `jobs:read`, `jobs:write`, `jobs:trigger` | Jobs, job groups, versions, canaries |
+| Pipelines | `pipelines:read`, `pipelines:write`, `pipelines:trigger` | Pipelines, versions, canaries, simulations |
+| Workflows | `workflows:read`, `workflows:write`, `workflows:trigger` | Workflows and their versions |
+| Runs | `runs:read`, `runs:write` | Runs of every kind, their steps and data, and [waits](/concepts/waits) |
+| Dead letters | `dead-letters:read`, `dead-letters:replay`, `dead-letters:purge` | [Dead letters](/concepts/runs#dead-letters) |
+| Schedules | `schedules:read`, `schedules:write` | [Schedules](/concepts/scheduling) |
+| Events | `events:read`, `events:write`, `events:send` | Event sources and event triggers, and sending an event |
+| Approvals | `approvals:read`, `approvals:decide` | [Approvals](/concepts/approvals) |
+| Environments | `environments:read`, `environments:write` | [Environments](/concepts/environments) |
+| Secrets | `secrets:read`, `secrets:write` | Secrets and variables |
+| Deployments | `deployments:read`, `deployments:write` | Deployments and [bundles](/concepts/bundles) |
+| Webhooks | `webhooks:read`, `webhooks:write` | Webhook subscriptions, their deliveries, and the webhook secret of the project |
+| Notifications | `notifications:read`, `notifications:write` | Notification channels and their deliveries |
+| Log drains | `log-drains:read`, `log-drains:write` | [Log drains](/concepts/log-drains) |
+| Workers | `workers:read`, `workers:write`, `workers:connect` | Workers, and connecting one |
+| Usage | `usage:read`, `usage:write` | Meters, cost budgets, cost holds |
+| Statistics | `stats:read` | Statistics and analytics |
+| Audit | `audit:read` | Audit events, their check and their export |
+| Project | `projects:read`, `projects:manage` | The project and its settings |
+| Access | `api-keys:manage`, `rbac:manage` | API keys. Members, roles, policies and sign-in mappings |
+| Everything | `*` | All of the above, and support grants |
 
-Enterprise contracts use negotiated RBAC terms.
+Some calls need more than one:
+
+- Something that starts other things asks for both. Creating, changing or resuming a schedule needs `schedules:write` and the `trigger` permission of its target. Creating or changing an event trigger needs `events:write` and the same.
+- A bundle asks for `deployments:write` and for the `write` permission of every kind of thing it holds.
+- A replay needs `runs:write`, or the `trigger` permission of the kind that ran. For a dead letter, `dead-letters:replay` is enough.
+
+A call that a role or a key may not make answers `403`.
 
 ## Built-in Roles
 
-Strait ships with four roles that cover the most common access patterns.
+Every project has four roles from the moment it is made. They cannot be changed or deleted.
 
 | Role | What they can do |
 | --- | --- |
-| `admin` | Full access. Create and delete jobs, manage workflows, configure settings, manage team members. |
-| `operator` | Run and monitor. Trigger jobs, view runs, approve workflow steps, replay `dead_letter` runs. Cannot delete jobs or manage settings. |
-| `viewer` | Read-only. View jobs, runs, and workflows. Cannot trigger, modify, or delete anything. |
-| `triggerer` | Trigger only. Can trigger existing jobs and view their runs. Cannot create, modify, or delete jobs. |
+| `admin` | Everything: `*`. |
+| `operator` | Run and change the work: jobs, pipelines, workflows, schedules, events, runs, environments, deployments, notifications. Decide approvals, replay dead letters, disconnect workers. Read secrets without their values, log drains, usage and statistics. |
+| `viewer` | Read the work, its runs, usage and statistics. Not secrets, webhooks or audit events. |
+| `triggerer` | Trigger jobs, pipelines and workflows, send events, and read the work and its runs. Not statistics, secrets, webhooks or audit events. |
 
-<Note>
-Run `POST /v1/seed-roles` to create all four built-in roles in your project.
-</Note>
+Only an `admin` manages webhooks, secrets, log drains, budgets, project settings, API keys, roles and members, reads audit events, and purges dead letters.
 
 ## Assigning a Role
 
-Add a user to a project with a specific role using the members endpoint.
-
-Cloud plans cap distinct team members per organization: Free includes one member, Starter includes three, Pro includes ten, Scale includes fifty, and Business is unlimited. Member add-ons are not sold at launch.
+Give a person a role with `PUT /v2/members/{user_id}`. The person must be a member of the organization. Sending it again with another role changes the role. Find the id of a role with `GET /v2/roles`.
 
 ```bash
-curl -X POST https://your-strait-instance/v1/members \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X PUT "$STRAIT_BASE_URL/v2/members/user_abc123" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{
-    "project_id": "proj_abc123",
-    "user_id": "user_abc123",
-    "role_id": "role_operator"
-  }'
+  -d '{ "role_id": "role_01ma47ahe7fhfrztc0j3r8me8g" }'
 ```
 
 ```json Response
 {
-  "id": "member_xyz",
-  "project_id": "proj_abc123",
   "user_id": "user_abc123",
-  "role_id": "role_operator",
+  "role_id": "role_01ma47ahe7fhfrztc0j3r8me8g",
   "created_at": "2026-03-15T10:00:00Z"
 }
 ```
+
+`POST /v2/members/bulk-assign` does this for many people and answers with a result for each. `GET /v2/me` tells any caller who they are: their kind, project, role and permissions.
+
+A project always keeps one admin. Removing or demoting the only member whose role grants `*`, or editing or deleting that role so nobody holds `*`, answers `409`. Give another member an admin role first.
+
+Only an admin can remove an admin. A caller with `rbac:manage` and without `*` gets `403` for any change after which a member who held `*` no longer does: removing the member, giving them another role, or editing or deleting their role or a parent of it. In a bulk assign, only that item is refused. An API key or a token counts as an admin when its own scopes include `*`.
+
+Removing a member also deletes the resource and tag policies they hold in the project. If you add them again later, grant the policies they still need again.
+
+Deleting a custom role does not delete the resource and tag policies of the people who had it. They keep what those policies grant, because a policy belongs to the person and not to the role. Delete the policies, or remove the member, to take that access away.
+
+## Organization Owners
+
+An owner of the organization has no access to a project until they have a role in it. They can take one themselves, with their own session:
+
+```bash
+curl -X POST "$STRAIT_BASE_URL/v2/members/self-grant" \
+  -H "Authorization: Bearer $STRAIT_SESSION_TOKEN" \
+  -H "X-Project-Id: prj_01ma47ahe7fhfrztc0j3r8me8g" \
+  -H "Content-Type: application/json" \
+  -d '{ "role_id": "role_01ma47ahe7fhfrztc0j3r8me8g" }'
+```
+
+The grant is written to the audit log in the same transaction. Everyone else needs a member with `rbac:manage` to give them a role. Nobody gives a role to themselves with `PUT /v2/members/{user_id}`.
+
+An owner may also [delete a project](/concepts/projects#deleting-a-project) without a role in it.
 
 ## Creating a Custom Role
 
 When built-in roles don't fit, create a custom role with exactly the permissions you need. This example creates a `deployer` role that can trigger jobs and view runs but cannot delete anything.
 
+The role belongs to the project of the request: the project of your API key, or the one in the header `X-Project-Id`.
+
 ```bash
-curl -X POST https://your-strait-instance/v1/roles \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST "$STRAIT_BASE_URL/v2/roles" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
     "name": "deployer",
-    "permissions": ["jobs:read", "jobs:trigger", "runs:read", "workflows:read", "workflows:trigger"]
+    "description": "Starts jobs and reads runs",
+    "permissions": ["jobs:read", "jobs:trigger", "runs:read", "pipelines:read", "pipelines:trigger"]
   }'
 ```
 
 ```json Response
 {
-  "id": "role_deployer",
-  "project_id": "proj_abc123",
+  "id": "role_01ma47ahe9f5y8f1eydvgg26r8",
   "name": "deployer",
   "permissions": [
     "jobs:read",
     "jobs:trigger",
     "runs:read",
-    "workflows:read",
-    "workflows:trigger"
+    "pipelines:read",
+    "pipelines:trigger"
   ],
   "created_at": "2026-03-15T10:05:00Z"
 }
@@ -96,54 +137,51 @@ curl -X POST https://your-strait-instance/v1/roles \
 A role can inherit all permissions from a parent role, then add its own on top. This avoids duplicating permission lists across related roles.
 
 ```bash
-curl -X POST https://your-strait-instance/v1/roles \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST "$STRAIT_BASE_URL/v2/roles" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
     "name": "senior-operator",
-    "parent_role_id": "role_operator",
-    "permissions": ["secrets:read", "secrets:write"]
+    "description": "An operator who can also write secrets",
+    "parent_role_id": "role_01ma47ahe7fhfrztc0j3r8me8g",
+    "permissions": ["secrets:write", "webhooks:read"]
   }'
 ```
 
 ```json Response
 {
-  "id": "role_senior_operator",
-  "project_id": "proj_abc123",
+  "id": "role_01ma47ahebfxrranh84rrpp8sh",
   "name": "senior-operator",
-  "parent_role_id": "role_operator",
-  "permissions": ["secrets:read", "secrets:write"],
+  "parent_role_id": "role_01ma47ahe7fhfrztc0j3r8me8g",
+  "permissions": ["secrets:write", "webhooks:read"],
   "created_at": "2026-03-15T10:10:00Z"
 }
 ```
 
-The `senior-operator` role inherits everything from `operator` (trigger jobs, view runs, approve workflow steps) and adds `secrets:read` and `secrets:write`. Check the full permission chain with `GET /v1/roles/{roleID}?include_lineage=true`.
+The `senior-operator` role inherits everything from `operator` and adds `secrets:write` and `webhooks:read`. Check the full permission chain with `GET /v2/roles/{role_id}?include_lineage=true`.
 
 ## Resource Policies
 
-Grant a specific user access to a specific resource, regardless of their role. Use this when one person needs elevated access to a single job or workflow.
+Grant a specific user access to a specific resource, regardless of their role. Use this when one person needs elevated access to a single job or pipeline.
 
 ```bash
-curl -X POST https://your-strait-instance/v1/resource-policies \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST "$STRAIT_BASE_URL/v2/resource-policies" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
     "user_id": "user_def456",
     "resource_type": "job",
-    "resource_id": "job_critical",
+    "resource_id": "job_01ma47ahebfxrranh84rrpp8sh",
     "actions": ["jobs:trigger", "runs:read"]
   }'
 ```
 
 ```json Response
 {
-  "id": "rpol_abc",
-  "project_id": "proj_abc123",
+  "id": "grant_01ma47aheeev49h2q807ke76dn",
   "user_id": "user_def456",
   "resource_type": "job",
-  "resource_id": "job_critical",
+  "resource_id": "job_01ma47ahebfxrranh84rrpp8sh",
   "actions": ["jobs:trigger", "runs:read"],
   "created_at": "2026-03-15T10:15:00Z"
 }
@@ -154,12 +192,12 @@ curl -X POST https://your-strait-instance/v1/resource-policies \
 Grant access to any resource matching a tag. When new resources are created with that tag, the policy applies automatically.
 
 ```bash
-curl -X POST https://your-strait-instance/v1/tag-policies \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST "$STRAIT_BASE_URL/v2/tag-policies" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "proj_abc123",
     "user_id": "user_def456",
+    "resource_type": "job",
     "tag_key": "team",
     "tag_value": "billing",
     "actions": ["jobs:read", "jobs:trigger", "runs:read"]
@@ -168,9 +206,9 @@ curl -X POST https://your-strait-instance/v1/tag-policies \
 
 ```json Response
 {
-  "id": "tpol_abc",
-  "project_id": "proj_abc123",
+  "id": "tpol_01ma47aheeev49h2q807ke76dn",
   "user_id": "user_def456",
+  "resource_type": "job",
   "tag_key": "team",
   "tag_value": "billing",
   "actions": ["jobs:read", "jobs:trigger", "runs:read"],
@@ -178,34 +216,38 @@ curl -X POST https://your-strait-instance/v1/tag-policies \
 }
 ```
 
-After this, `user_def456` can read and trigger any job tagged `team:billing`.
+After this, `user_def456` can read and trigger any job tagged `team:billing`. `resource_type` is `job` or `pipeline`. Leave out `tag_value` to match every value of the key.
+
+Creating a resource or tag policy again for the same user and the same resource or tag replaces its actions and keeps its `id`. Send fewer actions to narrow a grant.
 
 ## How Permissions Resolve
 
 Strait checks access in three layers, in order: role permissions (including inherited permissions from parent roles), then resource policies for the specific resource, then tag policies matching the resource's tags. If any layer grants the required permission, access is allowed.
 
-API keys are separate and continue to use scope-based authorization.
+API keys have no role and no policies. A key may do what its `scopes` say.
 
 ## API Reference
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `POST` | `/v1/roles` | Create a role |
-| `GET` | `/v1/roles` | List roles |
-| `GET` | `/v1/roles/{roleID}` | Get a role (add `?include_lineage=true` for full inheritance chain) |
-| `PATCH` | `/v1/roles/{roleID}` | Update a role |
-| `DELETE` | `/v1/roles/{roleID}` | Delete a role |
-| `POST` | `/v1/seed-roles` | Create built-in roles |
-| `POST` | `/v1/members` | Add a member to a project |
-| `POST` | `/v1/members/bulk` | Add multiple members |
-| `GET` | `/v1/members` | List members |
-| `DELETE` | `/v1/members/{userID}` | Remove a member |
-| `POST` | `/v1/resource-policies` | Create a resource policy |
-| `GET` | `/v1/resource-policies` | List resource policies (cursor pagination) |
-| `DELETE` | `/v1/resource-policies/{policyID}` | Delete a resource policy |
-| `POST` | `/v1/tag-policies` | Create a tag policy |
-| `GET` | `/v1/tag-policies` | List tag policies (cursor pagination) |
-| `DELETE` | `/v1/tag-policies/{policyID}` | Delete a tag policy |
+| `POST` | `/v2/roles` | Create a role |
+| `GET` | `/v2/roles` | List roles |
+| `GET` | `/v2/roles/{role_id}` | Get a role (add `?include_lineage=true` for full inheritance chain) |
+| `PATCH` | `/v2/roles/{role_id}` | Update a role |
+| `DELETE` | `/v2/roles/{role_id}` | Delete a role |
+| `PUT` | `/v2/members/{user_id}` | Give a person a role, or change it |
+| `GET` | `/v2/members/{user_id}` | Read a member |
+| `POST` | `/v2/members/bulk-assign` | Give many people a role |
+| `POST` | `/v2/members/self-grant` | Grant yourself a role (organization owners only) |
+| `GET` | `/v2/members` | List members |
+| `GET` | `/v2/me` | Who the caller is and what they may do |
+| `DELETE` | `/v2/members/{user_id}` | Remove a member |
+| `POST` | `/v2/resource-policies` | Create a resource policy |
+| `GET` | `/v2/resource-policies` | List resource policies (cursor pagination) |
+| `DELETE` | `/v2/resource-policies/{resource_policy_id}` | Delete a resource policy |
+| `POST` | `/v2/tag-policies` | Create a tag policy |
+| `GET` | `/v2/tag-policies` | List tag policies (cursor pagination) |
+| `DELETE` | `/v2/tag-policies/{tag_policy_id}` | Delete a tag policy |
 
 ## Related
 

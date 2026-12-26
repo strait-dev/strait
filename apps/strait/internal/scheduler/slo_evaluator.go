@@ -2,7 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -10,35 +10,50 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
-
-	"github.com/google/uuid"
 )
 
 // SLOEvaluator periodically evaluates all job SLOs and records results.
 type SLOEvaluator struct {
 	store          sloEvaluationStore
 	logger         *slog.Logger
-	notifier       SLOWebhookNotifier
 	advisoryLocker AdvisoryLocker
+	wake           sloWake
 }
 
 type sloEvaluationStore interface {
 	ListAllJobSLOs(ctx context.Context) ([]domain.JobSLO, error)
-	GetJobHealthCounts(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
-	GetJobHealthStats(ctx context.Context, jobID string, since time.Time) (*store.JobHealthStats, error)
-	InsertSLOEvaluation(ctx context.Context, eval *domain.JobSLOEvaluation) error
-	PruneSLOEvaluations(ctx context.Context, keepPerSLO int) (int64, error)
+	// ListJobSLOs reads the objectives of one woken job.
+	ListJobSLOs(ctx context.Context, jobID string) ([]domain.JobSLOStatus, error)
+	GetJobHealthStatsForWindows(ctx context.Context, windows []store.JobStatsWindow) ([]*store.JobHealthStats, error)
+	RecordSLOEvaluation(ctx context.Context, scope store.ProjectScope, eval *domain.JobSLOEvaluation, warning *store.SLOBudgetWarning) error
+	PruneSLOEvaluationsBefore(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
-// sloEvaluatorLockID is the advisory lock key for single-leader SLO evaluation.
-const sloEvaluatorLockID int64 = 900_100_022
+// sloEvaluationRetention is how long an evaluation row is kept. Rows older than
+// this are deleted at the end of each evaluation cycle.
+const sloEvaluationRetention = 90 * 24 * time.Hour
+
+const (
+	// sloBudgetWarningThreshold is the remaining error budget under which an
+	// evaluation raises slo.budget_warning. A budget at the threshold does not.
+	sloBudgetWarningThreshold = 0.2
+
+	// sloBudgetEpsilon absorbs float rounding in the budget formulas, so a
+	// budget that is exactly 0.2 by the arithmetic (1 - 8/10 is
+	// 0.19999999999999996 in float64) is not read as under it.
+	sloBudgetEpsilon = 1e-9
+)
+
+func budgetBelowWarning(budget float64) bool {
+	return budget < sloBudgetWarningThreshold-sloBudgetEpsilon
+}
 
 // NewSLOEvaluator creates a new SLO evaluator.
-func NewSLOEvaluator(store sloEvaluationStore, logger *slog.Logger, opts ...SLOEvaluatorOption) *SLOEvaluator {
+func NewSLOEvaluator(st sloEvaluationStore, logger *slog.Logger, opts ...SLOEvaluatorOption) *SLOEvaluator {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	e := &SLOEvaluator{store: store, logger: logger}
+	e := &SLOEvaluator{store: st, logger: logger, wake: newSLOWake()}
 	for _, opt := range opts {
 		opt(e)
 	}
@@ -47,13 +62,6 @@ func NewSLOEvaluator(store sloEvaluationStore, logger *slog.Logger, opts ...SLOE
 
 // SLOEvaluatorOption configures the SLO evaluator.
 type SLOEvaluatorOption func(*SLOEvaluator)
-
-// WithSLOWebhookNotifier sets the webhook notifier for SLO budget alerts.
-func WithSLOWebhookNotifier(n SLOWebhookNotifier) SLOEvaluatorOption {
-	return func(e *SLOEvaluator) {
-		e.notifier = n
-	}
-}
 
 // WithSLOEvaluatorAdvisoryLocker enables single-leader SLO evaluation across replicas.
 func WithSLOEvaluatorAdvisoryLocker(locker AdvisoryLocker) SLOEvaluatorOption {
@@ -79,14 +87,19 @@ func (e *SLOEvaluator) Evaluate(ctx context.Context) error {
 		return nil
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	now := time.Now()
-	for _, slo := range slos {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
+	// A failed read still lets the old evaluations be pruned.
+	stats, statsErr := e.readStats(ctx, slos, now)
+	// stats is empty when the read failed, and in the order of slos otherwise.
+	for i := range stats {
+		slo := slos[i]
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if err := e.evaluateSLO(ctx, slo, now); err != nil {
+		if err := e.evaluateSLO(ctx, slo, stats[i], now, true); err != nil {
 			e.logger.Warn("slo evaluation failed",
 				"slo_id", slo.ID,
 				"job_id", slo.JobID,
@@ -96,25 +109,35 @@ func (e *SLOEvaluator) Evaluate(ctx context.Context) error {
 		}
 	}
 
-	// Prune old evaluations (keep 288 per SLO = 24h at 5m intervals).
-	pruned, err := e.store.PruneSLOEvaluations(ctx, 288)
+	pruned, err := e.store.PruneSLOEvaluationsBefore(ctx, now.Add(-sloEvaluationRetention))
 	if err != nil {
 		e.logger.Warn("failed to prune slo evaluations", "error", err)
 	} else if pruned > 0 {
 		e.logger.Debug("pruned slo evaluations", "count", pruned)
 	}
 
-	return nil
+	return statsErr
 }
 
 // Run starts periodic SLO evaluation until ctx is canceled.
+//
+//nolint:gocognit // the periodic and coalesced wake arms stay in one select
 func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
-		interval = 5 * time.Minute
+		interval = defaultSLOEvaluatorInterval
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
+	// early fires once the wake delay has passed since the first wake, so the
+	// runs that finish meanwhile share one evaluation.
+	var earlyTimer *time.Timer
+	var early <-chan time.Time
+	defer func() {
+		if earlyTimer != nil {
+			earlyTimer.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -125,23 +148,48 @@ func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 					e.logger.Warn("slo evaluation cycle failed", "error", err)
 				}
 			})
+		case <-e.wake.signal:
+			if early == nil {
+				if earlyTimer == nil {
+					earlyTimer = time.NewTimer(e.wake.delay)
+				} else {
+					earlyTimer.Reset(e.wake.delay)
+				}
+				early = earlyTimer.C
+			}
+		case <-early:
+			early = nil
+			if _, err := runWithOptionalAdvisoryLock(ctx, e.advisoryLocker, sloEvaluatorLockID, e.evaluateWoken); err != nil {
+				e.logger.Warn("early slo evaluation failed", "error", err)
+			}
 		}
 	}
+}
+
+// readStats reads the runs each objective looks back over, in one query. The
+// result is in the order of the objectives.
+func (e *SLOEvaluator) readStats(ctx context.Context, slos []domain.JobSLO, now time.Time) ([]*store.JobHealthStats, error) {
+	windows := make([]store.JobStatsWindow, len(slos))
+	for i, slo := range slos {
+		windows[i] = store.JobStatsWindow{JobID: slo.JobID, Since: now.Add(-slo.Window())}
+	}
+	stats, err := e.store.GetJobHealthStatsForWindows(ctx, windows)
+	if err != nil {
+		return nil, fmt.Errorf("get health stats: %w", err)
+	}
+	return stats, nil
 }
 
 func (e *SLOEvaluator) evaluateWithOptionalLeader(ctx context.Context) (bool, error) {
 	return runWithOptionalAdvisoryLock(ctx, e.advisoryLocker, sloEvaluatorLockID, e.Evaluate)
 }
 
-// evaluateSLO queries the hot job_runs table only. WindowHours exceeding
-// hot retention is rejected at the store write boundary (CreateJobSLO).
-func (e *SLOEvaluator) evaluateSLO(ctx context.Context, slo domain.JobSLO, now time.Time) error {
-	since := now.Add(-time.Duration(slo.WindowHours) * time.Hour)
-
-	stats, err := e.getStatsForSLOMetric(ctx, slo.Metric, slo.JobID, since)
-	if err != nil {
-		return fmt.Errorf("get health stats: %w", err)
-	}
+// evaluateSLO records where an objective stands against stats, which cover its
+// window. With notify, a budget below the threshold is written as an event with
+// the evaluation, and the relay tells the subscriptions.
+func (e *SLOEvaluator) evaluateSLO(
+	ctx context.Context, slo domain.JobSLO, stats *store.JobHealthStats, now time.Time, notify bool,
+) error {
 	if stats == nil {
 		return nil
 	}
@@ -153,18 +201,37 @@ func (e *SLOEvaluator) evaluateSLO(ctx context.Context, slo domain.JobSLO, now t
 	budget := CalculateErrorBudget(currentValue, slo.Target, slo.Metric)
 
 	eval := &domain.JobSLOEvaluation{
-		ID:              uuid.Must(uuid.NewV7()).String(),
+		ID:              domain.NewIDString(),
 		SLOID:           slo.ID,
 		CurrentValue:    currentValue,
 		BudgetRemaining: budget,
 		EvaluatedAt:     now,
 	}
 
-	if err := e.store.InsertSLOEvaluation(ctx, eval); err != nil {
-		return fmt.Errorf("insert evaluation: %w", err)
+	scope, err := store.NewProjectScope(slo.ProjectID)
+	if err != nil {
+		return fmt.Errorf("record evaluation: %w", err)
+	}
+	low := budgetBelowWarning(budget)
+	var warning *store.SLOBudgetWarning
+	// Only a success rate objective warns subscribers. A latency objective
+	// records its budget and is logged below.
+	if low && notify && slo.Metric == domain.SLOMetricSuccessRate {
+		warning = &store.SLOBudgetWarning{
+			SLOID: slo.ID, JobID: slo.JobID, Metric: slo.Metric, Target: slo.Target,
+			CurrentValue: currentValue, BudgetRemaining: budget,
+		}
+	}
+	err = e.store.RecordSLOEvaluation(ctx, scope, eval, warning)
+	if errors.Is(err, store.ErrJobSLONotFound) {
+		// The objective was deleted after it was listed.
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("record evaluation: %w", err)
 	}
 
-	if budget < 0.2 {
+	if low {
 		e.logger.Warn("slo budget depleting",
 			"slo_id", slo.ID,
 			"job_id", slo.JobID,
@@ -173,36 +240,9 @@ func (e *SLOEvaluator) evaluateSLO(ctx context.Context, slo domain.JobSLO, now t
 			"current", currentValue,
 			"budget_remaining", budget,
 		)
-
-		if e.notifier != nil {
-			alertPayload, marshalErr := json.Marshal(map[string]any{
-				"event":            domain.WebhookEventSLOBudgetWarning,
-				"slo_id":           slo.ID,
-				"job_id":           slo.JobID,
-				"metric":           slo.Metric,
-				"target":           slo.Target,
-				"current_value":    currentValue,
-				"budget_remaining": budget,
-			})
-			if marshalErr != nil {
-				e.logger.Warn("failed to marshal slo alert payload", "error", marshalErr)
-			} else if notifyErr := e.notifier.NotifySLOBudgetWarning(ctx, slo.ProjectID, alertPayload); notifyErr != nil {
-				e.logger.Warn("failed to send slo budget webhook",
-					"slo_id", slo.ID,
-					"error", notifyErr,
-				)
-			}
-		}
 	}
 
 	return nil
-}
-
-func (e *SLOEvaluator) getStatsForSLOMetric(ctx context.Context, metric, jobID string, since time.Time) (*store.JobHealthStats, error) {
-	if metric == domain.SLOMetricSuccessRate {
-		return e.store.GetJobHealthCounts(ctx, jobID, since)
-	}
-	return e.store.GetJobHealthStats(ctx, jobID, since)
 }
 
 func hasSLOData(metric string, stats *store.JobHealthStats) bool {
@@ -220,9 +260,10 @@ func hasSLOData(metric string, stats *store.JobHealthStats) bool {
 func metricValue(metric string, stats *store.JobHealthStats) float64 {
 	switch metric {
 	case domain.SLOMetricSuccessRate:
-		// SuccessRate from GetJobHealthStats is a percentage (0-100);
+		// SuccessRate from the health stats is a percentage (0-100);
 		// CalculateErrorBudget expects a fraction (0-1).
-		return stats.SuccessRate / 100.0
+		const percent = 100.0
+		return stats.SuccessRate / percent
 	case domain.SLOMetricP95LatencySecs:
 		return stats.P95DurationSecs
 	case domain.SLOMetricP99LatencySecs:

@@ -1,60 +1,52 @@
-import { Shell } from "@strait/ui/components/shell";
-import { Skeleton } from "@strait/ui/components/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@strait/ui/components/table";
+import { Shell } from "@setluca/ui/components/shell";
+import { Skeleton } from "@setluca/ui/components/skeleton";
+import { useRouterState } from "@tanstack/react-router";
+import { PageHeading } from "./page-heading";
+import { navGroups } from "./sidebar-commands";
 
-const HEADER_KEYS = ["hdr-0", "hdr-1", "hdr-2", "hdr-3", "hdr-4"];
-const ROW_KEYS = [
-  "row-0",
-  "row-1",
-  "row-2",
-  "row-3",
-  "row-4",
-  "row-5",
-  "row-6",
-  "row-7",
+const ROW_WIDTHS = [
+  "w-40",
+  "w-28",
+  "w-48",
+  "w-32",
+  "w-44",
+  "w-36",
+  "w-28",
+  "w-40",
 ];
-const CELL_KEYS = ["cell-0", "cell-1", "cell-2", "cell-3", "cell-4"];
 
-const TablePageSkeleton = () => (
-  <Shell>
-    <div className="flex items-center justify-between">
-      <Skeleton className="h-8 w-48" />
-      <Skeleton className="h-9 w-32" />
-    </div>
-    <div className="flex items-center gap-2">
-      <Skeleton className="h-9 w-64" />
-      <Skeleton className="h-9 w-24" />
-    </div>
-    <Table size="lg" variant="bordered">
-      <TableHeader>
-        <TableRow>
-          {HEADER_KEYS.map((key) => (
-            <TableHead key={key}>
-              <Skeleton className="h-4 w-24" />
-            </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {ROW_KEYS.map((rowKey) => (
-          <TableRow key={rowKey}>
-            {CELL_KEYS.map((cellKey) => (
-              <TableCell key={cellKey}>
-                <Skeleton className="h-4 w-24" />
-              </TableCell>
-            ))}
-          </TableRow>
+/** Stands for a list page. The name of the page is known before its rows, so only the rows are left to load. */
+const TablePageSkeleton = () => {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const title = navGroups
+    .flatMap(({ items }) => items)
+    .find(({ url }) => pathname.startsWith(url))?.title;
+
+  return (
+    <Shell aria-busy="true" data-page-skeleton="">
+      <PageHeading
+        description={<Skeleton className="my-1 h-3.5 w-72 max-w-full" />}
+        title={title ?? <Skeleton className="h-7 w-40" />}
+      />
+      <Skeleton className="h-9 w-64 max-w-full" />
+      <div className="overflow-hidden rounded-lg border">
+        <div className="flex h-10 items-center border-b bg-muted/50 px-3">
+          <Skeleton className="h-3 w-20" />
+        </div>
+        {ROW_WIDTHS.map((width, index) => (
+          <div
+            className="flex h-12 items-center gap-6 border-b px-3 last:border-b-0"
+            // biome-ignore lint/suspicious/noArrayIndexKey: the rows never change
+            key={index}
+          >
+            <Skeleton className={`h-3.5 ${width}`} />
+            <Skeleton className="hidden h-3.5 w-20 sm:block" />
+            <Skeleton className="ml-auto h-3.5 w-16" />
+          </div>
         ))}
-      </TableBody>
-    </Table>
-  </Shell>
-);
+      </div>
+    </Shell>
+  );
+};
 
 export default TablePageSkeleton;

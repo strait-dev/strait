@@ -5,20 +5,12 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DOCS = join(dirname(fileURLToPath(import.meta.url)), "..");
-const REPO = join(DOCS, "..", "..");
 const API_DIR = join(DOCS, "api-reference");
 const CONCEPT_DIR = join(DOCS, "concepts");
 const GUIDES_DIR = join(DOCS, "guides");
 const MDX_EXTENSION_RE = /\.mdx$/;
 const WHITESPACE_RE = /\s+/;
-const HUMA_REGISTRY_GO = readFileSync(
-  join(REPO, "apps", "strait", "internal", "api", "huma_registry.go"),
-  "utf8"
-);
-const HUMA_OPERATIONS_GO = readFileSync(
-  join(REPO, "apps", "strait", "internal", "api", "huma_operations.go"),
-  "utf8"
-);
+const OPENAPI = JSON.parse(readFileSync(join(API_DIR, "openapi.json"), "utf8"));
 
 function walk(dir, extension, out = []) {
   for (const name of readdirSync(dir)) {
@@ -33,50 +25,35 @@ function walk(dir, extension, out = []) {
   return out;
 }
 
+const VERSION_RE = /^\/v\d+|^\/sdk\/v\d+/;
+const GROUPS = [
+  ["jobs", ["/jobs"]],
+  ["runs", ["/runs", "/dead-letters"]],
+  ["webhooks", ["/webhooks", "/webhook-subscriptions", "/webhook-deliveries"]],
+  ["event-sources", ["/event-sources", "/event-triggers", "/events"]],
+  ["projects", ["/projects", "/settings"]],
+  ["admin-ops", ["/instance", "/health"]],
+  ["workflows", ["/workflows"]],
+  ["workers", ["/workers"]],
+];
+
 function routeGroup(path) {
-  if (path.startsWith("/v1/jobs")) {
-    return "jobs";
-  }
-  if (path.startsWith("/v1/runs")) {
-    return "runs";
-  }
-  if (
-    path.startsWith("/v1/webhooks") ||
-    path.startsWith("/v1/webhook-deliveries")
-  ) {
-    return "webhooks";
-  }
-  if (path.startsWith("/v1/event-sources") || path.startsWith("/v1/events")) {
-    return "event-sources";
-  }
-  if (
-    path.startsWith("/v1/projects") ||
-    path.startsWith("/health") ||
-    path.startsWith("/ready")
-  ) {
-    return "admin-ops";
-  }
-  if (path.startsWith("/v1/workers") || path.startsWith("/sdk/v1")) {
-    return "workers";
-  }
-  return "";
+  const route = path.replace(VERSION_RE, "");
+  const group = GROUPS.find(([, prefixes]) =>
+    prefixes.some((prefix) => route.startsWith(prefix))
+  );
+  return group?.[0] ?? "";
 }
 
 function collectRoutes() {
-  const re =
-    /(?:ID|OperationID):\s*"([^"]+)"[\s\S]{0,160}?Method:\s*http\.Method(Get|Post|Put|Patch|Delete),\s*Path:\s*"([^"]+)"/g;
-  const routes = [];
-  for (const text of [HUMA_REGISTRY_GO, HUMA_OPERATIONS_GO]) {
-    for (const match of text.matchAll(re)) {
-      routes.push({
-        id: match[1],
-        method: match[2].toUpperCase(),
-        path: match[3],
-        group: routeGroup(match[3]),
-      });
-    }
-  }
-  return routes;
+  return Object.entries(OPENAPI.paths).flatMap(([path, operations]) =>
+    Object.entries(operations).map(([method, operation]) => ({
+      id: operation.operationId,
+      method: method.toUpperCase(),
+      path,
+      group: routeGroup(path),
+    }))
+  );
 }
 
 function mdxText(files) {

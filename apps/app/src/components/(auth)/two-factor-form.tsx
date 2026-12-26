@@ -1,16 +1,17 @@
-import { Button } from "@strait/ui/components/button";
-import { Checkbox } from "@strait/ui/components/checkbox";
-import { Field, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
+import { Button } from "@setluca/ui/components/button";
+import { Checkbox } from "@setluca/ui/components/checkbox";
+import { Field, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
 import {
   InputOTP,
   InputOTPGroup,
   InputOTPSlot,
-} from "@strait/ui/components/input-otp";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+} from "@setluca/ui/components/input-otp";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { safeRedirectPath } from "@/lib/auth-search-schema";
 import { captureSentryAuthError } from "@/lib/sentry";
 
 type TwoFactorFormProps = {
@@ -44,19 +45,22 @@ const TwoFactorForm = ({ redirectTo, disabled }: TwoFactorFormProps) => {
           operation: "2fa-verify",
           provider: "email",
         });
-        toast.error(result.error.message ?? "Invalid code. Please try again.");
+        toast.error(
+          result.error.message ??
+            "That code is not right. Enter the newest one."
+        );
         setCode("");
         setIsSubmitting(false);
         return;
       }
 
-      window.location.href = redirectTo ?? "/app";
+      window.location.href = safeRedirectPath(redirectTo) ?? "/app";
     } catch (error) {
       captureSentryAuthError(error, {
         operation: "2fa-verify",
         provider: "email",
       });
-      toast.error("Verification failed. Please try again.");
+      toast.error("Unable to check the code. Try again.");
       setCode("");
       setIsSubmitting(false);
     }
@@ -79,20 +83,21 @@ const TwoFactorForm = ({ redirectTo, disabled }: TwoFactorFormProps) => {
           provider: "email",
         });
         toast.error(
-          result.error.message ?? "Invalid backup code. Please try again."
+          result.error.message ??
+            "That backup code is not right. Try another one."
         );
         setBackupCode("");
         setIsSubmitting(false);
         return;
       }
 
-      window.location.href = redirectTo ?? "/app";
+      window.location.href = safeRedirectPath(redirectTo) ?? "/app";
     } catch (error) {
       captureSentryAuthError(error, {
         operation: "2fa-verify",
         provider: "email",
       });
-      toast.error("Verification failed. Please try again.");
+      toast.error("Unable to check the code. Try again.");
       setBackupCode("");
       setIsSubmitting(false);
     }

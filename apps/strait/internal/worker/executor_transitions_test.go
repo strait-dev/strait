@@ -5,9 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"strait/internal/domain"
-
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	orcstore "strait/internal/store"
 )
 
 func TestSystemFailureTransition_PreservesSourceStatus(t *testing.T) {
@@ -15,19 +16,20 @@ func TestSystemFailureTransition_PreservesSourceStatus(t *testing.T) {
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	run := &domain.JobRun{
-		ID:     "run-1",
-		JobID:  "job-1",
-		Status: domain.StatusQueued,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Status:    domain.RunStateQueued,
 	}
 
 	transition := newSystemFailureTransition(run, "pool unavailable", finishedAt)
 	require.Equal(t, domain.
-		StatusQueued,
+		RunStateQueued,
 		transition.
 			from,
 	)
 	require.Equal(t, domain.
-		StatusSystemFailed,
+		RunStateDeadLetter,
 
 		transition.
 			to)
@@ -35,17 +37,9 @@ func TestSystemFailureTransition_PreservesSourceStatus(t *testing.T) {
 		finished.
 		Equal(finishedAt),
 	)
-	require.Equal(t, finishedAt,
-		transition.
-			fields["finished_at"])
-	require.Equal(t, "pool unavailable",
-
-		transition.
-			fields["error"])
-	require.Equal(t, domain.
-		ErrorClassServer,
-		transition.
-			fields["error_class"])
+	require.Equal(t, orcstore.WriteTime(finishedAt), transition.fields.FinishedAt)
+	require.Equal(t, orcstore.WriteValue("pool unavailable"), transition.fields.Error)
+	require.Equal(t, domain.FailureReasonSystemError, transition.fields.FailureReason)
 }
 
 func TestSuccessfulRunTransition_WithResultTraceAndDuration(t *testing.T) {
@@ -56,16 +50,17 @@ func TestSuccessfulRunTransition_WithResultTraceAndDuration(t *testing.T) {
 	result := json.RawMessage(`{"ok":true}`)
 	trace := &domain.ExecutionTrace{DispatchMs: 42}
 	run := &domain.JobRun{
+		ProjectID: testProjectID,
 		ID:        "run-1",
 		JobID:     "job-1",
-		Status:    domain.StatusExecuting,
+		Status:    domain.RunStateRunning,
 		StartedAt: &startedAt,
 	}
 	exec := &Executor{executionTraceMode: executionTraceFull}
 
 	transition := exec.newSuccessfulRunTransition(run, result, trace, finishedAt)
 	require.Equal(t, domain.
-		StatusCompleted,
+		RunStateCompleted,
 		transition.
 			to,
 	)
@@ -80,15 +75,9 @@ func TestSuccessfulRunTransition_WithResultTraceAndDuration(t *testing.T) {
 	require.True(t, transition.
 		started,
 	)
-	require.Equal(t, finishedAt,
-		transition.
-			fields["finished_at"])
-	require.Equal(t, string(result),
-		string(transition.
-			fields["result"].(json.RawMessage)))
-	require.Equal(t, trace,
-		transition.
-			fields["execution_trace"])
+	require.Equal(t, orcstore.WriteTime(finishedAt), transition.fields.FinishedAt)
+	require.Equal(t, orcstore.WriteValue(result), transition.fields.Result)
+	require.Equal(t, trace, transition.fields.DispatchTrace)
 }
 
 func TestSuccessfulRunTransition_EmptyResultSkipsOptionalFields(t *testing.T) {
@@ -97,9 +86,10 @@ func TestSuccessfulRunTransition_EmptyResultSkipsOptionalFields(t *testing.T) {
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	trace := &domain.ExecutionTrace{DispatchMs: 42}
 	run := &domain.JobRun{
-		ID:     "run-1",
-		JobID:  "job-1",
-		Status: domain.StatusExecuting,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Status:    domain.RunStateRunning,
 	}
 	exec := &Executor{executionTraceMode: executionTraceOff}
 
@@ -111,63 +101,44 @@ func TestSuccessfulRunTransition_EmptyResultSkipsOptionalFields(t *testing.T) {
 		started,
 	)
 
-	if _, ok := transition.fields["result"]; ok {
-		require.Fail(t,
-
-			"empty result should not be persisted")
-	}
-	if _, ok := transition.fields["execution_trace"]; ok {
-		require.Fail(t,
-
-			"trace mode off should not persist execution_trace")
-	}
+	require.Empty(t, transition.fields.Result)
+	require.Empty(t, transition.fields.DispatchTrace)
 }
 
 func TestTimeoutRunTransition_Retry(t *testing.T) {
 	t.Parallel()
 
 	run := &domain.JobRun{
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  1,
-		Priority: 4,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Priority:  4,
 	}
 	job := &domain.Job{
 		ID:                 "job-1",
 		RetryPriorityBoost: 2,
 	}
 	policy := executionPolicy{
-		maxAttempts:      3,
-		retryBackoff:     domain.RetryBackoffFixed,
-		retryInitialSecs: 1,
-		retryMaxSecs:     30,
+		maxAttempts: 3,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffFixed, InitialDelaySecs: 1, MaxDelaySecs: 30},
 	}
 
-	before := time.Now()
-	transition := newTimeoutRunTransition(run, job, policy, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	transition := newTimeoutRunTransition(run, job, policy, finishedAt)
 	require.True(t, transition.
 		retry)
 	require.False(t, transition.
 		retryAt.
-		Before(before))
-	require.EqualValues(t, 2, transition.
-		fields["attempt"])
+		Before(finishedAt))
+	require.EqualValues(t, 2, transition.requeue["attempt"])
 	require.Equal(t, executionTimedOutError,
 
-		transition.
-			fields["error"])
-	require.Equal(t, domain.
-		ErrorClassTransient,
-
-		transition.
-			fields["error_class"])
-	require.EqualValues(t, 6, transition.
-		fields["priority"])
-	require.Nil(t, transition.
-		fields["started_at"],
-	)
-	require.Nil(t, transition.
-		fields["finished_at"])
+		transition.requeue["error"])
+	require.NotContains(t, transition.requeue, "failure_reason")
+	require.EqualValues(t, 6, transition.requeue["priority"])
+	require.Nil(t, transition.requeue["started_at"])
+	require.Nil(t, transition.requeue["finished_at"])
 }
 
 func TestTimeoutRunTransition_Terminal(t *testing.T) {
@@ -175,10 +146,11 @@ func TestTimeoutRunTransition_Terminal(t *testing.T) {
 
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	run := &domain.JobRun{
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  3,
-		Priority: 4,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   3,
+		Priority:  4,
 	}
 	job := &domain.Job{
 		ID:                 "job-1",
@@ -193,29 +165,12 @@ func TestTimeoutRunTransition_Terminal(t *testing.T) {
 	require.True(t, transition.
 		retryAt.
 		IsZero())
-	require.Equal(t, finishedAt,
-		transition.
-			fields["finished_at"])
-	require.Equal(t, executionTimedOutError,
+	require.Equal(t, orcstore.WriteTime(finishedAt), transition.fields.FinishedAt)
+	require.Equal(t, orcstore.WriteValue(executionTimedOutError), transition.fields.Error)
+	require.Equal(t, domain.FailureReasonJobError, transition.fields.FailureReason)
 
-		transition.
-			fields["error"])
-	require.Equal(t, domain.
-		ErrorClassTransient,
-
-		transition.
-			fields["error_class"])
-
-	if _, ok := transition.fields["priority"]; ok {
-		require.Fail(t,
-
-			"terminal timeout transition should not set retry priority")
-	}
-	if _, ok := transition.fields["attempt"]; ok {
-		require.Fail(t,
-
-			"terminal timeout transition should not advance attempt")
-	}
+	require.Nil(t, transition.requeue)
+	require.Empty(t, transition.fields.Attempt)
 }
 
 func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
@@ -224,10 +179,11 @@ func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
 	threshold := 3
 	errInput := &domain.EndpointError{StatusCode: 500, Body: "db down"}
 	run := &domain.JobRun{
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  1,
-		Priority: 4,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
+		Priority:  4,
 	}
 	job := &domain.Job{
 		ID:                  "job-1",
@@ -235,27 +191,25 @@ func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
 		PoisonPillThreshold: &threshold,
 	}
 	policy := executionPolicy{
-		maxAttempts:      3,
-		retryBackoff:     domain.RetryBackoffFixed,
-		retryInitialSecs: 1,
-		retryMaxSecs:     30,
+		maxAttempts: 3,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffFixed, InitialDelaySecs: 1, MaxDelaySecs: 30},
 	}
 
-	before := time.Now()
+	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	transition := newFailureRunTransition(
 		run,
 		job,
 		policy,
 		errInput,
 		errInput.Error(),
-		domain.ErrorClassServer,
-		time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		domain.FailureReasonJobError,
+		finishedAt,
 	)
 	require.True(t, transition.
 		retry)
 	require.False(t, transition.
 		retryAt.
-		Before(before))
+		Before(finishedAt))
 	require.Nil(t, transition.
 		poisonPill)
 	require.Equal(t, errInput.
@@ -263,16 +217,11 @@ func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
 		transition.
 			errMsg,
 	)
-	require.Equal(t, domain.
-		ErrorClassServer,
-		transition.
-			errClass)
-	require.EqualValues(t, 2, transition.
-		fields["attempt"])
-	require.EqualValues(t, 6, transition.
-		fields["priority"])
+	require.Equal(t, domain.FailureReasonJobError, transition.reason)
+	require.EqualValues(t, 2, transition.requeue["attempt"])
+	require.EqualValues(t, 6, transition.requeue["priority"])
 
-	meta, ok := transition.fields["metadata"].(map[string]string)
+	meta, ok := transition.requeue["metadata"].(map[string]string)
 	require.True(t, ok)
 	require.Equal(t, errorHashForError(errInput),
 		meta["_error_hash"])
@@ -287,10 +236,11 @@ func TestFailureRunTransition_PoisonPillTerminal(t *testing.T) {
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	errInput := &domain.EndpointError{StatusCode: 500, Body: "db down"}
 	run := &domain.JobRun{
-		ID:       "run-1",
-		JobID:    "job-1",
-		Attempt:  2,
-		Priority: 4,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   2,
+		Priority:  4,
 		Metadata: map[string]string{
 			"_error_hash":       errorHashForError(errInput),
 			"_error_hash_count": "2",
@@ -303,7 +253,7 @@ func TestFailureRunTransition_PoisonPillTerminal(t *testing.T) {
 	}
 	policy := executionPolicy{maxAttempts: 5}
 
-	transition := newFailureRunTransition(run, job, policy, errInput, errInput.Error(), domain.ErrorClassServer, finishedAt)
+	transition := newFailureRunTransition(run, job, policy, errInput, errInput.Error(), domain.FailureReasonJobError, finishedAt)
 	require.False(t, transition.
 		retry,
 	)
@@ -321,24 +271,11 @@ func TestFailureRunTransition_PoisonPillTerminal(t *testing.T) {
 	)
 	require.Contains(t, transition.
 		errMsg, "poison pill detected (same error 3 times)")
-	require.Equal(t, finishedAt,
-		transition.
-			fields["finished_at"])
+	require.Equal(t, orcstore.WriteTime(finishedAt), transition.fields.FinishedAt)
 
-	if _, ok := transition.fields["attempt"]; ok {
-		require.Fail(t,
-
-			"poison pill terminal transition should not advance attempt")
-	}
-	if _, ok := transition.fields["priority"]; ok {
-		require.Fail(t,
-
-			"poison pill terminal transition should not set retry priority")
-	}
-	meta, ok := transition.fields["metadata"].(map[string]string)
-	require.True(t, ok)
-	require.Equal(t, "3",
-		meta["_error_hash_count"])
+	require.Empty(t, transition.fields.Attempt)
+	require.Nil(t, transition.requeue)
+	require.Equal(t, "3", run.Metadata["_error_hash_count"])
 }
 
 func TestFailureRunTransition_NonRetryableSkipsPoisonMetadata(t *testing.T) {
@@ -347,9 +284,10 @@ func TestFailureRunTransition_NonRetryableSkipsPoisonMetadata(t *testing.T) {
 	threshold := 3
 	errInput := &domain.EndpointError{StatusCode: 400, Body: "bad request"}
 	run := &domain.JobRun{
-		ID:      "run-1",
-		JobID:   "job-1",
-		Attempt: 1,
+		ProjectID: testProjectID,
+		ID:        "run-1",
+		JobID:     "job-1",
+		Attempt:   1,
 	}
 	job := &domain.Job{
 		ID:                  "job-1",
@@ -358,7 +296,7 @@ func TestFailureRunTransition_NonRetryableSkipsPoisonMetadata(t *testing.T) {
 	policy := executionPolicy{maxAttempts: 3}
 	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-	transition := newFailureRunTransition(run, job, policy, errInput, errInput.Error(), domain.ErrorClassClient, finishedAt)
+	transition := newFailureRunTransition(run, job, policy, errInput, errInput.Error(), domain.FailureReasonNonRetryable, finishedAt)
 	require.False(t, transition.
 		retry,
 	)
@@ -366,16 +304,7 @@ func TestFailureRunTransition_NonRetryableSkipsPoisonMetadata(t *testing.T) {
 		poisonPill)
 	require.Nil(t, run.Metadata)
 
-	if _, ok := transition.fields["metadata"]; ok {
-		require.Fail(t,
-
-			"non-retryable error should not write poison metadata")
-	}
-	require.Equal(t, finishedAt,
-		transition.
-			fields["finished_at"])
-	require.Equal(t, errInput.
-		Error(),
-		transition.
-			fields["error"])
+	require.Nil(t, transition.requeue)
+	require.Equal(t, orcstore.WriteTime(finishedAt), transition.fields.FinishedAt)
+	require.Equal(t, orcstore.WriteValue(errInput.Error()), transition.fields.Error)
 }

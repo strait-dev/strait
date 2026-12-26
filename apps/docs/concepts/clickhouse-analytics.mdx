@@ -1,6 +1,6 @@
 ---
 title: "ClickHouse Analytics"
-description: "Optional analytics backend for run metrics, cost data, and event timelines."
+description: "The optional service behind the analytics pages and the analytics API."
 icon: "chart-bar"
 ---
 
@@ -10,23 +10,54 @@ icon: "chart-bar"
 - [Inspect runs and logs](/guides/inspect-runs)
 - [Respond to incidents](/operations/incident-response)
 
-ClickHouse is an optional analytics backend for larger Strait deployments. PostgreSQL remains the source of truth. ClickHouse is used for reporting queries over large time windows.
+ClickHouse is an optional service that answers the analytics page, the run charts of the dashboard home, and every `/v2/analytics` route. PostgreSQL remains the source of truth.
 
-You do not need ClickHouse to run Strait. It exists for deployments where aggregate reporting, cost breakdowns, or time-series dashboards matter at scale.
+You do not need ClickHouse to run Strait. Without it, jobs, pipelines and workflows work in full, and the analytics page and the run charts of the dashboard home say that ClickHouse is needed. PostgreSQL never stands in for it, so a number on an analytics page always comes from the same place.
 
 ## When to Use It
 
 Use ClickHouse when:
 
-- You have millions of runs and need aggregate analytics (success rates, p99 durations, cost trends).
-- You want pre-aggregated daily stats without loading your primary database.
-- You need time-series dashboards (Grafana, Metabase) backed by a columnar store.
+- You want the analytics pages or the `/v2/analytics` routes: success rates, p95 durations, cost trends, run timelines.
+- You need time-series dashboards (Grafana, Metabase) over your run history.
 
-For smaller deployments, the default reporting path is usually enough. Turn on ClickHouse when the reporting workload justifies another service.
+The self-hosted stack has one ready: `make selfhost-analytics` starts it. See [Self-Hosting](/guides/self-hosting#compose-profiles).
 
 ## How It Works
 
-When enabled, Strait sends run and workflow events to ClickHouse for reporting. Job execution does not depend on ClickHouse being available.
+When enabled, Strait sends run and pipeline events to ClickHouse for reporting. Job execution does not depend on ClickHouse being available.
+
+Finished job runs are copied by the event relay, which runs in `engine` and `all` mode processes: one row per run with its queue wait, duration and costs, followed by the run's event timeline. Timeline messages are reduced to labels before they are stored, and event data is not copied. While ClickHouse is down the runs wait in PostgreSQL and are sent when it returns, also by a process that started during the outage. After a failure the same batch is sent again and ClickHouse drops what it already has, so each run and timeline event is stored once and the daily tables count it once. A run that finishes again, such as a replayed dead letter, gets a second row. Webhook delivery rows do not have this guarantee: they are buffered in memory, and a crash can lose some of them.
+
+A process that starts while ClickHouse is down creates the tables and exports as soon as ClickHouse answers, without a restart. It tries again after 2 seconds, and waits longer after each failure, up to 60 seconds. Its analytics reads work as soon as ClickHouse answers too.
+
+Runs, inbound events and event waits are kept in PostgreSQL while the export still needs them. When the export is more than 6 hours behind, their retention stops until it catches up. See [Analytics Export Lag](/operations/analytics-export-lag) for the alerts and what to do.
+
+A finished run usually shows in the analytics within a few seconds.
+
+## When There Is No Answer
+
+An analytics route either answers from ClickHouse or says why it cannot. Read the `code`:
+
+| Code | Status | Meaning | What to do |
+| :--- | :--- | :--- | :--- |
+| `analytics_not_configured` | 503 | This installation has no ClickHouse. | Turn it on, see [Configuration](#configuration). |
+| `analytics_unavailable` | 503 | ClickHouse does not answer. Finished runs wait in PostgreSQL and are counted once it is back. | Try again later. |
+| `analytics_timeout` | 504 | The query ran longer than 10 seconds. | Ask for a shorter time range. |
+
+`GET /v2/analytics/performance` reads its job counts and queue depth from PostgreSQL, because they describe this moment. It answers with one of these codes as well when ClickHouse does not answer the rest.
+
+## Failed Runs
+
+A run that used up its attempts and became a [dead letter](/concepts/runs#dead-letters) counts as failed in every report. A run that timed out has its own count.
+
+The tables keep the two apart. If you query them yourself, count failed runs with `status IN ('failed', 'dead_letter')` on `run_analytics`. The column `failed` of `run_stats_daily` does not hold the dead letters.
+
+## Days and Environments
+
+Days and hours are in UTC. A run counts in the period it was created in, once it has finished.
+
+Analytics cover a whole project. An [API key bound to an environment](/concepts/environments) is refused with `403`, and no analytics route takes an environment filter.
 
 ## Reported Data
 
@@ -34,29 +65,46 @@ ClickHouse reporting includes:
 
 - run counts by status, job, project, and time window
 - duration percentiles and queue wait time
-- workflow run and step timing
+- pipeline run and step timing
 - webhook delivery history
 - usage and cost trends
-- approval and event-trigger timing
+- approval and event wait timing
+
+The run, timeline, pipeline, approval and event-trigger tables have a `project_id` and an `environment_id` column. `environment_id` is empty for work that belongs to the whole project, and for rows written before the column existed.
 
 ## Configuration
 
 | Variable | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `CLICKHOUSE_ENABLED` | Boolean | `false` | Enable the ClickHouse client and create tables on startup. |
+| `CLICKHOUSE_ENABLED` | Boolean | `false` | Serve analytics from ClickHouse and create the tables, on startup or when ClickHouse first answers. |
 | `CLICKHOUSE_URL` | String | | Native protocol URL (e.g., `clickhouse://localhost:9000`). Required when enabled. |
 | `CLICKHOUSE_DATABASE` | String | `strait` | Target database name. |
 | `CLICKHOUSE_BATCH_SIZE` | Integer | `1000` | Maximum records per batch insert. |
 | `CLICKHOUSE_FLUSH_INTERVAL` | Duration | `5s` | Maximum time between flushes. |
-| `CLICKHOUSE_EXPORT_ENABLED` | Boolean | `false` | Enable the async exporter that sends analytics on run completion. |
+| `CLICKHOUSE_EXPORT_ENABLED` | Boolean | `false` | Send analytics data to ClickHouse. |
 
 <Warning>
-Both `CLICKHOUSE_ENABLED` and `CLICKHOUSE_EXPORT_ENABLED` must be `true` for analytics data to flow. The first creates the schema; the second starts the exporter.
+Both `CLICKHOUSE_ENABLED` and `CLICKHOUSE_EXPORT_ENABLED` must be `true` for analytics data to flow. The first creates the schema and serves the reads; the second starts the exporter. With only the first, the analytics pages stay empty.
 </Warning>
 
 ## Querying the Data
 
 ClickHouse is a reporting store, not a second source of truth. Point Grafana, Metabase, or any ClickHouse-compatible client at `CLICKHOUSE_DATABASE` to build dashboards over the exported tables. Strait keeps serving runs from PostgreSQL regardless of whether the exporter is keeping up or the ClickHouse service is reachable.
+
+### Renamed Columns and Tables
+
+Strait renames these itself when a new version first reaches ClickHouse. All rows stay. Update your own queries, dashboards and views when you upgrade:
+
+| Old name | New name |
+| :--- | :--- |
+| Column `execution_mode` of `run_analytics` | `dispatch_mode` |
+| Table `billing_events` | `usage_events` |
+
+A process of the old version cannot send finished runs to ClickHouse after the rename. The runs wait in PostgreSQL, and a process of the new version sends them. If you go back to the old version, first undo the rename of the column:
+
+```sql
+ALTER TABLE run_analytics RENAME COLUMN dispatch_mode TO execution_mode;
+```
 
 ## Related
 

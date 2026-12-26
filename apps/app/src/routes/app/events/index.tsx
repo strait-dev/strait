@@ -1,55 +1,36 @@
-import { HugeiconsIcon } from "@hugeicons/react";
-import {
-  DataGrid,
-  DataGridContainer,
-  DataGridScrollArea,
-  DataGridTable,
-} from "@strait/ui/components/data-grid";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@strait/ui/components/empty";
-import { InputWithStartIcon } from "@strait/ui/components/input-with-start-icon";
-import { Shell } from "@strait/ui/components/shell";
+import { Shell } from "@setluca/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  getCoreRowModel,
-  getFilteredRowModel,
-  getSortedRowModel,
-} from "@tanstack/react-table";
 import { zodValidator } from "@tanstack/zod-adapter";
+import { useState } from "react";
 import { z } from "zod/v4";
 import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
-import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { Nothing } from "@/components/common/nothing";
+import { PageHeading } from "@/components/common/page-heading";
+import { RelativeTime } from "@/components/common/relative-time";
+import { ResourceGrid } from "@/components/common/resource-grid";
+import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
-import { logColumns } from "@/components/events/log-columns";
-import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
+import { EventDetailSheet } from "@/components/events/event-detail-sheet";
+import { EventStorage } from "@/components/events/event-storage";
+import { SendEventDialog } from "@/components/events/send-event-dialog";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { EventTrigger, PaginatedResponse } from "@/hooks/api/types";
-import { eventsQueryOptions } from "@/hooks/api/use-events";
-import { useAppReactTable } from "@/hooks/use-app-react-table";
+import type { PaginatedResponse, StoredEvent } from "@/hooks/api/types";
+import {
+  eventStorageQueryOptions,
+  eventsQueryOptions,
+} from "@/hooks/api/use-events";
+import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
+import type { AppColumnDef } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
-import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
-import { ActivityIcon, SearchIcon } from "@/lib/icons";
+import { LayersIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
-import { EVENT_STATUSES } from "@/lib/status";
-import { stopInteractiveRowClick } from "@/lib/table-interactions";
 import type { AppRouteContext } from "@/routes/app/layout";
-
-const searchArraySchema = z.preprocess(
-  (value) => (typeof value === "string" ? [value] : value),
-  z.array(z.string()).optional()
-);
 
 export const searchSchema = z.object({
   query: z.string().optional(),
-  status: searchArraySchema,
   cursor: z.string().optional(),
   perPage: z.coerce.number().optional(),
 });
@@ -64,12 +45,12 @@ export const Route = createFileRoute("/app/events/")({
     const { session } = context as AppRouteContext;
     const hasProject = !!session.user.activeProjectId;
     if (hasProject) {
-      await context.queryClient.ensureQueryData(
-        eventsQueryOptions({
-          limit: deps.limit,
-          cursor: deps.cursor,
-        })
-      );
+      // The storage line is optional: prefetchQuery never throws, so a failed
+      // read of it does not fail the page.
+      await Promise.all([
+        context.queryClient.ensureQueryData(eventsQueryOptions(deps)),
+        context.queryClient.prefetchQuery(eventStorageQueryOptions()),
+      ]);
     }
     return { hasProject, session };
   },
@@ -79,7 +60,45 @@ export const Route = createFileRoute("/app/events/")({
   component: EventsPage,
 });
 
-const EMPTY_ARRAY: never[] = [];
+const columns: AppColumnDef<StoredEvent>[] = [
+  {
+    accessorKey: "id",
+    header: "Event ID",
+    cell: ({ row }) => <span className="type-id">{row.original.id}</span>,
+  },
+  {
+    accessorKey: "event_source_id",
+    header: "Source",
+    cell: ({ row }) => (
+      <span className="type-id">
+        {row.original.event_source_id || <Nothing />}
+      </span>
+    ),
+  },
+  {
+    accessorKey: "key",
+    header: "Key",
+    cell: ({ row }) => (
+      <span className="type-id line-clamp-1 max-w-[400px]">
+        {row.original.key || <Nothing />}
+      </span>
+    ),
+  },
+  {
+    accessorKey: "sent_by",
+    header: "Sent by",
+    cell: ({ row }) => (
+      <span className="text-muted-foreground text-xs">
+        {row.original.sent_by || <Nothing />}
+      </span>
+    ),
+  },
+  {
+    accessorKey: "received_at",
+    header: "Received",
+    cell: ({ row }) => <RelativeTime value={row.original.received_at} />,
+  },
+];
 
 function EventsPage() {
   usePageEvent("events_viewed");
@@ -90,6 +109,8 @@ function EventsPage() {
     { cursor: search.cursor, perPage: search.perPage },
     navigate
   );
+  const { permissions } = useProjectPermissions(session.user.activeProjectId);
+  const [openEventId, setOpenEventId] = useState<string | null>(null);
   const { data } = useQuery({
     ...eventsQueryOptions({
       limit: pagination.perPage,
@@ -98,141 +119,85 @@ function EventsPage() {
     enabled: hasProject,
   });
 
-  const typed = data as PaginatedResponse<EventTrigger> | undefined;
-  const selectedStatuses = search.status ?? EMPTY_ARRAY;
-  const events = (() => {
-    let items = hasProject ? (typed?.data ?? []) : [];
-    const query = search.query?.trim().toLowerCase();
-    if (query) {
-      items = items.filter((event) =>
-        [
-          event.id,
-          event.event_key,
-          event.job_run_id,
-          event.workflow_run_id,
-          event.source_type,
-          event.status,
-          event.trigger_type,
-        ]
-          .filter(Boolean)
-          .some((value) => value?.toLowerCase().includes(query))
-      );
-    }
-    if (selectedStatuses.length === 0) {
-      return items;
-    }
-    return items.filter((event) => selectedStatuses.includes(event.status));
-  })();
-  const tableData = useHydratedTableData(events);
-
-  const table = useAppReactTable({
-    data: tableData.data,
-    columns: logColumns,
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    manualPagination: true,
-    state: { globalFilter: search.query ?? "" },
-    getRowId: (row) => row.id,
-  });
-
-  function handleStatusFiltersChange(statuses: string[]) {
-    navigate({
-      search: (prev) => ({
-        ...prev,
-        status: statuses.length > 0 ? statuses : undefined,
-        cursor: undefined,
-      }),
-    });
-  }
-
   if (!hasProject) {
     return (
       <Shell>
-        <h1 className="sr-only">Events</h1>
+        <PageHeading
+          description="What your systems sent to Strait, and the runs that each event started."
+          title="Events"
+        />
         <NoProjectState user={session.user} />
       </Shell>
     );
   }
 
+  const page = data as PaginatedResponse<StoredEvent> | undefined;
+  const query = search.query?.trim().toLowerCase();
+  const events = (page?.data ?? []).filter(
+    (event) =>
+      !query ||
+      [event.id, event.key, event.event_source_id, event.dedupe_key].some(
+        (value) => value?.toLowerCase().includes(query)
+      )
+  );
+
   return (
     <Shell>
-      <h1 className="sr-only">Events</h1>
-      <div className="flex items-center gap-3 pb-2.5">
-        <InputWithStartIcon
-          aria-label="Search"
-          containerClassName="w-full max-w-[500px]"
-          icon={<HugeiconsIcon icon={SearchIcon} size={16} />}
-          onChange={(e) =>
-            navigate({
-              search: (prev) => ({
-                ...prev,
-                query: e.target.value || undefined,
-                cursor: undefined,
-              }),
-            })
+      <PageHeading
+        actions={permissions.canSendEvents ? <SendEventDialog /> : null}
+        description="What your systems sent to Strait, and the runs that each event started."
+        title="Events"
+      />
+      <div className="flex items-center gap-3">
+        <SearchField
+          onQueryChange={(query) =>
+            navigate({ search: (prev) => ({ ...prev, query }) })
           }
           placeholder="Search events"
-          value={search.query ?? ""}
-        />
-        <FacetedStatusFilter
-          onChange={handleStatusFiltersChange}
-          options={EVENT_STATUSES.map((status) => ({
-            label: status,
-            value: status,
-          }))}
-          values={selectedStatuses}
+          query={search.query}
         />
       </div>
 
-      <section aria-label="Events" onClickCapture={stopInteractiveRowClick}>
-        <DataGrid
-          emptyMessage={
-            <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
-              <EmptyHeader>
-                <EmptyMedia media="icon" size="lg">
-                  <HugeiconsIcon
-                    className="size-6 text-foreground"
-                    icon={ActivityIcon}
-                  />
-                </EmptyMedia>
-                <EmptyTitle>No events found</EmptyTitle>
-                <EmptyDescription>
-                  Events will appear here after triggers are received for this
-                  project.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          }
-          loading={tableData.isLoading}
-          recordCount={
-            tableData.isHydrated ? table.getRowModel().rows.length : 0
-          }
-          table={table}
-          tableClassNames={{ base: "min-w-[1200px]" }}
-        >
-          <DataGridContainer>
-            <DataGridScrollArea>
-              <DataGridTable />
-            </DataGridScrollArea>
-          </DataGridContainer>
+      <EventStorage />
+
+      <ResourceGrid
+        columns={columns}
+        empty={{
+          icon: LayersIcon,
+          onClearFilters: query
+            ? () =>
+                navigate({ search: (prev) => ({ ...prev, query: undefined }) })
+            : undefined,
+          title: "No events yet",
+          docs: { label: "Send an event", path: "/guides/webhooks-and-events" },
+          description:
+            "An event that you send shows up here, with the runs it started and the waits it ended.",
+        }}
+        footer={
           <CursorPagination
             cursor={{
               pageSize: pagination.perPage,
-              hasMore: typed?.has_more ?? false,
+              hasMore: page?.has_more ?? false,
               canGoBack: pagination.canGoBack,
               onNext: () => {
-                if (typed?.next_cursor) {
-                  pagination.goNext(typed.next_cursor);
+                if (page?.next_cursor) {
+                  pagination.goNext(page.next_cursor);
                 }
               },
               onPrev: pagination.goPrev,
               onPageSizeChange: pagination.setPerPage,
             }}
-            table={table}
+            rowCount={events.length}
           />
-        </DataGrid>
-      </section>
+        }
+        label="Events"
+        onRowClick={(event) => setOpenEventId(event.id)}
+        rows={events}
+      />
+      <EventDetailSheet
+        eventId={openEventId}
+        onClose={() => setOpenEventId(null)}
+      />
     </Shell>
   );
 }

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://strait.dev/protocol/workflow/v1/register-reply.json",
+  "title": "The answer to a registration: 200",
+  "type": "object",
+  "required": ["protocol", "workflows"],
+  "properties": {
+    "protocol": {
+      "$ref": "definitions.json#/$defs/protocol"
+    },
+    "notice": {
+      "type": "string",
+      "description": "Set for the previous protocol version: tell the person to upgrade."
+    },
+    "signing_secret": {
+      "type": "string",
+      "description": "Only when Strait made the secret. It is shown once."
+    },
+    "workflows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["slug", "workflow_id", "status", "current"],
+        "properties": {
+          "slug": {
+            "$ref": "definitions.json#/$defs/slug"
+          },
+          "workflow_id": {
+            "$ref": "definitions.json#/$defs/id"
+          },
+          "status": {
+            "enum": ["created", "unchanged"]
+          },
+          "current": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

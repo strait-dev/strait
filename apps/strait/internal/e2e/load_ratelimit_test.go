@@ -8,20 +8,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 func TestLoadRateLimit_BurstTrigger(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lrl-burst-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lrl-burst-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"rl-burst","slug":"rl-burst-%d","endpoint_url":"https://example.com/rl","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -29,12 +31,12 @@ func TestLoadRateLimit_BurstTrigger(t *testing.T) {
 
 	const burst = 200
 	var successes, failures atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	start := time.Now()
 
 	for range burst {
 		wg.Go(func() {
-			resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger", `{"payload":{"burst":true}}`)
+			resp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger", `{"payload":{"burst":true}}`)
 			if resp.Code == 201 {
 				successes.Add(1)
 			} else {
@@ -51,19 +53,19 @@ func TestLoadRateLimit_BurstTrigger(t *testing.T) {
 
 func TestLoadRateLimit_SustainedRead(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lrl-read-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lrl-read-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"rl-read","slug":"rl-read-%d","endpoint_url":"https://example.com/rl","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
 	const duration = 5 * time.Second
 	var total, successes atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	deadline := time.Now().Add(duration)
 
@@ -71,7 +73,7 @@ func TestLoadRateLimit_SustainedRead(t *testing.T) {
 	for range workers {
 		wg.Go(func() {
 			for time.Now().Before(deadline) {
-				resp := doRequest(t, "GET", "/v1/jobs/", "", projectID)
+				resp := doRequest(t, "GET", "/v2/jobs/", "", projectID)
 				total.Add(1)
 				if resp.Code == 200 {
 					successes.Add(1)
@@ -86,18 +88,17 @@ func TestLoadRateLimit_SustainedRead(t *testing.T) {
 	assert.GreaterOrEqual(
 		t, successes.
 			Load(), total.Load()/2)
-
 }
 
 func TestLoadRateLimit_MixedBurstReadWrite(t *testing.T) {
 	mustClean(t)
-	projectID := "proj-lrl-mix-" + fmt.Sprintf("%d", time.Now().UnixNano())
+	projectID := testutil.ID("proj-lrl-mix-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":"%s","name":"rl-mix","slug":"rl-mix-%d","endpoint_url":"https://example.com/rl","max_attempts":1,"timeout_secs":30}`,
 		projectID, time.Now().UnixNano(),
 	))
-	require.EqualValues(t, 201,
+	require.Equal(t, 201,
 
 		w.Code)
 
@@ -106,21 +107,21 @@ func TestLoadRateLimit_MixedBurstReadWrite(t *testing.T) {
 	const workers = 10
 	const requestsPerWorker = 50
 	var reads, writes, readSuccess, writeSuccess atomic.Int64
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 
 	for range workers {
 		wg.Go(func() {
 			for i := range requestsPerWorker {
 				if i%3 == 0 {
 					writes.Add(1)
-					resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
+					resp := doRequest(t, "POST", "/v2/jobs/"+jobID+"/trigger",
 						fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 					if resp.Code == 201 {
 						writeSuccess.Add(1)
 					}
 				} else {
 					reads.Add(1)
-					resp := doRequest(t, "GET", "/v1/jobs/", "", projectID)
+					resp := doRequest(t, "GET", "/v2/jobs/", "", projectID)
 					if resp.Code == 200 {
 						readSuccess.Add(1)
 					}

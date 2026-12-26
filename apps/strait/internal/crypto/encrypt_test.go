@@ -6,9 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sourcegraph/conc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"strait/internal/testutil/tasks"
 )
 
 func TestNewEncryptor_AcceptsRaw32ByteKey(t *testing.T) {
@@ -31,7 +32,7 @@ func TestNewEncryptor_AcceptsHexKey(t *testing.T) {
 	require.NotNil(t, enc)
 }
 
-func TestNewEncryptor_InvalidKeyLength(t *testing.T) {
+func TestNewEncryptor_InvalidKeyLength_CRY038(t *testing.T) {
 	t.Parallel()
 
 	_, err := NewEncryptor("short")
@@ -88,7 +89,7 @@ func TestEncryptDecrypt_EmptyPlaintext(t *testing.T) {
 		decrypted)
 }
 
-func TestDecrypt_WrongKey(t *testing.T) {
+func TestDecrypt_WrongKey_CRY039(t *testing.T) {
 	t.Parallel()
 
 	encryptorA := mustEncryptor(t, "0123456789abcdef0123456789abcdef")
@@ -137,7 +138,7 @@ func TestEncryptStringDecryptString_RoundTrip(t *testing.T) {
 	)
 }
 
-func TestEncryptor_ConcurrentUse(t *testing.T) {
+func TestEncryptor_ConcurrentUse_CRY042(t *testing.T) {
 	t.Parallel()
 
 	enc := mustEncryptor(t, "0123456789abcdef0123456789abcdef")
@@ -145,7 +146,7 @@ func TestEncryptor_ConcurrentUse(t *testing.T) {
 	const workers = 32
 	const iterations = 50
 
-	var wg conc.WaitGroup
+	wg := tasks.New(t)
 	for i := range workers {
 		wg.Go(func() {
 			for j := range iterations {
@@ -172,7 +173,7 @@ func TestEncryptor_ConcurrentUse(t *testing.T) {
 	wg.Wait()
 }
 
-func TestKeyRotator_EncryptUsesPrimary(t *testing.T) {
+func TestKeyRotator_EncryptUsesPrimary_CRY041(t *testing.T) {
 	t.Parallel()
 
 	primaryKey := []byte("0123456789abcdef0123456789abcdef")

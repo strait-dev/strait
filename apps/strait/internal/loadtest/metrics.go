@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/leonardomso/tick"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -46,7 +47,7 @@ type MetricsCollector struct {
 	lastCollectTime time.Time
 
 	cancel context.CancelFunc
-	done   chan struct{}
+	loops  *tick.Scope
 
 	errMu      sync.Mutex
 	collectErr error
@@ -112,7 +113,7 @@ type MetricsCollectorConfig struct {
 
 	// Harness provides HTTP access to the Strait API for AppMetrics collection.
 	Harness *Harness
-	// ProjectID is the project used when querying /v1/stats.
+	// ProjectID is the project used when querying /v2/stats.
 	ProjectID string
 }
 
@@ -137,13 +138,12 @@ func NewMetricsCollector(cfg MetricsCollectorConfig) (*MetricsCollector, error) 
 		outputDir:   cfg.OutputDir,
 		interval:    cfg.Interval,
 		maxFileSize: defaultMaxFileSize,
-		done:        make(chan struct{}),
 	}, nil
 }
 
 // Start begins collecting metrics in a background goroutine.
 func (mc *MetricsCollector) Start(ctx context.Context) error {
-	mc.filePrefix = fmt.Sprintf("metrics_%s", time.Now().Format("2006-01-02T15-04-05"))
+	mc.filePrefix = "metrics_" + time.Now().Format("2006-01-02T15-04-05")
 	mc.fileIndex = 0
 
 	if err := mc.openNewFile(); err != nil {
@@ -151,8 +151,11 @@ func (mc *MetricsCollector) Start(ctx context.Context) error {
 	}
 
 	ctx, mc.cancel = context.WithCancel(ctx)
-
-	go mc.collectLoop(ctx) //nolint:gosec // Stop cancels ctx and waits for mc.done before returning
+	mc.loops = tick.Open(context.Background(), tick.NoLimit)
+	mc.loops.Go("metrics collector", func(context.Context) (tick.None, error) {
+		mc.collectLoop(ctx)
+		return tick.None{}, nil
+	})
 	return nil
 }
 
@@ -161,7 +164,9 @@ func (mc *MetricsCollector) Stop() error {
 	if mc.cancel != nil {
 		mc.cancel()
 	}
-	<-mc.done
+	if mc.loops != nil {
+		_ = mc.loops.Close(context.Background())
+	}
 
 	mc.fileMu.Lock()
 	defer mc.fileMu.Unlock()
@@ -223,8 +228,6 @@ func (mc *MetricsCollector) rotateFile() error {
 }
 
 func (mc *MetricsCollector) collectLoop(ctx context.Context) {
-	defer close(mc.done)
-
 	ticker := time.NewTicker(mc.interval)
 	defer ticker.Stop()
 
@@ -285,7 +288,7 @@ func (mc *MetricsCollector) collect(ctx context.Context) {
 			mc.recordCollectError(fmt.Errorf("writing metrics snapshot: short write %d/%d", n, len(data)))
 			return
 		}
-		if _, err := mc.writer.Write([]byte("\n")); err != nil {
+		if _, err := mc.writer.WriteString("\n"); err != nil {
 			mc.recordCollectError(fmt.Errorf("writing metrics newline: %w", err))
 			return
 		}
@@ -330,7 +333,7 @@ func (mc *MetricsCollector) collectAppMetrics(ctx context.Context, now time.Time
 		QueueDepth:    stats.QueueDepth(),
 		CompletedRuns: stats.Completed,
 		FailedRuns:    stats.Failed,
-		ActiveRuns:    stats.Executing,
+		ActiveRuns:    stats.Running,
 	}
 
 	// Calculate dequeue rate as (completed_now - completed_last) / interval.
@@ -401,7 +404,7 @@ func collectRedisMetrics(ctx context.Context, client *redis.Client) *RedisMetric
 func parseRedisInfo(info string, metrics *RedisMetrics) {
 	lines := splitLines(info)
 	for _, line := range lines {
-		if len(line) == 0 || line[0] == '#' {
+		if line == "" || line[0] == '#' {
 			continue
 		}
 		key, val := splitKV(line)
@@ -426,7 +429,7 @@ func splitLines(s string) []string {
 	for i := range len(s) {
 		if s[i] == '\n' {
 			line := s[start:i]
-			if len(line) > 0 && line[len(line)-1] == '\r' {
+			if line != "" && line[len(line)-1] == '\r' {
 				line = line[:len(line)-1]
 			}
 			lines = append(lines, line)
@@ -439,7 +442,7 @@ func splitLines(s string) []string {
 	return lines
 }
 
-func splitKV(s string) (string, string) {
+func splitKV(s string) (key, value string) {
 	for i := range len(s) {
 		if s[i] == ':' {
 			return s[:i], s[i+1:]

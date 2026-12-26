@@ -2,12 +2,13 @@ package queue
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -21,7 +22,7 @@ const (
 )
 
 func pgQueQueueName(routeKey string) string {
-	sum := sha256.Sum256([]byte(routeKey))
+	sum := straitcrypto.SHA256String(routeKey)
 	var queueName [len(pgQueQueuePrefix) + 32]byte
 	copy(queueName[:], pgQueQueuePrefix)
 	hex.Encode(queueName[len(pgQueQueuePrefix):], sum[:16])
@@ -33,6 +34,21 @@ func pgQueRouteKeyForRun(run *domain.JobRun) string {
 		return pgQueWorkerRouteKey(run.ProjectID, runQueueName(run.QueueName), "")
 	}
 	return pgQueHTTPRouteKey
+}
+
+// expectedRouteKey is the route a new run goes to when its job is as the maker of the run read it and no
+// canary sends the run elsewhere. The insert may decide otherwise.
+func expectedRouteKey(run *domain.JobRun) string {
+	if run.ExecutionMode != domain.ExecutionModeWorker {
+		return pgQueHTTPRouteKey
+	}
+	return pgQueWorkerRouteKey(run.ProjectID, run.QueueName, run.JobEnvironmentID)
+}
+
+// expectsReadyRoute reports whether the route run is expected on is set up, so that the statement that creates
+// the run can send its ready event. A worker route that is not is never set up from here: it would be a guess.
+func (q *PgQueQueue) expectsReadyRoute(run *domain.JobRun) bool {
+	return q.routeConfigured(expectedRouteKey(run))
 }
 
 func pgQueWorkerRouteKey(projectID, queueName, environmentID string) string {
@@ -113,7 +129,7 @@ func appendUniqueWorkerQueueRef(
 	refs []domain.WorkerQueueRef,
 	seen map[domain.WorkerQueueRef]struct{},
 	ref domain.WorkerQueueRef,
-) ([]domain.WorkerQueueRef, map[domain.WorkerQueueRef]struct{}) {
+) (unique []domain.WorkerQueueRef, index map[domain.WorkerQueueRef]struct{}) {
 	if seen != nil {
 		if _, ok := seen[ref]; ok {
 			return refs, seen
@@ -122,10 +138,8 @@ func appendUniqueWorkerQueueRef(
 		return append(refs, ref), seen
 	}
 
-	for _, existing := range refs {
-		if existing == ref {
-			return refs, nil
-		}
+	if slices.Contains(refs, ref) {
+		return refs, nil
 	}
 	refs = append(refs, ref)
 	if len(refs) > pgQueSmallWorkerRefLimit {
@@ -155,15 +169,7 @@ func workerQueueRefArgs(refs []domain.WorkerQueueRef) pgQueWorkerRefArgs {
 		return pgQueWorkerRefArgs{}
 	}
 	if len(refs) == 1 {
-		ref := refs[0]
-		if ref.ProjectID == "" || ref.QueueName == "" {
-			return pgQueWorkerRefArgs{}
-		}
-		args := makeWorkerRefArgs(1)
-		args.ProjectIDs[0] = ref.ProjectID
-		args.QueueNames[0] = ref.QueueName
-		args.EnvironmentIDs[0] = ref.EnvironmentID
-		return args
+		return singleWorkerRefArgs(refs[0])
 	}
 	args := makeWorkerRefArgs(len(refs))
 	var smallRefs [pgQueSmallWorkerRefLimit]domain.WorkerQueueRef
@@ -177,12 +183,13 @@ func workerQueueRefArgs(refs []domain.WorkerQueueRef) pgQueWorkerRefArgs {
 		if workerQueueRefSeen(ref, smallRefs[:smallRefCount], seen) {
 			continue
 		}
-		if seen != nil {
+		switch {
+		case seen != nil:
 			seen[ref] = struct{}{}
-		} else if smallRefCount < len(smallRefs) {
+		case smallRefCount < len(smallRefs):
 			smallRefs[smallRefCount] = ref
 			smallRefCount++
-		} else {
+		default:
 			seen = make(map[domain.WorkerQueueRef]struct{}, len(refs))
 			for _, existing := range smallRefs {
 				seen[existing] = struct{}{}
@@ -197,6 +204,17 @@ func workerQueueRefArgs(refs []domain.WorkerQueueRef) pgQueWorkerRefArgs {
 	return trimWorkerRefArgs(args, argCount)
 }
 
+func singleWorkerRefArgs(ref domain.WorkerQueueRef) pgQueWorkerRefArgs {
+	if ref.ProjectID == "" || ref.QueueName == "" {
+		return pgQueWorkerRefArgs{}
+	}
+	args := makeWorkerRefArgs(1)
+	args.ProjectIDs[0] = ref.ProjectID
+	args.QueueNames[0] = ref.QueueName
+	args.EnvironmentIDs[0] = ref.EnvironmentID
+	return args
+}
+
 func workerQueueRefSeen(
 	ref domain.WorkerQueueRef,
 	smallRefs []domain.WorkerQueueRef,
@@ -206,12 +224,7 @@ func workerQueueRefSeen(
 		_, ok := seen[ref]
 		return ok
 	}
-	for _, existing := range smallRefs {
-		if existing == ref {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(smallRefs, ref)
 }
 
 func workerQueueRefArgsFromNormalized(refs []domain.WorkerQueueRef) pgQueWorkerRefArgs {
@@ -250,6 +263,13 @@ func trimWorkerRefArgs(args pgQueWorkerRefArgs, size int) pgQueWorkerRefArgs {
 	}
 }
 
+// workerRouteDefinitions are the definitions a worker-mode run names: a job, or a workflow. A workflow
+// has no queue of its own; each of its runs names the queue of its version, which wins over this one.
+const workerRouteDefinitions = `
+		SELECT id, queue_name, environment_id FROM jobs
+		UNION ALL
+		SELECT id, NULL::text, environment_id FROM workflows`
+
 func (q *PgQueQueue) routeKeyForRun(ctx context.Context, db store.DBTX, run *domain.JobRun) (string, error) {
 	if run == nil || run.ExecutionMode != domain.ExecutionModeWorker {
 		return pgQueHTTPRouteKey, nil
@@ -257,8 +277,8 @@ func (q *PgQueQueue) routeKeyForRun(ctx context.Context, db store.DBTX, run *dom
 	var queueName, environmentID string
 	if err := db.QueryRow(ctx, `
 		SELECT COALESCE(NULLIF($2, ''), NULLIF(j.queue_name, ''), 'default'),
-		       COALESCE(j.environment_id, '')
-		FROM jobs j
+		       COALESCE(j.environment_id::text, '')
+		FROM (`+workerRouteDefinitions+`) j
 		WHERE j.id = $1`, run.JobID, run.QueueName).Scan(&queueName, &environmentID); err != nil {
 		return "", fmt.Errorf("pgque worker route lookup: %w", err)
 	}
@@ -270,12 +290,20 @@ type pgQueWorkerJobRoute struct {
 	environmentID string
 }
 
+// queueNameFor is the queue a run of the job goes to: its own, or the job's.
+func (r pgQueWorkerJobRoute) queueNameFor(run *domain.JobRun) string {
+	if run.QueueName == "" {
+		return r.queueName
+	}
+	return runQueueName(run.QueueName)
+}
+
 func (q *PgQueQueue) workerJobRoute(ctx context.Context, db store.DBTX, jobID string) (pgQueWorkerJobRoute, bool, error) {
 	rows, err := db.Query(ctx, `
 		SELECT id,
 		       COALESCE(NULLIF(queue_name, ''), 'default'),
-		       COALESCE(environment_id, '')
-		FROM jobs
+		       COALESCE(environment_id::text, '')
+		FROM (`+workerRouteDefinitions+`) d
 		WHERE id = $1`, jobID)
 	if err != nil {
 		return pgQueWorkerJobRoute{}, false, fmt.Errorf("pgque worker route lookup: %w", err)
@@ -308,9 +336,9 @@ func (q *PgQueQueue) workerJobRoutes(ctx context.Context, db store.DBTX, jobIDs 
 	rows, err := db.Query(ctx, `
 		SELECT id,
 		       COALESCE(NULLIF(queue_name, ''), 'default'),
-		       COALESCE(environment_id, '')
-		FROM jobs
-		WHERE id = ANY($1::text[])`, jobIDs)
+		       COALESCE(environment_id::text, '')
+		FROM (`+workerRouteDefinitions+`) d
+		WHERE id = ANY($1::uuid[])`, jobIDs)
 	if err != nil {
 		return nil, fmt.Errorf("pgque worker route lookup: %w", err)
 	}
@@ -332,7 +360,8 @@ func (q *PgQueQueue) workerJobRoutes(ctx context.Context, db store.DBTX, jobIDs 
 
 func (q *PgQueQueue) readyGeneration(ctx context.Context, db store.DBTX, runID string) (int64, error) {
 	var generation int64
-	if err := db.QueryRow(ctx, `SELECT ready_generation FROM job_run_state WHERE run_id = $1`, runID).Scan(&generation); err != nil {
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
+	if err := db.QueryRow(ctx, `SELECT ready_generation FROM runs WHERE id = $1`, runID).Scan(&generation); err != nil {
 		return 0, fmt.Errorf("pgque ready generation: %w", err)
 	}
 	return generation, nil
@@ -343,10 +372,11 @@ func (q *PgQueQueue) readyGenerations(ctx context.Context, db store.DBTX, runIDs
 	if len(runIDs) == 0 {
 		return generations, nil
 	}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	rows, err := db.Query(ctx, `
-		SELECT run_id, ready_generation
-		FROM job_run_state
-		WHERE run_id = ANY($1::text[])`, runIDs)
+		SELECT id, ready_generation
+		FROM runs
+		WHERE id = ANY($1::uuid[])`, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("pgque ready generations: %w", err)
 	}
@@ -395,7 +425,7 @@ func (q *PgQueQueue) workerRouteKeys(ctx context.Context, refs []domain.WorkerQu
 	return routes, nil
 }
 
-func appendUniqueRouteKeys(routes []string, seen map[string]struct{}, candidates []string) ([]string, map[string]struct{}) {
+func appendUniqueRouteKeys(routes []string, seen map[string]struct{}, candidates []string) (unique []string, index map[string]struct{}) {
 	for _, key := range candidates {
 		if seen != nil {
 			if _, ok := seen[key]; ok {
@@ -511,6 +541,11 @@ func (q *PgQueQueue) cacheWorkerRoutesForRef(ref domain.WorkerQueueRef, routes [
 	}
 }
 
+// ForgetWorkerRoutes drops the cached list of routes that routeKey belongs to.
+func (q *PgQueQueue) ForgetWorkerRoutes(routeKey string) {
+	q.invalidateWorkerRouteCache(routeKey)
+}
+
 func (q *PgQueQueue) invalidateWorkerRouteCache(routeKey string) {
 	prefix := pgQueWorkerRoutePrefix(routeKey)
 	if prefix == "" {
@@ -552,10 +587,5 @@ func (q *PgQueQueue) loadWorkerRoutesForPrefix(ctx context.Context, prefix strin
 }
 
 func containsRoute(routes []string, route string) bool {
-	for _, candidate := range routes {
-		if candidate == route {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(routes, route)
 }

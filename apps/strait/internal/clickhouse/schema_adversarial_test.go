@@ -21,7 +21,7 @@ func TestCreateSchema_FailsOnFirstTable(t *testing.T) {
 	err := CreateSchema(context.Background(), client)
 	require.Error(t, err)
 	assert.Contains(t, err.
-		Error(), "create table")
+		Error(), "rename billing_events")
 }
 
 func TestCreateSchema_CanceledContext(t *testing.T) {
@@ -68,11 +68,11 @@ func TestSchemaDDL_NonEmpty(t *testing.T) {
 	}{
 		{"RunEventsTable", RunEventsTable},
 		{"RunAnalyticsTable", RunAnalyticsTable},
-		{"WorkflowApprovalEventsTable", WorkflowApprovalEventsTable},
+		{"PipelineApprovalEventsTable", PipelineApprovalEventsTable},
 		{"JobMetadataTable", JobMetadataTable},
 		{"EventTriggerEventsTable", EventTriggerEventsTable},
-		{"WorkflowRunAnalyticsTable", WorkflowRunAnalyticsTable},
-		{"WorkflowStepAnalyticsTable", WorkflowStepAnalyticsTable},
+		{"PipelineRunAnalyticsTable", PipelineRunAnalyticsTable},
+		{"PipelineStepAnalyticsTable", PipelineStepAnalyticsTable},
 		{"WebhookDeliveryEventsTable", WebhookDeliveryEventsTable},
 		{"RunStatsDailyTable", RunStatsDailyTable},
 		{"CostDailyTable", CostDailyTable},
@@ -119,15 +119,13 @@ func TestSchemaDDL_DoesNotCreateRetiredModelUsageEvents(t *testing.T) {
 
 // Schema alterations are well-formed
 
-func TestSchemaAlterations_AreIdempotent(t *testing.T) {
+func TestSchemaAlterations_AreIdempotent_EVT229(t *testing.T) {
 	t.Parallel()
 
 	for _, alt := range schemaAlterations {
 		assert.NotEmpty(t, alt.
 			table)
-		assert.Contains(t, alt.
-			ddl, "ADD COLUMN IF NOT EXISTS",
-		)
+		assert.Regexp(t, "ADD COLUMN IF NOT EXISTS|RENAME COLUMN IF EXISTS", alt.ddl)
 	}
 }
 

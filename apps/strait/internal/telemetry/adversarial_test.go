@@ -31,7 +31,6 @@ func TestMetric_NaNValue(t *testing.T) {
 	ctx := context.Background()
 	// Recording NaN on a histogram should not panic.
 	m.DequeueDuration.Record(ctx, math.NaN())
-	m.DispatchDuration.Record(ctx, math.NaN())
 }
 
 // TestMetric_InfValue verifies recording Inf does not panic.
@@ -41,7 +40,6 @@ func TestMetric_InfValue(t *testing.T) {
 	ctx := context.Background()
 	m.DequeueDuration.Record(ctx, math.Inf(1))
 	m.DequeueDuration.Record(ctx, math.Inf(-1))
-	m.DispatchDuration.Record(ctx, math.Inf(1))
 }
 
 // TestMetric_NegativeCounter verifies adding a negative value to a counter does not panic.
@@ -98,6 +96,5 @@ func FuzzMetricValues(f *testing.F) {
 		ctx := context.Background()
 		// Must not panic for any float64 value.
 		m.DequeueDuration.Record(ctx, val)
-		m.DispatchDuration.Record(ctx, val)
 	})
 }

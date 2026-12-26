@@ -5,150 +5,247 @@ package scheduler_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"strait/internal/domain"
 	"strait/internal/scheduler"
 	"strait/internal/store"
-
-	"github.com/sourcegraph/conc"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"strait/internal/testutil"
 )
 
-// Mock stores for reaper optional-interface tests.
-// These embed a base mock that satisfies scheduler.ReaperStore, plus
-// optional interfaces that the reaper discovers via type assertions.
+// Mock stores for the reaper passes. Each embeds a base that answers nothing and
+// overrides the reads of the pass it drives.
 
 // baseReaperStore provides stub implementations for all ReaperStore methods.
 type baseReaperStore struct{}
 
+func (baseReaperStore) DatabaseTime(context.Context) (time.Time, error) { return time.Now(), nil }
+
+func (baseReaperStore) ListRetrySettingsOfSteps(context.Context, store.SystemScope, []string) (map[string]*domain.PipelineStep, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ListDLQDepthByJob(context.Context) ([]store.DLQJobDepth, error) {
+	return nil, nil
+}
+
 func (baseReaperStore) ListStaleRuns(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
 	return nil, nil
 }
+
 func (baseReaperStore) ListExpiredRuns(_ context.Context) ([]domain.JobRun, error) {
 	return nil, nil
 }
-func (baseReaperStore) ListStaleDequeued(_ context.Context, _ time.Duration) ([]domain.JobRun, error) {
+
+func (baseReaperStore) ListStepRunsByPipelineRun(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.PipelineStepRun, error) {
 	return nil, nil
 }
-func (baseReaperStore) ListTimedOutWorkflowRuns(_ context.Context) ([]domain.WorkflowRun, error) {
-	return nil, nil
-}
-func (baseReaperStore) ListStepRunsByWorkflowRun(_ context.Context, _ string, _ int, _ *time.Time) ([]domain.WorkflowStepRun, error) {
-	return nil, nil
-}
-func (baseReaperStore) UpdateWorkflowRunStatus(_ context.Context, _ string, _, _ domain.WorkflowRunStatus, _ map[string]any) error {
+
+func (baseReaperStore) UpdatePipelineRunStatusScoped(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.PipelineRunStatus, _ map[string]any) error {
 	return nil
 }
+
 func (baseReaperStore) UpdateStepRunStatus(_ context.Context, _ string, _ domain.StepRunStatus, _ map[string]any) error {
 	return nil
 }
+
 func (baseReaperStore) GetRun(_ context.Context, _ string) (*domain.JobRun, error) {
 	return nil, nil
 }
-func (baseReaperStore) ListExpiredWorkflowStepApprovals(_ context.Context) ([]domain.WorkflowStepApproval, error) {
+
+func (baseReaperStore) GetStepRunByPipelineRunAndRef(_ context.Context, _, _ string) (*domain.PipelineStepRun, error) {
 	return nil, nil
 }
-func (baseReaperStore) GetStepRunByWorkflowRunAndRef(_ context.Context, _, _ string) (*domain.WorkflowStepRun, error) {
-	return nil, nil
-}
-func (baseReaperStore) UpdateWorkflowStepApproval(_ context.Context, _ string, _ string, _ string, _ *time.Time, _ string) error {
+
+func (baseReaperStore) UpdateRunStatus(_ context.Context, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 	return nil
 }
-func (baseReaperStore) DeleteTerminalRunsPastRetention(_ context.Context, _, _ time.Duration) (int64, error) {
-	return 0, nil
+
+func (baseReaperStore) MoveRuns(_ context.Context, moves []store.RunMove) ([]error, error) {
+	return make([]error, len(moves)), nil
 }
-func (baseReaperStore) DeleteRunsByOrgOlderThan(_ context.Context, _ string, _ time.Duration) (int64, error) {
-	return 0, nil
-}
-func (baseReaperStore) DeleteWorkflowRunsByOrgOlderThan(_ context.Context, _ string, _ time.Duration) (int64, error) {
-	return 0, nil
-}
-func (baseReaperStore) UpdateRunStatus(_ context.Context, _ string, _, _ domain.RunStatus, _ map[string]any) error {
-	return nil
-}
-func (baseReaperStore) DeleteWorkflowRunsFinishedBefore(_ context.Context, _ time.Time, _ int) (int64, error) {
-	return 0, nil
-}
-func (baseReaperStore) ListExpiredEventTriggers(_ context.Context) ([]domain.EventTrigger, error) {
-	return nil, nil
-}
+
 func (baseReaperStore) UpdateEventTriggerStatus(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 	return nil
 }
-func (baseReaperStore) CancelEventTriggersByWorkflowRun(_ context.Context, _ string) (int64, error) {
-	return 0, nil
+
+func (baseReaperStore) UpdateEventTriggerStatusFrom(_ context.Context, _, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+	return nil
 }
+
 func (baseReaperStore) CancelNonTerminalStepRuns(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
 	return 0, nil
 }
-func (baseReaperStore) CancelJobRunsByWorkflowRun(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
+
+func (baseReaperStore) CancelJobRunsByPipelineRun(_ context.Context, _ string, _ time.Time, _ string) (int64, error) {
 	return 0, nil
 }
+
 func (baseReaperStore) ListReceivedEventTriggersWithStaleSteps(_ context.Context) ([]domain.EventTrigger, error) {
 	return nil, nil
 }
+
+func (baseReaperStore) AnalyticsExportLagging(_ context.Context, _ store.SystemScope, _ time.Time) (bool, error) {
+	return false, nil
+}
+
 func (baseReaperStore) DeleteEventTriggersFinishedBefore(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
 }
-func (baseReaperStore) DeleteAuditEventsBefore(_ context.Context, _ string, _ time.Time) (int64, error) {
-	return 0, nil
-}
-func (baseReaperStore) DeleteAuditEventsBeforeExcluding(_ context.Context, _ time.Time, _ []string) (int64, error) {
-	return 0, nil
-}
-func (baseReaperStore) ListAuditRetentionOverrides(_ context.Context) ([]store.AuditRetentionOverride, error) {
-	return nil, nil
-}
+
 func (baseReaperStore) ListAuditEventsDeadletter(_ context.Context, _ int) ([]domain.AuditEvent, []string, error) {
 	return nil, nil, nil
 }
+
 func (baseReaperStore) ListAuditEventsDeadletterWithAttempts(_ context.Context, _ int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
 	return nil, nil, nil, nil
 }
+
 func (baseReaperStore) IncrementAuditDeadletterAttempt(_ context.Context, _ string) error {
 	return nil
 }
+
 func (baseReaperStore) MarkAuditDeadletterReclaimed(_ context.Context, _, _ string) error {
 	return nil
 }
+
 func (baseReaperStore) ReplayAuditEventDeadletter(_ context.Context, _, _, _ string) (*domain.AuditEvent, bool, error) {
 	return nil, false, nil
 }
+
 func (baseReaperStore) DeleteAuditDeadletterOlderThan(_ context.Context, _ time.Time) (map[string]int64, error) {
 	return nil, nil
 }
-func (baseReaperStore) CreateAuditEvent(_ context.Context, _ *domain.AuditEvent) error {
+
+func (baseReaperStore) AppendAuditEvents(context.Context, ...*domain.AuditEvent) error {
 	return nil
 }
+
 func (baseReaperStore) DeleteAuditEventDeadletter(_ context.Context, _, _ string) error {
 	return nil
 }
-func (baseReaperStore) ArchiveTerminalRunsPastRetention(_ context.Context, _, _ time.Duration, _ int) (int64, error) {
-	return 0, nil
-}
-func (baseReaperStore) DeleteHistoryRunsPastRetention(_ context.Context, _ time.Time, _ int) (int64, error) {
-	return 0, nil
-}
+
 func (baseReaperStore) ArchiveConsumedOutboxBatch(_ context.Context, _ time.Duration, _ int) (int64, error) {
 	return 0, nil
 }
+
 func (baseReaperStore) DeleteOutboxHistoryPastRetention(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
 }
+
 func (baseReaperStore) PurgeQuarantinedOutboxOlderThan(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
 }
-func (baseReaperStore) GetRunFromHistory(_ context.Context, _ string) (*domain.JobRun, error) {
+
+func (baseReaperStore) ResumeFromReceivedWait(_ context.Context, _, _ string) (bool, error) {
+	return false, nil
+}
+
+func (baseReaperStore) GetJob(context.Context, string) (*domain.Job, error) {
 	return nil, nil
+}
+
+func (baseReaperStore) GetJobsByIDs(context.Context, store.SystemScope, []string) (map[string]*domain.Job, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ListStalledPipelineRuns(context.Context, time.Duration) ([]domain.PipelineRun, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) SweepIdleCircuits(context.Context, store.SystemScope, int) (int64, error) {
+	return 0, nil
+}
+
+func (baseReaperStore) PurgeDeadAPIKeys(context.Context, time.Time, int) (int64, error) {
+	return 0, nil
+}
+
+func (baseReaperStore) DeleteAuditDeadletterOlderThanWithAudit(context.Context, time.Time, int) (map[string]int64, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ListOrphanedStepRuns(context.Context) ([]store.OrphanedStepRun, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ResetStuckWebhookDeliveries(context.Context) (int64, error) {
+	return 0, nil
+}
+
+func (baseReaperStore) ScheduleStepRepairs(context.Context, time.Duration, int) (int64, error) {
+	return 0, nil
+}
+
+func (baseReaperStore) ListWaitingStepRunsWithoutWait(
+	context.Context, time.Duration, int,
+) ([]store.ApprovalStepMissingApproval, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ReopenWaitingStepRun(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (baseReaperStore) ListQueueDepthByJob(context.Context) ([]store.QueueJobDepth, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ClaimAPIKeysDueRotation(context.Context, store.SystemScope, int64, int) ([]domain.APIKey, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) GetProjectQuota(context.Context, store.ProjectScope) (*store.RunLimits, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) StartAPIKeyRotation(context.Context, store.ProjectScope, string, *domain.APIKey) error {
+	return nil
+}
+
+func (baseReaperStore) FinishAPIKeyRotation(context.Context, store.ProjectScope, string, string, time.Time, domain.AuditEvent) error {
+	return nil
+}
+
+func (baseReaperStore) AbandonAPIKeyRotation(context.Context, store.ProjectScope, string, string) error {
+	return nil
+}
+
+func (baseReaperStore) DisableAPIKeyAutoRotation(context.Context, string) error {
+	return nil
+}
+
+func (baseReaperStore) ListEnabledNotificationChannels(context.Context, string) ([]domain.NotificationChannel, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) ListEnabledNotificationChannelsByProjectIDs(
+	context.Context, []string,
+) (map[string][]domain.NotificationChannel, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) CreateNotificationDelivery(context.Context, *domain.NotificationDelivery) error {
+	return nil
+}
+
+func (baseReaperStore) GetPipelineRun(context.Context, string) (*domain.PipelineRun, error) {
+	return nil, nil
+}
+
+func (baseReaperStore) GetRunsByIDs(context.Context, []string) (map[string]*domain.JobRun, error) {
+	return map[string]*domain.JobRun{}, nil
 }
 
 // 1. monitorQueueDepth
 
-// qdStore satisfies ReaperStore + QueueDepthMonitorStore.
+// qdStore answers the queue depth query.
 type qdStore struct {
 	baseReaperStore
 	listFn func(ctx context.Context) ([]store.QueueJobDepth, error)
@@ -168,7 +265,7 @@ func TestIntegration_MonitorQueueDepth_WithItems(t *testing.T) {
 		listFn: func(_ context.Context) ([]store.QueueJobDepth, error) {
 			called.Store(true)
 			return []store.QueueJobDepth{
-				{JobID: "job-1", QueuedCount: 42, QueueDepthAlertThreshold: 10},
+				{JobID: testutil.ID("job-1"), QueuedCount: 42, QueueDepthAlertThreshold: 10},
 			}, nil
 		},
 	}
@@ -176,7 +273,6 @@ func TestIntegration_MonitorQueueDepth_WithItems(t *testing.T) {
 	r := scheduler.NewReaper(ms, time.Second, 5*time.Minute, 0, 0, false, nil)
 	r.ReapOnce(ctx)
 	require.True(t, called.Load())
-
 }
 
 func TestIntegration_MonitorQueueDepth_Empty(t *testing.T) {
@@ -207,13 +303,13 @@ func TestIntegration_MonitorQueueDepth_StoreError(t *testing.T) {
 
 // 2. monitorDLQDepth
 
-// dlqStore satisfies ReaperStore + DLQMonitorStore.
+// dlqStore answers the dead letter depth query.
 type dlqStore struct {
 	baseReaperStore
-	listFn func(ctx context.Context) ([]scheduler.DLQJobDepth, error)
+	listFn func(ctx context.Context) ([]store.DLQJobDepth, error)
 }
 
-func (s *dlqStore) ListDLQDepthByJob(ctx context.Context) ([]scheduler.DLQJobDepth, error) {
+func (s *dlqStore) ListDLQDepthByJob(ctx context.Context) ([]store.DLQJobDepth, error) {
 	if s.listFn != nil {
 		return s.listFn(ctx)
 	}
@@ -224,10 +320,10 @@ func TestIntegration_MonitorDLQDepth_WithFailedRuns(t *testing.T) {
 	ctx := context.Background()
 	called := atomic.Bool{}
 	ms := &dlqStore{
-		listFn: func(_ context.Context) ([]scheduler.DLQJobDepth, error) {
+		listFn: func(_ context.Context) ([]store.DLQJobDepth, error) {
 			called.Store(true)
-			return []scheduler.DLQJobDepth{
-				{JobID: "job-dlq-1", WebhookURL: "https://example.com", DLQCount: 5, DLQAlertThreshold: 3},
+			return []store.DLQJobDepth{
+				{JobID: testutil.ID("job-dlq-1"), WebhookURL: "https://example.com", DLQCount: 5, DLQAlertThreshold: 3},
 			}, nil
 		},
 	}
@@ -235,13 +331,12 @@ func TestIntegration_MonitorDLQDepth_WithFailedRuns(t *testing.T) {
 	r := scheduler.NewReaper(ms, time.Second, 5*time.Minute, 0, 0, false, nil)
 	r.ReapOnce(ctx)
 	require.True(t, called.Load())
-
 }
 
 func TestIntegration_MonitorDLQDepth_Empty(t *testing.T) {
 	ctx := context.Background()
 	ms := &dlqStore{
-		listFn: func(_ context.Context) ([]scheduler.DLQJobDepth, error) {
+		listFn: func(_ context.Context) ([]store.DLQJobDepth, error) {
 			return nil, nil
 		},
 	}
@@ -253,7 +348,7 @@ func TestIntegration_MonitorDLQDepth_Empty(t *testing.T) {
 func TestIntegration_MonitorDLQDepth_StoreError(t *testing.T) {
 	ctx := context.Background()
 	ms := &dlqStore{
-		listFn: func(_ context.Context) ([]scheduler.DLQJobDepth, error) {
+		listFn: func(_ context.Context) ([]store.DLQJobDepth, error) {
 			return nil, errSimulated
 		},
 	}
@@ -264,11 +359,23 @@ func TestIntegration_MonitorDLQDepth_StoreError(t *testing.T) {
 
 // 3. reapOrphanedStepRuns
 
-// reconciliationStore satisfies ReaperStore + ReconciliationStore.
+// reconciliationStore answers the orphaned step and webhook queries.
 type reconciliationStore struct {
 	baseReaperStore
 	listOrphansFn   func(ctx context.Context) ([]store.OrphanedStepRun, error)
 	resetWebhooksFn func(ctx context.Context) (int64, error)
+}
+
+// GetRun returns the terminal job run an orphaned step is waiting on, in the
+// status the orphan row reports.
+func (s *reconciliationStore) GetRun(ctx context.Context, id string) (*domain.JobRun, error) {
+	orphans, _ := s.ListOrphanedStepRuns(ctx)
+	for _, o := range orphans {
+		if o.JobRunID == id {
+			return &domain.JobRun{ID: id, Status: o.JobStatus, PipelineStepRunID: o.StepRunID}, nil
+		}
+	}
+	return nil, nil
 }
 
 func (s *reconciliationStore) ListOrphanedStepRuns(ctx context.Context) ([]store.OrphanedStepRun, error) {
@@ -288,14 +395,12 @@ func (s *reconciliationStore) ResetStuckWebhookDeliveries(ctx context.Context) (
 func TestIntegration_ReapOrphanedStepRuns_CompletedParent(t *testing.T) {
 	ctx := context.Background()
 	var completedCalls atomic.Int32
-	wfCallback := &intMockWorkflowCallback{
-		onStepCompletedFn: func(_ context.Context, wfRunID, stepRunID string) {
-			assert.False(t, wfRunID !=
-				"wfr-1" ||
-				stepRunID !=
-					"sr-1")
-
+	wfCallback := &intMockPipelineCallback{
+		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
+			assert.Equal(t, testutil.ID("jr-1"), run.ID)
+			assert.Equal(t, domain.RunStateCompleted, run.Status)
 			completedCalls.Add(1)
+			return nil
 		},
 	}
 
@@ -303,11 +408,11 @@ func TestIntegration_ReapOrphanedStepRuns_CompletedParent(t *testing.T) {
 		listOrphansFn: func(_ context.Context) ([]store.OrphanedStepRun, error) {
 			return []store.OrphanedStepRun{
 				{
-					StepRunID:     "sr-1",
+					StepRunID:     testutil.ID("sr-1"),
 					StepRef:       "step-a",
-					WorkflowRunID: "wfr-1",
-					JobRunID:      "jr-1",
-					JobStatus:     domain.StatusCompleted,
+					PipelineRunID: testutil.ID("wfr-1"),
+					JobRunID:      testutil.ID("jr-1"),
+					JobStatus:     domain.RunStateCompleted,
 				},
 			}, nil
 		},
@@ -317,20 +422,17 @@ func TestIntegration_ReapOrphanedStepRuns_CompletedParent(t *testing.T) {
 	r.ReapOnce(ctx)
 	require.EqualValues(t, 1, completedCalls.
 		Load())
-
 }
 
 func TestIntegration_ReapOrphanedStepRuns_FailedParent(t *testing.T) {
 	ctx := context.Background()
 	var failedCalls atomic.Int32
-	wfCallback := &intMockWorkflowCallback{
-		onStepFailedFn: func(_ context.Context, wfRunID, stepRunID string) {
-			assert.False(t, wfRunID !=
-				"wfr-2" ||
-				stepRunID !=
-					"sr-2")
-
+	wfCallback := &intMockPipelineCallback{
+		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
+			assert.Equal(t, testutil.ID("jr-2"), run.ID)
+			assert.Equal(t, domain.RunStateFailed, run.Status)
 			failedCalls.Add(1)
+			return nil
 		},
 	}
 
@@ -338,11 +440,11 @@ func TestIntegration_ReapOrphanedStepRuns_FailedParent(t *testing.T) {
 		listOrphansFn: func(_ context.Context) ([]store.OrphanedStepRun, error) {
 			return []store.OrphanedStepRun{
 				{
-					StepRunID:     "sr-2",
+					StepRunID:     testutil.ID("sr-2"),
 					StepRef:       "step-b",
-					WorkflowRunID: "wfr-2",
-					JobRunID:      "jr-2",
-					JobStatus:     domain.StatusFailed,
+					PipelineRunID: testutil.ID("wfr-2"),
+					JobRunID:      testutil.ID("jr-2"),
+					JobStatus:     domain.RunStateFailed,
 				},
 			}, nil
 		},
@@ -352,7 +454,6 @@ func TestIntegration_ReapOrphanedStepRuns_FailedParent(t *testing.T) {
 	r.ReapOnce(ctx)
 	require.EqualValues(t, 1, failedCalls.
 		Load())
-
 }
 
 func TestIntegration_ReapOrphanedStepRuns_NoOrphans(t *testing.T) {
@@ -385,7 +486,6 @@ func TestIntegration_ReapStuckWebhookDeliveries_ResetsStuck(t *testing.T) {
 	require.EqualValues(t, 3, resetCount.
 		Load(),
 	)
-
 }
 
 func TestIntegration_ReapStuckWebhookDeliveries_NoneStuck(t *testing.T) {
@@ -413,155 +513,21 @@ func TestIntegration_ReapStuckWebhookDeliveries_StoreError(t *testing.T) {
 	r.ReapOnce(ctx)
 }
 
-// 5. StatsAggregator.Run
-
-// intMockStatsStore implements scheduler.StatsAggregatorStore.
-type intMockStatsStore struct {
-	aggregateCalls     atomic.Int32
-	aggregateCostCalls atomic.Int32
-}
-
-func (s *intMockStatsStore) AggregateHourlyStats(_ context.Context, _ time.Time) error {
-	s.aggregateCalls.Add(1)
-	return nil
-}
-
-func (s *intMockStatsStore) AggregateCostStatsHourly(_ context.Context, _ time.Time) error {
-	s.aggregateCostCalls.Add(1)
-	return nil
-}
-
-func TestIntegration_StatsAggregator_ContextCancellation(t *testing.T) {
-	var concWG conc.WaitGroup
-	defer concWG.Wait()
-	ms := &intMockStatsStore{}
-	agg := scheduler.NewStatsAggregator(ms)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	concWG.Go(func() {
-		agg.Run(ctx)
-		close(done)
-	})
-
-	// Cancel immediately -- the aggregator should exit without crashing.
-	cancel()
-
-	select {
-	case <-done:
-		// success
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "StatsAggregator.Run did not exit after context cancellation")
-	}
-}
-
 // 6. recordCronDrift
 
-func TestIntegration_RecordCronDrift_NilMetrics(t *testing.T) {
-	ctx := context.Background()
-	st := intTestStore(t)
-	q := intTestQueue(t)
-
-	// CronScheduler with nil metrics should not panic when recording drift.
-	cs := scheduler.NewCronScheduler(ctx, st, q, nil)
-	// Create a cron job and trigger it; recordCronDrift is called inside triggerJob,
-	// which runs when the cron fires. For a no-panic test, just load + start + stop.
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
-}
-
-func TestIntegration_RecordCronDrift_ValidCronExpr(t *testing.T) {
+func TestIntegration_CronFireDueWithoutMetrics(t *testing.T) {
 	ctx := context.Background()
 	st := intTestStore(t)
 	intTestClean(t, ctx)
 	q := intTestQueue(t)
 
-	// Create a cron job so LoadJobs picks it up.
-	_ = intCreateJob(t, ctx, st, "proj-drift", func(j *domain.Job) {
+	_ = intCreateJob(t, ctx, st, testutil.ID("proj-drift"), func(j *domain.Job) {
 		j.Cron = "* * * * *"
 	})
 
-	cs := scheduler.NewCronScheduler(ctx, st, q, nil)
-	require.NoError(t, cs.LoadJobs(ctx))
-
-	// Start and stop without waiting for a full minute --
-	// the point is that LoadJobs + Start/Stop with a valid cron expr does not panic
-	// even when metrics are nil.
-	cs.Start()
-	stopCtx := cs.Stop()
-	<-stopCtx.Done()
-}
-
-// 7. checkRunLimitWarnings
-
-// intMockRunLimitStore implements scheduler.RunLimitStore.
-type intMockRunLimitStore struct {
-	orgIDs              []string
-	projectsByOrg       map[string][]string
-	channelsByProjectID map[string][]domain.NotificationChannel
-	deliveries          []domain.NotificationDelivery
-	deliveryCalls       atomic.Int32
-}
-
-func (s *intMockRunLimitStore) ListAllSubscribedOrgIDs(_ context.Context) ([]string, error) {
-	return s.orgIDs, nil
-}
-
-func (s *intMockRunLimitStore) ListProjectsByOrg(_ context.Context, orgID string) ([]string, error) {
-	return s.projectsByOrg[orgID], nil
-}
-
-func (s *intMockRunLimitStore) ListEnabledNotificationChannels(_ context.Context, projectID string) ([]domain.NotificationChannel, error) {
-	return s.channelsByProjectID[projectID], nil
-}
-
-func (s *intMockRunLimitStore) ListEnabledNotificationChannelsByProjectIDs(_ context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error) {
-	result := make(map[string][]domain.NotificationChannel)
-	for _, pid := range projectIDs {
-		if chs, ok := s.channelsByProjectID[pid]; ok {
-			result[pid] = chs
-		}
-	}
-	return result, nil
-}
-
-func (s *intMockRunLimitStore) CreateNotificationDelivery(_ context.Context, d *domain.NotificationDelivery) error {
-	s.deliveryCalls.Add(1)
-	s.deliveries = append(s.deliveries, *d)
-	return nil
-}
-
-// intMockEnforcer wraps the Check80PercentMonthlyWarning behavior
-// without requiring a real billing.Enforcer (which needs Redis).
-// Since checkRunLimitWarnings calls enforcer.Check80PercentMonthlyWarning
-// and the BudgetMonitor expects a *billing.Enforcer, we test indirectly
-// by running the BudgetMonitor with a short interval and verifying that
-// the run-limit check path is exercised when the enforcer is nil (no crash).
-
-func TestIntegration_CheckRunLimitWarnings_NilEnforcer(t *testing.T) {
-	// When runLimitStore is set but enforcer is nil, checkRunLimitWarnings
-	// should not be called (the guard: bm.runLimitStore != nil && bm.enforcer != nil).
-	rlStore := &intMockRunLimitStore{
-		orgIDs: []string{"org-1"},
-		projectsByOrg: map[string][]string{
-			"org-1": {"proj-1"},
-		},
-		channelsByProjectID: map[string][]domain.NotificationChannel{
-			"proj-1": {{ID: "ch-1", ProjectID: "proj-1", ChannelType: "webhook", Enabled: true}},
-		},
-	}
-	bm := scheduler.NewBudgetMonitor(struct{}{}, nil, 50*time.Millisecond).
-		WithRunLimitNotifications(rlStore, nil)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	bm.Run(ctx)
-	require.EqualValues(t, 0, rlStore.
-		deliveryCalls.
-		Load(),
-	)
-
+	cs := scheduler.NewCronScheduler(st, q, nil)
+	_, err := cs.FireDue(ctx)
+	require.NoError(t, err)
 }
 
 // Shared helpers and mocks
@@ -572,52 +538,63 @@ type errSentinel string
 
 func (e errSentinel) Error() string { return string(e) }
 
-// intMockWorkflowCallback implements scheduler.WorkflowCallback for tests.
-type intMockWorkflowCallback struct {
+// intMockPipelineCallback implements scheduler.PipelineCallback for tests.
+type intMockPipelineCallback struct {
 	onJobRunTerminalFn func(ctx context.Context, run *domain.JobRun) error
 	onEventReceivedFn  func(ctx context.Context, trigger *domain.EventTrigger) error
-	onStepCompletedFn  func(ctx context.Context, workflowRunID string, stepRunID string)
-	onStepFailedFn     func(ctx context.Context, workflowRunID string, stepRunID string)
-	resumeWorkflowFn   func(ctx context.Context, workflowRunID string) error
-	approveStepFn      func(ctx context.Context, workflowRunID, stepRef, approver string) error
+	onStepCompletedFn  func(ctx context.Context, pipelineRunID string, stepRunID string)
+	onStepFailedFn     func(ctx context.Context, pipelineRunID string, stepRunID string)
+	resumePipelineFn   func(ctx context.Context, pipelineRunID string) error
+	approveStepFn      func(ctx context.Context, pipelineRunID, stepRef, approver string) error
+	endRunsFn          func(ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error)
 }
 
-func (m *intMockWorkflowCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
+func (m *intMockPipelineCallback) EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error) {
+	if m.endRunsFn != nil {
+		return m.endRunsFn(ctx, scope, ids, end)
+	}
+	return ids, nil
+}
+
+func (m *intMockPipelineCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
 	if m.onJobRunTerminalFn != nil {
 		return m.onJobRunTerminalFn(ctx, run)
 	}
 	return nil
 }
 
-func (m *intMockWorkflowCallback) OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error {
+func (m *intMockPipelineCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+	errs := make([]error, 0, len(runs))
+	for _, run := range runs {
+		errs = append(errs, m.OnJobRunTerminal(ctx, run))
+	}
+	return errors.Join(errs...)
+}
+
+func (m *intMockPipelineCallback) ReconcilePipelineRun(context.Context, string) error { return nil }
+
+func (m *intMockPipelineCallback) OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error {
 	if m.onEventReceivedFn != nil {
 		return m.onEventReceivedFn(ctx, trigger)
 	}
 	return nil
 }
 
-func (m *intMockWorkflowCallback) OnStepCompleted(ctx context.Context, workflowRunID string, stepRunID string) {
+func (m *intMockPipelineCallback) OnStepCompleted(ctx context.Context, pipelineRunID string, stepRunID string) {
 	if m.onStepCompletedFn != nil {
-		m.onStepCompletedFn(ctx, workflowRunID, stepRunID)
+		m.onStepCompletedFn(ctx, pipelineRunID, stepRunID)
 	}
 }
 
-func (m *intMockWorkflowCallback) OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string) {
+func (m *intMockPipelineCallback) OnStepFailed(ctx context.Context, pipelineRunID string, stepRunID string) {
 	if m.onStepFailedFn != nil {
-		m.onStepFailedFn(ctx, workflowRunID, stepRunID)
+		m.onStepFailedFn(ctx, pipelineRunID, stepRunID)
 	}
 }
 
-func (m *intMockWorkflowCallback) ResumeWorkflowRun(ctx context.Context, workflowRunID string) error {
-	if m.resumeWorkflowFn != nil {
-		return m.resumeWorkflowFn(ctx, workflowRunID)
-	}
-	return nil
-}
-
-func (m *intMockWorkflowCallback) ApproveStep(ctx context.Context, workflowRunID, stepRef, approver string) error {
-	if m.approveStepFn != nil {
-		return m.approveStepFn(ctx, workflowRunID, stepRef, approver)
+func (m *intMockPipelineCallback) ResumePipelineRun(ctx context.Context, pipelineRunID string) error {
+	if m.resumePipelineFn != nil {
+		return m.resumePipelineFn(ctx, pipelineRunID)
 	}
 	return nil
 }

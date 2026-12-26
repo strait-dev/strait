@@ -1,24 +1,24 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@strait/ui/components/button";
-import { EmptyMedia } from "@strait/ui/components/empty";
-import { Field, FieldError, FieldLabel } from "@strait/ui/components/field";
-import { Input } from "@strait/ui/components/input";
-import { PasswordInput } from "@strait/ui/components/password-input";
-import { Spinner } from "@strait/ui/components/spinner";
-import { toast } from "@strait/ui/components/toast";
+import { Button } from "@setluca/ui/components/button";
+import { EmptyMedia } from "@setluca/ui/components/empty";
+import { Field, FieldError, FieldLabel } from "@setluca/ui/components/field";
+import { Input } from "@setluca/ui/components/input";
+import { PasswordInput } from "@setluca/ui/components/password-input";
+import { Spinner } from "@setluca/ui/components/spinner";
+import { toast } from "@setluca/ui/components/toast";
 import { useForm } from "@tanstack/react-form";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { z } from "zod";
 import { getPostHog } from "@/lib/analytics";
 import { authClient } from "@/lib/auth-client";
-import { formatFieldErrors } from "@/lib/form-errors";
+import { formatFieldErrors, submitForm } from "@/lib/form-errors";
 import { MailIcon } from "@/lib/icons";
 import { captureSentryAuthError } from "@/lib/sentry";
 
 const signInSchema = z.object({
-  email: z.email("Invalid email address"),
-  password: z.string().min(1, "Password is required"),
+  email: z.email("Enter an email address, such as name@example.com"),
+  password: z.string().min(1, "Enter your password"),
 });
 
 type SignInFormProps = {
@@ -77,8 +77,8 @@ function handleSignInError(
     email,
     provider: "email",
   });
-  toast.error(message || "Failed to sign in. Please try again.");
-  throw new Error(message || "Failed to sign in");
+  toast.error(message || "Unable to sign in. Try again.");
+  throw new Error(message || "Unable to sign in. Try again.");
 }
 
 const SignInForm = ({
@@ -128,7 +128,7 @@ const SignInForm = ({
       });
       toast.success("Verification email sent. Check your inbox.");
     } catch {
-      toast.error("Failed to resend verification email.");
+      toast.error("Unable to resend verification email. Try again.");
     }
     setIsResending(false);
   };
@@ -139,7 +139,7 @@ const SignInForm = ({
         <EmptyMedia media="icon" size="lg" variant="info">
           <HugeiconsIcon className="size-6" icon={MailIcon} />
         </EmptyMedia>
-        <p className="font-medium text-foreground text-sm">Verify your email</p>
+        <p className="text-section-title">Verify your email</p>
         <p className="text-muted-foreground text-sm">
           Your email address hasn't been verified yet. Check your inbox for a
           verification link.
@@ -147,7 +147,7 @@ const SignInForm = ({
         <Button
           disabled={isResending}
           onClick={handleResendVerification}
-          variant="secondary-outline"
+          variant="outline"
         >
           {isResending ? <Spinner /> : null}
           Resend verification email
@@ -164,13 +164,7 @@ const SignInForm = ({
   }
 
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        form.handleSubmit().catch(() => undefined);
-      }}
-    >
+    <form noValidate onSubmit={(event) => submitForm(event, form.handleSubmit)}>
       <div className="flex flex-col gap-4">
         <form.Field name="email">
           {(field) => (
@@ -249,16 +243,11 @@ const SignInForm = ({
           )}
         </form.Field>
 
-        <form.Subscribe
-          selector={(state) => ({
-            canSubmit: state.canSubmit,
-            isSubmitting: state.isSubmitting,
-          })}
-        >
-          {({ canSubmit, isSubmitting }) => (
+        <form.Subscribe selector={(state) => state.isSubmitting}>
+          {(isSubmitting) => (
             <Button
               className="w-full"
-              disabled={disabled || !canSubmit || isSubmitting}
+              disabled={disabled || isSubmitting}
               type="submit"
               variant="brand-solid"
             >

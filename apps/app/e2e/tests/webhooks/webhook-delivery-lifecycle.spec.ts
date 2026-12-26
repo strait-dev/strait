@@ -1,6 +1,8 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 import { gotoAndExpect, selectTab } from "../../support/navigation";
+import { chooseRowAction } from "../../support/row-actions";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow } from "../../support/webhooks";
 
 test.describe("Webhook delivery lifecycle", () => {
   test.describe.configure({ timeout: 240_000 });
@@ -23,17 +25,18 @@ test.describe("Webhook delivery lifecycle", () => {
     const webhookUrl =
       process.env.E2E_WEBHOOK_SUCCESS_URL ??
       api.fakeEndpoint("/success?name=webhook-real-success");
-    const redactedWebhookUrl = new URL(webhookUrl).origin;
+    const redactedWebhookUrl = api.shownURL(webhookUrl);
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
-      event_types: ["workflow.completed"],
+      event_types: ["run.completed"],
+      kinds: ["pipeline"],
     });
     data.cleanup.add(() => api.deleteWebhook(webhook.id));
 
     const pendingDelivery = await api.seedPendingWebhookDelivery({
       subscription_id: webhook.id,
       webhook_url: webhookUrl,
-      event_type: "workflow.completed",
+      event_type: "run.completed",
     });
     data.cleanup.add(() => api.deleteWebhookDelivery(pendingDelivery.id));
 
@@ -52,14 +55,14 @@ test.describe("Webhook delivery lifecycle", () => {
     await gotoAndExpect(
       page,
       `/app/webhooks/${webhook.id}`,
-      page.getByText(webhookUrl).first()
+      page.getByText(api.shownURL(webhookUrl)).first()
     );
     await selectTab(page, "Deliveries");
     await expect(
-      page.getByRole("table", { name: "Webhook deliveries" })
+      page.getByRole("tabpanel", { name: "Deliveries" }).getByRole("table")
     ).toBeVisible();
     await expect(
-      page.getByRole("row", { name: /Completed\s+200/ })
+      page.getByRole("row", { name: /Delivered\s+200/ })
     ).toBeVisible();
   });
 
@@ -69,7 +72,7 @@ test.describe("Webhook delivery lifecycle", () => {
     const webhookUrl = api.fakeEndpoint("/status/500?name=webhook-dead");
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
-      event_types: ["workflow.failed"],
+      event_types: ["run.failed"],
     });
     data.cleanup.add(() => api.deleteWebhook(webhook.id));
 
@@ -81,23 +84,29 @@ test.describe("Webhook delivery lifecycle", () => {
       max_attempts: 3,
       last_status_code: 500,
       last_error: "server error: status 500",
-      event_type: "workflow.failed",
+      event_type: "run.failed",
     });
     data.cleanup.add(() => api.deleteWebhookDelivery(deadDelivery.id));
 
     await gotoAndExpect(
       page,
       `/app/webhooks/${webhook.id}`,
-      page.getByText(webhookUrl).first()
+      page.getByText(api.shownURL(webhookUrl)).first()
     );
     await selectTab(page, "Deliveries");
-    const deliveriesTable = page.getByRole("table", {
-      name: "Webhook deliveries",
-    });
+    const deliveriesTable = page
+      .getByRole("tabpanel", { name: "Deliveries" })
+      .getByRole("table");
     await expect(deliveriesTable).toBeVisible();
     await expect(
-      deliveriesTable.getByRole("row", { name: /Failed\s+500\s+3\/3/ })
+      deliveriesTable.getByRole("row", { name: /Gave up\s+500\s+3 of 3/ })
     ).toBeVisible();
+
+    await chooseRowAction(
+      deliveriesTable.getByRole("row", { name: /Gave up/ }).first(),
+      "Send again"
+    );
+    await expect(page.getByText("Sending it again.")).toBeVisible();
   });
 
   test("removes deleted subscriptions from the dashboard list", async ({
@@ -112,15 +121,15 @@ test.describe("Webhook delivery lifecycle", () => {
     await gotoAndExpect(
       page,
       "/app/webhooks",
-      page.getByRole("table", { name: "Webhooks" })
+      page.getByRole("main").getByRole("table")
     );
-    await expect(page.getByText(webhookUrl)).toBeVisible();
+    await expect(webhookRow(page, webhook.id)).toBeVisible();
 
     await api.deleteWebhook(webhook.id);
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByText(webhookUrl)).toHaveCount(0);
+    await expect(webhookRow(page, webhook.id)).toHaveCount(0);
 
-    const subscriptions = await api.listWebhooks({ limit: 100 });
+    const subscriptions = await api.listWebhooks();
     expect(subscriptions.data.map((sub) => sub.id)).not.toContain(webhook.id);
   });
 });
