@@ -390,7 +390,7 @@ func TestResolveRateLimit_OrderIsAPIKeyThenProjectThenDefault(t *testing.T) {
 		t.Parallel()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v2/jobs", nil)
 		ctx := context.WithValue(req.Context(), ctxAuthKeyObjKey, &domain.APIKey{ID: "key-1", RateLimitRequests: 5, RateLimitWindowSecs: 30})
-		got := s.resolveRateLimit(ctx, req, "proj-1", "key-1")
+		got := s.resolveRateLimit(ctx, "proj-1", "key-1")
 		require.Equal(t, 5, got.limit)
 		require.Equal(t, 30, got.windowSecs)
 		require.Equal(t, "rl:apikey:key-1", got.key)
@@ -399,7 +399,7 @@ func TestResolveRateLimit_OrderIsAPIKeyThenProjectThenDefault(t *testing.T) {
 	t.Run("global default applies per api key without an override", func(t *testing.T) {
 		t.Parallel()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v2/jobs", nil)
-		got := s.resolveRateLimit(req.Context(), req, "proj-1", "key-1")
+		got := s.resolveRateLimit(req.Context(), "proj-1", "key-1")
 		require.Equal(t, 1000, got.limit)
 		require.Equal(t, "rl:apikey:key-1", got.key)
 	})
@@ -407,7 +407,7 @@ func TestResolveRateLimit_OrderIsAPIKeyThenProjectThenDefault(t *testing.T) {
 	t.Run("global default applies per project without a key", func(t *testing.T) {
 		t.Parallel()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v2/jobs", nil)
-		got := s.resolveRateLimit(req.Context(), req, "proj-1", "")
+		got := s.resolveRateLimit(req.Context(), "proj-1", "")
 		require.Equal(t, 1000, got.limit)
 		require.Equal(t, "rl:project:proj-1", got.key)
 	})

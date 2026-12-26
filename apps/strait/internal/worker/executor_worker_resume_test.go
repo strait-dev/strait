@@ -18,6 +18,7 @@ import (
 // resumeDispatcher keeps what the call of a worker was given to go on from.
 type resumeDispatcher struct {
 	WorkerRunDispatcher
+
 	got *domain.CallResume
 }
 

@@ -50,7 +50,7 @@ func TestREST544_EachRateLimitStepHasItsOwnWindow(t *testing.T) {
 			if tc.key != nil {
 				ctx, keyID = context.WithValue(ctx, ctxAuthKeyObjKey, tc.key), tc.key.ID
 			}
-			assert.Equal(t, tc.want, s.resolveRateLimit(ctx, req, tc.projectID, keyID))
+			assert.Equal(t, tc.want, s.resolveRateLimit(ctx, tc.projectID, keyID))
 		})
 	}
 }

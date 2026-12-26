@@ -101,7 +101,7 @@ func TestCallerRateLimits(t *testing.T) {
 		assert.Zero(t, limitedAt(srv, 50, http.MethodPost, ofRun, token))
 
 		now := time.Now()
-		call := workflows.CallToken{RunTokenClaims: crypto.RunTokenClaims{Attempt: 1, Claim: 1, Subject: runID}, ProjectID: "proj-1"}
+		call := workflows.CallToken{Attempt: 1, Claim: 1, Subject: runID, ProjectID: "proj-1"}
 		token, err = workflows.SignCallToken(testJWTSigningKey, call, now, now.Add(time.Hour))
 		require.NoError(t, err)
 		assert.Zero(t, limitedAt(callerLimitServer(t, nil), 50, http.MethodPost, "/v2/sdk/runs/"+runID+"/steps", token), "the call of a workflow")

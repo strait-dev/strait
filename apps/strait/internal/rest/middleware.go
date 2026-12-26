@@ -1681,7 +1681,7 @@ type resolvedRateLimit struct {
 // resolveRateLimit determines the applicable rate limit by cascading through:
 // API key override → project quota → global defaults → person. A caller that none of them limits has no limit: the
 // request has signed in, and the limit of an address is for those that have not.
-func (s *Server) resolveRateLimit(ctx context.Context, r *http.Request, projectID, apiKeyID string) resolvedRateLimit {
+func (s *Server) resolveRateLimit(ctx context.Context, projectID, apiKeyID string) resolvedRateLimit {
 	// 1. Try API key-level rate limit (from context, no DB hit).
 	if apiKeyID != "" {
 		if apiKey, ok := ctx.Value(ctxAuthKeyObjKey).(*domain.APIKey); ok && apiKeyHasRateLimit(apiKey) {
@@ -1814,7 +1814,7 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 		}
 
 		projectID := projectIDFromContext(ctx)
-		base := s.resolveRateLimit(ctx, r, projectID, apiKeyIDFromContext(ctx))
+		base := s.resolveRateLimit(ctx, projectID, apiKeyIDFromContext(ctx))
 		if base.err != nil {
 			slog.Error("the limits of a project cannot be read, refusing its request", fieldProjectID, projectID, fieldError, base.err)
 			respondError(w, r, http.StatusServiceUnavailable, "the limits of the project cannot be read, try again")
@@ -1872,7 +1872,7 @@ func (s *Server) limitWorkflowStep(ctx context.Context, r *http.Request, project
 	if s.rateLimiter == nil || projectID == "" {
 		return 0, nil
 	}
-	base := s.resolveRateLimit(ctx, r, projectID, "")
+	base := s.resolveRateLimit(ctx, projectID, "")
 	if base.err != nil {
 		slog.ErrorContext(ctx, "rate limit plan lookup failed, failing closed", fieldError, base.err)
 		return 0, fmt.Errorf("rate limit plan of project: %w", base.err)
