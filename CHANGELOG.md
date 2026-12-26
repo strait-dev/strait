@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/strait-dev/strait/compare/v2.0.0...v2.0.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **release:** let release-please tag a merged release pull request [skip ci] ([#358](https://github.com/strait-dev/strait/issues/358)) ([0cd2dfb](https://github.com/strait-dev/strait/commit/0cd2dfba5456dad838a39089d678ecaeb6706396))
+
 ## [2.0.0](https://github.com/strait-dev/strait/compare/v0.1.6...v2.0.0) (2026-12-26)
 
 
