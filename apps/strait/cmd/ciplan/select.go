@@ -108,7 +108,7 @@ type Crash struct {
 }
 
 // releaseKills is the kill count per test on a pull request, release included.
-// Phase exits run 1,000 with a manual run of the crash workflow.
+// The long check runs 1,000, with a manual run of the crash workflow.
 const releaseKills = "200"
 
 // choose decides what runs. changed lists the files of the pull request from the
