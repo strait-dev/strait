@@ -6,7 +6,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
+	"strait/internal/publicid"
 )
 
 // MissingJobSlugError reports a pipeline step whose job has no slug in the
@@ -352,7 +355,7 @@ func exportStep(pipelineSlug string, s *domain.PipelineStep, slugs slugIndex) (P
 		SubPipelineSlug:           subPipeline,
 		MaxNestingDepth:           s.MaxNestingDepth,
 		ApprovalTimeoutSecs:       s.ApprovalTimeoutSecs,
-		ApprovalApprovers:         slices.Clone(s.ApprovalApprovers),
+		ApprovalApprovers:         lo.Map(s.ApprovalApprovers, func(entry string, _ int) string { return publicid.Approver(entry) }),
 		EventKey:                  s.EventKey,
 		EventTimeoutSecs:          s.EventTimeoutSecs,
 		EventNotifyURL:            s.EventNotifyURL,

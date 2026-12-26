@@ -65,6 +65,8 @@ func TestRouteChecks(t *testing.T) {
 		"APPR-006 an empty approver":             func(r *Route) { r.Approvers = []string{""} },
 		"APPR-006 an approver with a space":      func(r *Route) { r.Approvers = []string{" user-a"} },
 		"APPR-006 a role that is not an id":      func(r *Route) { r.Approvers = []string{"role:admin"} },
+		"APPR-006 a key that is not an id":       func(r *Route) { r.Approvers = []string{"apikey:deploy"} },
+		"APPR-006 a key without apikey:":         func(r *Route) { r.Approvers = []string{"key_01ma47ahe7fhfrztc0j3r8me8g"} },
 		"APPR-006 everybody to escalate to":      func(r *Route) { r.EscalateTo, r.EscalateAfter = []string{anyMember}, time.Hour },
 		"APPR-009 a timeout over the maximum":    func(r *Route) { r.Timeout = 31 * 24 * time.Hour },
 		"APPR-009 a negative timeout":            func(r *Route) { r.Timeout = -time.Hour },

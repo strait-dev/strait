@@ -97,7 +97,7 @@ func TestDecide(t *testing.T) {
 		w := newWorld(t)
 		w.route(t, nil)
 		a, err := w.requestAction(t.Context(), approvals.ActionRequest{
-			ActionID: newID(), RunID: w.run(t), Subject: approvals.Subject{RiskTier: "critical"}, RequestedBy: "apikey:1", OnBehalfOf: "ana",
+			ActionID: newID(), RunID: w.run(t), Subject: approvals.Subject{RiskTier: "critical"}, RequestedBy: "apikey:0198f1a2-0000-7000-8000-0000000000aa", OnBehalfOf: "ana",
 		})
 		require.NoError(t, err)
 		_, err = w.s.Decide(t.Context(), w.scope, w.user("ana"), approve(a))
@@ -111,7 +111,7 @@ func TestDecide(t *testing.T) {
 
 	t.Run("APPR-023 APPR-025 a key approves a pipeline step and never a held action", func(t *testing.T) {
 		w := newWorld(t)
-		key := access.Actor{Kind: access.KindAPIKey, ID: "apikey:1", ProjectID: w.project, Scopes: []string{domain.PermissionPipelinesWrite}}
+		key := access.Actor{Kind: access.KindAPIKey, ID: "apikey:0198f1a2-0000-7000-8000-0000000000aa", ProjectID: w.project, Scopes: []string{domain.PermissionPipelinesWrite}}
 		w.route(t, func(r *approvals.Route) { r.Approvers = []string{key.ID} })
 		held, step := w.action(t), w.step(t, nil)
 

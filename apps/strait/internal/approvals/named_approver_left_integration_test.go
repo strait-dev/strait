@@ -32,7 +32,7 @@ func TestStepWithAnApproverLeftKeepsAdminsOut_APPR096(t *testing.T) {
 	w := newWorld(t)
 	role := w.join(t, "dee", domain.PermissionPipelinesWrite)
 	byRole := w.step(t, func(r *approvals.StepRequest) { r.Approvers = []string{"ana", "role:" + role} })
-	byKey := w.step(t, func(r *approvals.StepRequest) { r.Approvers = []string{"ana", "apikey:1"} })
+	byKey := w.step(t, func(r *approvals.StepRequest) { r.Approvers = []string{"ana", "apikey:0198f1a2-0000-7000-8000-0000000000aa"} })
 	w.leave(t, "ana")
 	for _, a := range []*approvals.Approval{byRole, byKey} {
 		_, err := w.s.Decide(t.Context(), w.scope, w.user("root"), approve(a))

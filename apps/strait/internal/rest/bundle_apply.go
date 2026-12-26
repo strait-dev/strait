@@ -14,6 +14,7 @@ import (
 	"strait/internal/bundle"
 	"strait/internal/domain"
 	"strait/internal/events"
+	"strait/internal/publicid"
 	"strait/internal/record"
 	"strait/internal/store"
 )
@@ -497,6 +498,7 @@ func (a *bundleApply) stepRequests(spec *bundle.PipelineSpec) ([]pipelineStepReq
 		if err := copySettings(req, step, allBut(stepFieldsApart)); err != nil {
 			return nil, internalError("failed to apply the bundle", err)
 		}
+		req.ApprovalApprovers = lo.Map(req.ApprovalApprovers, func(entry string, _ int) string { return publicid.StoredApprover(entry) })
 		for _, reference := range []struct {
 			kind, slug string
 			id         *string

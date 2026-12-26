@@ -104,7 +104,7 @@ func checkRequest(subjectID, runID, summary string) error {
 // credential. A person's id has none.
 func requesterType(actorID string) string {
 	switch {
-	case strings.HasPrefix(actorID, "apikey:"):
+	case strings.HasPrefix(actorID, apiKeyPrefix):
 		return "api_key"
 	case strings.HasPrefix(actorID, "oidc:"):
 		return "oidc_machine"
