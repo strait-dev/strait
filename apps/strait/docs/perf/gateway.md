@@ -191,8 +191,8 @@ can still see refusals.
 limit out of the way the machine is full (3.9 of 4 cores) and runs wait 7 s to be claimed, while dispatch
 p99 stays at 29 ms and heartbeats at 2.5 s.
 
-**Stray refusals.** The 8 refused triggers came within 40 ms of each other. Each had waited the 75 ms of
-`DB_BACKPRESSURE_MAX_WAIT` for a place on the trigger pool. The run at
+**Stray refusals.** The 8 refused triggers came within 40 ms of each other. Each had waited 75 ms, then the
+default of `DB_BACKPRESSURE_MAX_WAIT`, for a place on the trigger pool. The run at
 5f4ec1dd6 did not record which limit refused its 231 triggers; in a run just before it, refusals came in
 bursts while the database stalled. The test allows 1%. A refused trigger gets a 429 and stores nothing:
 the runs of that run are exactly the accepted triggers.

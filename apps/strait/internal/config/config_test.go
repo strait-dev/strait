@@ -59,7 +59,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 		{"DBBackpressureAcquireWaitThreshold", cfg.DBBackpressureAcquireWaitThreshold, 50 * time.Millisecond},
 		{"DBBackpressureOccupancyThreshold", cfg.DBBackpressureOccupancyThreshold, 0.90},
 		{"DBBackpressureReadOccupancyThreshold", cfg.DBBackpressureReadOccupancyThreshold, 0.85},
-		{"DBBackpressureMaxWait", cfg.DBBackpressureMaxWait, 75 * time.Millisecond},
+		{"DBBackpressureMaxWait", cfg.DBBackpressureMaxWait, time.Second},
 		{"RateLimitRequests", cfg.RateLimitRequests, 100},
 		{"DefaultAPIKeyRateLimit", cfg.DefaultAPIKeyRateLimit, 0},
 		{"RateLimitWindow", cfg.RateLimitWindow, time.Minute},

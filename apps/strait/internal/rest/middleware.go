@@ -1868,7 +1868,7 @@ func (s *Server) countRateLimits(ctx context.Context, base resolvedRateLimit, pr
 // the call token names; the routes read the token in their handler, so this runs there and not as middleware.
 // Only the project's buckets count it: a workflow endpoint saves for every run of its project from a few addresses. It returns how
 // long to wait when the request is refused, and an error when the plan cannot be read (refused, fail closed).
-func (s *Server) limitWorkflowStep(ctx context.Context, r *http.Request, projectID string) (time.Duration, error) {
+func (s *Server) limitWorkflowStep(ctx context.Context, _ *http.Request, projectID string) (time.Duration, error) {
 	if s.rateLimiter == nil || projectID == "" {
 		return 0, nil
 	}

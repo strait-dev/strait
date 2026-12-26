@@ -23,7 +23,7 @@ import (
 // in flight only wait. The harness's API process has 14 of its 20 connections
 // in its pool, and the gate in front of it lets writes occupy 90 percent of
 // them (12 slots); a request that cannot get a slot within
-// DB_BACKPRESSURE_MAX_WAIT (75 ms) is answered 429. Measured on 4 vCPU against
+// DB_BACKPRESSURE_MAX_WAIT is answered 429. Measured on 4 vCPU with a wait of 75 ms against
 // 2,000 triggers sent as fast as they were answered: no 429 up to 12 in
 // flight, 2 of 2,000 at 16 (108 with 6 cores busy) and 889 at 32, where the
 // line for the slots is longer than it drains in 75 ms. The pace was the same

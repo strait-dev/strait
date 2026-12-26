@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tasks"
 )
 
 const gateUUID = "0198c7e2-6f5a-7c3d-9b1e-2f4a6c8e0d11"
@@ -399,5 +402,41 @@ func TestWorkflowStepSaveGivesItsSlotBack(t *testing.T) {
 		})).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, save, nil))
 		assert.Equal(t, http.StatusTooManyRequests, w.Code)
 		assert.False(t, ran)
+	})
+}
+
+// REST-115: a burst from one client waits for its turn. With the default wait, the trigger pool of a default process
+// refuses none of 200 requests at once, though it serves only about ten of them together.
+func TestABurstWaitsForItsTurn_REST115(t *testing.T) {
+	t.Parallel()
+	const requests, hold = 200, 10 * time.Millisecond
+	setting, ok := reflect.TypeFor[config.Config]().FieldByName("DBBackpressureMaxWait")
+	require.True(t, ok)
+	wait, err := time.ParseDuration(setting.Tag.Get("default"))
+	require.NoError(t, err)
+
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &config.Config{Mode: "all", DBMaxConns: 50, DBBackpressureMaxWait: wait}
+		pool := newMockPoolStatter(0, store.PlanPools(cfg).Size(store.PoolTrigger))
+		gate := newPoolGate(t.Context(), store.PoolTrigger, pool, cfg)
+		defer gate.sampler.Stop()
+
+		var refused atomic.Int32
+		burst := tasks.New(t)
+		for range requests {
+			burst.Go(func() {
+				ticket, verdict := gate.admission.acquire(t.Context(), dbAdmissionWrite)
+				if !verdict.Admitted {
+					refused.Add(1)
+					return
+				}
+				pool.acquired.Add(1)
+				time.Sleep(hold)
+				pool.acquired.Add(-1)
+				ticket.Release()
+			})
+		}
+		burst.Wait()
+		assert.Zero(t, refused.Load())
 	})
 }
