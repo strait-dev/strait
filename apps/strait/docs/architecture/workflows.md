@@ -93,6 +93,9 @@ Change the model first, then the code.
 | A child run never outlives the deadline of its parent | `deadline` |
 
 A call that saved a step uses no attempt of the run. Only calls in a row that saved nothing count toward `max_attempts`.
+A workflow without a retry policy has 3, and 10 while its app cannot be reached (`decider.emptyLimit`): no connection, a
+connection that broke before the answer, or a 502 or 503 of a proxy. The count is one count, so a call that fails in the
+app's code after 3 calls that did not reach it ends the run.
 
 ## What is not built
 

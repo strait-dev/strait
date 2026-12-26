@@ -160,7 +160,7 @@ func TestEngineRunCall_WFL001_FirstCallCarriesAnEmptyJournalAndTheKey(t *testing
 }
 
 // WFL-007: the endpoint of the first call refuses the connection. The attempt fails with reason unreachable, the
-// run retries by its policy with the same key, and at the last attempt it ends dead_letter. The call saved
+// run retries by the policy of its workflow with the same key, and at the last attempt it ends dead_letter. The call saved
 // nothing, so the journal is not touched.
 func TestEngineRunCall_WFL007_AnUnreachableEndpointRetriesWithTheSameKeyThenDeadLetters(t *testing.T) {
 	t.Parallel()
@@ -169,6 +169,7 @@ func TestEngineRunCall_WFL007_AnUnreachableEndpointRetriesWithTheSameKeyThenDead
 	closed.Close()
 
 	db := newP530Store(url, 1, 3)
+	db.run.Retry = json.RawMessage(`{"max_attempts":3}`)
 	rec := &recordingTransport{next: http.DefaultTransport.(*http.Transport).Clone()}
 	engine := p530Engine(t, db, rec)
 
@@ -196,6 +197,77 @@ func TestEngineRunCall_WFL007_AnUnreachableEndpointRetriesWithTheSameKeyThenDead
 	}
 	for _, end := range db.ends {
 		assert.Empty(t, end.Steps, "a call that got no answer looks at no row")
+	}
+}
+
+// WFL-007: without a retry policy, a run outlives a restart of its app. Each call that finds no app waits twice as
+// long as the one before, about 8 and a half minutes in all, and the tenth ends the run. A policy the customer wrote
+// is followed as it is, and an app that answers 500 or is too slow still stops at three.
+func TestEngineRunCall_WFL007_ARestartOfTheAppEndsNoRun(t *testing.T) {
+	t.Parallel()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	gone := closed.URL
+	closed.Close()
+	answering := func(status int) string {
+		app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		t.Cleanup(app.Close)
+		return app.URL
+	}
+	broken := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	t.Cleanup(broken.Close)
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// The server sees that the client left only once the body is read.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(slow.Close)
+
+	for _, tc := range []struct {
+		name, url, retry string
+		maxAttempts      int
+		calls            int
+	}{
+		{"no app listens", gone, "", 3, 10},
+		{"the app dies during the call", broken.URL, "", 3, 10},
+		{"a proxy has no app", answering(http.StatusBadGateway), "", 3, 10},
+		{"a proxy takes the app out", answering(http.StatusServiceUnavailable), "null", 3, 10},
+		{"the code of the app fails", answering(http.StatusInternalServerError), "", 3, 3},
+		{"the app is too slow", slow.URL, "", 3, 3},
+		{"the customer wrote a policy", gone, `{"backoff":"fixed"}`, 3, 3},
+		{"the customer wrote five attempts", gone, `{"max_attempts":5}`, 5, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := newP530Store(tc.url, 1, tc.maxAttempts)
+			db.run.Timeout = 200 * time.Millisecond
+			if tc.retry != "" {
+				db.run.Retry = json.RawMessage(tc.retry)
+			}
+			now := time.Unix(1_800_000_000, 0)
+			engine, err := NewEngine(db, EngineConfig{
+				RunTokenKey: "key", Client: &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()},
+				Now: func() time.Time { return now }, Random: func() float64 { return 0.5 },
+			})
+			require.NoError(t, err)
+
+			var waited time.Duration
+			for call := 1; call < tc.calls; call++ {
+				db.at(call)
+				move, err := engine.RunCall(t.Context(), p530RunID, 4)
+				require.NoError(t, err)
+				require.Equal(t, domain.RunStateQueued, move.To, "call %d is not the last", call)
+				require.NotNil(t, move.DueAt)
+				waited += move.DueAt.Sub(now)
+			}
+			db.at(tc.calls)
+			move, err := engine.RunCall(t.Context(), p530RunID, 4)
+			require.NoError(t, err)
+			assert.Equal(t, domain.RunStateDeadLetter, move.To)
+			assert.Equal(t, domain.FailureReasonUnreachable, move.Reason)
+			if tc.calls == domain.DefaultWorkflowUnreachedAttempts {
+				assert.Equal(t, 511*time.Second, waited, "1 s doubling, nine times")
+			}
+		})
 	}
 }
 

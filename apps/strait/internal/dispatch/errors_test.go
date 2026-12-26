@@ -2,9 +2,12 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -122,10 +125,10 @@ func TestTransportErrorKinds(t *testing.T) {
 	t.Run("a refused connection is unreachable", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.NotFoundHandler())
-		url := srv.URL
+		target := srv.URL
 		srv.Close()
 
-		_, err := Call(context.Background(), testHTTPTarget(NewHTTPClient(HTTPClientConfig{AllowPrivateEndpoints: true}), url+"/?token=url-secret"), nil, testOptions())
+		_, err := Call(context.Background(), testHTTPTarget(NewHTTPClient(HTTPClientConfig{AllowPrivateEndpoints: true}), target+"/?token=url-secret"), nil, testOptions())
 
 		require.ErrorIs(t, err, ErrTargetUnreachable)
 		assert.NotContains(t, err.Error(), "url-secret")
@@ -147,4 +150,27 @@ func TestTransportErrorKinds(t *testing.T) {
 		require.ErrorIs(t, err, ErrCallTimedOut)
 		assert.True(t, result.AttemptExpired)
 	})
+}
+
+// WFL-007: a call that found nobody is told apart from one the app was too slow for and from an address the guard
+// refused, because only the first is worth a longer wait.
+func TestNotReached(t *testing.T) {
+	t.Parallel()
+	timeout := &net.DNSError{Err: "i/o timeout", IsTimeout: true}
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"no error":               {nil, false},
+		"connection refused":     {&url.Error{Op: "Post", Err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}}, true},
+		"the host does not dial": {&url.Error{Op: "Post", Err: &net.OpError{Op: "dial", Err: timeout}}, true},
+		"the connection broke":   {&url.Error{Op: "Post", Err: io.EOF}, true},
+		"the name is unknown":    {&url.Error{Op: "Post", Err: errors.New("ssrf: DNS lookup failed")}, true},
+		"the call ran too long":  {&url.Error{Op: "Post", Err: context.DeadlineExceeded}, false},
+		"a slow answer":          {&net.OpError{Op: "read", Err: timeout}, false},
+		"the guard refused":      {&url.Error{Op: "Post", Err: errors.New("ssrf: blocked private dial address")}, false},
+		"Strait stops":           {&url.Error{Op: "Post", Err: context.Canceled}, false},
+	} {
+		assert.Equal(t, tc.want, NotReached(tc.err), name)
+	}
 }

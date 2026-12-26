@@ -207,6 +207,21 @@ func newTransportError(err error) error {
 	return &transportError{kind: transportKind(err, message), message: message, cause: err}
 }
 
+// NotReached reports that err of an HTTP client means nothing was there to answer: no connection, a name that does
+// not resolve, or a connection that broke before the answer. A call that ran out of time after it connected and an
+// address the SSRF guard refused are not.
+func NotReached(err error) bool {
+	if err == nil {
+		return false
+	}
+	kind := transportKind(err, httputil.SanitizeHTTPClientError(err))
+	if errors.Is(kind, ErrCallTimedOut) {
+		opErr, ok := errors.AsType[*net.OpError](err)
+		return ok && opErr.Op == "dial"
+	}
+	return errors.Is(kind, ErrTargetUnreachable)
+}
+
 // transportKind types a net/http client error. The SSRF guard reports a refused
 // address with the "ssrf:" prefix; its lookup failures are not a refusal of the
 // target and stay retryable.

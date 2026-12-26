@@ -537,7 +537,10 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, open *store
 			// The engine stops: the claim stays, and the lease sweep hands the run on.
 			return CallEnd{Failure: ctx.Err(), FailureReason: domain.FailureReasonCrash}
 		}
-		return CallEnd{Failure: errors.New("the endpoint did not answer"), FailureReason: failureReasonTimeout}
+		return CallEnd{
+			Failure: errors.New("the endpoint did not answer"), FailureReason: failureReasonTimeout,
+			NotReached: dispatch.NotReached(err),
+		}
 	}
 	defer resp.Body.Close()
 	end := ReadAnswer(resp)
@@ -592,7 +595,10 @@ func NewCallRequest(ctx context.Context, secrets store.WorkflowSigningSecrets, b
 func ReadAnswer(resp *http.Response) CallEnd {
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxOutcomeBytes+1))
 	if err != nil {
-		return CallEnd{Failure: errors.New("the answer could not be read"), FailureReason: failureReasonTimeout}
+		return CallEnd{
+			Failure: errors.New("the answer could not be read"), FailureReason: failureReasonTimeout,
+			NotReached: dispatch.NotReached(err),
+		}
 	}
 	if resp.Header.Get(HeaderRefusal) != "" {
 		refusal, err := ParseRefusal(body)
@@ -605,6 +611,7 @@ func ReadAnswer(resp *http.Response) CallEnd {
 		return CallEnd{
 			Failure:       fmt.Errorf("the endpoint answered %d: %s", resp.StatusCode, clip(body)),
 			FailureReason: statusReason(resp.StatusCode),
+			NotReached:    proxyFoundNoApp(resp.StatusCode),
 		}
 	}
 	outcome, err := ParseOutcome(body)
@@ -619,6 +626,12 @@ func statusReason(status int) domain.FailureReason {
 		return domain.FailureReasonUnreachable
 	}
 	return failureReasonServerAnswer
+}
+
+// proxyFoundNoApp reports a status that a proxy or a load balancer sends when no app is behind it. serve() sends
+// none of them. 504 is not one: the app may be there and slow.
+func proxyFoundNoApp(status int) bool {
+	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable
 }
 
 func clip(body []byte) string {

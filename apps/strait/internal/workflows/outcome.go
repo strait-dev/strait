@@ -235,6 +235,9 @@ type CallEnd struct {
 	// Failure is why a call failed without an answer: a crash, a timeout, no connection or a bad answer.
 	Failure       error
 	FailureReason domain.FailureReason
+	// NotReached is set when the app was not there to answer, as during a restart. The failure reason unreachable
+	// says less: it also covers an app that answered 500 or ran out of time.
+	NotReached bool
 	// Final is a move decided before the call was sent, for a run that breaks a limit no other call can meet. It
 	// is not counted as an empty call and not turned into a pause.
 	Final *store.WorkflowCallMove
@@ -474,11 +477,20 @@ func (d decider) failedCall(state store.WorkflowCallState, reason domain.Failure
 	if reason == domain.FailureReasonNone {
 		reason = domain.FailureReasonJobError
 	}
-	if empty >= max(state.MaxAttempts, 1) {
+	if empty >= d.emptyLimit(state.MaxAttempts) {
 		return store.WorkflowCallMove{To: domain.RunStateDeadLetter, Reason: reason, Error: message}
 	}
 	due := d.now.Add(d.policy.Delay(empty, d.random))
 	return store.WorkflowCallMove{To: domain.RunStateQueued, NextAttempt: true, DueAt: &due, Error: message}
+}
+
+// emptyLimit is how many empty calls in a row the run may make, this one included. An app that cannot be reached
+// ran no code, so without a policy of the customer the run waits longer for it than for code that fails.
+func (d decider) emptyLimit(maxAttempts int) int {
+	if d.end.NotReached && d.policy.Default && maxAttempts == domain.DefaultWorkflowAttempts {
+		return domain.DefaultWorkflowUnreachedAttempts
+	}
+	return max(maxAttempts, 1)
 }
 
 // EmptyCalls is the number of calls in a row that failed without saving a step, this one included, for a call on

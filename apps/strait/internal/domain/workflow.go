@@ -30,6 +30,10 @@ const (
 	// DefaultWorkflowAttempts is how many calls in a row may fail and save nothing, where the version does
 	// not say.
 	DefaultWorkflowAttempts = 3
+	// DefaultWorkflowUnreachedAttempts is that number while the app cannot be reached, where the version has no
+	// retry policy: with the default delays the last call is about 8 and a half minutes after the first, so a
+	// restart or a deploy of the app ends no run.
+	DefaultWorkflowUnreachedAttempts = 10
 )
 
 // VersionGonePolicy is what a run does when the code of its version is no longer where it is called.
