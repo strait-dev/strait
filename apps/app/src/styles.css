@@ -2,6 +2,11 @@
 
 @source "./**/*.{ts,tsx}";
 @source "../node_modules/@setluca/ui/dist/**/*.js";
+/*
+ * The build of the browser files runs first. Without a .gitignore, as in the Docker image, the build of the server
+ * would read them too, and link a stylesheet under a name that no file has.
+ */
+@source not "../.output";
 
 /*
  * The Strait brand on the tokens of @setluca/ui. Every value comes from the brand kit; what is not set here follows

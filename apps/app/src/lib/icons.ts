@@ -7,7 +7,6 @@
 // matches that existing usage to keep a single canonical import per concept.
 
 import {
-  AlertCircleIcon as _AlertCircleIcon,
   HelpCircleIcon as _HelpCircleIcon,
   LinkSquare01Icon as _LinkSquare01Icon,
   MoreVerticalIcon as _MoreVerticalIcon,
@@ -19,7 +18,6 @@ import {
   Activity01Icon,
   Add01Icon,
   Alert02Icon,
-  ArrowDown01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
   ArrowUpRight01Icon,
@@ -33,7 +31,6 @@ import {
   CheckmarkCircle01Icon,
   Clock01Icon,
   Coins01Icon,
-  Copy01Icon,
   Delete02Icon,
   Download01Icon,
   File01Icon,
@@ -56,7 +53,6 @@ import {
   Search01Icon,
   ServerStack01Icon,
   Settings01Icon,
-  Store01Icon,
   Sun01Icon,
   Tag01Icon,
   Tick02Icon,
@@ -79,7 +75,6 @@ export const PauseActionIcon = PauseIcon;
 export const PlusIcon = Add01Icon;
 export const TrashIcon = Delete02Icon;
 export const RefreshIcon = Refresh01Icon;
-export const CopyIcon = Copy01Icon;
 export const SearchIcon = Search01Icon;
 export const PencilEditIcon = PencilEdit02Icon;
 
@@ -95,7 +90,6 @@ export const ActivityIcon = Activity01Icon;
 export const ChatIcon = BubbleChatIcon;
 
 // Arrows / navigation
-export const ChevronDownIcon = ArrowDown01Icon;
 export const ChevronLeftIcon = ArrowLeft01Icon;
 export const ChevronRightIcon = ArrowRight01Icon;
 export const ArrowUpRightIcon = ArrowUpRight01Icon;
@@ -128,12 +122,10 @@ export const SettingsOutlineIcon = Settings01Icon;
 
 // Commerce
 export const CoinsIcon = Coins01Icon;
-export const StoreIcon = Store01Icon;
 
 // Misc
 export const MoreVerticalIcon = _MoreVerticalIcon;
 export const TrendingUpIcon = ChartIncreaseIcon;
-export const AlertCircleIcon = _AlertCircleIcon;
 export const LinkSquareIcon = _LinkSquare01Icon;
 export const SparklesIcon = _SparklesIcon;
 export const UnfoldMoreIcon = _UnfoldMoreIcon;

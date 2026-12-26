@@ -29,9 +29,6 @@ const OG_IMAGE_HEIGHT = "630";
 const OG_IMAGE_ALT = `${SITE_NAME}: durable workflows for AI agents and humans`;
 const OG_LOCALE = "en_US";
 
-/** The app's public origin, with any trailing slash removed. */
-export const SITE_URL = BASE_URL;
-
 type MetaTag =
   | { title: string }
   | { name: string; content: string }
