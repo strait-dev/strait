@@ -195,9 +195,6 @@ jobs:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.plan).run['go-lint'] }}
     uses: $/.github/workflows/lint.yml
-    secrets:
-      # Pull request code must not receive the private plan token.
-      V2_PLAN_TOKEN: ${{ github.event_name != 'pull_request' && secrets.V2_PLAN_TOKEN || '' }} # coveragecheck
 
   go-security:
     needs: plan

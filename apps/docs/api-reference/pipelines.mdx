@@ -1,0 +1,131 @@
+---
+title: "Pipelines API"
+description: "Common API operations for creating, checking, triggering, versioning and simulating pipelines."
+icon: "diagram-project"
+---
+
+Use the Pipelines API to define [pipelines](/concepts/pipelines), check them before they run, and start their runs.
+
+## Prerequisites
+
+```bash
+export STRAIT_BASE_URL=http://localhost:8080
+export STRAIT_API_KEY=strait_replace_with_your_key
+export STRAIT_PIPELINE_ID=pipe_replace_with_your_pipeline_id
+```
+
+Paths take the pipeline `id`, not the slug.
+
+## Create a Pipeline
+
+[Create a Pipeline](/concepts/pipelines#create-a-pipeline) has a whole request. `name` and `slug` are required. The [limits and timeouts](/concepts/pipelines#limits-and-timeouts) say what else the body takes.
+
+Expected result: `201` with the pipeline and its steps.
+
+## Trigger a Pipeline
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/pipelines/$STRAIT_PIPELINE_ID/trigger" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "payload": { "order_id": "ord_42" } }' | jq
+```
+
+Expected result: `201` with the new run. Besides `payload`, the body takes `tags`, `labels` and [`step_overrides`](/concepts/pipelines#conditions). Read, cancel, pause and replay the run with the [Runs API](/api-reference/runs).
+
+## Common Operations
+
+| Operation | Method and path | Permission |
+|---|---|---|
+| List pipelines, also by `tag_key` and `tag_value` | `GET /v2/pipelines` | `pipelines:read` |
+| Create pipeline | `POST /v2/pipelines` | `pipelines:write` |
+| Get pipeline with its steps | `GET /v2/pipelines/{pipeline_id}` | `pipelines:read` |
+| Update pipeline | `PATCH /v2/pipelines/{pipeline_id}` | `pipelines:write` |
+| Delete pipeline and its runs | `DELETE /v2/pipelines/{pipeline_id}` | `pipelines:write` |
+| Trigger pipeline | `POST /v2/pipelines/{pipeline_id}/trigger` | `pipelines:trigger` |
+| Clone pipeline | `POST /v2/pipelines/{pipeline_id}/clone` | `pipelines:write` |
+| Export pipelines to a file | `GET /v2/pipelines/export` | `pipelines:read` |
+
+- A pipeline that has active runs cannot be deleted: cancel them first, or the answer is `409`.
+- A clone takes a `name` and a `slug`. Without them it adds ` (copy)` to the name and `-copy` to the slug. It stays in the same project, and it is turned on when the first one is.
+- An export has the settings of each pipeline, not its steps. `format` is `json`, the default, or `ndjson`. A JSON file that does not end with `]` was cut off: export again.
+
+## Check Before You Run
+
+[Check Before You Run](/concepts/pipelines#check-before-you-run) says when to use each one. All of them need `pipelines:read`, and none starts a run.
+
+| Operation | Method and path | Takes | Answers |
+|---|---|---|---|
+| Dry run | `POST /v2/pipelines/{pipeline_id}/dry-run` | `steps`, required. An empty list checks the steps the pipeline has now. | `valid` and `step_count`, or `400` that says what is wrong |
+| Plan | `POST /v2/pipelines/{pipeline_id}/plan` | `step_overrides` | `roots`, the steps that start first, and `topological_order` |
+| Graph | `GET /v2/pipelines/{pipeline_id}/graph` | `format=dot` for Graphviz text | `roots`, and `adjacency` or `dot` |
+
+## Versions and Drafts
+
+[Pipeline Versioning](/concepts/versioning#pipeline-versioning) explains them.
+
+| Operation | Method and path | Permission |
+|---|---|---|
+| List versions | `GET /v2/pipelines/{pipeline_id}/versions` | `pipelines:read` |
+| Get version | `GET /v2/pipelines/{pipeline_id}/versions/{pipeline_version_id}` | `pipelines:read` |
+| List versions in use | `GET /v2/pipelines/{pipeline_id}/active-versions` | `pipelines:read` |
+| Compare two versions; both parameters are required | `GET /v2/pipelines/{pipeline_id}/diff?from_version_id=&to_version_id=` | `pipelines:read` |
+| Get draft | `GET /v2/pipelines/{pipeline_id}/draft` | `pipelines:read` |
+| Save draft, with `definition` and `base_version` | `PUT /v2/pipelines/{pipeline_id}/draft` | `pipelines:write` |
+| Check draft | `POST /v2/pipelines/{pipeline_id}/draft/validate` | `pipelines:read` |
+| Publish draft | `POST /v2/pipelines/{pipeline_id}/draft/publish` | `pipelines:write` |
+| Discard draft | `DELETE /v2/pipelines/{pipeline_id}/draft` | `pipelines:write` |
+
+## Canaries
+
+A [canary](/concepts/canary-deployments) sends a part of the new runs to another version. `traffic_pct` is 0 to 100.
+
+| Operation | Method and path | Permission |
+|---|---|---|
+| Read canary | `GET /v2/pipelines/{pipeline_id}/canary` | `pipelines:read` |
+| Start canary, with `source_version`, `target_version` and `traffic_pct` | `POST /v2/pipelines/{pipeline_id}/canary` | `pipelines:write` |
+| Change its `traffic_pct` | `PATCH /v2/pipelines/{pipeline_id}/canary` | `pipelines:write` |
+| Roll canary back | `POST /v2/pipelines/{pipeline_id}/canary/rollback` | `pipelines:write` |
+
+## Simulations and Tests
+
+The [Pipeline Simulator](/concepts/pipeline-simulator) has the body and the answer of a simulation, and [Pipeline Test Suites](/concepts/pipeline-test-suites) those of a test.
+
+| Operation | Method and path | Permission | Calls a minute |
+|---|---|---|---|
+| Simulate a run | `POST /v2/pipelines/{pipeline_id}/simulate` | `pipelines:read` | 60 |
+| Simulate and save for 30 days | `POST /v2/pipelines/{pipeline_id}/simulations` | `pipelines:write` | 60 |
+| Get saved simulation | `GET /v2/pipelines/{pipeline_id}/simulations/{pipeline_simulation_id}` | `pipelines:read` | |
+| Share it | `POST /v2/pipelines/{pipeline_id}/simulations/{pipeline_simulation_id}/share` | `pipelines:write` | 60 |
+| Stop sharing it | `POST /v2/pipelines/{pipeline_id}/simulations/{pipeline_simulation_id}/unshare` | `pipelines:write` | |
+| Read a shared simulation, with its `token` in the body | `POST /v2/pipeline-simulations/shared` | `pipelines:read` | 60 |
+| Run tests, at most 100 in 10 seconds | `POST /v2/pipeline-test-suites/run` | `pipelines:read` | 30 |
+
+A share takes `expires_in_secs`, 60 to 2,592,000 (30 days). Without it a share lasts 7 days. It never outlives the simulation.
+
+## Rules and Dead Letters
+
+| Operation | Method and path | Permission |
+|---|---|---|
+| Get the [rules for all pipelines](/concepts/pipelines#project-policy) | `GET /v2/settings/pipelines` | `pipelines:read` |
+| Change the rules, as a person and not with an API key | `PATCH /v2/settings/pipelines` | `rbac:manage` |
+| List [dead letters of pipeline events](/concepts/pipelines#dead-letters-of-pipeline-events) | `GET /v2/pipeline-dead-letters` | `dead-letters:read` |
+| Replay one | `POST /v2/pipeline-dead-letters/{pipeline_dead_letter_id}/replay` | `dead-letters:replay` |
+
+## Failure Cases
+
+| Status | Meaning |
+|---|---|
+| `400` | The body or the steps are not valid, or an id is a slug. |
+| `401` | API key missing or invalid. |
+| `403` | The key does not have the permission. |
+| `404` | The pipeline is not in this project, or runs jobs outside the [environment](/concepts/environments) of the key. |
+| `409` | The slug is taken, the pipeline has active runs, a draft is out of date, or a trigger of a pipeline that is disabled or has no steps. |
+| `422` | The body has a field that does not exist, or a required one is missing. |
+| `429` | A rate limit or a limit of the project is reached. |
+
+## Next
+
+- [Pipelines](/concepts/pipelines)
+- [Runs API](/api-reference/runs)
+- [Pipeline Approvals](/guides/pipeline-approvals)

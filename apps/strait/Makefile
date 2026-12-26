@@ -1,4 +1,4 @@
-.PHONY: build test lint vet guards mutation-test preflight deploy deploy-staging
+.PHONY: build test lint vet guards mutation-test preflight
 .PHONY: test-integration-fast test-integration-clean
 .PHONY: dev dev-up dev-down dev-status dev-logs dev-clean
 .PHONY: loadtest-server loadtest-quick loadtest-throughput
@@ -62,10 +62,6 @@ freshness: ## Check that Go and every module are at their latest release (needs 
 	STRAIT_CHECK_LATEST=1 go test -count=1 -run 'TestTOOL05[56]' -v ./internal/docscheck/
 
 preflight: vet lint build test
-
-deploy: preflight ## Deploy using the infra repo
-	@echo "Deploy via the infra repo: https://github.com/strait-dev/infra"
-	@echo "Trigger the appropriate deploy workflow from that repo."
 
 # ──────────────────────────────────────────────
 # Local Development

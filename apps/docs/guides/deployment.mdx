@@ -17,13 +17,13 @@ Use managed PostgreSQL and Redis if you want the lowest operational overhead. St
 
 ### When Redis stops answering
 
-Strait needs Redis to start. If Redis stops answering later, each command gets a deadline and a circuit breaker stops sending after repeated failures, so requests do not keep waiting for it. Rate limit and cache commands give up within milliseconds. The failed-authentication lockout waits up to `REDIS_READ_TIMEOUT`, so a Redis that is only slow does not turn it off; requests that arrive in the first seconds of an outage can wait that long. See the `REDIS_CALL_TIMEOUT` and `REDIS_BREAKER_*` [variables](/configuration/environment-variables).
+Strait needs Redis to start. If Redis stops answering later, each command gets a deadline and a circuit breaker stops sending after repeated failures, so requests do not keep waiting for it. Rate limit and cache commands give up within milliseconds. The failed-authentication lockout waits up to `REDIS_READ_TIMEOUT`, so a Redis that is only slow still counts for all nodes; requests that arrive in the first seconds of an outage can wait that long. See the `REDIS_CALL_TIMEOUT` and `REDIS_BREAKER_*` [variables](/configuration/environment-variables).
 
 | What uses Redis | While it does not answer |
 |---|---|
 | General request rate limit | A node uses what it had already counted in Redis for at most a second, then counts the limit by itself, so a cluster admits up to the limit times the number of API nodes. When Redis is back, a node keeps its own count until that window ends. |
 | Audit export, audit verify, and profiling rate limits | The request is refused with `503`. The separate pprof listener (`STRAIT_PROFILING_MANAGEMENT_ENABLED`) has no request limit and keeps serving. |
-| Failed-authentication lockout | Not enforced. Authentication itself is unchanged. |
+| Failed-authentication lockout | Each node counts by itself with the same thresholds, so an address can fail up to the threshold on each node. When Redis is back, the counts are merged into it. |
 | Worker and stream connection limits | New connections are refused. A connected worker keeps its stream. |
 | Caches | Values are read from PostgreSQL. |
 | Webhook endpoint breaker | Deliveries proceed. |
@@ -199,7 +199,23 @@ Most teams start with `all`, then split into `api` and `engine` when queue volum
 
 ## Docker
 
-Build the image:
+Each release has signed images for `amd64` and `arm64`:
+
+| Image | Tags |
+|---|---|
+| `ghcr.io/strait-dev/strait` | `2.0.0`, `2.0`, `2`, `v2`, `latest` |
+| `ghcr.io/strait-dev/strait-app` (the dashboard) | `2.0.0`, `2.0`, `2`, `latest` |
+
+Use the full version in production, so a restart never changes it. Check the signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+
+```bash
+cosign verify \
+  --certificate-identity-regexp="https://github.com/strait-dev/strait/.github/workflows/publish-images.yml@refs/tags/.*" \
+  --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+  ghcr.io/strait-dev/strait:2.0.0
+```
+
+To build the image yourself:
 
 ```bash
 docker build -t strait apps/strait/
@@ -225,7 +241,7 @@ docker run \
   -e JWT_SIGNING_KEY=... \
   -e ENCRYPTION_KEY=... \
   -e SECRET_ENCRYPTION_KEY=... \
-  strait --mode all
+  ghcr.io/strait-dev/strait:2.0.0 --mode all
 ```
 
 ## Sentry Releases
@@ -323,7 +339,7 @@ All instances share the same PostgreSQL and Redis. Engines also run the event re
 
 Engines own every run, also those of jobs with `dispatch_mode: "worker"`. Your workers hold their gRPC stream to a gateway, and an engine sends a run to the gateway of the worker it picked. The slots of your workers limit how many of these runs go on at once, not `WORKER_CONCURRENCY`, up to 2,000 for each engine. A gateway only needs capacity for its connections. A worker can connect to any gateway, and an engine reaches all of them.
 
-In a [load test](https://github.com/strait-dev/strait/blob/master/apps/strait/docs/perf/gateway.md), one gateway held 10,000 workers at 200 runs a second and used 1.9 GB of memory, about 125 KB for each connection. A project may have 1,000 worker connections until you raise its [limit](/configuration/environment-variables#usage-limits).
+In a [load test](https://github.com/strait-dev/strait/blob/master/apps/strait/docs/perf/gateway.md), one gateway held 10,000 workers at 200 runs a second and used 1.9 GB of memory, about 125 KB for each connection. A project may have 1,000 worker connections, and one API key 100, until you raise these [limits](/configuration/environment-variables#usage-limits).
 
 You can also run several `--mode all` instances behind one load balancer. Each runs the jobs of the workers connected to it, so a queue served by one worker is served by one instance. An `all` instance also sends runs to the workers of `gateway` instances, when you add some.
 
@@ -345,7 +361,7 @@ Strait ships with the server settings below, and it logs at start when your serv
 |---|---|---|
 | `wal_level` | `replica` | `logical` costs 22 percent more WAL per run (14.7 KB against 12.1 KB) and 83 percent more per heartbeat (212 B against 116 B), because it logs every updated row in full. Use `logical` only when a logical replication consumer reads your database. Strait itself does not. |
 | `wal_compression` | `lz4` (`zstd` also works) | Compresses full-page images. Right after a checkpoint it cuts a run from 16.1 KB to 12.9 KB (20 percent) with `lz4` and 12.5 KB (22 percent) with `zstd`. With warm pages it saves 2.5 percent. |
-| `full_page_writes` | `on` | Turning it off saves 27 percent of the post-checkpoint WAL and risks a torn page after a crash. Never turn it off. |
+| `full_page_writes` | `on` | Turning it off writes less WAL, but a crash can then leave a half-written page that PostgreSQL cannot repair. Never turn it off. |
 | `checkpoint_timeout` | `15min` or more | A checkpoint makes the next write to each page log a full page image. Checkpoints as close together as the writes cost 33 percent more WAL per run than warm pages (16.1 KB against 12.1 KB). |
 | `max_wal_size` | `4GB` or more | Size it to the WAL written in `checkpoint_timeout`, at about 12 KB per run: 1,000 runs a second for 15 minutes is 10 GB. A smaller value makes WAL volume force checkpoints early. |
 | `fsync`, `synchronous_commit` | `on` | Run state, the event outbox, and the audit log are durable when a call returns. Heartbeats and the note that an HTTP call is going out commit without waiting for the flush (see below). |

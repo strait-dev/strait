@@ -1,0 +1,19 @@
+---
+title: "environment_not_found"
+description: "The project has no environment with this slug."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. Status 404.
+
+## What it means
+
+The project has no environment with this slug. Nothing was registered.
+
+## When it happens
+
+- A sync of an endpoint whose `environment` is not the slug of an environment of the project.
+
+## What to do
+
+- Check the slug, `--env` in the CLI. List the environments with `GET /v2/environments`.
+- Check that the API key is one of the right project.

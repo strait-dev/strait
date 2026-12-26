@@ -56,7 +56,7 @@ curl -X POST "$STRAIT_BASE_URL/v2/api-keys" \
   }'
 ```
 
-Set `expires_in_days` for short-lived automation keys. If the project has a `max_key_lifetime_days` policy, omitted expirations are auto-capped to that policy. The response includes the raw key once. Store it in your secret manager immediately.
+Set `expires_in_days` for short-lived automation keys. If the project has a `max_key_lifetime_days` policy, omitted expirations are auto-capped to that policy. You can give a key only permissions that you hold yourself. Add `environment_id` to bind the key to one [environment](/concepts/environments). The response includes the raw key once. Store it in your secret manager immediately.
 
 ```json
 {
@@ -88,7 +88,7 @@ curl -X DELETE "$STRAIT_BASE_URL/v2/api-keys/key_01ma47ahe7fhfrztc0j3r8me8g" \
 
 Revoked keys immediately return 401 on subsequent requests. An [event stream](/concepts/real-time) that the key opened, directly or with a stream token, closes within a minute. A revoked or expired key, or one past its rotation grace period, stays listed for 90 days and is then deleted.
 
-Ten failed sign-ins from one address block it for a minute, and longer after more, with `429` and a `Retry-After` header. Only a wrong credential counts: when Strait cannot check the key, because its database does not answer, the request gets `500` and the key is not at fault. Retry it.
+Ten failed sign-ins from one address block it for a minute, 25 for five minutes and 50 for 15 minutes, with `429` and a `Retry-After` header. Only a wrong credential counts: when Strait cannot check the key, because its database does not answer, the request gets `500` and the key is not at fault. Retry it.
 
 ---
 
@@ -114,6 +114,8 @@ curl -X POST "$STRAIT_BASE_URL/v2/api-keys/key_01ma47ahe7fhfrztc0j3r8me8g/rotate
 - The old key remains valid until `grace_expires_at`.
 - After grace expiry, the old key returns 401.
 
+- Without `grace_period_secs` the old key works for one more hour. The most you can set is seven days.
+
 ### Recommended Flow
 
 1. Rotate the key with a grace window.
@@ -122,6 +124,42 @@ curl -X POST "$STRAIT_BASE_URL/v2/api-keys/key_01ma47ahe7fhfrztc0j3r8me8g/rotate
 4. Let the grace period expire, or revoke the old key early.
 
 Keep grace windows short. Never log raw keys.
+
+### Automatic Rotation
+
+Strait can rotate a key by itself. Set `rotation_interval_days` and `rotation_webhook_url` when you create the key:
+
+```bash
+curl -X POST "$STRAIT_BASE_URL/v2/api-keys" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "billing-service",
+    "scopes": ["jobs:trigger"],
+    "rotation_interval_days": 30,
+    "rotation_webhook_url": "https://ops.example.com/strait/rotated-key"
+  }'
+```
+
+The answer has a `rotation_webhook_secret`, shown once. The address must use `https`, and an interval needs an address.
+
+When the key is due, Strait makes a new key with the same permissions, interval and address, and sends it to the address in a `POST` signed [like a webhook](/concepts/webhooks#verifying-signatures) with that secret:
+
+```json
+{
+  "event": "api_key.auto_rotated",
+  "old_key_id": "key_01ma47ahe7fhfrztc0j3r8me8g",
+  "new_key_id": "key_01ma47ahe9f5y8f1eydvgg26r8",
+  "new_key": "strait_...",
+  "new_key_prefix": "strait_3f9c2",
+  "project_id": "prj_01ma47ahe7fhfrztc0j3r8me8g",
+  "rotated_at": "2026-06-01T00:00:00Z"
+}
+```
+
+- Answer `2xx` only after you stored `new_key`. The old key then works for 24 more hours.
+- When the call fails or gets another answer, Strait revokes the new key, keeps the old one, and tries again later with another new key.
+- The body holds a working key. Do not log it.
 
 To rotate a key from the command line, see [CLI API Keys](/cli/api-keys#rotate-a-key).
 
@@ -153,7 +191,7 @@ Turn on OIDC by configuring your server with:
 - **Audience**: expected audience claim
 - **Keys**: `OIDC_JWKS_URL`, which follows the issuer's key rotation, or one static `OIDC_PUBLIC_KEY_PEM`
 
-When Strait cannot fetch the key set, tokens signed with a key it already holds keep working for an hour. A token signed with any other key gets `503` until the key set answers again, and is not counted as a failed sign-in. Retry it.
+When Strait cannot fetch the key set, tokens signed with a key it already holds keep working until one hour after the last fetch that worked. A token signed with any other key gets `503` until the key set answers again, and is not counted as a failed sign-in. Retry it.
 
 ### Context Mapping
 

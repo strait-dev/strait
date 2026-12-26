@@ -15,6 +15,9 @@ Strait connects to PostgreSQL, Redis, and optional monitoring tools.
   <Card title="Redis" icon="bolt">
     Required. Powers rate limiting, pub/sub, SSE streaming for the dashboard, live run updates, and gRPC worker-plane signalling.
   </Card>
+  <Card title="Object storage" icon="box-archive" href="/concepts/large-values">
+    Optional. Keeps payloads and results that are too large for PostgreSQL in an S3 bucket.
+  </Card>
 </CardGroup>
 
 ## Monitoring
@@ -45,5 +48,16 @@ Strait connects to PostgreSQL, Redis, and optional monitoring tools.
   </Card>
   <Card title="Splunk" icon="magnifying-glass" href="/concepts/log-drains">
     Send the logs of finished runs to Splunk with a log drain.
+  </Card>
+</CardGroup>
+
+## Notifications
+
+<CardGroup cols={2}>
+  <Card title="Slack, Discord, email and PagerDuty" icon="bell" href="/concepts/notifications">
+    Tell your team about failed runs, approvals and other events of a project.
+  </Card>
+  <Card title="Webhooks" icon="webhook" href="/concepts/webhook-subscriptions">
+    Send signed news of your runs to any HTTPS address.
   </Card>
 </CardGroup>

@@ -404,6 +404,69 @@ await register(createClient(), app, {
 
 The API key needs [these permissions](/sdks/configuration#register-options).
 
+## Runs in a React page
+
+`@strait/react` starts jobs and workflows from a page and follows their runs live. It has hooks for the page, and calls a route on your server that holds the API key.
+
+```bash
+bun add @strait/react @strait/ts @tanstack/react-query
+```
+
+It needs React 18 or later. First add the route. `allow` lists what a browser may use, and each needs an input schema. `authorize` decides on every trigger and every read: only `true` allows.
+
+```ts
+// app/api/strait/browser/route.ts (Next.js App Router)
+import { createBrowserRoute } from "@strait/ts/browser-route";
+import { sendWelcomeEmail } from "./jobs";
+import { userOf } from "./session"; // reads the session of your app
+
+const route = createBrowserRoute({
+  allow: [sendWelcomeEmail],
+  authorize: async ({ request, input }) => {
+    const user = await userOf(request);
+    return user !== null && input.userId === user.id;
+  },
+});
+
+export { route as GET, route as POST };
+```
+
+The input comes from the browser, so compare it with the session. This route is not the one of `serve()`: your users call this one, and Strait calls the other.
+
+Then make the hooks from the type of your [app](#one-value-for-the-app), and use them:
+
+```tsx
+import { createHooks } from "@strait/react";
+import type { App } from "./app"; // export type App = typeof app
+
+const { useTrigger } = createHooks<App>();
+
+export const Welcome = ({ userId }: { readonly userId: string }) => {
+  const { trigger, run, isLoading, error } = useTrigger("send-welcome-email");
+  if (error !== null) {
+    return <p>{error.message}</p>;
+  }
+  return (
+    <button disabled={isLoading} onClick={() => trigger({ userId })} type="button">
+      {run?.status ?? "Send"}
+    </button>
+  );
+};
+```
+
+The hooks call `/api/strait/browser`. For another address, pass `url` to `createHooks`.
+
+| Hook | What it does |
+| --- | --- |
+| `useTrigger(slug)` | Starts a run and follows it. |
+| `useRunStatus(slug, runId)` | Follows a run you know the id of. |
+| `useLLMStream(slug, runId)` | Gives the text that the run sends with `ctx.chunk`. It is not stored, so return the whole text as the output too. |
+| `useTriggerJob()` | Starts a run as a mutation of TanStack Query. It needs a `QueryClientProvider`. |
+
+A trigger from the page has no idempotency key. Start what must not happen twice on your server. The route has no rate limit of its own: set one in your framework, your host or on the job.
+
+The [React guide of the SDK](https://github.com/strait-dev/strait-ts/blob/main/docs/react.md) has every option, and what the route refuses.
+
 ## Environment variables
 
 | Variable | Used by |

@@ -20,7 +20,7 @@ When a wait opens and is already done, such as a sleep until a time that has pas
 | `invoke` | a target (`job` or `workflow`, its slug and optionally a version), the input, an optional timeout | the child run ends | the output of the child, or the child's error |
 | `select` | one wait for each label | the first of them resolves | the label in `decided_by`, and the result of that wait |
 
-A sleep or a timeout longer than 30 days fails the step with `strait.wait_too_long`.
+A `sleep` longer than 30 days fails the step with `strait.wait_too_long`. A timeout of `wait_for_event` or `invoke` can also be at most 30 days: Strait refuses a longer one with `bad_request` when your code asks for the wait.
 
 ## Events
 
@@ -43,7 +43,7 @@ An event wait resolves with an event sent to its key, `POST /v2/events`, with or
 - An invoke deeper than 10 levels fails with `strait.depth_exceeded`.
 - A child counts against the run quotas of the project. At a quota the child waits, and Strait tries again after 1 second, doubling to 60 seconds. The step fails with `strait.quota_exceeded` only when its timeout or the run's deadline passes. The quota is never passed.
 - A child counts as one run on the project's usage, like a run you trigger. At the project's [daily or monthly run limit](/configuration/environment-variables), `runs_per_day` or `runs_per_month`, no child starts and the step fails at once with `strait.quota_exceeded`, which your code can catch. The message names the limit and when it resets.
-- The deadline of the child is the earlier of the parent's deadline and its own run timeout.
+- The deadline of a child workflow is the earlier of the parent's deadline and the timeout of the `invoke`. The `run_timeout_ms` of the child's own registration does not count.
 - A child that fails with a typed error gives that error to the step. Without one the step fails with `strait.child_failed`.
 - When the parent ends, its open waits close and its running children are canceled.
 

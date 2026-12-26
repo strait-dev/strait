@@ -1,0 +1,120 @@
+---
+title: "Alert Reference"
+description: "Every Prometheus alert that Strait ships, when it fires, how urgent it is, and what to do."
+icon: "bell"
+---
+
+Strait ships its alerts as two Prometheus rule files in [`apps/strait/monitoring`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The names that start with `Audit` are in `grafana/audit-alerts.yaml`, and all others in `prometheus-rules.yaml`. Prometheus loads neither by itself: list both in `rule_files`.
+
+| Severity | Meaning |
+|---|---|
+| `page` | Wake someone. Runs, deliveries or records are late or at risk. |
+| `critical` | The same as `page`, for an audit chain that did not verify. |
+| `warning` | Look at it in working hours. |
+
+The severity is a label. Your Alertmanager decides who gets which one. An alert whose last column is only a link has a runbook, and its `runbook_url` opens the same page. The limits are a starting point: change them in your copy of the files when one is normal for your load.
+
+## Runs and the Queue
+
+| Alert | Fires when | Severity | What to do |
+|---|---|---|---|
+| `StraitQueueDepthHigh` | More than 10,000 runs are queued for 5 minutes. | `warning` | [Queue Backlog](/operations/queue-backlog) |
+| `StraitQueueAgeHigh` | For 10 minutes, a run has been ready for more than a minute without a claim, and more than 100 runs are queued. | `warning` | [Queue Backlog](/operations/queue-backlog) |
+| `StraitPgQueConsumerLagHigh` | The engines are more than 30 ticks behind on the log of the queue for 5 minutes. | `page` | [Queue Backlog](/operations/queue-backlog) |
+| `StraitQueueTickLagHigh` | A queue has had no tick for more than 2 minutes. | `warning` | [Leader Gap](/operations/leader-gap) |
+| `StraitDLQGrowing` | The number of dead letters has grown for 15 minutes. | `warning` | [Handle Failed Runs](/guides/handle-failed-runs) |
+| `StraitDLQOldestUnmaskedAged` | A dead letter that is not hidden is older than 24 hours. | `warning` | [Handle Failed Runs](/guides/handle-failed-runs) |
+| `StraitHeartbeatReclaimsSurge` | More than one run a second is taken back after its heartbeat stopped, for 10 minutes. | `page` | Engines or workers die, hang, or cannot reach the database. Look for restarts and memory limits of the `engine` processes and your workers, and roll back a release that came just before. Then check [Database Saturation](/operations/database-saturation). The runs are retried while they have attempts left. |
+| `StraitNotifyDroppedSurge` | Signals that wake the claim loop have been dropped for 10 minutes. | `warning` | Usually nothing: a signal is dropped only while another one waits, and that one makes the engine look at the queue. Act if runs also start late, with [Queue Backlog](/operations/queue-backlog). |
+| `StraitEventChannelDropping` | For 5 minutes, an engine has dropped events that it counts its run metrics from. | `warning` | The runs are not affected, but metrics of ended runs are too low. The engine is short of CPU: add `engine` processes or lower `WORKER_CONCURRENCY`. |
+
+## Triggers
+
+| Alert | Fires when | Severity | What to do |
+|---|---|---|---|
+| `StraitTriggerAdmissionFallback` | A trigger checked its limits outside of a transaction, for 10 minutes. | `warning` | Limits can be passed under load. A released server never does this, so report it with the version you run. |
+| `StraitTriggerDirectAdmissionRatioLow` | For 15 minutes, with more than 5 triggers a second, fewer than 80 percent took the path without a transaction. | `warning` | Normal when many jobs have a rate limit or the project has run limits. Triggers cost the database more: watch the `trigger` pool in [Full Database Pool](/operations/database-pool-full). |
+| `StraitTriggerDependencyGateMostlyEvaluated` | For 15 minutes, with more than 5 triggers a second, more than half were for jobs that wait for another job. | `warning` | Normal when you use many job dependencies. Otherwise remove the ones you do not need. |
+| `StraitEventTriggerTimeouts` | Event waits have timed out or were canceled for 10 minutes. | `warning` | Normal when your code expects some waits to time out. Otherwise the event does not arrive or does not match: [Troubleshooting Event Triggers](/guides/troubleshooting-event-triggers). |
+
+## Workers and Calls
+
+| Alert | Fires when | Severity | What to do |
+|---|---|---|---|
+| `StraitWorkerDispatchErrorRateHigh` | More than 5 percent of the calls to endpoints and workers fail or time out for 10 minutes. | `warning` | Compare the `mode` label, `http` or `grpc`, of `strait_worker_dispatch_duration_seconds`. Read the errors of recent runs with [Troubleshooting Failed Runs](/guides/troubleshooting-run-failed), and check worker streams with [Private Worker Disconnected](/guides/troubleshooting-private-worker). |
+| `StraitWorkerPoolSaturated` | More than 90 percent of the executor slots for HTTP runs are busy for 10 minutes. | `warning` | [Worker Fleet Scaling](/operations/worker-fleet-scaling) |
+| `StraitGRPCWorkerStreamDisconnects` | Worker streams ended for another reason than a normal stop. | `warning` | [Worker Fleet Scaling](/operations/worker-fleet-scaling) |
+| `StraitWorkerConnectionsDropped` | The gateways hold less than half of the worker streams of 15 minutes ago. | `warning` | [Worker Fleet Scaling](/operations/worker-fleet-scaling) |
+
+## Pipelines
+
+| Alert | Fires when | Severity | What to do |
+|---|---|---|---|
+| `StraitPipelineStepFailureRateHigh` | More than 5 percent of the steps that ended have failed, for 10 minutes. | `warning` | Find the failing step with the [pipeline debugger](/concepts/pipeline-debugger), and fix its job before you replay runs. |
+| `StraitPipelineStepP99High` | For 15 minutes, the slowest 1 percent of the steps of one kind take more than 5 minutes. | `warning` | Normal for approvals, sleeps, event waits and long jobs. Otherwise look at the job that got slow. |
+| `StraitPipelineDurableWaitP99High` | For 15 minutes, the slowest 1 percent of waits and approvals take more than 6 hours. | `warning` | Check for approvals nobody decides and for events that never arrive. See [Approvals](/concepts/approvals). |
+| `StraitPipelineCompensationFailure` | An undo job failed all its attempts. | `page` | The work of that step is still there. Read `GET /v2/runs/{run_id}/undo-plan` and take the work back by hand. See [how undo works](/concepts/compensating-transactions). |
+| `StraitPipelineDeadLetter` | Strait could not apply a pipeline event after all its tries, so its run does not move. | `page` | Read the log line `pipeline event moved to the dead letters`, fix the cause, and replay the [dead letter](/concepts/pipelines#dead-letters-of-pipeline-events). |
+| `StraitPipelineActiveRunsSurge` | More than 1,000 pipeline runs are active for 15 minutes. | `warning` | Normal when you run that many. Otherwise look for a burst of triggers, or for steps that all wait on one thing, with [Queue Backlog](/operations/queue-backlog). |
+| `StraitPipelineStalledRuns` | A pipeline run made no progress for longer than `WF_STALL_THRESHOLD`, 15 minutes by default. | `warning` | By default Strait resumes the run. Find it in the log line `detected stalled pipeline run`, and check that it moves again. |
+
+## Workflows
+
+| Alert | Fires when | Severity | What to do |
+|---|---|---|---|
+| `StraitWorkflowRunsStuck` | For 10 minutes, a workflow run has been more than 15 minutes past the time it should have moved. | `warning` | [Stuck Workflow Runs](/operations/workflow-stuck-runs) |
+| `StraitWorkflowCodeChanged` | A run ended `code_changed` in the last 15 minutes. | `warning` | [Workflow Code Changed](/operations/workflow-code-changed) |
+| `StraitWorkflowSaveRefusals` | For 10 minutes, more than 1 percent of step saves, and more than one every 10 seconds, were refused or failed. | `warning` | [Workflow Save Refusals](/operations/workflow-save-refusals) |
+| `StraitWorkflowJournalGrowth` | The step journal is larger than 1 GiB and grew by more than 20 percent in a day. | `warning` | [Workflow Journal Growth](/operations/workflow-journal-growth) |
+| `StraitWorkflowRunsHeld` | A run has been held for more than 30 minutes because its code version is gone. | `warning` | [Held Workflow Runs](/operations/workflow-held-runs) |
+
+## Events and Deliveries
+
+| Alert | Fires when | Severity | What to do |
+|---|---|---|---|
+| `StraitEventOutboxStalled` | The oldest event that is not published is more than 60 seconds old, for 5 minutes. | `page` | [Live Updates Outage](/operations/live-updates-outage) |
+| `StraitEventOutboxFailed` | An event reached its last try and is not sent again. | `warning` | [Live Updates Outage](/operations/live-updates-outage) |
+| `StraitEventSinkBehind` | One destination of the event relay has not taken its rows for more than 5 minutes. | `page` | [Event Sink Behind](/operations/event-sink-behind) |
+| `StraitDeliveriesBehind` | A webhook, notification or log drain delivery is more than 15 minutes late, for 10 minutes. | `warning` | [Webhook Delivery Backlog](/operations/webhook-delivery-backlog) |
+| `StraitDeliveriesPausedLong` | Deliveries have been paused for more than an hour. | `warning` | [Webhook Delivery Backlog](/operations/webhook-delivery-backlog) |
+| `StraitAnalyticsExportBehind` | The oldest event to export to ClickHouse is more than 15 minutes old, for 10 minutes. | `warning` | [Analytics Export Lag](/operations/analytics-export-lag) |
+| `StraitRetentionWaitsForExport` | The export is more than 6 hours behind, so runs and events are not deleted. | `page` | [Analytics Export Lag](/operations/analytics-export-lag) |
+
+## Background Loops
+
+| Alert | Fires when | Severity | What to do |
+|---|---|---|---|
+| `StraitSingletonWithoutLeader` | No process runs a loop that should pass at least every 45 seconds. | `page` | [Leader Gap](/operations/leader-gap) |
+| `StraitSlowSingletonWithoutLeader` | No process runs a loop that passes more rarely. | `warning` | [Leader Gap](/operations/leader-gap) |
+| `StraitNoEngineReporting` | Prometheus has seen no engine for 2 minutes. | `page` | [Leader Gap](/operations/leader-gap) |
+| `StraitBackgroundTaskFailed` | A background task failed and nothing handled it. | `warning` | [Background Task Failures](/operations/background-task-failures) |
+| `StraitSchedulerLoopP99High` | For 10 minutes, the slowest 1 percent of the passes of one loop take more than 30 seconds. | `warning` | Find the `loop` label of `strait_scheduler_loop_duration_seconds`, then its slow statements with [Database Saturation](/operations/database-saturation). |
+| `StraitSchedulerShutdownTimeout` | In the last hour, a loop did not stop in time when its process shut down. | `page` | The log line `scheduler component exceeded shutdown deadline` names the `component`. Check that the database answered then, and that the platform gives the process its [shutdown time](/guides/deployment#shutdown). |
+
+## Database, Redis and Storage
+
+| Alert | Fires when | Severity | What to do |
+|---|---|---|---|
+| `StraitCircuitBreakerOpen` | The engines stopped claiming for a moment because the database failed or did not answer. | `page` | [Database Saturation](/operations/database-saturation) |
+| `StraitDatabasePoolShedding` | For 5 minutes, more than one request a second, and more than 1 percent of all, is refused because a pool is full. | `warning` | [Full Database Pool](/operations/database-pool-full) |
+| `StraitCacheFailOpen` | Caches have worked without Redis for 5 minutes. | `warning` | [Live Updates Outage](/operations/live-updates-outage) |
+| `StraitCacheBusLagHigh` | For 10 minutes, messages that clear a cache take more than a second to reach the other processes. | `warning` | [Live Updates Outage](/operations/live-updates-outage) |
+| `StraitBigValueSweepBehind` | A large value has been due for deletion for more than 30 minutes, for 10 minutes. | `warning` | [Large Value Cleanup](/operations/large-value-cleanup) |
+| `StraitBigValueDeleteFailing` | Object storage has refused deletes for 30 minutes. | `warning` | [Large Value Cleanup](/operations/large-value-cleanup) |
+
+## Secrets and Audit
+
+| Alert | Fires when | Severity | What to do |
+|---|---|---|---|
+| `StraitSealKeyVersionUnavailable` | A stored secret cannot be opened because the version of its key is gone. | `page` | The log line `key version unavailable` has the `key_provider`, `key_id` and `key_version`. Restore that key in your KMS, or put the old key back in [`ENCRYPTION_KEY_OLD`](/configuration/environment-variables). |
+| `StraitAuditEventsLost` | An audit entry is lost for good. | `page` | [What a Crash Can Lose](/operations/crash-data-loss#a-lost-audit-entry) |
+| `AuditChainVerificationFailed` | A check of the audit chain did not pass. | `critical` | [Audit Alerts](/operations/audit-alerts#1-if-the-chain-did-not-verify) |
+| `AuditDLQRising` | Audit events have gone to the dead-letter table for 15 minutes. | `warning` | [Audit Alerts](/operations/audit-alerts#2-if-events-go-to-the-dead-letter-table) |
+| `AuditDrainerSaturated` | The queue of audit events in a process is more than 90 percent full for 5 minutes. | `warning` | [Audit Alerts](/operations/audit-alerts#3-if-the-audit-queue-is-full) |
+| `AuditSIEMForwardFailing` | Strait stopped sending audit copies to your SIEM for a moment, because it did not take them. | `warning` | [Audit Alerts](/operations/audit-alerts#4-if-the-siem-gets-no-copies) |
+
+## Next
+
+- [Observability](/operations/observability)
+- [Metric Reference](/operations/metrics)
+- [Incident Response](/operations/incident-response)

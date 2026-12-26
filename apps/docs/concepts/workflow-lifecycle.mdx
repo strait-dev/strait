@@ -26,7 +26,7 @@ A paused run keeps its journal and its open waits. A wait that resolves while th
 
 `run_timeout_ms` in the registration gives each run a deadline, fixed when the run is created. Every call of the run carries it, and the timeout of a call never passes it. When the deadline passes, the run ends `timed_out` and its open waits close.
 
-A child run that a step starts with `invoke` gets the earlier of two deadlines: the one of its parent, and the one its own run timeout gives.
+A child run that a step starts with `invoke` gets the earlier of two deadlines: the one of its parent, and the one the timeout of the `invoke` gives. The `run_timeout_ms` of the child workflow does not count for it.
 
 ## Start Window
 
@@ -36,7 +36,7 @@ A child run that a step starts with `invoke` gets the earlier of two deadlines: 
 
 A workflow can register cleanup code with `defer`. The registration is a saved step of type `defer`, numbered in the order the code reached it.
 
-When the run ends in any way but `code_changed`, Strait creates one cleanup run. It is due when the lease of the last call of the run ends, so it does not overlap that call.
+When the run ends in any way but `code_changed`, Strait creates one cleanup run. It is due when the last call of the run has ended, or at the latest when the lease of that call ends, so it does not overlap that call.
 
 1. The call of the cleanup run carries the journal of the ended run.
 2. Your code walks the workflow over that journal, runs none of its steps, and collects the cleanup functions.
@@ -53,6 +53,14 @@ A run that ends `code_changed` gets no cleanup run: its journal no longer fits t
 ## Failed Calls and Dead Letters
 
 Strait counts calls in a row that failed with nothing saved: a crash, a timeout, an endpoint that cannot be reached, or a bad answer. A call that saved at least one step sets the count back to 0. At `max_attempts` of the retry policy, the run becomes a dead letter. Waits, pauses and progress never count.
+
+Some failures end the run at once, without more calls:
+
+| Failure | The run ends |
+| :--- | :--- |
+| A step used all its tries, and its error leaves the function | `dead_letter` |
+| Your code throws one of its own typed errors that says not to retry | `failed` |
+| Your endpoint refuses the call because of its signature, its shape or its protocol version | `failed` |
 
 Replay a dead letter with `POST /v2/runs/{run_id}/replay`. The new run starts from the start, with the same input, on the current version.
 

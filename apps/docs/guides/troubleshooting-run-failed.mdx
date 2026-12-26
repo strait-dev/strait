@@ -34,7 +34,7 @@ Find the first failed attempt, the final failed attempt, and any logs written be
 
 | Evidence | Action |
 |---|---|
-| `408`, `429`, or `5xx` from endpoint | Check downstream health and retry policy. |
+| `408`, `425`, `429`, or `5xx` from endpoint | Check downstream health and retry policy. |
 | Other `4xx` | Fix payload or endpoint validation. |
 | Timeout | Increase `timeout_secs` or make the handler return faster. |
 | Same error every attempt | Check poison payload or deterministic handler failure. |

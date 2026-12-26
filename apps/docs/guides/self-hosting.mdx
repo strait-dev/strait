@@ -58,9 +58,35 @@ A reset deletes `.env.selfhost` only after the database is gone. If Docker Compo
 | `strait-postgres` | `postgres:19.0` | none | Source of truth and queue |
 | `strait-redis` | `redis:8.12.2-alpine` | none | Pub/sub, SSE, worker-plane signalling |
 
-`docker-compose.base.yml` defines the required runtime and `docker-compose.selfhost.yml` builds the server and dashboard from the checkout you start it in, so both always match it. To run images you already have, set `STRAIT_IMAGE`, `STRAIT_APP_IMAGE`, and `STRAIT_PULL_POLICY=missing` in `.env.selfhost`.
+`docker-compose.base.yml` defines the required runtime and `docker-compose.selfhost.yml` builds the server and dashboard from the checkout you start it in, so both always match it. To run the [published images](/guides/deployment#docker) and build nothing, check out the tag of the release and set these in `.env.selfhost`:
 
-Sign-up and password mail go through Resend. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in `.env.selfhost`: without a real key no verification mail is sent, so nobody can sign in to the dashboard. `RESEND_FROM_EMAIL` is the from address for the dashboard's mail and the API's notification email, on a domain verified in your Resend account. It has no default: with a real key and no address, the API refuses to start, and the dashboard logs `email_config_invalid` once at startup and fails each email with an error that names the setting.
+```bash
+STRAIT_IMAGE=ghcr.io/strait-dev/strait:2.0.0
+STRAIT_APP_IMAGE=ghcr.io/strait-dev/strait-app:2.0.0
+STRAIT_PULL_POLICY=missing
+```
+
+### Sign-up mail
+
+Sign-up and password mail go through Resend. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in `.env.selfhost`: without a real key no verification mail is sent, so nobody can sign up with an email and a password. `RESEND_FROM_EMAIL` is the from address for the dashboard's mail and the API's notification email, on a domain verified in your Resend account. It has no default: with a real key and no address, the API refuses to start, and the dashboard logs `email_config_invalid` once at startup and fails each email with an error that names the setting.
+
+People can also sign in with Google or GitHub. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, or `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
+
+To try the stack on your own machine without mail, let the dashboard write its mail to a file. Set these in `.env.selfhost` and run `make selfhost` again:
+
+```bash
+LOCAL_EMAIL_OUTBOX=1
+LOCAL_EMAIL_OUTBOX_PATH=/tmp/local-emails.jsonl
+```
+
+After you sign up, print the mail and open the link in it:
+
+```bash
+docker exec strait-app /nodejs/bin/node -p \
+  'require("node:fs").readFileSync("/tmp/local-emails.jsonl", "utf8")'
+```
+
+Never do this on a server that other people use: the file holds the links that sign people in and reset their passwords.
 
 ### Session key
 
@@ -168,9 +194,9 @@ The default `make selfhost` command starts `core` and `dashboard`. Use `make sel
 
 ## Your first job
 
-Open `http://localhost:3000`, sign up, and use the **Create project** wizard, which walks through installing an SDK and triggering a run.
+Open `http://localhost:3000`, sign up, and create a project. **Getting started** then shows how to install the SDK, write a job and sync it. Open it again from the logo.
 
-Make an API key in the project: open **Settings**, then **API keys**. From then on, you can do everything else over the API:
+Make an API key: open **Organization settings**, then the tab **API keys**. From then on, you can do everything else over the API:
 
 ```bash
 curl -X POST http://localhost:8080/v2/jobs \

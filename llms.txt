@@ -59,6 +59,7 @@ Any page is also Markdown: add `.md` to its address.
 - [Dispatch Modes](https://docs.strait.dev/concepts/execution-modes)
 - [SDK Integration](https://docs.strait.dev/guides/sdk-integration)
 - [Sync an endpoint](https://docs.strait.dev/guides/sync-endpoint)
+- [Deploy from CI](https://docs.strait.dev/guides/deploy-from-ci)
 - [Run Private Workers](https://docs.strait.dev/guides/private-workers)
 
 ## Runs and Reliability
@@ -71,6 +72,7 @@ Any page is also Markdown: add `.md` to its address.
 - [Adaptive Concurrency](https://docs.strait.dev/concepts/adaptive-concurrency)
 - [Large Values](https://docs.strait.dev/concepts/large-values)
 - [Cost Budgets](https://docs.strait.dev/concepts/cost-budgets)
+- [Usage and Limits](https://docs.strait.dev/concepts/usage-and-limits)
 - [SLOs and Anomaly Detection](https://docs.strait.dev/concepts/slos)
 - [Debug Bundles](https://docs.strait.dev/concepts/debug-bundles)
 
@@ -88,6 +90,7 @@ Any page is also Markdown: add `.md` to its address.
 - [Projects](https://docs.strait.dev/concepts/projects)
 - [Environments](https://docs.strait.dev/concepts/environments)
 - [Bundles](https://docs.strait.dev/concepts/bundles)
+- [Deployments](https://docs.strait.dev/concepts/deployments)
 - [Authentication](https://docs.strait.dev/guides/authentication)
 - [Roles and Permissions](https://docs.strait.dev/guides/rbac)
 - [Security](https://docs.strait.dev/guides/security)
@@ -126,6 +129,7 @@ Any page is also Markdown: add `.md` to its address.
 - [Webhooks API](https://docs.strait.dev/api-reference/webhooks)
 - [Events API](https://docs.strait.dev/api-reference/event-sources)
 - [Workflows API](https://docs.strait.dev/api-reference/workflows)
+- [Pipelines API](https://docs.strait.dev/api-reference/pipelines)
 - [Workers API](https://docs.strait.dev/api-reference/workers)
 - [Projects API](https://docs.strait.dev/api-reference/projects)
 - [Usage API](https://docs.strait.dev/api-reference/usage)

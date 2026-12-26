@@ -385,8 +385,14 @@ Then run `tsc`. The compiler finds almost every place. The changes you meet most
 | `ctx.waitForEvent`, `ctx.spawn` with `awaitCompletion` | A workflow with `step.waitForEvent` and `step.invoke` |
 | `testWorkflow(workflow, { input, now })` | `testWorkflow(workflow, input, { now })` |
 
-One change has no compiler error: a workflow that ends while a step was not awaited now fails with
-[`strait.step_not_awaited`](/errors/strait.step_not_awaited). In 0.7 it completed.
+Some changes have no compiler error:
+
+- A workflow that ends while a step was not awaited now fails with
+  [`strait.step_not_awaited`](/errors/strait.step_not_awaited). In 0.7 it completed.
+- A wait for an event with a schema now checks a `null` payload too. If you send events without a payload, make the
+  schema take `null`. Otherwise the run ends with [`strait.invalid_result`](/errors/strait.invalid_result).
+- `register` now reads the schedules of the project, so its key also needs `schedules:read`. When your code has
+  schedules, it needs `schedules:write` and the `trigger` permission of what they start.
 
 ### From versions before 0.7
 
@@ -416,4 +422,4 @@ The short version, with the names of 0.8:
 | `strait.json` | Removed: use code and environment variables |
 | `require("@strait/ts")` | ESM only, Node 22 or later |
 
-`@strait/react` moves together with `@strait/ts`: install the same version of both.
+`@strait/react` has its own version number. Version 0.8.0 works with `@strait/ts` 0.8.0 or later, so the two numbers do not have to match.

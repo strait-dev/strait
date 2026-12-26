@@ -12,12 +12,12 @@ variable it stands for. `strait.json` is not read.
 
 | Variable | Read by | Meaning |
 | --- | --- | --- |
-| `STRAIT_SIGNING_SECRET` | `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The endpoint signing secret. `serve()` refuses to start without it, except with `NODE_ENV=development`. On a worker, unset means unsigned calls are accepted. |
+| `STRAIT_SIGNING_SECRET` | `serve()`, `createWorker()`, `register()`, `registerFromEnv()`, `readStraitEnv()` | The endpoint signing secret. `serve()` refuses to start without it, except with `NODE_ENV=development`. On a worker, unset means unsigned calls are accepted. |
 | `STRAIT_API_KEY` | `createClient()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | An API key of the project. A worker key needs the `workers:connect` scope. |
 | `STRAIT_API_URL` | `createClient()`, `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The address of your Strait server. Always set it: the default, `https://api.strait.dev`, is not your server. |
 | `STRAIT_BASE_URL` | the same | The older name of `STRAIT_API_URL`, read when `STRAIT_API_URL` is not set. Use `STRAIT_API_URL`. |
 | `STRAIT_WORKER_ADDR` | `createWorker()`, `readStraitEnv()` | The worker gateway, `host:port` or a URL. |
-| `STRAIT_ALLOW_HTTP` | `createClient()`, `serve()`, `createWorker()`, `readStraitEnv()` | `true` or `1` allows plain `http://` for a Strait that is not on localhost, in a private network. |
+| `STRAIT_ALLOW_HTTP` | `createClient()`, `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | `true` or `1` allows plain `http://` for a Strait that is not on localhost, in a private network. |
 | `STRAIT_CODE_VERSION` | `serve()`, `createWorker()`, `register()`, `resolveCodeVersion()`, `writeBundle()` | The code version of this deploy. See [code version](#code-version). |
 | `STRAIT_TIMEOUT_MS` | `registerFromEnv()`, `readStraitEnv()` | The timeout of one API request, a whole number of milliseconds. `createClient()` does not read it: pass `timeout`. |
 | `NODE_ENV` | `serve()` | With `development`, `serve()` starts without a signing secret. See [development mode](#development-mode). |
@@ -51,9 +51,10 @@ and the others) takes the same options.
 | `workflows` | none | The workflows of this endpoint, from `defineWorkflow` (either API flavor). |
 | `signingSecret` | `STRAIT_SIGNING_SECRET` | The endpoint signing secret, or a list during a rotation. A call signed with any of them is accepted. An empty string or an empty list always throws. |
 | `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL`, then `https://api.strait.dev` | The Strait API, for large values and the run API of a job (`ctx.data`, checkpoints, memory). |
+| `allowHttp` | `STRAIT_ALLOW_HTTP`, else `false` | Allows plain `http://` for a Strait that is not on localhost, in a private network. |
 | `codeVersion` | see [code version](#code-version) | The code version of this deploy. |
 | `url` | the host's build URL with the path of the call, else `null` | The URL of this build, answered to the describe call. |
-| `env` | the environment of the process | The variables `serve()` reads (`STRAIT_SIGNING_SECRET`, `NODE_ENV`, `STRAIT_CODE_VERSION`, the host's commit and URL). `toCloudflareHandler` passes the Worker's `env`. |
+| `env` | the environment of the process | The variables `serve()` reads (`STRAIT_SIGNING_SECRET`, `STRAIT_ALLOW_HTTP`, `NODE_ENV`, `STRAIT_CODE_VERSION`, the host's commit and URL). `toCloudflareHandler` passes the Worker's `env`. |
 | `logger` | the console, from `"info"` | Where `serve()` logs each failed attempt: a level such as `"warn"`, a function that gets each entry, or `false` for silence. |
 
 ```ts
@@ -175,9 +176,9 @@ Run it after every deploy. The same code a second time writes nothing.
 | `worker` | not set | `true`, in place of `url`, for an app that runs on `createWorker()`. The worker registers its workflows itself when it connects. |
 | `dryRun` | `false` | Reads and compares, and writes nothing. The result says what would change. |
 | `codeVersion` | the one `serve()` reports | The code version, sent with the workflows. |
-| `signingSecret` | none | The secret that `serve()` checks calls with, 32 to 4096 characters. It is needed when a job, or the URL of the workflows, is new in Strait. A job that exists keeps its secret: rotate it with `client.jobs.updateEndpoint`. |
+| `signingSecret` | `STRAIT_SIGNING_SECRET` | The secret that `serve()` checks calls with, 32 to 4096 characters. With `url`, one is needed when a job, or the URL of the workflows, is new in Strait. A job that exists keeps its secret: see [change the secret of a job](#change-the-secret-of-a-job). |
 | `environmentId` | the environment of the API key | The environment of the jobs. |
-| `activate` | not set | Make a code version registered before current again, for a rollback. |
+| `activate` | not set | Make a code version registered before current again, for a rollback. It also sends the workflows and the URL of each job when nothing changed. |
 
 The API key needs these permissions:
 
@@ -193,6 +194,17 @@ The result has a `status` and the `changes` of each job, workflow and schedule.
 
 `registerFromEnv(app, { url })` from `@strait/ts/node` does the same with `STRAIT_API_KEY`, `STRAIT_API_URL` and
 `STRAIT_SIGNING_SECRET`.
+
+### Change the secret of a job
+
+`register()` does not change the secret of a job that exists. Give the job your own secret:
+
+```ts
+await client.jobs.update({ path: { job_id }, body: { endpoint_signing_secret: newSecret } });
+```
+
+To let Strait make one, call `client.jobs.updateEndpoint` with `rotate_signing_secret: true`. The secret of the
+workflows is sent with a new code version, or with `activate: true`.
 
 ## Code version
 

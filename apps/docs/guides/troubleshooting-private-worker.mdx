@@ -34,7 +34,7 @@ If the key was rotated or revoked, create a new key and restart the worker.
 
 ## 3. Check the gRPC URL
 
-The worker uses `worker.grpc_url` or a value derived from `sdk.base_url`.
+The worker connects to the `address` you give `createWorker`, or to `STRAIT_WORKER_ADDR`. When Strait runs as [separate processes](/guides/deployment#process-modes), it must be the address of a `gateway`. In a network without TLS, write `http://` in the address and set [the settings for plain HTTP](/guides/self-hosting#workers-and-apps-in-a-private-network).
 
 Expected result: the worker can establish a long-lived gRPC stream.
 
@@ -56,9 +56,15 @@ Expected result: the run is either completed by a healthy worker or retried.
 |---|---|
 | Worker connects then disconnects | Proxy timeout or network interruption. |
 | Worker authenticates but claims nothing | Queue mismatch or no matching jobs. |
+| Calls fail with `strait.bad_signature` | The job and the worker have different signing secrets. [Set the worker's secret on the job](/guides/private-workers#when-the-worker-refuses-its-calls). |
 | Runs retry after worker exit | Worker stopped during execution. |
 | All workers rejected | The API key is of another project, or lacks `workers:connect`. |
 | Rejected with `ERROR_CODE_UPGRADE_REQUIRED` or `ERROR_CODE_VERSION_INVALID` | The SDK is too old. See [Protocol Compatibility](/reference/protocol-compat). |
+| Rejected with `ERROR_CODE_SERVER_OLDER` | The SDK is newer than the server. Upgrade the server or use an older SDK. |
+| Rejected with `ERROR_CODE_WORKER_ID_IN_USE` | Another live worker has the same worker id. Give each process its own. |
+| Rejected with `ERROR_CODE_QUOTA_EXCEEDED` | The project or the key is at a limit, such as the number of connected workers. |
+| Disconnected with `ERROR_CODE_CREDENTIAL_ENDED` | The key was revoked or it expired. Give the worker a new key. |
+| Disconnected with `ERROR_CODE_DISCONNECTED` | A person disconnected the worker. |
 | Disconnected with `ERROR_CODE_DRAINING` | The gateway shuts down. This is normal during a deploy: the worker connects to another gateway. |
 | Disconnected with `ERROR_CODE_STREAM_STALLED` | The worker did not read its stream, send heartbeats or refresh its [connection token](/reference/worker-protocol#the-connection-token). |
 

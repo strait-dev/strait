@@ -7,7 +7,7 @@ og:image: "/images/og.png"
 
 `strait` is the command line of Strait. It writes a new project, runs Strait on your machine, tells a server which code is live, and works with runs. It never builds, uploads or hosts your code: your host does that.
 
-This page is about CLI 0.3.2, which needs a Strait server 2.0 or later.
+This page is about CLI 0.3.3, which needs a Strait server 2.0 or later.
 
 ## Installation
 
@@ -21,7 +21,7 @@ This page is about CLI 0.3.2, which needs a Strait server 2.0 or later.
     ```
   </Tab>
   <Tab title="Go Install">
-    Needs Go 1.27 or later.
+    Needs Go 1.27.5 or later.
 
     ```bash
     go install github.com/strait-dev/cli/cmd/strait@latest
@@ -32,7 +32,7 @@ This page is about CLI 0.3.2, which needs a Strait server 2.0 or later.
 
     ```bash
     # Example: Linux amd64
-    VERSION=0.3.2
+    VERSION=0.3.3
     ASSET="strait_${VERSION}_linux_amd64.tar.gz"
     BASE="https://github.com/strait-dev/cli/releases/download/v${VERSION}"
     curl -fsSLO "${BASE}/${ASSET}"
@@ -73,7 +73,9 @@ You need Docker and Node.js. You do not need a key or an account.
 
     This starts a Strait server, PostgreSQL and Redis in Docker, then the `dev` script of your `package.json`. When your app answers, the CLI registers it with the local server, and does so again every few seconds. Ctrl-C stops all of it.
 
-    To use a server image of your own, name it with `--image` or `STRAIT_DEV_IMAGE`.
+    The CLI expects your app at `http://localhost:$PORT/api/strait` and gives it a free `PORT` when you set none. A `wrangler` project answers on 8787 and a Netlify one on 8888. Name another address with `--app-url`.
+
+    The server image is `ghcr.io/strait-dev/strait:v2`. To use one of your own, name it with `--image` or `STRAIT_DEV_IMAGE`.
   </Step>
   <Step title="Run the workflow">
     In a second terminal:
@@ -117,6 +119,8 @@ strait dev sync --app-url http://localhost:3000/api/strait
 
 `strait dev exec` adds `STRAIT_API_URL`, `STRAIT_API_KEY`, `STRAIT_WORKER_ADDR` and `STRAIT_SIGNING_SECRET` to that one command.
 
+An app that runs only a [worker](/guides/private-workers) has no address to register. `strait dev` sees this from its imports, `@strait/ts/worker` and no `serve()`, and waits for the worker to connect. Your app registers its jobs itself, with [`register()`](/sdks/configuration#register-options) and `worker: true`, before it runs the worker.
+
 <Note>
 On Linux with the `ufw` firewall, the server in Docker may not reach your app: runs do not start, and a sync fails with `endpoint_unreachable`. Allow the networks of Docker with `sudo ufw allow in from 172.16.0.0/12`.
 </Note>
@@ -136,7 +140,7 @@ To store a key you already have, send it on stdin:
 printf '%s' "$KEY" | strait login --with-token
 ```
 
-A script cannot use the browser: set `STRAIT_API_KEY` there. What the key of a sign-in may do is on [API Keys](/cli/api-keys#the-key-of-a-sign-in).
+A script cannot use the browser: set `STRAIT_API_KEY` there. Without a terminal, or with `CI=true`, `strait login` exits with 4. What the key of a sign-in may do is on [API Keys](/cli/api-keys#the-key-of-a-sign-in).
 
 ### Contexts
 
@@ -266,6 +270,7 @@ On a terminal you get a table. When you pipe the output or run in a script, you 
 | Format | What you get |
 |---|---|
 | `table` | Columns. |
+| `wide` | The same as `table`. |
 | `json` | Indented JSON. |
 | `compact` | JSON on one line. |
 | `jsonl` | One JSON document per line. A list prints one line for each item. |
@@ -331,6 +336,9 @@ The CLI tries again by itself after `429` and `503`, so do not repeat at once af
 | `STRAIT_CONTEXT` | The context to use. |
 | `STRAIT_SIGNING_SECRET` | The signing secret that `strait sync --with-signing-secret` sends. |
 | `STRAIT_DEV_IMAGE` | The server image of `strait dev`. |
+| `PORT` | The port of your app in `strait dev`. |
+| `NO_COLOR` | Turns colors off. |
+| `EDITOR` | The editor that `strait config edit` opens. |
 
 A flag wins over a variable, and a variable wins over the active context and the config file. When `STRAIT_API_KEY` is set, a `.strait.yaml` in the working folder cannot choose the server: the CLI ignores its server with a warning. Use `STRAIT_SERVER` or `--server`.
 
@@ -406,6 +414,42 @@ Without a terminal the CLI asks nothing. `strait apply` and `strait dead-letters
 | `strait guide` | Print the guide for coding agents. |
 | `strait help [command]` | Show the help of a command. |
 | `strait version` | Print the version of the CLI. |
+
+### Flags of each command
+
+Every flag that is not in the list of [flags for all commands](#environment-variables). A command that is not here has none of its own.
+
+| Command | Flags |
+|---|---|
+| `strait init` | `--host`, `--name` |
+| `strait dev` | `--detach`, `--no-app`, `--image`, `--api-port`, `--worker-port`, `--app-url` |
+| `strait dev logs` | `--app`, `--server`, `--follow` (`-f`) |
+| `strait dev sync` | `--app-url` |
+| `strait sync` | `--url`, `--env`, `--wait-ready`, `--with-signing-secret` |
+| `strait diff` | `--env` |
+| `strait apply` | `--env`, `--yes` |
+| `strait trigger` | `--input`, `--input-file`, `--field` (`-f`), `--env`, `--idempotency-key`, `--wait`, `--interval` |
+| `strait runs list` | `--status`, `--kind`, `--target-id`, `--top-level`, `--limit`, `--cursor`, `--all` |
+| `strait runs steps` | `--limit`, `--cursor`, `--all` |
+| `strait runs logs` | `--follow`, `--level`, `--interval`, `--limit`, `--cursor`, `--all` |
+| `strait runs watch` | `--until-done`, `--interval` |
+| `strait runs cancel` | `--reason` |
+| `strait runs replay` | `--from`, `--step` |
+| `strait dead-letters list` | `--kind`, `--target-id`, `--failure-reason`, `--limit`, `--cursor`, `--all` |
+| `strait dead-letters replay` | `--from`, `--step` |
+| `strait dead-letters purge` | `--yes` |
+| `strait events send` | `--source`, `--key`, `--payload`, `--field` (`-f`), `--dedupe-key` |
+| `strait approvals list` | `--status`, `--waiting`, `--limit`, `--cursor`, `--all` |
+| `strait approvals decide` | `--approve`, `--deny`, `--comment`, `--reason-code` |
+| `strait api list` | `--filter`, `--remote` |
+| `strait api call` | `--param` (`-p`), `--field` (`-f`), `--input`, `--paginate`, `--idempotency-key`, `--reveal` |
+| `strait login` | `--with-token` |
+| `strait context create` | `--server`, `--project`, `--format`, `--api-key` |
+| `strait config edit` | `--editor` |
+| `strait commands` | `--json` |
+| `strait version` | `--short`, `--check-server` |
+
+A list has 50 items when you leave out `--limit`. A command that waits asks the server every 2 seconds: change it with `--interval`.
 
 ## Shell completion
 

@@ -50,6 +50,17 @@ Whole streams, message by message, are in [`protocol/worker/v1/examples`](https:
 - A run of a job that no connected worker lists stays `queued` until a worker that takes it connects. Nothing fails, so check the lists when a run does not start.
 - List every job the process has a handler for, 256 at most. When you add a job, deploy the workers that list it before you trigger it.
 
+## Workflows
+
+A worker can also run [workflows](/concepts/durable-workflows). It lists them in `workflows` of the registration, 100 at most, with the `code_version` of the build, which is then required.
+
+- `connected.workflows` says what became of each one, in the same order: its `workflow_id` and `status`, or an `error` with a [registration code](/reference/workflow-protocol#registration-errors). The worker gets no call of a workflow with an `error`. The stream stays open.
+- A key with `workflows:write` registers new code versions. Any other key serves only versions that are registered already with the same definition. To move a workflow from an HTTP address to workers, the key also needs `secrets:write`.
+- A call goes only to a worker that lists the workflow and the code version of the run. Its assignment has `run_kind` set to `RUN_KIND_WORKFLOW` and a `workflow_call` with the journal, and no `job_slug`. The input is in `payload_json` or `payload_ref`.
+- The worker saves steps with `step_save` and answers with a `task_result` that has a `workflow_outcome`. The `status` is `failed` for the outcome `failed`, and `success` for every other one.
+
+[Workflow Protocol](/reference/workflow-protocol) has the rules of the journal, the saves and the outcomes.
+
 ## The Connection Token
 
 `connected` holds a connection token. It proves that the stream's API key was checked a short time ago, and it lives at most 5 minutes and never longer than the key.
@@ -104,7 +115,7 @@ A server that is older than this message sends no new call either, but it does n
 | `task_assignment` | One call to run. |
 | `cancel_task` | Stop a call. |
 | `ack` | Strait received a message. |
-| `connected` | The registration was accepted. It holds the server's protocol version and a connection token. |
+| `connected` | The registration was accepted. It holds the server's protocol version, a connection token, and the answer for each [workflow](#workflows). |
 | `connection_token` | The answer to `token_refresh`. |
 | `step_save_reply` | The answer to `step_save`, with the rows as they are stored or the reason it was refused. |
 | `drain` | This server is shutting down. Finish the running calls, then connect again. |
@@ -149,7 +160,7 @@ A call is still open when the server did not see the old stream end, such as aft
 Version 1.0 defines these messages and fields, but this server does not act on them yet:
 
 - It accepts and ignores `tool_catalog`, which never closes a stream.
-- It does not set `run_kind` or `saved_results` in an assignment.
+- It does not set `saved_results` in an assignment. A workflow call has its journal in `workflow_call`.
 - It does not apply the limits for saved results and tools below.
 
 A worker sends `credits`, `tool_catalog`, `drain` and `token_refresh` only after it received `connected`. An older server refuses them, and closes a stream that keeps sending them.
@@ -167,6 +178,7 @@ A worker sends `credits`, `tool_catalog`, `drain` and `token_refresh` only after
 - **`failure_reason`** says why a call with the status `failed` failed, in `task_result` and in `in_flight_tasks`. `FAILURE_REASON_JOB_ERROR` lets the run follow its retry policy. `FAILURE_REASON_NON_RETRYABLE` ends the run without another attempt, with the reason `non_retryable` and your `error_message`. No reason, or a value Strait does not know, counts as a job error. On any other status the field has no effect. Strait decides every other reason a run can fail for.
 - **`declared_error`** gives a call with the status `failed` a type, and says whether to retry it. It has the fields of a [typed error](/concepts/retry-strategies#typed-errors): `type`, `message`, `retry`, `retry_after_ms` and `data_json`. It is in `task_result` and in `in_flight_tasks`, and it wins over `failure_reason` and `error_message`. With `retry` set to `false` the run ends `failed`. Strait ignores an error it cannot read, and `failure_reason` decides. Older servers do not know the field, so set `failure_reason` too.
 - **`deadline`** in an assignment is when the call must be over: the end of the attempt, or of the run when that is sooner. It is the `Strait-Deadline` header of an HTTP call. `timeout_ms` is the same span, counted from when the assignment was sent, so it does not depend on the worker's clock. An older server does not set `deadline`.
+- **`last_checkpoint_json`**, **`checkpoint_at`** and **`previous_error`** are in the assignment of a job on an attempt after the first: the last checkpoint that the run saved, when, and the error of the attempt before. They are the `X-Last-Checkpoint`, `X-Checkpoint-At` and `X-Previous-Error` headers of an HTTP call. A checkpoint over 64 KiB is left out, and so are all three when the message would be too large with them.
 - **`metadata`** of an assignment holds the trace context of the run, when it has one: `traceparent`, `tracestate`, `sentry-trace` and `baggage`.
 - **Hidden fields** of a tool are JSON Pointers into its input, such as `/card/number`. `*` stands for every item of a list, as in `/items/*/ssn`. Each must exist in the input schema.
 

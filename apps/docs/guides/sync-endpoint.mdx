@@ -3,7 +3,7 @@ title: "Sync an endpoint"
 description: "Tell Strait which code is live at your serve() endpoint after your host deploys it, with one call from CI."
 ---
 
-Strait never runs your code: your host deploys it, and `serve()` answers Strait's calls. A sync tells Strait which build is live. Strait calls the endpoint, asks what it runs, and registers the answer: the code version, the workflows, and the jobs with the settings and schedules your code gives them. The Strait CLI runs it as `strait sync --url <serve URL> --env <environment>`, usually as the last step of a deploy.
+Strait never runs your code: your host deploys it, and `serve()` answers Strait's calls. A sync tells Strait which build is live. Strait calls the endpoint, asks what it runs, and registers the answer: the code version, the workflows, and the jobs with the settings and schedules your code gives them. The Strait CLI runs it as `strait sync --url <serve URL> --env <environment>`, usually as the last step of a deploy. [Deploy from CI](/guides/deploy-from-ci) shows the whole job for GitHub Actions.
 
 ```bash
 curl -X POST http://localhost:8080/v2/endpoints/sync \
@@ -29,7 +29,7 @@ The synced code version becomes the one new runs start on, also when Strait knew
 
 ## The signing secret
 
-The first sync of an endpoint needs its signing secret, the one `serve()` checks calls with. Send it as `signing_secret` (32 to 4096 bytes); the key then also needs `secrets:write`. Strait keeps it for the address, and later syncs need no secret. Send it again after you change the secret in your app.
+The first sync of an endpoint needs its signing secret, the one `serve()` checks calls with. Send it as `signing_secret` (32 to 4096 bytes); the key then also needs `secrets:write`. With the CLI, add `--with-signing-secret` to the first sync. Strait keeps it for the address, and later syncs need no secret. Send it again after you change the secret in your app.
 
 Moving a workflow, or a job that has secrets, to another address also needs `secrets:write`. A host that gives each build its own address does that on every sync, so its key needs `secrets:write`.
 

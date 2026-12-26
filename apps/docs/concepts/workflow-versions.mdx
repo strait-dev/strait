@@ -74,6 +74,7 @@ A failed call is not counted for any of these: a run is never dead lettered beca
 A held run stays `paused` until one of these:
 
 - A registration brings its code version back. Strait queues every run held on that version once the registration commits.
+- A registration changes the policy of the workflow to `move_on`. Strait queues every held run of the workflow.
 - A person resumes it with `POST /v2/runs/{run_id}/resume`. It is called again on its version, and is held again if the version is still gone.
 - A person cancels it with `POST /v2/runs/{run_id}/cancel`.
 

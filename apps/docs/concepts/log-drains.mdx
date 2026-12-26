@@ -42,7 +42,7 @@ curl -X POST "http://localhost:8080/v2/log-drains" \
   -d '{
     "name": "splunk-errors",
     "drain_type": "splunk",
-    "endpoint_url": "https://your-splunk:8088/services/collector/event",
+    "endpoint_url": "https://http-inputs-your-stack.splunkcloud.com/services/collector/event",
     "auth_type": "token",
     "auth_config": {
       "token": "your-hec-token"
@@ -67,6 +67,12 @@ curl -X POST "http://localhost:8080/v2/log-drains" \
     }
   }'
 ```
+
+## Allowed endpoints
+
+A public endpoint must use port 80, 443, 3000, 4000, 5000, 8080, 8443 or 9000. Any other port is refused with `400`. The default port of a self-hosted Splunk collector, 8088, is not in the list: put the collector behind port 443, or have the operator [allow it as a private host](#reach-a-private-collector).
+
+The endpoint has 10 seconds to answer a request.
 
 ## Reach a private collector
 
@@ -95,7 +101,7 @@ The `auth_type` field determines how Strait authenticates with the external endp
 | `none` | None | Sends no credential. For an `http` drain only. |
 | `bearer` | `token` | Sends `Authorization: Bearer <token>`. |
 | `basic` | `username`, `password` | Sends `Authorization: Basic <base64>`. |
-| `header` | Any key-value pairs | Sends each entry as a custom HTTP header. |
+| `header` | Any key-value pairs | Sends each entry as a custom HTTP header. `Host`, `Content-Length`, `Content-Type`, `Transfer-Encoding`, `Connection`, `Upgrade`, `TE` and `Trailer` are refused with `400`. |
 | `token` | `token` | For `datadog`, sends `DD-API-KEY: <token>`. For `splunk`, sends `Authorization: Splunk <token>`. |
 
 A `datadog` or `splunk` drain needs `token`, or `header` with the headers to send. An `http` drain cannot use `token`.
@@ -142,7 +148,7 @@ The request body of an `http` drain is a JSON array of events. One request can c
 | :--- | :--- |
 | `id` | Unique id of the event. It is the same each time the event is sent again. |
 | `run_id` | The run the event belongs to. |
-| `type` | `log`, `state_changed`, `error`, or `progress`. An answer that came too late to count is `late_result` or `worker_result_ignored`. |
+| `type` | `log`, `state_changed`, `error`, `progress`, or `annotation`. An answer that came too late to count is `late_result` or `worker_result_ignored`. `timeline_truncated` says that the run reached the most events it may keep. |
 | `level` | `debug`, `info`, `warn`, or `error`. Left out when the event has none, which counts as `info`. |
 | `message` | The text of the event. |
 | `data` | Extra JSON the event carries. Left out when the event has none. |
@@ -211,7 +217,7 @@ Every answer of the API that holds a drain says how it is doing:
 
 | Field | Meaning |
 | :--- | :--- |
-| `status` | `active`, `failing`, `stopped` (Strait turned it off), or `disabled` (a person turned it off). |
+| `state` | `active`, `failing`, `stopped` (Strait turned it off), or `disabled` (a person turned it off). |
 | `last_error` | Why the last send that failed did not succeed, such as `the endpoint answered 503`. It stays after the drain works again. |
 | `last_error_at` | When that was. |
 | `failing_since` | When sends began to fail. Empty once the endpoint accepts a batch. |
@@ -231,7 +237,7 @@ curl -X PATCH "http://localhost:8080/v2/log-drains/$DRAIN_ID" \
   -d '{ "enabled": true }'
 ```
 
-The drain goes on with the oldest run that still waits, and the 7 days start anew. To lose no run, act while the `status` is `failing`: `stops_at` says how long you have. `strait_log_drain_stopped_total` counts the drains that were stopped.
+The drain goes on with the oldest run that still waits, and the 7 days start anew. To lose no run, act while the `state` is `failing`: `stops_at` says how long you have. `strait_log_drain_stopped_total` counts the drains that were stopped.
 
 ## Who Can Change a Drain
 

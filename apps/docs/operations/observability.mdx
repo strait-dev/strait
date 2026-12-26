@@ -3,7 +3,7 @@ title: Observability
 description: Metrics, traces, profiling, error reporting, and the Sentry tag taxonomy Strait emits.
 ---
 
-Strait exposes a single telemetry surface: Prometheus metrics, OpenTelemetry traces, Pyroscope profiling, and Sentry error reporting. Each is opt-in via environment variables. Nothing is uploaded anywhere unless you configure an endpoint.
+Strait exposes a single telemetry surface: Prometheus metrics, OpenTelemetry traces, Pyroscope profiling, and Sentry error reporting. The metrics are always on, and you scrape them. The other three are off until you set their environment variables, and nothing is uploaded anywhere before that.
 
 ## Prometheus metrics
 
@@ -26,7 +26,7 @@ When Strait runs as [separate processes](/guides/deployment#process-modes), scra
 
 The [Metric Reference](/operations/metrics) lists every metric with its type and meaning.
 
-Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and pipeline throughput, API ingress, triggers and webhooks, workflows, and audit events.
+Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover a service overview, the data plane, cache coherence, queue health, worker execution, scheduler and pipeline throughput, API ingress, triggers and webhooks, workflows, and audit events. The alert rules are in two files, `prometheus-rules.yaml` and `grafana/audit-alerts.yaml`: list both in `rule_files` of Prometheus. The [Alert Reference](/reference/alerts) lists every alert.
 
 Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_MAX` based on what the dashboards show under your real load. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
 
@@ -36,7 +36,7 @@ These series watch [workflows](/concepts/durable-workflows). The `Strait - Workf
 
 | Series | Meaning |
 | --- | --- |
-| `strait_workflow_runs_stuck{reason}` | Open workflow runs that made no progress for 15 minutes. `reason` is `queued` (ready and not claimed), `lease` (a call whose lease ran out), `no_wait` (waiting with no open wait), or `overdue_wait` (a wait past its due time) |
+| `strait_workflow_runs_stuck{reason}` | Open workflow runs that are more than 15 minutes past the time they should have moved. `reason` is `queued` (ready and not claimed), `lease` (a call whose lease ran out), `no_wait` (waiting with no open wait), or `overdue_wait` (a wait past its due time) |
 | `strait_workflow_runs_held` | Runs paused because their code version is gone and the workflow holds them |
 | `strait_workflow_runs_held_oldest_seconds` | How long the oldest held run has been paused |
 | `strait_workflow_journal_rows`, `strait_workflow_journal_bytes` | Rows and bytes on disk of the step journal, all projects together |
@@ -58,11 +58,12 @@ The gauges come from a sample the engine that holds the housekeeping lock takes 
 | Variable | Purpose |
 | --- | --- |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP endpoint for traces and logs. |
+| `OTEL_TRACES_SAMPLE_RATE` | Fraction of traces exported, `1` by default. Spans that end in error are exported whatever the rate. |
 | `OTLP_METRIC_ENDPOINT` | Reserved. Metrics are not pushed over OTLP; scrape `/metrics` instead. |
 | `OTLP_METRIC_ENABLED` | Reserved. Has no effect. |
 
 Strait emits one span per HTTP request, per dequeued run, per pipeline step, per call and step of a
-workflow, per notification, and per message of a worker except heartbeats and log lines. Spans propagate
+workflow, per notification, and per message of a worker except heartbeats, credits and log lines. Spans propagate
 `trace_id` and `span_id` into structured logs and Sentry events, so an incident in one tool can be
 followed into the others. Failed queue claims and enqueues, worker failures and timeouts, outbox
 delivery, webhook claims, log drain delivery, and dispatch calls record the error and error status
@@ -91,7 +92,7 @@ A span holds ids, sizes, counts, states and times. Ids have their public form, s
 
 ## Pyroscope profiling
 
-Set `PYROSCOPE_ENDPOINT` to push CPU and allocation profiles continuously. Useful when chasing a worker slowdown that does not show up in dashboards or traces.
+Set `PYROSCOPE_ENDPOINT` to push CPU, goroutine, allocation, in-use memory, mutex and block profiles continuously. Useful when chasing a worker slowdown that does not show up in dashboards or traces.
 
 ```bash
 export PYROSCOPE_ENDPOINT=http://pyroscope.internal:4040
@@ -118,7 +119,7 @@ STRAIT_PROFILING_MANAGEMENT_PORT=18080
 
 The management listener exposes only the pprof routes and returns `404` for API, health, metrics, and unsupported pprof paths.
 
-Only `/debug/pprof/profile`, `/debug/pprof/allocs`, `/debug/pprof/goroutine`, `/debug/pprof/mutex`, and `/debug/pprof/block` are exposed. Text debug output is rejected, and CPU profile duration is capped at 30 seconds. Keep pprof disabled outside controlled performance runs unless your network and scrape access are trusted.
+Only `/debug/pprof/profile`, `/debug/pprof/allocs`, `/debug/pprof/goroutine`, `/debug/pprof/mutex`, and `/debug/pprof/block` are exposed. Text debug output is rejected, and CPU profile duration is capped at 30 seconds. The API listener takes 30 profiling requests a minute from one address. Keep pprof disabled outside controlled performance runs unless your network and scrape access are trusted.
 
 `STRAIT_PROFILING_MUTEX_FRACTION` defaults to `100`, and `STRAIT_PROFILING_BLOCK_RATE` defaults to `100000`. These are process-wide Go runtime settings that apply when pprof is enabled. Set either value to `0` to disable that profile, then restart the process.
 
@@ -167,8 +168,12 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 | `rpc` | gRPC API | Low | gRPC method name. |
 | `grpc_code` | gRPC API | Low | gRPC status code for captured server-side errors. |
 | `worker_id` | Worker plane | Medium | Connected worker identifier. |
+| `worker_name`, `worker_host` | Worker plane | Medium | Name and host the worker registered with. |
+| `sdk_language`, `sdk_version` | Worker plane | Low | SDK of the worker. |
 | `project_id` | Auth/domain | Identifier | Allowed high-cardinality tenant identifier. |
 | `org_id` | Auth/domain | Identifier | Organization identifier when available. |
+| `environment_id` | Auth | Identifier | Environment of the caller when available. |
+| `api_key_id` | gRPC API | Identifier | API key of the worker. |
 | `actor_id` | Auth | Identifier | API key, user, SSE token, or run token actor. |
 | `actor_type` | Auth | Low | `api_key`, `user`, `sse_token`, or `run_token`. |
 | `request_id` | HTTP API | Identifier | Request correlation ID. |
@@ -179,6 +184,9 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 | `pipeline_id` | Domain | Identifier | Pipeline identifier when available. |
 | `step_id` | Domain | Identifier | Pipeline step identifier when available. |
 | `delivery_id` | Webhooks | Identifier | Webhook delivery identifier. |
+| `subscription_id`, `trigger_id` | Webhooks | Identifier | Webhook subscription or event wait of a delivery that was given up. |
+| `operation` | Capture path | Low | The operation that failed, such as `dead_letter`. |
+| `error_type` | Capture path | Low | Type of the first typed error in the chain. |
 | `attempt` | Domain | Low | Retry or run attempt number. |
 | `failure_reason` | Capture path | Low | Why an attempt or run failed, such as `job_error`, `unreachable`, or `system_error`. |
 

@@ -1,0 +1,19 @@
+---
+title: "protocol_unsupported"
+description: "The call is of a workflow protocol version this SDK does not speak."
+---
+
+**Raised as:** The refusal of a workflow call by `serve()`, in the header `Strait-Refusal`. No workflow code runs. Status 400. Strait does not try again.
+
+## What it means
+
+The call is of a workflow protocol version this SDK does not speak.
+
+## When it happens
+
+- The Strait server and `@strait/ts` are of versions that do not fit together. The answer has `minimum_version` and `maximum_version`.
+
+## What to do
+
+- Do what the message says: update `@strait/ts`, or the Strait server.
+- See [Protocol compatibility](/reference/protocol-compat).

@@ -55,6 +55,29 @@ A captured call cannot do much when sent again. The signature is fresh for 300 s
 
 The worker stream is not signed for each message: TLS and the API key authenticate the stream.
 
+## The Describe Call
+
+When you [sync an endpoint](/guides/sync-endpoint), Strait asks the handler what it runs. This is a signed `POST` to the same address, with no run behind it:
+
+- The header `X-Strait-Call` is `describe`, `X-Run-Id` starts with `dsc_`, and the body is `{"type":"describe"}`. There is no run token, deadline or idempotency key.
+- The client checks the signature first, as for any call. The run id is signed and `X-Strait-Call` is not, so it answers `invalid_call` to a describe call whose run id does not start with `dsc_`, to any other call whose run id does, and to another body. It runs none of your code.
+- The answer is status 200 with this JSON:
+
+```json
+{
+  "protocol": "1.0",
+  "sdk": "@strait/ts@0.8.2",
+  "code_version": "3f2c9e1",
+  "url": null,
+  "workflows": [{ "slug": "send-invoice" }],
+  "jobs": [{ "slug": "resize-image", "input_schema": null, "result_schema": null }]
+}
+```
+
+`workflows` has the shape of a registration. `url` is the address of this one build when its host gives one. A job may add the settings its code sets, by the names of `POST /v2/jobs`. A job or workflow may add `schedules`, whose names start with `code:`.
+
+Strait waits 15 seconds and reads at most 8 MiB. An answer holds at most 100 workflows, 100 jobs, and 100 schedules for each of them.
+
 ## The Call
 
 | Field | Meaning |
@@ -228,6 +251,23 @@ The routes under `/v2/sdk/runs/{run_id}/steps` answer `{"error": {"code", "messa
 
 For a code it does not know, the client goes by the status: 401, 403, 404, 409 and 410 end with `stopped`; 408, 425, 429 and 5xx are sent again; others end with `failed`, `strait.protocol_error`.
 
+## Registration Errors
+
+`POST /v2/workflows/register` answers with these codes. A worker gets the same codes in `connected.workflows`.
+
+| Code | Status | When |
+|---|---|---|
+| `bad_request` | 400 | The request breaks its schema, or an input schema is not a JSON Schema |
+| `upgrade_required` | 400 | The protocol version of the client is too old |
+| `server_older` | 400 | The protocol version of the client is newer than that of the server |
+| `authentication_required` | 401 | No API key, or one that is not valid |
+| `forbidden` | 403 | The key lacks `workflows:write`, or `secrets:write` for a change of the address or the secret |
+| `code_version_conflict` | 409 | This code version is registered with another definition. Give the new code a new version |
+| `url_not_allowed` | 422 | The address is private, or not HTTPS where HTTPS is required |
+| `rate_limited` | 429 | Too many registrations. Try again after `retry_after_ms` |
+| `internal_error` | 500 | Try again |
+| `service_unavailable` | 503 | Try again |
+
 ## Error Types
 
 | Type | When | Can your code catch it |
@@ -241,7 +281,7 @@ For a code it does not know, the client goes by the status: 401, 403, 404, 409 a
 | `strait.value_too_large` | A result over 10 MiB | Yes, not tried again |
 | `strait.value_limit` | The run may upload no more | Yes, not tried again |
 | `strait.not_json` | A result that cannot become JSON | Yes, not tried again |
-| `strait.invalid_step` | A name or argument against the rules | Yes, not tried again |
+| `strait.invalid_step` | A name, an argument or a number of branches against the rules | Yes, not tried again |
 | `strait.value_unavailable` | A value is gone, has another hash, or there is no object storage | No, the run ends |
 | `strait.too_many_steps` | The journal is full | No, the run ends |
 | `strait.unsupported_step_type` | Strait does not know this step type | No, the run ends |

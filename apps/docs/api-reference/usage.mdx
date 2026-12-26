@@ -1,20 +1,20 @@
 ---
 title: "Usage API"
-description: "Read a project's usage meters and limit standing, and handle the limit errors, headers, and 429 and 503 responses."
+description: "Read a project's usage meters, limit standing and analytics, and handle the limit errors, headers, and 429 and 503 responses."
 icon: "gauge"
 ---
 
-Strait counts usage per project in the meters below and refuses work past the limits you set in `USAGE_LIMITS`. Use this API to read the meters and to handle a refusal. See [Environment Variables](/configuration/environment-variables#usage-limits) for how to set limits.
+Strait counts usage per project in the meters below. The run limits you set in `USAGE_LIMITS` refuse new runs. Limits on the other meters only show here and refuse nothing: use a [cost budget](/concepts/cost-budgets) to stop spend. Use this API to read the meters and to handle a refusal. See [Environment Variables](/configuration/environment-variables#usage-limits) for how to set limits.
 
 ## Meters
 
 | Meter | Counts | Unit |
 |---|---|---|
 | `runs` | Runs created. A retry or an idempotent repeat is not a new run. | runs |
-| `turns` | Model turns. | turns |
-| `actions` | Actions. | actions |
+| `turns` | Reserved. Stays `0` today. | turns |
+| `actions` | Reserved. Stays `0` today. | actions |
 | `compute_cost` | Run compute cost. | microusd |
-| `token_cost` | Token cost. | microusd |
+| `token_cost` | Reserved. Stays `0` today. | microusd |
 | `reported_cost` | What runs reported they spent themselves, through [cost reports](/concepts/cost-budgets#reporting-what-a-run-costs). Cost budgets count it. It is never charged for. | microusd |
 
 Days and months are UTC.
@@ -65,6 +65,35 @@ curl -sS "$STRAIT_BASE_URL/v2/usage/meters?from=2026-03-01&to=2026-03-15" \
 Meters belong to the project, so an [environment-scoped key](/concepts/environments#what-the-limit-does-not-cover) with `usage:read` reads the whole project's usage.
 
 `meters` has one entry per meter, with `0` when nothing was recorded. `limits` is empty when the project has no meter limit. `used` and `remaining` are for the current period, not the window you asked for. If the usage store cannot answer, the call returns `503` with code `service_degraded`.
+
+## Analytics
+
+The routes below start with `/v2/analytics/` and are all `GET`. They need `stats:read` and [ClickHouse](/concepts/clickhouse-analytics). They cover the whole project, so a key of one environment answers `403`.
+
+| About | Routes |
+|---|---|
+| Runs | `run-summary`, `runs-over-time`, `run-duration-distribution`, `run-failure-reasons`, `runs-by-trigger`, `runs-by-version` |
+| Jobs | `performance`, `job-history`, `job-reliability`, `job-comparison`, `top-failing-jobs` |
+| Pipelines and approvals | `pipeline-summary`, `pipeline-completion-rates`, `pipeline-step-durations`, `approvals` |
+| Cost | `costs`, `cost-trends`, `cost-forecast`, `cost-insights`, `cost-by-tag`, `cost-by-trigger`, `top-costs` |
+| Tags | `tag-summary`, `top-failing-tags` |
+| Events and webhooks | `event-volume`, `event-latency`, `webhook-deliveries`, `webhook-endpoint-health`, `top-failing-webhooks` |
+
+```bash
+curl -sS "$STRAIT_BASE_URL/v2/analytics/runs-over-time?from=2026-03-01T00:00:00Z&to=2026-03-15T00:00:00Z&bucket=day" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+| Query parameter | Routes that take it |
+|---|---|
+| `from`, `to` | All but `performance`, and required. RFC 3339 times, at most 90 days apart. |
+| `period_hours` | `performance`: the last 1 to 720 hours, 24 by default. |
+| `bucket` | `runs-over-time`, `job-history`, `pipeline-completion-rates`, `event-volume`, `webhook-endpoint-health`: `hour` or `day`, which is the default. |
+| `limit` | `run-failure-reasons`, `job-reliability`, `tag-summary`, `cost-by-tag` and the `top-` routes: how many rows. |
+| `job_id` | `job-history`, `runs-by-version` |
+| `job_ids` | `job-comparison`: up to 50 ids with commas between them. |
+| `pipeline_id` | `pipeline-step-durations` |
+| `threshold` | `cost-insights` |
 
 ## Usage headers
 

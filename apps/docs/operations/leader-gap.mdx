@@ -6,7 +6,7 @@ icon: "crown"
 
 Use this runbook when `StraitSingletonWithoutLeader`, `StraitSlowSingletonWithoutLeader`, `StraitQueueTickLagHigh` or `StraitNoEngineReporting` fires, or when schedules, delayed runs, retries, step timers or live events all stop at once while the API still answers.
 
-Some loops run on one process at a time: the schedules, the timers, the release of delayed runs, the event relay, the reaper, and the upkeep jobs. The process that runs one holds its lock in PostgreSQL. Every `engine` and `all` process asks for every lock, so another one takes over when the holder dies, within seconds for the loops that matter to runs and within 45 seconds at most. When the holder's network goes silent instead, PostgreSQL first ends its session, which adds up to 20 seconds. You never choose a leader, and nothing has to be reset by hand.
+Some loops run on one process at a time: the schedules, the timers, the release of delayed runs, the event relay, the reaper, and the upkeep jobs. The process that runs one holds its lock in PostgreSQL. Every `engine` and `all` process asks for every lock, so another one takes over when the holder dies, within seconds for the loops that matter most to runs, and within 45 seconds for every loop that passes that often. The slow upkeep jobs wait for their next pass. When the holder's network goes silent instead, PostgreSQL first ends its session, which adds up to 20 seconds. You never choose a leader, and nothing has to be reset by hand.
 
 A gap that lasts longer means that no process can take the lock: none is running, none reaches the database, or none finds a free connection for it.
 
@@ -39,9 +39,14 @@ What stops with each one:
 | `queue_ticker` | Ready events that came back to the queue, and the rotation of the event tables. Runs still start, because a claim ticks the queue itself. |
 | `outbox_relay` | Live updates, webhooks, notifications and log drains. See [Live Updates Outage](/operations/live-updates-outage). |
 | `reaper` | Recovery of runs whose engine or worker died |
+| `late_worker_results` | Results of workers whose engine died before it applied them |
+| `pipeline_repair` | Repair of stalled pipelines and of steps that lost their run |
+| `reaper_housekeeping` | Queue depth and [workflow](/operations/observability#workflow-runs) gauges, and the retry of audit events in the dead-letter table |
 | `api_key_rotation` | Automatic rotation of API keys. The old keys go on working. |
 | `dependency_release` | Jobs that wait for another job |
 | `debounce_poller`, `batch_flusher` | Debounced and batched triggers |
+| `priority_promoter` | The higher priority of runs that have waited long in the queue |
+| `slo_evaluator`, `anomaly_monitor`, `announce_project_deletes` | Alerts on SLO budgets, on cost and unusual jobs, and on project deletes |
 | `retention_*`, `sweep_*`, `purge_*`, `partition_*` and the other slow ones | Upkeep. Runs are not affected. |
 
 Expected result: you know whether one loop has no holder, or all of them.

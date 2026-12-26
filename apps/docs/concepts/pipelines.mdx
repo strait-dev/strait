@@ -75,7 +75,7 @@ Steps with no dependencies start first. A step with `depends_on` waits until its
 }
 ```
 
-A pipeline has at most 1,000 steps, and at most 200 steps start from one step. A project can [raise both](/concepts/projects#settings).
+A pipeline has at most 1,000 steps. The deployment can set a lower limit, `pipeline_steps`, in its [usage limits](/configuration/environment-variables). Any number of steps can start from one step, unless the [project policy](#project-policy) sets a limit.
 
 This lets you model fan-out and fan-in without writing polling code.
 
@@ -88,6 +88,8 @@ This lets you model fan-out and fan-in without writing polling code.
 | `wait_for_event` | Wait for an external callback or event. |
 | `sleep` | Wait for a duration without keeping a worker busy. |
 | `sub_pipeline` | Reuse another pipeline as a step. |
+
+A `sub_pipeline` step names the other pipeline in `sub_pipeline_id`. Pipelines nest at most 10 levels deep. A step can set another limit with `max_nesting_depth`, and a step past the limit fails.
 
 ### Loops between pipelines
 
@@ -117,6 +119,8 @@ An output over 256 KB still reaches the next step whole. The step may then get i
 
 A string that is only a placeholder takes the value's JSON type. A number is written as the pipeline payload spells it, so large integer ids keep every digit. A number in a path indexes an array. A placeholder that names nothing is left as it is.
 
+To pass on only a part of an output, set `output_transform` on the step that makes it. It is a [GJSON path](https://github.com/tidwall/gjson/blob/master/SYNTAX.md), and the part it finds becomes the output of the step. When it cannot be applied, the step keeps its whole output.
+
 ## Conditions
 
 Use conditions when a step should run only in some cases.
@@ -134,13 +138,58 @@ Use conditions when a step should run only in some cases.
 }
 ```
 
+| `type` | Fields | True when |
+|---|---|---|
+| `step_status` | `step_ref`, `status` | The step has that status. |
+| `step_status_in` | `step_ref`, `statuses` | The step has one of these statuses. |
+| `eq`, `ne`, `gt`, `gte`, `lt`, `lte` | `left`, `right` | The comparison holds. |
+| `contains`, `in`, `regex` | `left`, `right` | `left` contains `right`, is in the list `right`, or matches the pattern `right` of at most 1,000 characters. |
+| `exists` | `operand` | The operand has a value. |
+| `not` | `condition` | The condition inside it is false. |
+| `all_of`, `any_of` | `conditions` | All of the conditions, or at least one, are true. |
+
 A condition compares values and the status of steps. Two numbers are compared by their value, at any size: `1` and `1.0` are equal, and two large ids that differ only in the last digit are not. Everything else is compared by its text. A condition is checked when the pipeline is defined: an unknown `type`, a step the pipeline does not have, an operand of the wrong kind (the status of a step in `gt`, `gte`, `lt` or `lte`, or as the list of `in`), or a `{{...}}` template is refused with a `400`.
 
 A trigger can turn steps off for one run with `step_overrides`. It cannot turn off a step that the condition of another step reads, because that condition would have no answer: the trigger is refused with a `400` that names the step. An override of a step that does not exist, and overrides that turn off every step, get a `400` too. A plan with the same overrides and a replay of a run that was triggered with them are refused in the same way. Turn off the step that has the condition too, or leave both on.
 
 If the condition is false, the step is skipped. This applies to every step, the first ones included, so a pipeline whose steps are all skipped completes as soon as it is triggered.
 
+## Limits and Timeouts
+
+Set these on the pipeline. `0`, or leaving one out, means no limit:
+
+| Field | What it limits |
+|---|---|
+| `timeout_secs` | The whole run. A run that passes it ends `timed_out`. |
+| `max_concurrent_runs` | Runs of the pipeline that are active at once. |
+| `max_parallel_steps` | Steps of one run that are running at once. |
+
+Set these on a step. The first two count only the steps of the same run:
+
+| Field | What it does |
+|---|---|
+| `concurrency_key` | Of the steps with the same key, one runs at a time. At most 128 characters. |
+| `resource_class` | `small` (the default), `medium` or `large`. A run has at most 50, 20 or 5 steps of the class running at once. |
+| `timeout_secs_override` | The attempt timeout of this step, in place of the job's. |
+
 The pipeline's parallel limit and a step's `concurrency_key` and `resource_class` also apply from the first step: a step they hold back waits for a running one to finish.
+
+A job step can also wait for a person when it is expected to cost too much: see [Pipeline Approvals](/guides/pipeline-approvals).
+
+## Project Policy
+
+A project can set rules for all its pipelines with `PATCH /v2/settings/pipelines`:
+
+| Field | Rule |
+|---|---|
+| `max_fan_out` | The most steps that may depend directly on one step. |
+| `max_depth` | The most steps in the longest chain of dependencies. |
+| `forbidden_step_types` | Step types that no pipeline may use. |
+| `require_approval_for_deploy` | A pipeline with a job step whose `step_ref` contains `deploy` or `release` must have an approval step. |
+
+`0`, an empty list and `false` set no rule, and a new project has none. A change touches only the fields you send. It needs `rbac:manage` and a person: an API key gets `403`. `GET /v2/settings/pipelines` needs `pipelines:read` and answers `404` when no policy was ever set.
+
+Strait checks the policy when a pipeline is created or changed, and again at every trigger. So a pipeline that was saved before a rule was added cannot start until it follows the rule: its trigger answers `409`.
 
 ## Failure Behavior
 
@@ -213,6 +262,15 @@ Pipelines are versioned. A pipeline run keeps using the version it started with,
 Use `breaking_change: true` when an update intentionally changes the pipeline contract.
 
 See [Versioning](/concepts/versioning) for details.
+
+## Check Before You Run
+
+| Operation | Endpoint | What it does |
+|---|---|---|
+| Check steps | `POST /v2/pipelines/{pipeline_id}/dry-run` | Checks the `steps` you send and saves nothing. |
+| Plan a run | `POST /v2/pipelines/{pipeline_id}/plan` | Shows the order of the steps, also with `step_overrides`, and starts nothing. |
+| View the graph | `GET /v2/pipelines/{pipeline_id}/graph` | Shows the steps and what they depend on. |
+| Clone | `POST /v2/pipelines/{pipeline_id}/clone` | Makes a new pipeline with the same steps. |
 
 ## Inspect and Recover
 

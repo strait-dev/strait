@@ -84,7 +84,17 @@ The header `X-Run-Token` holds a token for this run only. Send it as the bearer 
 | `POST /v2/sdk/runs/{run_id}/checkpoints` | `{"state": {"row": 400}}` | Save where the work is |
 | `POST /v2/sdk/runs/{run_id}/outputs` | `{"output_key": "report", "value": {"rows": 400}}` | Save a named output |
 | `POST /v2/sdk/runs/{run_id}/state` | `{"key": "cursor", "value": 12}` | Save a value of the run |
+| `GET` or `DELETE /v2/sdk/runs/{run_id}/state/{state_key}` | none | Read or delete a value of the run |
+| `POST /v2/sdk/runs/{run_id}/memory/{memory_key}` | `{"value": {"page": 7}, "ttl_secs": 86400}` | Save a value of the job, which its later runs can read. `ttl_secs` may be left out |
+| `GET /v2/sdk/runs/{run_id}/memory` | none | List the values of the job |
+| `GET` or `DELETE /v2/sdk/runs/{run_id}/memory/{memory_key}` | none | Read or delete a value of the job |
+| `POST /v2/sdk/runs/{run_id}/chunks` | `{"chunk": "text", "stream_id": "answer", "done": false}` | Send output while it is made, to those who [follow the run](/concepts/real-time#chunk-and-log-streams) |
+| `POST /v2/sdk/runs/{run_id}/cost` | `{"cost_microusd": 1200}` | [Report what the run cost](/concepts/cost-budgets#reporting-what-a-run-costs) so far, as a total |
 | `POST /v2/sdk/runs/{run_id}/spawn` | the `job_slug` to start and its `payload` | Start a [child run](/concepts/runs#child-runs) |
+| `POST /v2/sdk/runs/{run_id}/continue` | `{"payload": {"page": 8}}` | Start the [next run](/concepts/runs#child-runs) of the job. This run goes on until your code returns |
+| `POST /v2/sdk/runs/{run_id}/complete` | `{"result": {"rows": 1000}}` | End the run as `completed`. The result must fit the result schema of the job |
+| `POST /v2/sdk/runs/{run_id}/fail` | `{"error": "the file is empty"}` | End the run as `failed`. Strait does not try it again |
+| `POST /v2/sdk/runs/{run_id}/resource-snapshots` | `{"cpu_percent": 42.1, "memory_mb": 256, "memory_limit_mb": 512, "network_rx_bytes": 0, "network_tx_bytes": 0}` | Report CPU, memory and network use. It is stored only while the run is in [debug mode](/concepts/debug-bundles) |
 | `POST /v2/sdk/runs/{run_id}/wait-for-event` | `{"event_key": "approval:order_123"}` | [Wait for an event](/concepts/event-triggers) |
 
 ```bash

@@ -1,0 +1,20 @@
+---
+title: "unknown_workflow"
+description: "The handler does not serve the workflow of the call."
+---
+
+**Raised as:** The refusal of a workflow call by `serve()`, in the header `Strait-Refusal`. No workflow code runs. Status 404. Strait tries again.
+
+## What it means
+
+The handler does not serve the workflow of the call.
+
+## When it happens
+
+- The workflow is registered, but not passed to `serve({ workflows })` of the deploy that answers.
+- A new deploy is under way and an older one answers.
+
+## What to do
+
+- Pass the workflow to `serve({ workflows })`, deploy, and register again.
+- When the workflow is gone for good, [archive it](/api-reference/workflows#manage-workflows).

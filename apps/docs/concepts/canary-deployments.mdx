@@ -21,7 +21,7 @@ You've updated your order-fulfillment pipeline to call a new payment provider. I
 
 When a canary deployment is active, Strait routes each new pipeline run to either the source or target version based on the traffic split. Runs already in progress always finish on the version they started with.
 
-A canary with `auto_promote` on is checked once its `interval` has passed since its last change. Strait looks at the target version runs started since the canary began that ended since that change, so each traffic step is judged on new runs. A run that did not complete (`failed`, `timed_out`) counts as a failure, and a canceled run is not counted.
+A canary with `auto_promote` on is checked once its `interval_secs` has passed since its last change. Strait looks at the target version runs started since the canary began that ended since that change, so each traffic step is judged on new runs. A run that did not complete (`failed`, `timed_out`) counts as a failure, and a canceled run is not counted.
 
 - **Promote**: Failure rate and P99 duration are both within thresholds, so it advances to the next traffic step. Reaching `100` completes the canary.
 - **Rollback**: Either metric exceeds its threshold, so the canary is rolled back.

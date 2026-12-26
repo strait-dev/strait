@@ -1,0 +1,111 @@
+---
+title: "Deployments"
+description: "Record each build you ship to an environment, choose which one is active, and go back to an earlier one."
+icon: "rocket"
+---
+
+A deployment is a record of one build for one environment. It says where the build is and what it holds, and Strait keeps which one is active.
+
+Strait does not build, host or start your code. What a promote does depends on the manifest:
+
+| `manifest_format` | A promote |
+| :--- | :--- |
+| `json` (the default) | Records that this deployment is the active one. It changes no job, pipeline or workflow, and moves no run. |
+| `bundle` | Also applies the [bundle](/concepts/bundles#deploy-a-bundle) in the manifest to the project, in the same transaction. |
+
+Use the first for a history of what is live, and the second to ship configuration and roll it back.
+
+<Info>
+To register new workflow code, [sync your endpoint](/guides/sync-endpoint) or connect a worker. That does not need a deployment. See [Workflow Versions](/concepts/workflow-versions).
+</Info>
+
+## Create, finalize, promote
+
+**1. Create** a draft:
+
+```bash
+curl -X POST http://localhost:8080/v2/deployments \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "environment": "production",
+    "artifact_uri": "https://example.com/builds/app-3f2c9e1.tgz",
+    "manifest": {"commit": "3f2c9e1"}
+  }'
+```
+
+| Field | Meaning |
+| :--- | :--- |
+| `environment` | The label of the environment, such as `production`. Required. |
+| `artifact_uri` | The URL of the build. Required. Strait keeps it and does not fetch it. |
+| `runtime` | The runtime of the build. The default is `node`. |
+| `manifest` | Any JSON of yours, or a bundle. The default is `{}`. |
+| `manifest_format` | `json` or `bundle`. |
+| `checksum` | A checksum of your own. Strait does not check it. |
+
+**2. Finalize** it when the build is ready. Only a finalized deployment can be promoted:
+
+```bash
+curl -X POST "http://localhost:8080/v2/deployments/$DEPLOYMENT_ID/finalize" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "environment": "production" }'
+```
+
+You can send the `manifest_checksum` that the create returned. If the manifest has another one, the answer is `409` and the deployment stays a draft.
+
+**3. Promote** it:
+
+```bash
+curl -X POST "http://localhost:8080/v2/deployments/$DEPLOYMENT_ID/promote" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "environment": "production" }'
+```
+
+`environment` has to be the label the deployment was created with.
+
+| Status | Meaning |
+| :--- | :--- |
+| `draft` | Created, and not ready to promote. |
+| `finalized` | Ready to promote. A deployment that another one replaced goes back to this status. |
+| `promoted` | The active one. |
+
+## Roll back
+
+Call `rollback` on the deployment you want to be active again. The active deployment names the one it replaced in `replaced_deployment_id`:
+
+```bash
+curl -X POST "http://localhost:8080/v2/deployments/$OLDER_DEPLOYMENT_ID/rollback" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "environment": "production" }'
+```
+
+The deployment that was active becomes `finalized`, and the older one records it in `rollback_from_deployment_id`. With a bundle, a rollback applies the older bundle again. It deletes nothing that the newer bundle added. See [Deploy a bundle](/concepts/bundles#deploy-a-bundle).
+
+## Environments
+
+- Each environment label has its own active deployment.
+- A key bound to one [environment](/concepts/environments) can use only the label of that environment: its id, slug or name. Another label answers `404`.
+- A promote with a project-wide key replaces every other active deployment of the label. A promote with an environment key replaces only the one of its environment.
+- A deployment with a bundle needs a project-wide key, and only one label can have an active bundle at a time.
+
+## No traffic split
+
+A create also accepts `"strategy": "canary"` with `canary_percent` and `canary_duration_secs`. Strait only stores them: a promote makes the deployment active at once, and no traffic is split. To send part of your runs to a new version, use a [canary of a pipeline](/concepts/canary-deployments).
+
+## Permissions and retention
+
+Listing and reading (`GET /v2/deployments`, `GET /v2/deployments/{deployment_id}`) need `deployments:read`. Everything else needs `deployments:write`. A promote or rollback of a bundle also needs the [permissions of its apply](/concepts/bundles#permissions). Promote and rollback allow 30 requests a minute.
+
+A deployment is deleted 90 days after it last changed. Strait keeps the active one, the one it replaced, and the one it was rolled back from. The [audit log](/concepts/audit-logging) records who created, finalized, promoted and rolled back.
+
+In the dashboard, **Deployments** lists them and has **Promote** and **Roll back**.
+
+## Related
+
+- [Bundles](/concepts/bundles)
+- [Environments](/concepts/environments)
+- [Versioning](/concepts/versioning)
+- [Canary Deployments](/concepts/canary-deployments)

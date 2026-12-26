@@ -59,7 +59,7 @@ caches.
 | | `docker compose config` | compose files, `packages/configs` and `.env.selfhost.example` |
 | | the `.trivyignore` expiry report, a warning | `ci:full` and the release pull request |
 | `golangci-lint` | the whole module and, in parallel, the packages the `crash` tag changes, the load packages under their tags, and the `nolint` comments of the files the `integration` tag adds (no other linter reads those files) | Go inputs |
-| `build and vet` | `go build` and `go vet` for every tag set, [`deadcode`](../../scripts/deadcode.sh) with its [allowlist](../../deadcode.allow), then `coveragecheck` against the private plan, printing no matrix text | Go inputs |
+| `build and vet` | `go build` and `go vet` for every tag set, [`deadcode`](../../scripts/deadcode.sh) with its [allowlist](../../deadcode.allow) | Go inputs |
 | `security` | govulncheck, gosec, license check. `golangci-lint` runs gosec too, on every Go change | `go.mod`, `go.sum` or the license script |
 | `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
 
@@ -164,8 +164,8 @@ fails otherwise.
 The `plan` job runs the default branch's `cmd/ciplan` and `cmd/testtimings` (and its crash shard
 and timing files), and `ci-gate` checks out the default branch, so a pull request cannot rewrite
 the planner or the gate that decides whether it passed. `Publish Docker Images` does the same for
-its release check. Pull request runs receive neither `TURBO_TOKEN` nor `V2_PLAN_TOKEN`; a push or
-manual run on a trusted branch does.
+its release check. Pull request runs do not receive `TURBO_TOKEN`; a push or manual run
+on a trusted branch does.
 
 ## Shards and timings
 
@@ -227,9 +227,6 @@ an administrator to set them:
   Actions. Require it only once the branch holds `ci.yml`: before that nothing reports the check and
   every pull request waits for it.
 - Create the labels `ci:test`, `ci:integration`, `ci:e2e`, `ci:crash`, `ci:load`, `ci:specs`, and `ci:full`.
-- Optionally, set the secret `V2_PLAN_TOKEN` to a token that can read the private plan repository,
-  for `coveragecheck`. Without it `build and vet` only warns, and a maintainer runs `coveragecheck`
-  before a push.
 - Optionally, set `TURBO_TOKEN`, with the variables `TURBO_TEAM` and `TURBO_API`, to turn on the
   Turbo remote cache.
 

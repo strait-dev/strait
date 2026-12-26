@@ -51,6 +51,7 @@ A job has no cron field. Create a [schedule](/concepts/scheduling) with `POST /v
 | Operation | Method and path |
 |---|---|
 | List jobs | `GET /v2/jobs` |
+| List the jobs of every project of an organization, with an organization key that is not bound to an environment | `GET /v2/organizations/{organization_id}/jobs` |
 | Create job | `POST /v2/jobs` |
 | Bulk create jobs | `POST /v2/jobs/bulk-create` |
 | Bulk enable jobs | `POST /v2/jobs/bulk-enable` |
@@ -60,6 +61,8 @@ A job has no cron field. Create a [schedule](/concepts/scheduling) with `POST /v
 | Delete job and its schedules | `DELETE /v2/jobs/{job_id}` |
 | Trigger job | `POST /v2/jobs/{job_id}/trigger` |
 | Trigger a job many times | `POST /v2/jobs/{job_id}/bulk-trigger` |
+| List [bulk triggers](/concepts/batch-operations) | `GET /v2/bulk-triggers` |
+| Get a bulk trigger | `GET /v2/bulk-triggers/{bulk_trigger_id}` |
 | Create job dependency | `POST /v2/jobs/{job_id}/dependencies` |
 | List job dependencies | `GET /v2/jobs/{job_id}/dependencies` |
 | Delete job dependency | `DELETE /v2/jobs/{job_id}/dependencies/{job_dependency_id}` |
@@ -84,6 +87,33 @@ A job has no cron field. Create a [schedule](/concepts/scheduling) with `POST /v
 Every job is checked before the first one is stored.
 
 A list of ids that holds a value that is not an id of the right kind is refused as a whole with `400`, and nothing in it changes.
+
+## Job Groups
+
+A job group puts jobs of a project together, so you can list, count and pause them as one. A job joins a group with `job_group_id`, when you create it or later with `PATCH /v2/jobs/{job_id}`.
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/job-groups" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "name": "Billing", "slug": "billing" }' | jq
+```
+
+| Operation | Method and path | Permission |
+|---|---|---|
+| List groups | `GET /v2/job-groups` | `jobs:read` |
+| Create a group | `POST /v2/job-groups` | `jobs:write` |
+| Get a group | `GET /v2/job-groups/{job_group_id}` | `jobs:read` |
+| Change its `name`, `slug` or `description` | `PATCH /v2/job-groups/{job_group_id}` | `jobs:write` |
+| Delete a group | `DELETE /v2/job-groups/{job_group_id}` | `jobs:write` |
+| Pause every job of a group | `POST /v2/job-groups/{job_group_id}/pause` | `jobs:write` |
+| Resume every job of a group | `POST /v2/job-groups/{job_group_id}/resume` | `jobs:write` |
+| Count the runs of its jobs by status | `GET /v2/job-groups/{job_group_id}/stats` | `jobs:read` |
+| List the jobs of a group | `GET /v2/jobs?job_group_id=` | `jobs:read` |
+
+- Deleting a group keeps its jobs. They then belong to no group.
+- A resume also resumes the jobs of the group that were paused one by one.
+- A group belongs to the project. A key of one [environment](/concepts/environments) is refused.
 
 ## Failure Cases
 

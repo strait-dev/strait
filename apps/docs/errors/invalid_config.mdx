@@ -13,7 +13,7 @@ The options of the client, of `register()` or of `resolveCodeVersion()` are not 
 
 - An `apiUrl` that is not `https://` (plain `http://` is allowed for localhost, or with `STRAIT_ALLOW_HTTP=true` in a private network).
 - No API key: `createClient()` without `apiKey` and without `STRAIT_API_KEY`.
-- `register()` without `signingSecret` when a job, or the URL of the workflows, is new in Strait.
+- `register()` with a `url`, without `signingSecret` and without `STRAIT_SIGNING_SECRET`, when a job, or the URL of the workflows, is new in Strait.
 - A setting of `defineJob` or `defineWorkflow` that is out of range. `field` names it, such as `rateLimit.per`.
 - A `STRAIT_TIMEOUT_MS` that is not a whole number, for `registerFromEnv()` and `readStraitEnv()`.
 - A code version the protocol refuses.

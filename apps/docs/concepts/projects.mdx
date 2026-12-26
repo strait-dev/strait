@@ -157,7 +157,7 @@ The other settings of a project have a place of their own, with the same rules:
 | Route | What it holds |
 |---|---|
 | `/v2/settings/approvals` | Who may decide an [approval](/concepts/approvals#settings). Changing it needs `rbac:manage`. |
-| `/v2/settings/pipelines` | What [pipelines](/concepts/pipelines) may do in this project. Changing it needs `rbac:manage` and a person. |
+| `/v2/settings/pipelines` | What [pipelines](/concepts/pipelines#project-policy) may do in this project. Changing it needs `rbac:manage` and a person. |
 | `/v2/settings/url-review` | Whether a new webhook address [waits for a person](/concepts/webhook-subscriptions#reviewing-new-urls). |
 | `/v2/settings/webhook-secret` | When the [webhook secret](/concepts/webhooks) of the project was made and rotated, never the secret. `POST /v2/settings/webhook-secret/rotate` makes a new one. |
 
@@ -165,16 +165,15 @@ The other settings of a project have a place of their own, with the same rules:
 
 ## Limits
 
-Every project has limits that cap concurrency and throughput. They come from the configuration of the deployment. A few more limits are [settings](#settings) that the project changes itself.
+Every project has limits that cap concurrency and throughput. Whoever runs the deployment sets them, and no API route changes them. A few more limits are [settings](#settings) that the project changes itself.
 
-Key limit fields:
+The limits below are columns of the `project_settings` table, one row for each project. The deployment can also set limits for every project at once with [`USAGE_LIMITS`](/configuration/environment-variables#usage-limits). See [Usage and Limits](/concepts/usage-and-limits).
 
 | Field | Description |
 |---|---|
 | `max_queued_runs` | Maximum runs waiting in the queue, job runs and workflow runs together. |
-| `max_executing_runs` | Maximum runs executing concurrently, job runs and workflow runs together. |
+| `max_running_runs` | Maximum runs executing concurrently, job runs and workflow runs together. |
 | `max_jobs` | Maximum job definitions in the project. Creating, cloning or bulk creating a job past it is refused. |
-| `max_pipelines` | Maximum pipeline definitions in the project. |
 | `rate_limit_requests` | Maximum API requests in a window of `rate_limit_window_secs` seconds, shared by all keys of the project. |
 | `max_workers` | Maximum worker streams open at once. `1000` when not set. |
 | `max_workers_per_key` | Maximum worker streams open at once with one API key. `100` when not set. |
@@ -237,6 +236,8 @@ curl -X POST "$STRAIT_BASE_URL/v2/api-keys/{api_key_id}/rotate" \
 ```
 
 A key can be rotated once. Rotating a key that is already rotated, or revoked, returns `409`, so two callers racing to rotate the same key produce one replacement. A replacement keeps the expiry of the old key, so rotating an expired key returns `409` too: create a new key instead. A key stops working at the instant of its `expires_at`, and a rotated key stops at the instant its grace period ends.
+
+Strait can also rotate a key by itself. Create the key with `rotation_interval_days` (1 to 36500) and `rotation_webhook_url`, an HTTPS address. The answer shows a `rotation_webhook_secret` once. When the key is due, Strait makes a new one with the same permissions and sends it to that address. The old key then works for 24 more hours. When the address does not accept the new key, that key is revoked and the old one stays in use.
 
 Revoke a key immediately with `DELETE /v2/api-keys/{api_key_id}`. See [Authentication](/guides/authentication) for the full key lifecycle.
 

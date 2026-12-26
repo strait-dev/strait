@@ -20,10 +20,9 @@ The dashboard is the usual path. The API path is included for automation and mir
 In the dashboard:
 
 1. Open your dashboard, for example `http://localhost:3000`.
-2. Select the organization.
-3. Open **Projects**.
-4. Select **Create project**.
-5. Copy the project ID.
+2. Open the project menu in the side menu and select **New project**. Without a project, it reads **Create a project**.
+3. Enter a name and select **Create project**.
+4. To copy the project ID, open the project menu and select **Project settings**.
 
 You become the admin of the project you create.
 
@@ -43,15 +42,14 @@ Expected result: the project exists and has an id that begins with `prj_`.
 In the dashboard:
 
 1. Open the project.
-2. Open **Settings**.
-3. Open **API keys**.
-4. Select **Create API key**.
-5. Choose the fewest permissions your service needs.
-6. Copy the key. Strait shows the key value only once.
+2. Open **Organization settings**, then the tab **API keys**.
+3. Select **Create key**.
+4. Choose the fewest permissions your service needs, and when the key expires.
+5. Copy the key. Strait shows the key value only once.
 
 On a server without the dashboard, make the first key [with the internal secret](/api-reference/admin-ops#the-first-api-key).
 
-For automation, use `POST /v2/api-keys` with a key that has `api-keys:manage`. The request body fixture lives at `apps/docs/examples/requests/create-api-key.json`.
+For automation, use `POST /v2/api-keys` with a key that has `api-keys:manage` and every permission the new key gets. The request body fixture lives at `apps/docs/examples/requests/create-api-key.json`.
 
 ```bash
 curl -sS -X POST "http://localhost:8080/v2/api-keys" \
@@ -101,6 +99,8 @@ Start with the narrowest set that can perform the task.
 | Create and update jobs | `jobs:read`, `jobs:write` |
 | Inspect runs | `runs:read` |
 | Replay runs | `runs:read`, `runs:write` |
+| Connect a worker | `workers:connect` |
+| [Sync your code from CI](/guides/deploy-from-ci) | `deployments:write`, which the dashboard [does not offer](/guides/dashboard#2-create-an-api-key) |
 | Manage webhooks | `webhooks:read`, `webhooks:write` |
 | Send events | `events:send` |
 | Manage event sources and event triggers | `events:read`, `events:write`, and the `trigger` permission of the targets |

@@ -8,6 +8,8 @@ This page lists every metric of the `/metrics` endpoint. [Observability](/operat
 
 No label holds a project, environment, job, run, or customer host. A histogram is stored as three series: the name with `_bucket`, `_count`, and `_sum`. A metric appears only in the processes that do its work, and a counter appears after its first event.
 
+One more counter is not in the table: `strait_metric_values_rejected_total` counts the values that Strait refused to record because they would break a series, with the `reason` `not_finite` or `negative`. It should stay at 0. A rise is a bug in Strait.
+
 | Metric | Type | Meaning |
 | --- | --- | --- |
 | `strait_api_enqueue_admissions_total` | counter | Requests for room in the queue of a project, by outcome |

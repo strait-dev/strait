@@ -1,0 +1,19 @@
+---
+title: "duplicate_call"
+description: "The handler got this call before."
+---
+
+**Raised as:** The refusal of a workflow call by `serve()`, in the header `Strait-Refusal`. No workflow code runs. Status 409. Strait tries again with a new claim.
+
+## What it means
+
+The handler got this call before.
+
+## When it happens
+
+- The same call came twice within 10 minutes, for example because a proxy sent it again.
+
+## What to do
+
+- Nothing for a single one: Strait calls again.
+- When it comes often, turn off the retries of the proxy in front of your app.

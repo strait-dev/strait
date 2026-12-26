@@ -45,7 +45,7 @@ export STRAIT_ENV="development"
 |---|---|---|
 | `MODE` | `all` | What the process runs: `api`, `engine`, `gateway`, or `all`. See [Process modes](/guides/deployment#process-modes). Any other value is refused. |
 | `PORT` | `8080` | HTTP API port, in `api` and `all` mode. |
-| `OPS_PORT` | `8081` | Port of the [ops listener](/operations/health-readiness#engine-and-gateway-processes): `/livez`, `/readyz`, and `/metrics` of an `engine` or `gateway` process. Must differ from `GRPC_PORT` in a gateway. |
+| `OPS_PORT` | `8081` | Port of the [ops listener](/operations/health-readiness#engine-and-gateway-processes): `/livez`, `/readyz`, and `/metrics` of an `engine` or `gateway` process. Must differ from `GRPC_PORT` in a gateway, and from `STRAIT_PROFILING_MANAGEMENT_PORT` when that listener is on. |
 | `OPS_BIND_ADDR` | `0.0.0.0` | Address the ops listener binds. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. In lower case; any other value is refused. |
 | `LOG_FORMAT` | `json` | Log output format. Use `json` in production and `text` for local development. Any other value is refused. |
@@ -59,7 +59,7 @@ export STRAIT_ENV="development"
 
 | Variable | Default | Description |
 |---|---|---|
-| `HEARTBEAT_INTERVAL` | `5s` | Worker heartbeat write interval. `STALE_THRESHOLD` must be at least three times it. |
+| `HEARTBEAT_INTERVAL` | `5s` | Worker heartbeat write interval. `STALE_THRESHOLD` must be at least three times it. At most `168h`. |
 | `REAPER_INTERVAL` | `30s` | Scheduler reaper interval for terminal work and the other maintenance passes. Runs whose heartbeat stopped are looked for more often: four times in each `STALE_THRESHOLD`. |
 | `STALE_THRESHOLD` | `20s` | Age after which missing heartbeats are considered stale: a run whose process died is taken over by another process after this time plus up to a quarter of it. It is also the lease a claim gives a run. A process that stops for longer than this loses its runs; its late writes are refused. |
 | `POLLER_INTERVAL` | `1s` | Ticker poll of the worker's claim loop, and the longest the process that releases delayed runs sleeps before it looks for new ones. That sleep is never longer than `1s`. Must be shorter than `HEARTBEAT_INTERVAL`. |
@@ -118,7 +118,7 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 
 ## Usage limits
 
-Strait counts usage meters per project (runs, turns, actions, compute cost, token cost, reported cost) and refuses work past a limit you set here. There are no plans or tiers. A project with no limit, and no `default`, is not limited, and its meters are still recorded. These limits have a built-in value instead: `subscriptions_per_source` (`100`), `workers` (`1000`), `workers_per_key` (`100`), `worker_messages_per_second` (`200`), `serve_callbacks_per_second` (`200`) and `stored_events` (`1000000`).
+Strait counts [usage per project](/concepts/usage-and-limits) and refuses work past a limit you set here, except for the keys marked as not enforced. There are no plans or tiers. A project with no limit, and no `default`, is not limited, and its meters are still recorded. These limits have a built-in value instead: `subscriptions_per_source` (`100`), `workers` (`1000`), `workers_per_key` (`100`), `worker_messages_per_second` (`200`), `serve_callbacks_per_second` (`200`) and `stored_events` (`1000000`).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -130,8 +130,8 @@ A limit value is a positive integer or the word `"unlimited"`. Zero, negative, f
 | Key | Limits |
 |---|---|
 | `runs_per_day`, `runs_per_month` | Runs started, with the child runs that a workflow's `invoke` starts. Retries and idempotent repeats do not count. An `invoke` at the limit fails its step with `strait.quota_exceeded`. |
-| `turns_per_day`, `turns_per_month`, `actions_per_day`, `actions_per_month` | Model turns and actions. |
-| `compute_cost_per_day`, `compute_cost_per_month`, `token_cost_per_day`, `token_cost_per_month`, `reported_cost_per_day`, `reported_cost_per_month` | Cost in microusd. |
+| `turns_per_day`, `turns_per_month`, `actions_per_day`, `actions_per_month` | Not enforced: Strait does not count these yet, and they stay `0`. |
+| `compute_cost_per_day`, `compute_cost_per_month`, `token_cost_per_day`, `token_cost_per_month`, `reported_cost_per_day`, `reported_cost_per_month` | Cost in microusd. Not enforced: the limit only shows next to the meter when you read usage. A [cost budget](/concepts/cost-budgets) stops spend. |
 | `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules` | Rows a project may hold at once. A create at the limit returns `429` with code `limit_exceeded`. `cron_schedules` counts every [schedule](/concepts/scheduling), also a paused one and each of several schedules of one job. |
 | `subscriptions_per_source` | [Event triggers](/concepts/event-triggers) one event source may have, so that one event starts at most that many targets. `100` when not set; `"unlimited"` removes it. Creating one at the limit returns `409` with code `limit_exceeded`. |
 | `workers` | Worker streams a project may have open at once, over all gateways. `1000` when not set. A stream counts from the moment it authenticates. Past the limit it is refused with `ERROR_CODE_QUOTA_EXCEEDED`; open streams stay. |
@@ -143,14 +143,14 @@ A limit value is a positive integer or the word `"unlimited"`. Zero, negative, f
 | `projects` | Live projects an organization may hold. Set it under `default`; the count is per organization. |
 | `max_dispatch_priority` | The highest dispatch priority a project may use. A higher priority returns `429`. |
 | `pipeline_steps` | The most steps one pipeline may have. |
-| `concurrency` | Runs executing at once. |
+| `concurrency` | Not enforced. To cap the runs that execute at once, use [`max_running_runs`](/concepts/projects#limits). |
 | `run_retention_days`, `record_retention_days` | Days finished runs and the Record are kept. |
 | `rest_requests_per_minute` | REST requests per minute for the project, shared by all of its keys. It replaces the quota and default limits for that project, and a key limit can lower it but never raise it. |
 
 ```json
 {
   "default": { "runs_per_month": 100000, "rest_requests_per_minute": 600 },
-  "projects": { "prj_01ma47ahe7fhfrztc0j3r8me8g": { "jobs": 50, "concurrency": "unlimited" } }
+  "projects": { "prj_01ma47ahe7fhfrztc0j3r8me8g": { "jobs": 50, "runs_per_month": "unlimited" } }
 }
 ```
 
@@ -206,16 +206,16 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `CORS_ALLOWED_ORIGINS` | - | Comma-separated list of browser origins that may call the API. Blank entries and spaces around an origin are dropped. Empty denies all cross-origin access, except when `STRAIT_ENV` is `development` or `test`, where an empty list allows every origin. The wildcard `*` is accepted only in `development` or `test`. |
+| `CORS_ALLOWED_ORIGINS` | - | Comma-separated list of browser origins that may call the API. Blank entries and spaces around an origin are dropped. Empty denies all cross-origin access, except when `STRAIT_ENV` is `development`, `dev`, or `test`, where an empty list allows every origin. The wildcard `*` is accepted only in those three. |
 | `CORS_ALLOW_CREDENTIALS` | `false` | Whether CORS requests may include credentials. |
 | `TRUSTED_PROXIES` | - | CIDR or IP list allowed to provide `X-Forwarded-For`. Leave empty unless Strait is behind trusted load balancers. |
-| `STRAIT_ENV` | `production` | Runtime environment used by safety checks. Wildcard CORS and database URLs without TLS are allowed only when this is `development` or `test`, or for local database hosts with `DATABASE_ALLOW_INSECURE_LOCAL`. |
-| `OIDC_ENABLED` | `false` | Enable OIDC bearer-token authentication. |
+| `STRAIT_ENV` | `production` | Runtime environment used by safety checks. Wildcard CORS and database URLs without TLS are allowed only when this is `development`, `dev`, or `test`, or for local database hosts with `DATABASE_ALLOW_INSECURE_LOCAL`. |
+| `OIDC_ENABLED` | `false` | Enable OIDC bearer-token authentication. Needs `OIDC_ISSUER`, `OIDC_AUDIENCE`, and exactly one of `OIDC_JWKS_URL` and `OIDC_PUBLIC_KEY_PEM`. |
 | `OIDC_ISSUER` | - | Expected OIDC issuer. |
 | `OIDC_AUDIENCE` | - | Expected OIDC audience. |
 | `OIDC_PUBLIC_KEY_PEM` | - | Static public key used to verify OIDC tokens. Set this or `OIDC_JWKS_URL`. |
 | `OIDC_JWKS_URL` | - | Key set of the OIDC issuer. Keys are fetched again every 5 minutes, and when a token names an unknown one, so the issuer can rotate them. Must be `https`, or `http` to a loopback address. |
-| `SESSION_JWKS_URL` | - | Key set of the dashboard, `<dashboard>/api/auth/jwks`, which checks the session tokens of signed-in people. The dashboard needs session tokens, so set this or `SESSION_PUBLIC_KEY_PEM`, never both. Must be `https`, or `http` to a loopback address. |
+| `SESSION_JWKS_URL` | - | Key set of the dashboard, `<dashboard>/api/auth/jwks`, which checks the session tokens of signed-in people. The dashboard needs session tokens, so set this or `SESSION_PUBLIC_KEY_PEM`, never both, with `SESSION_ISSUER` and `SESSION_AUDIENCE`. Must be `https`, or `http` to a loopback address. |
 | `SESSION_PUBLIC_KEY_PEM` | - | Public half of the dashboard's `OIDC_PRIVATE_KEY_PEM`, in place of `SESSION_JWKS_URL`. For a network without `https`, such as the Compose stack. |
 | `SESSION_ISSUER` | - | Issuer of session tokens. The same value as the dashboard's `SESSION_ISSUER`. |
 | `SESSION_AUDIENCE` | - | Audience of session tokens. The same value as the dashboard's `SESSION_AUDIENCE`. Must differ from `OIDC_AUDIENCE`. |
@@ -298,7 +298,7 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 | Variable | Default | Description |
 |---|---|---|
 | `DLQ_MAX_PER_PROJECT` | `10000` | Most dead letters a project holds that are not hidden. Set `0` to disable the project cap. |
-| `DLQ_MAX_PER_JOB` | `1000` | Most dead letters a job holds that are not hidden. Set `0` to disable the job cap. |
+| `DLQ_MAX_PER_JOB` | `1000` | Most dead letters a job holds that are not hidden. At most `DLQ_MAX_PER_PROJECT`, unless one of them is `0`. Set `0` to disable the job cap. |
 | `DLQ_OVERFLOW_POLICY` | `drop_oldest` | `drop_oldest` [hides](/concepts/runs#hidden-dead-letters) the oldest dead letter before it adds a new one. `reject` ends the new run `failed` instead, keeping its `failure_reason` and starting its `error` with `dlq overflow`, and refuses new triggers of that job with 409 while the cap is full. |
 
 ## Audit Events
@@ -373,11 +373,11 @@ hours behind. See [Analytics Export Lag](/operations/analytics-export-lag).
 | Variable | Default | Description |
 |---|---|---|
 | `DATABASE_PURGE_URL` | - | PostgreSQL connection as the `strait_purge` role, which deletes the audit log of a purged project. Unset keeps those logs. Needs the same `sslmode` as `DATABASE_URL`. See [the purge role](/guides/deployment#purge-role). |
-| `RUN_RETENTION_SHORT` | `30d` | Longest job `dedup_window_secs` and rate limit window, and the age at which consumed enqueue outbox rows move to history. |
-| `RUN_RETENTION_LONG` | `90d` | Age at which enqueue outbox history and quarantined rows are deleted. |
-| `PIPELINE_RETENTION` | `30d` | How long the finished pipeline runs of a project are kept while the project has changed no setting. After that its `retention_runs_days` counts for them too. `0` uses `retention_runs_days` from the start. |
-| `EVENT_TRIGGER_RETENTION` | - | How long an event wait that ended is kept. Empty or `0` keeps it `30` days. It is kept longer while the analytics export is more than 6 hours behind. |
-| `EVENT_TRIGGER_RETENTION_DAYS` | - | The same in days, read when `EVENT_TRIGGER_RETENTION` is not set. `0` is the same as not set. |
+| `RUN_RETENTION_SHORT` | `720h` | 30 days. Longest job `dedup_window_secs` and rate limit window, and the age at which consumed enqueue outbox rows move to history. |
+| `RUN_RETENTION_LONG` | `2160h` | 90 days. Age at which enqueue outbox history and quarantined rows are deleted. |
+| `PIPELINE_RETENTION` | `720h` | How long the finished pipeline runs of a project are kept while the project has changed no setting, 30 days by default. After that its `retention_runs_days` counts for them too. `0` uses `retention_runs_days` from the start. |
+| `EVENT_TRIGGER_RETENTION` | - | How long an event wait that ended is kept. A duration in hours, such as `720h`. Empty or `0` keeps it 30 days. It is kept longer while the analytics export is more than 6 hours behind. |
+| `EVENT_TRIGGER_RETENTION_DAYS` | - | Deprecated: use `EVENT_TRIGGER_RETENTION`. The same in days, read when that one is not set, and the server logs a warning. `0` is the same as not set. The server refuses to start when both are set to different lengths. |
 | `INDEX_MAINTENANCE_INTERVAL` | `24h` | Interval for scheduler index maintenance. |
 | `REAPER_DELETE_BATCH_SIZE` | `5000` | Max rows removed per retention reaper batch. |
 | `TERMINAL_ARCHIVE_ENABLED` | `true` | Move consumed enqueue outbox rows to history. When `false`, they are not moved and history is not trimmed. |
@@ -420,7 +420,7 @@ Use these when running connected workers.
 | Variable | Default | Description |
 |---|---|---|
 | `DB_MAX_CONNS` | `50` | PostgreSQL connection budget of one Strait process, split into [one pool per path](#connection-pools). Multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside this budget for the database health check. An `engine` or `all` process refuses to start with fewer than `6`, because its leader locks need connections of their own. |
-| `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, split in the same proportions. `0` keeps none. |
+| `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, split in the same proportions. At most `DB_MAX_CONNS`. `0` keeps none. |
 | `DB_API_MAX_CONNS` | `0` | Size of the pool for HTTP requests other than triggers and analytics. `0` takes its share of `DB_MAX_CONNS`. |
 | `DB_TRIGGER_MAX_CONNS` | `0` | Size of the pool for the requests that create runs: single, bulk, pipeline, and workflow triggers, and event sends. `0` takes its share. |
 | `DB_DISPATCH_MAX_CONNS` | `0` | Size of the pool for claims, heartbeats, and completions. `0` takes its share. |
@@ -434,12 +434,12 @@ Use these when running connected workers.
 | `DB_HEALTH_CHECK_PERIOD` | `30s` | PostgreSQL pool health-check period. |
 | `HEALTH_SAMPLE_INTERVAL` | `2s` | How often each node checks its dependencies for `/health`, `/health/ready`, and `/readyz`. |
 | `HEALTH_CHECK_TIMEOUT` | `2s` | Deadline of one pass over those checks. |
-| `DB_STATEMENT_TIMEOUT` | `30s` | Default PostgreSQL statement timeout set by Strait sessions. |
+| `DB_STATEMENT_TIMEOUT` | `30s` | Default PostgreSQL statement timeout set by Strait sessions. At most `168h`. |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT` | `30s` | PostgreSQL idle-in-transaction timeout set by Strait sessions. |
-| `DB_LOCK_TIMEOUT` | `5s` | PostgreSQL lock timeout set by Strait sessions. |
+| `DB_LOCK_TIMEOUT` | `5s` | PostgreSQL lock timeout set by Strait sessions. At most `DB_STATEMENT_TIMEOUT`. |
 | `DB_TRANSACTION_TIMEOUT` | `60s` | PostgreSQL transaction timeout set by Strait sessions. `0` sets no timeout. |
 | `DB_LONG_TXN_ALERT_THRESHOLD` | `60s` | Age threshold for long-transaction warnings. |
-| `DB_WATCHDOG_INTERVAL` | `15s` | Interval for the database watchdog sampler. |
+| `DB_WATCHDOG_INTERVAL` | `15s` | Interval for the database watchdog sampler. At most `168h`. |
 | `DB_WATCHDOG_ENABLED` | `true` | Enable database guardrail monitoring. |
 | `DB_PGBOUNCER_MODE` | `false` | Connect `DATABASE_URL` through a transaction-mode PgBouncer. For `api` mode only: every other mode refuses it, and refuses a pooler port (`6432` or `6543`) in any database URL. Needs `DATABASE_DIRECT_URL`. See [Database Connections](/guides/deployment#database-connections). The pool sends no timeouts in the startup message and issues no session `SET`, because the pooler drops the first and shares each server connection between clients. Set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the database role with `ALTER ROLE ... SET`; startup logs a warning when a pooled connection does not carry the configured values. Without `DB_PGBOUNCER_PREPARED_STATEMENTS`, PostgreSQL parses each statement every time. |
 | `DB_PGBOUNCER_PREPARED_STATEMENTS` | `false` | Keep pgx prepared statement caching on when PgBouncer 1.21 or newer has `max_prepared_statements` configured. Use this with `DB_PGBOUNCER_MODE=true`. |

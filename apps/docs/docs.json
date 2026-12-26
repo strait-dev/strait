@@ -68,6 +68,7 @@
               "concepts/execution-modes",
               "guides/sdk-integration",
               "guides/sync-endpoint",
+              "guides/deploy-from-ci",
               "guides/private-workers"
             ]
           },
@@ -82,6 +83,7 @@
               "concepts/adaptive-concurrency",
               "concepts/large-values",
               "concepts/cost-budgets",
+              "concepts/usage-and-limits",
               "concepts/slos",
               "concepts/debug-bundles"
             ]
@@ -103,6 +105,7 @@
               "concepts/projects",
               "concepts/environments",
               "concepts/bundles",
+              "concepts/deployments",
               "guides/authentication",
               "guides/rbac",
               "guides/security",
@@ -145,6 +148,7 @@
               "operations/database-pool-full",
               "operations/database-failover",
               "operations/leader-gap",
+              "operations/audit-alerts",
               "operations/background-task-failures",
               "operations/gateway-deploy",
               "operations/live-updates-outage",
@@ -201,6 +205,7 @@
               "reference/protocol-compat",
               "reference/workflow-protocol",
               "reference/workflow-limits",
+              "reference/alerts",
               "glossary",
               "faq"
             ]
@@ -262,7 +267,11 @@
                   "errors/code_changed",
                   "errors/code_version_conflict",
                   "errors/conflict",
+                  "errors/describe_invalid",
+                  "errors/describe_signature_invalid",
+                  "errors/endpoint_unreachable",
                   "errors/enqueue_throttled",
+                  "errors/environment_not_found",
                   "errors/forbidden",
                   "errors/gateway_timeout",
                   "errors/gone",
@@ -282,6 +291,8 @@
                   "errors/server_older",
                   "errors/service_degraded",
                   "errors/service_unavailable",
+                  "errors/signing_secret_required",
+                  "errors/ssrf_blocked",
                   "errors/too_large",
                   "errors/too_many_steps",
                   "errors/unsupported_step_type",
@@ -318,6 +329,8 @@
               {
                 "group": "serve() Answers",
                 "pages": [
+                  "errors/duplicate_call",
+                  "errors/protocol_unsupported",
                   "errors/strait.bad_signature",
                   "errors/strait.call_too_large",
                   "errors/strait.deadline_exceeded",
@@ -336,6 +349,7 @@
                   "errors/strait.stale_signature",
                   "errors/strait.unknown_job",
                   "errors/strait.unreadable_environment",
+                  "errors/unknown_workflow",
                   "errors/version_gone"
                 ]
               },
@@ -390,6 +404,7 @@
               "api-reference/webhooks",
               "api-reference/event-sources",
               "api-reference/workflows",
+              "api-reference/pipelines",
               "api-reference/workers",
               "api-reference/projects",
               "api-reference/usage",

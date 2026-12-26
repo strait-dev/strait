@@ -79,6 +79,8 @@ Headers of every delivery:
 - `X-Strait-Timestamp`: the Unix time that was signed
 - `X-Strait-Signature`: `v1=<hex signature>`
 - `X-Strait-Signature-Old`: the same with the old secret, only during a grace period
+- `X-Strait-Delivery-ID`: the id of the delivery, the same on every attempt
+- `X-Strait-Attempt`: the number of the attempt
 
 **Signed payload format:**
 ```text
