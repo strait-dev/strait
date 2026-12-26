@@ -12,11 +12,3 @@ export const SPRING = {
   /** A panel or a drawer. */
   panel: { type: "spring", duration: 0.45, bounce: 0 },
 } as const satisfies Record<string, Transition>;
-
-const EASE_OUT = [0.23, 1, 0.32, 1] as const;
-
-/** For opacity and color, which never take a spring. */
-export const FADE = {
-  in: { duration: 0.25, ease: EASE_OUT },
-  out: { duration: 0.15, ease: EASE_OUT },
-} as const satisfies Record<string, Transition>;

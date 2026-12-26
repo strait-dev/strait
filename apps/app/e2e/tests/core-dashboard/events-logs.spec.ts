@@ -57,16 +57,16 @@ test.describe("Waits dashboard", () => {
       page.getByRole("region", { name: "Waits" })
     );
     await expect(page.getByText(eventKey)).toBeVisible();
+    // Other tests may have waits of their own on the page.
+    const row = page.getByRole("row", {
+      name: new RegExp(`Waiting ${escapeRegExp(eventKey)}`),
+    });
+    await expect(row).toBeVisible();
     await expect(
-      page.getByRole("row", {
-        name: new RegExp(`Waiting ${escapeRegExp(eventKey)}`),
-      })
+      row.getByRole("cell", { name: "pipeline step" })
     ).toBeVisible();
     await expect(
-      page.getByRole("cell", { name: "pipeline step" })
-    ).toBeVisible();
-    await expect(
-      page.getByRole("cell", { name: "event", exact: true })
+      row.getByRole("cell", { name: "event", exact: true })
     ).toBeVisible();
 
     await api.sendEvent(eventKey, { approved: true });
