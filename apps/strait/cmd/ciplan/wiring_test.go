@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -368,51 +367,6 @@ func TestTheStaticChecksRunNilaway_TOOL113(t *testing.T) {
 	// A pinned version over the product code, and a finding fails the job.
 	assert.Regexp(t, `"nilaway=cd apps/strait && go run go\.uber\.org/nilaway/cmd/nilaway@v\S+ -include-pkgs=strait -test=false .*\./\.\.\."`, jobs["static"])
 	assert.NotContains(t, jobs["static"], "continue-on-error")
-}
-
-func TestTheCoverageCheckKeepsThePlanPrivate(t *testing.T) {
-	t.Parallel()
-	lint := repoFile(t, ".github/workflows/lint.yml")
-
-	t.Run("TOOL-152 only the build and vet job checks the plan out", func(t *testing.T) {
-		t.Parallel()
-		for name, workflow := range workflows(t) {
-			if name != "lint.yml" {
-				assert.NotContains(t, workflow, "strait-v2-plan", name)
-			}
-		}
-		jobs := jobBlocks(t, lint)
-		assert.NotContains(t, jobs["golangci"], "strait-v2-plan")
-		assert.Contains(t, jobs["build"], "go run ./cmd/coveragecheck -redact ")
-		assert.NotContains(t, jobs["build"], "setup-js")
-		assert.Contains(t, repoFile(t, ".github/workflows/ci.yml"), "V2_PLAN_TOKEN: ${{ github.event_name != 'pull_request' && secrets.V2_PLAN_TOKEN || '' }} # coveragecheck\n")
-	})
-
-	var workflow struct {
-		Jobs map[string]struct {
-			Steps []struct {
-				Name string `yaml:"name"`
-				Run  string `yaml:"run"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	require.NoError(t, yaml.Unmarshal([]byte(lint), &workflow))
-	var step string
-	for _, s := range workflow.Jobs["build"].Steps {
-		if strings.Contains(s.Run, "coveragecheck") {
-			step = s.Run
-		}
-	}
-	require.NotEmpty(t, step)
-
-	t.Run("TOOL-152 a run without the token warns that nothing was checked", func(t *testing.T) {
-		t.Parallel()
-		cmd := exec.CommandContext(t.Context(), "bash", "-c", step)
-		cmd.Env = append(os.Environ(), "HAS_PLAN_TOKEN=false")
-		out, err := cmd.CombinedOutput()
-		require.NoError(t, err, string(out))
-		assert.Contains(t, string(out), "::warning::coveragecheck did not run")
-	})
 }
 
 // The capacity job runs this ramp, which an idle runner never breaks, so its

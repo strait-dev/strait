@@ -32,11 +32,44 @@ curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs" \
 
 The `queue_name` lets you route work to the right set of workers.
 
-With the TypeScript SDK you do not need this call: `register(createClient(), app, { worker: true })` creates the jobs of your code, with the `queue` that each one sets. See [Register and code versions](/sdks/typescript#register-and-code-versions).
+With the TypeScript SDK you do not need this call: `register(createClient(), app, { worker: true })` creates the jobs of your code, with the `queue` that each one sets. Decide first [whether you use a signing secret](#choose-a-signing-secret). See [Register and code versions](/sdks/typescript#register-and-code-versions).
+
+## Choose a Signing Secret
+
+Strait can sign the job calls that a worker gets, and the TypeScript worker can check them. Both sides must agree. Choose one of two ways before you register a job for the first time:
+
+- **One secret.** Set `STRAIT_SIGNING_SECRET` to the same value, 32 characters or more, where you run `register` and where you run the worker. `register` gives the secret to each job it creates, and the worker refuses a call with another signature.
+- **No secret.** Leave `STRAIT_SIGNING_SECRET` unset in both places. The API key of the worker authenticates its stream.
+
+Both `register` and `createWorker` read the variable by themselves. You can also pass the value as `signingSecret`:
+
+```typescript
+await register(createClient(), app, {
+  worker: true,
+  signingSecret: process.env.STRAIT_SIGNING_SECRET,
+});
+```
+
+A job you make with `POST /v2/jobs` or in the dashboard does not get your secret by itself. To use one, send it as `endpoint_signing_secret` when you create the job, or set it later as shown below.
+
+### When the Worker Refuses Its Calls
+
+Calls that fail with `strait.bad_signature` mean that the worker has a secret and the job has another one. This happens when the job was created without your secret, or when you changed the secret on the worker only. To run `register` again does not fix it, because `register` sets the secret only when it creates a job. Set it on the job:
+
+```bash
+curl -sS -X PATCH "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d "{\"endpoint_signing_secret\": \"$STRAIT_SIGNING_SECRET\"}" | jq '.id'
+```
+
+With the TypeScript SDK, the same call is `client.jobs.update({ path: { job_id }, body: { endpoint_signing_secret } })`. Do it for each job of the worker.
+
+[Workflows on a worker](#run-workflows) need no signing secret.
 
 ## Write the Handler
 
-With the TypeScript SDK, define the job once with `defineJob` and run it on a worker with `createWorker` from `@strait/ts/worker`. The worker opens one gRPC stream to Strait and takes the calls of its queues. It needs no public address. When the job has a signing secret, give the worker the same one in `STRAIT_SIGNING_SECRET`: it then refuses a call that Strait did not sign. Without one it takes the calls as they come and says so once in its log. To write a worker in another language, use the [worker protocol](/reference/worker-protocol).
+With the TypeScript SDK, define the job once with `defineJob` and run it on a worker with `createWorker` from `@strait/ts/worker`. The worker opens one gRPC stream to Strait and takes the calls of its queues. It needs no public address. To write a worker in another language, use the [worker protocol](/reference/worker-protocol).
 
 ```typescript
 // src/jobs.ts
@@ -89,6 +122,8 @@ await worker.run();
 ## Scale Workers
 
 To increase throughput, run more worker processes for the same queue. Strait gives each run to the connected worker of the queue with the most free slots.
+
+A project may have 1,000 workers connected at once, and one API key 100, until you raise these [limits](/configuration/environment-variables#usage-limits). A worker past a limit is refused with `ERROR_CODE_QUOTA_EXCEEDED`. For more than 100 workers, use more than one key or raise `workers_per_key`.
 
 Keep workers close to the systems they call. If a job reads from a private database, run the worker near that database.
 

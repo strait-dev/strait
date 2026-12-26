@@ -42,7 +42,7 @@ payment:invoice_456
 aml-check:user_abc123
 ```
 
-Several runs, and several steps of one run, can wait on one key. One event ends every wait on its key. So start a key with a type and an id, and two things never share a key by accident.
+Several runs, and several steps of one run, can wait on one key. One event ends every wait on its key. So start a key with a type and an id, and two things never share a key by accident. A key has at most 512 characters.
 
 Keys that start with `spawn-await:` belong to Strait, which uses them while a run waits for a child it started. Sending an event on such a key, waiting on one, or naming one as the `event_emit_key` of a step is refused. A send by prefix never reaches them.
 
@@ -94,6 +94,10 @@ When the event arrives, Strait queues the run again and your handler gets the pa
 A job can also wait for a child run: start it with `spawn` and `await_completion`. When the child ends in any way, its wait closes, and the parent is queued again once it has no other open wait. A child that was started without `await_completion` never queues its parent again.
 
 When the project has an [`event_triggers` limit](/configuration/environment-variables) and its jobs already hold that many open waits, `wait-for-event` and an awaited spawn answer `429` with the code `limit_exceeded`, and the run goes on. Waits of pipeline steps do not count.
+
+## How Long a Wait Lasts
+
+A wait for an event ends after 1 hour when you set no timeout, and after 30 days at most. The field is `event_timeout_secs` on a pipeline step, `timeout_secs` in `wait-for-event`, and `await_timeout_secs` in a `spawn` that waits for its child. A sleep lasts from 1 second to 30 days.
 
 ## End a Wait with an Event
 

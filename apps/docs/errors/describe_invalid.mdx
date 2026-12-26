@@ -1,0 +1,22 @@
+---
+title: "describe_invalid"
+description: "The endpoint answered, but not with a description Strait can register."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. Status 422.
+
+## What it means
+
+The endpoint answered, but not with a description Strait can register. Nothing was registered.
+
+## When it happens
+
+- `url` is a page of the app and not the path of `serve()`, so the answer is not JSON.
+- The answer is of another protocol, has no workflow and no job, or is over 8 MiB.
+- The app has more than 100 workflows, 100 jobs, or 100 schedules for one of them.
+- A setting or a schedule in the code is one Strait refuses. `field` names it, such as `jobs[0].schedules[1]`.
+
+## What to do
+
+- Read `field` and the message, and fix that job or workflow in the code.
+- Check that `url` is the path of `serve()`, and that it gets your `jobs` or `workflows`.

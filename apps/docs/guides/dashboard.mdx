@@ -12,47 +12,62 @@ The API examples in these docs map to the same resources. Use the dashboard for 
 
 - A running Strait stack with the dashboard (see [Self-Hosting](/guides/self-hosting))
 - An account on your dashboard
-- Access to the organization you want to use
-- Permission to create projects or manage the target project
+- An organization, of which you are an owner or an admin to create projects and invite people
+
+## Find Your Way
+
+The side menu has the pages of the open project. Some show only when your role can read them.
+
+| Group | Pages |
+|---|---|
+| Top | **Dashboard**, **Runs**, **Approvals** |
+| **Build** | **Jobs**, **Pipelines**, **Workflows**, **Schedules**, **Deployments** |
+| **Events** | **Events**, **Event triggers**, **Waits**, **Webhooks** |
+| **Monitor** | **Analytics**, **Dead letters**, **Log drains**, **Usage** |
+| **Operate** | **Workers**, **Environments**, **Notifications**, **Audit log** |
+
+**Dashboard** shows the last 24 hours of the project: what fails, what runs now, and the latest runs. The project menu in the side menu switches projects. **Organization settings** has the API keys and the team.
 
 ## 1. Create a Project
 
 1. Open your dashboard, for example `http://localhost:3000`.
-2. Select the organization.
-3. Open **Projects**.
-4. Select **Create project**.
-5. Enter a clear production name, such as `Acme Production`.
-6. Copy the project ID.
+2. Open the project menu in the side menu and select **New project**. Without a project, it reads **Create a project**.
+3. Enter a clear name, such as `Acme Production`, and a description if it helps.
+4. Select **Create project**. The dashboard opens it.
 
-Expected result: the project appears in the project list and has a project ID beginning with `prj_`.
+Only an owner or an admin of the organization sees these buttons.
 
-To rename it later, open the project menu and select **Project settings**. The ID and the slug stay. It needs `projects:manage`.
+Expected result: the project is in the project menu, and you are its admin.
+
+To read its ID or rename it, open the project menu and select **Project settings**. The ID begins with `prj_`. The ID and the slug stay when you rename it. A rename needs `projects:manage`.
 
 ## 2. Create an API Key
 
-1. Open the project.
-2. Open **Settings**.
-3. Open **API keys**.
-4. Select **Create API key**.
-5. Choose the permissions of the service that will use the key.
-6. Copy the key immediately.
+1. Open the project that the key is for.
+2. Open **Organization settings**, then the tab **API keys**.
+3. Select **Create key**.
+4. Enter a name, choose the permissions of the service that will use the key, and choose when it expires.
+5. Copy the key immediately.
 
 Expected result: the key is shown once. Store it in your secret manager.
 
-Use separate keys for local development, CI, and production services.
+Creating a key needs `api-keys:manage`. Use separate keys for local development, CI, and production services.
 
-To replace a key, select **Rotate** next to it and choose how long the old key still works. The new key has the same permissions and is shown once.
+The form offers the permissions that applications use most. It does not offer some others, such as `deployments:write` and `secrets:write`. To make a key with those, such as the key of a CI job that [syncs your code](/guides/deploy-from-ci), use the [instance route](/api-reference/admin-ops#the-first-api-key) or [`POST /v2/api-keys`](/guides/authentication#creating-a-key).
+
+To replace a key, select **Rotate** in the menu of its row and choose how long the old key still works. The new key has the same permissions and is shown once. **Revoke** ends a key at once.
 
 ## 3. Create an HTTP Job
 
-1. Open the project.
-2. Open **Jobs**.
-3. Select **Create job**.
-4. Choose **HTTP** as the dispatch mode.
-5. Enter a slug, name, endpoint URL, timeout, retry count, and concurrency limit.
-6. Save the job.
+1. Open **Jobs** and select **Create job**.
+2. Enter a name.
+3. Keep **HTTP endpoint** selected, and enter the endpoint URL.
+4. Set the attempts, the timeout and the retry strategy.
+5. Select **Create job**.
 
-Expected result: the job appears in the job list and can be triggered.
+The form has the settings that most jobs need. Set the others, such as concurrency and rate limits, through the API or [in your code](/sdks/typescript#jobs).
+
+Expected result: the job appears in the job list. Its page has **Trigger** and **Pause**.
 
 The same job maps to a single API call, using the fixture at `apps/docs/examples/requests/create-http-job.json`:
 
@@ -67,12 +82,11 @@ For production settings, read [Create a Production Job](/guides/production-job).
 
 ## 4. Create a Private Worker Job
 
-1. Open the project.
-2. Open **Jobs**.
-3. Select **Create job**.
-4. Choose **Worker** as the dispatch mode.
-5. Enter a queue name.
-6. Start a worker process that drains the same queue.
+1. Open **Jobs** and select **Create job**.
+2. Enter a name.
+3. Choose **gRPC worker** in place of **HTTP endpoint**.
+4. Enter a queue name. Without one, the job uses the queue `default`.
+5. Select **Create job**, then start a worker process that drains the same queue.
 
 Expected result: matching runs move from `queued` to `running` when a worker is connected.
 
@@ -81,18 +95,24 @@ For worker setup, read [Run Private Workers](/guides/private-workers).
 ## 5. Inspect and Replay a Run
 
 1. Open **Runs**.
-2. Filter by job, status, tag, or time range.
+2. Filter by status and by kind. The search box looks through the runs on this page only.
 3. Open a run.
-4. Review status, attempts, error, events, outputs, and checkpoints.
+4. Read its status and error, its **Logs**, **Payload** and **Response**, and the runs it started.
 5. Select **Replay** only after the cause is fixed.
 
 Expected result: a replay creates a new run that is linked to the old one. The old run does not change.
 
-The page of a pipeline or workflow run shows a bar for when each step ran. Open a step to see its result or its error.
+The page of a pipeline or workflow run shows a bar for when each step ran. Open a step to see its result or its error. A replay of a pipeline run can start from the unfinished steps, from the start, or from one step.
+
+Outputs, checkpoints and a filter by job, tag or time are in the API, not in the dashboard.
+
+Runs that used all their attempts are also under **Dead letters**. Filter them by reason, then replay the ones you select or all on the page. **Purge** deletes one for good and needs `dead-letters:purge`.
 
 For the API operator flow, read [Inspect Runs and Logs](/guides/inspect-runs).
 
-## 6. Manage Workflows and Deployments
+## 6. Manage Pipelines, Workflows and Deployments
+
+**Create pipeline** makes a pipeline with one job step. Add steps, dependencies and approvals [through the API](/concepts/pipelines). The page of a pipeline can trigger it and pause it.
 
 A workflow appears under **Workflows** when you [sync your code](/guides/sync-endpoint). Its page has these actions:
 
@@ -104,16 +124,21 @@ A workflow appears under **Workflows** when you [sync your code](/guides/sync-en
 
 **Deployments** lists what you deployed, newest first. One is active in each environment. **Promote** makes a newer one active, and **Roll back** goes to one that is older than the active one. A deployment with a [bundle](/concepts/bundles) also writes the resources of the bundle to the project. Both need `deployments:write`.
 
-## 7. Check Your Limits
+## 7. Check Limits, Costs and Trends
 
-Open **Usage**. **Limits of this project** shows how much of each limit is used, what remains, and when it resets. Whoever runs your Strait sets the limits. The costs under it are for owners and admins of the organization.
+Open **Usage**. **Limits** shows how much of each limit is used, what remains, and when it resets. Whoever runs your Strait sets the limits. The tabs under it are for owners and admins of the organization:
+
+- **Project costs** shows what each project spent. Set a monthly [budget](/concepts/cost-budgets) for a project, and choose whether it only notifies or rejects new runs.
+- **Anomalies** sets how far above the usual cost a day must be for a [warning](/concepts/slos).
+
+**Analytics** shows reliability, speed, volume and cost over time. It needs [ClickHouse](/concepts/clickhouse-analytics), which the stack starts with `make selfhost-analytics`.
 
 ## 8. Answer an Approval
 
 1. Open **Approvals**. It lists what waits for you; **Show** picks the others.
 2. Open an approval and read who asked and when it expires.
 3. Choose **Approve** or **Reject**, and a reason. Add a note if it helps.
-4. Send the answer.
+4. Select **Approve** or **Reject** to send the answer.
 
 Expected result: the approval shows your answer. When somebody else answered first, it shows theirs and yours is not saved.
 
@@ -121,39 +146,50 @@ For who may answer, read [Approvals](/concepts/approvals).
 
 ## 9. Configure Webhooks
 
-1. Open the project.
-2. Open **Webhooks**.
-3. Select **Create webhook**.
-4. Enter the HTTPS receiver URL.
-5. Choose event types.
-6. Store the generated signing secret.
-7. Send a test webhook.
+1. Open **Webhooks** and select **Create webhook**.
+2. Enter the HTTPS receiver URL.
+3. Choose the event types, and which kinds of runs you want to hear about.
+4. Store the generated signing secret. It is shown once.
+5. Open the webhook and select **Send test**.
 
 Expected result: your receiver gets a signed `webhook.test` payload.
 
 When a delivery failed for good, open **Deliveries** and choose **Send again** in the menu of its row.
 
+**Webhook secret of the project**, on the same page as the list, signs the calls that do not belong to a subscription. Create it or rotate it there. See [Webhooks](/concepts/webhooks).
+
 For event type details, read [Create Webhooks and Event Sources](/guides/webhooks-and-events).
 
-## 10. Operate the Project
+## 10. Use Events and Schedules
 
-The pages under **Operate** show what the role of the person allows them to read.
+| Page | What you do there |
+|---|---|
+| **Events** | Read the [events](/concepts/event-sources) that came in and what each one did. **Send event** sends one with a source or a key, and needs `events:send` |
+| **Event triggers** | Create a rule that starts a job, a pipeline or a workflow when an event of a source [matches](/concepts/event-triggers), turn it off, or delete it. Create the event source itself [with the API](/guides/webhooks-and-events#3-create-an-event-source) |
+| **Waits** | See which runs [wait](/concepts/waits) for an event, and copy the key they wait for |
+| **Schedules** | Create a [schedule](/concepts/scheduling), pause it with a reason, resume it, change it or delete it. One with the badge **From your code** goes back to what your code says at the next deploy |
+
+## 11. Operate the Project
+
+These pages show only when your role can read them.
 
 | Page | What you do there | Permission |
 |---|---|---|
 | **Workers** | See which [workers](/guides/private-workers) are connected and the runs each was sent. **Disconnect** closes the connection of one. A process that still runs can connect again | `workers:read`, `workers:write` |
 | **Environments** | Create an [environment](/concepts/environments), archive it, and add, replace or delete its secrets. A value is never shown again | `environments:read`, `environments:write`, `secrets:read`, `secrets:write` |
 | **Notifications** | Create a [channel](/concepts/notifications) for Slack, Discord, email, PagerDuty or a webhook, turn it off, and see what was sent and what failed | `notifications:read`, `notifications:write` |
+| **Log drains** (under **Monitor**) | Send the logs of finished runs to [another system](/concepts/log-drains), turn a drain off, or delete it | `log-drains:write` |
 | **Audit log** | Find [who changed what](/guides/audit-events) in the last 90 days, by person and by kind. **Export CSV** saves the entries that match. **Check the log** tells whether an entry was changed or taken out, once a minute | `audit:read` |
 
 A secret **for the environment** is one of its variables. Strait reads only `ENDPOINT_URL` of them. To send a value with each HTTP call, choose a job.
 
-## 11. Invite Members and Assign Roles
+## 12. Invite Members and Assign Roles
 
-1. Open the organization or project access settings.
-2. Invite the member by email.
-3. Assign the smallest role that lets them complete their work.
-4. Review access after they join.
+1. Open **Organization settings**, then the tab **Team**.
+2. Select **Invite member**.
+3. Enter the email and choose the role in the organization: member, admin or owner.
+4. Select **Send invitation**.
+5. After the person joins, give them a role in each project they work on, with [`PUT /v2/members/{user_id}`](/guides/rbac#assigning-a-role).
 
 Expected result: the member can see only the projects and actions allowed by the assigned role.
 
@@ -163,7 +199,7 @@ For permissions, read [Roles and Permissions](/guides/rbac).
 
 | Problem | What to do |
 |---|---|
-| API key cannot create jobs | Add `jobs:write` or use a key with the right project. |
+| API key cannot create jobs | Create a key with `jobs:write`, in the right project. |
 | HTTP job endpoint is rejected | Use public HTTPS or switch to private workers. |
 | Worker job stays queued | Confirm a worker is connected to the same queue. |
 | **Approvals** is empty for an owner of the organization | Give them a role in the project. Only project roles count for approvals. |

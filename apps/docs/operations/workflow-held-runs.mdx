@@ -32,7 +32,8 @@ Expected result: the held runs and their projects.
 ## 2. Bring the Version Back
 
 1. Deploy the code version the runs are pinned to, at the registered address or on a worker.
-2. Resume each run with `POST /v2/runs/{run_id}/resume`.
+2. Register it again, with your deploy step or a [sync](/guides/sync-endpoint). A worker whose key has `workflows:write` does this when it connects. Strait then queues every run held on that version.
+3. When nothing registers the version again, such as with a worker key without `workflows:write`, resume each run with `POST /v2/runs/{run_id}/resume`.
 
 Expected result: the runs are queued, called on their version, and `strait_workflow_runs_held` falls.
 

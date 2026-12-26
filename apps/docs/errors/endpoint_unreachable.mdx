@@ -1,0 +1,22 @@
+---
+title: "endpoint_unreachable"
+description: "Strait could not get an answer from the endpoint."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. Status 502.
+
+## What it means
+
+Strait could not get an answer from the endpoint. Nothing was registered.
+
+## When it happens
+
+- The endpoint did not answer the describe call within 15 seconds, or could not be reached.
+- It answered another error status than 401 or 403.
+- The host was still starting the new deploy.
+
+## What to do
+
+- Check that `url` is the full path of `serve()`, such as `https://app.example.com/api/strait`.
+- Wait for the deploy first: `strait sync --wait-ready 2m`.
+- Look for the error in the log of your app.

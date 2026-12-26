@@ -118,7 +118,7 @@ When an attempt fails, Strait retries it as the job says. When no further attemp
 |---|---|---|
 | Attempt timeout | `timeout_secs` on the job; a trigger can shorten it | One call to your endpoint or worker; the most is 24 hours. A timed-out attempt is retried like any other failure. |
 | Run timeout | `run_timeout_secs` on the job or the trigger | The whole run, retries and waits included. `0` means no limit; the most is 30 days. The run ends `timed_out`. |
-| Start deadline | `ttl_secs` on the trigger | How long the run may wait for its first start, counted from when it is queued. A delayed run is queued at its `scheduled_at`, or later if Strait was down then, and has the whole time from there. So does a run that waited for its job dependencies. The run ends `expired`. Defaults to the job's attempt timeout plus 60 seconds. |
+| Start deadline | `ttl_secs` on the trigger, or `run_ttl_secs` on the job | How long the run may wait for its first start, counted from when it is queued. A delayed run is queued at its `scheduled_at`, or later if Strait was down then, and has the whole time from there. So does a run that waited for its job dependencies. The run ends `expired`. When neither is set, it is the deployment's `DEFAULT_RUN_TTL_SECS`, or else the attempt timeout plus 60 seconds. |
 
 Every call carries the time it must be over in the `Strait-Deadline` header, or in `deadline` of a worker assignment. A run whose timeout passes before Strait sends the call is not sent, and ends `timed_out`.
 
@@ -180,7 +180,18 @@ Filter runs by reason with `GET /v2/runs?failure_reason=unreachable`.
 
 ### Status and State
 
-The state of a run is data, not a status. Your code saves keys and values with `POST /v2/sdk/runs/{run_id}/state` while the run works, and you read them with `GET /v2/runs/{run_id}/state`.
+The state of a run is data, not a status. Your code saves keys and values with `POST /v2/sdk/runs/{run_id}/state` while the run works, and you read them with `GET /v2/runs/{run_id}/state`. A key has at most 256 characters and a value at most 64 KB.
+
+### Other Data a Run Can Save
+
+Your code calls these routes with the run token, under `/v2/sdk/runs/{run_id}`:
+
+| Route | What it saves |
+|---|---|
+| `POST /checkpoints` | How far the work got, in `state`. The next attempt gets the last one in the `X-Last-Checkpoint` header, unless it is over 64 KB. Read them with `GET /v2/runs/{run_id}/checkpoints`. |
+| `POST /outputs` | A named result: `output_key`, `value`, and a JSON Schema in `schema` when Strait should check it. |
+| `POST /progress` | `percent` from 0 to 100 and a `message`, with an optional `step` and `eta_secs`. Live [streams](/concepts/real-time) show it. |
+| `POST /memory/{memory_key}` | A value that belongs to the job, not to the run, so later runs of the job can read it with `GET`. A value is at most 1 MiB, and all values of a job 10 MiB. Set `ttl_secs` to let it expire. |
 
 ## Trigger a Run
 
@@ -331,7 +342,7 @@ A dead letter that was replayed leaves the list.
 
 ### Hidden Dead Letters
 
-A project and a job keep a limited number of dead letters for a limited time. Over a limit, Strait hides the oldest ones. A hidden run answers `404` on every route, as if it did not exist, and no run list, export or wait shows it. A pipeline run still lists the step that ran it, without the output and the error. The error of the pipeline run itself stays, and it can be the one its failed step gave.
+A project and a job keep a limited number of dead letters for a limited time. Over a limit, Strait hides the oldest ones. Unless the deployment changes it, a job keeps 1,000 (`DLQ_MAX_PER_JOB`) and a project 10,000 (`DLQ_MAX_PER_PROJECT`). A hidden run answers `404` on every route, as if it did not exist, and no run list, export or wait shows it. A pipeline run still lists the step that ran it, without the output and the error. The error of the pipeline run itself stays, and it can be the one its failed step gave.
 
 `GET /v2/dead-letters` still shows hidden runs to a caller with `dead-letters:replay`. That caller brings one back with `unhide`, and can then read and replay it. A caller with `dead-letters:purge` can delete it as it is.
 

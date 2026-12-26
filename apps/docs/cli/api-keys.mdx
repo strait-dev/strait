@@ -6,7 +6,7 @@ icon: "key"
 
 The CLI has no command group for API keys. Create and manage keys in one of three ways:
 
-- **In the dashboard**, under **Settings**, **API keys**. This is the usual way: see [Create an API Key](/guides/project-setup#2-create-an-api-key).
+- **In the dashboard**, under **Organization settings**, in the tab **API keys**. This is the usual way: see [Create an API Key](/guides/project-setup#2-create-an-api-key).
 - **With the REST API**: see [API Keys](/guides/authentication#api-keys).
 - **With `strait api`**, which calls the same REST API from the CLI. The commands are on this page.
 
@@ -30,7 +30,21 @@ For the last two, the key you call with needs the permission `api-keys:manage`.
 
 It cannot manage API keys, roles or project settings, and it cannot purge dead letters. For the commands below, use a key that has `api-keys:manage`.
 
+### The routes behind a sign-in
+
+`strait login` uses three routes. Use them to build a sign-in of your own:
+
+| Route | What it does | Permission |
+|---|---|---|
+| `POST /v2/device-codes` | Answers a `device_code` for your program, and a `user_code` that a person approves in the dashboard. Both end after 15 minutes. | none |
+| `POST /v2/device-codes/approve` | Approves a `user_code` and makes the key. The caller must hold every permission that the key gets. | `api-keys:manage` |
+| `POST /v2/device-codes/token` | Takes the `device_code` and `"grant_type": "device_code"`. Answers the `api_key` once. | none |
+
+Ask for the token every `interval` seconds. Until a person approves the code, the answer is `400` with `{"error": "authorization_pending"}`. After its end it is `expired_token`.
+
 ## Create a key for CI
+
+A key can give only permissions that it has itself. So the key you call with needs `api-keys:manage` and also every permission in `scopes`, here `deployments:write` and `deployments:read`. Without one of them the answer is `403`. If you have no such key, make one with the instance route, as [Deploy from CI](/guides/deploy-from-ci#2-create-the-key) shows.
 
 ```bash
 strait api call create-api-key \
@@ -101,6 +115,7 @@ The key stops working at once, and you cannot undo it. The command does not ask 
 
 ## Related
 
+- [Deploy from CI](/guides/deploy-from-ci)
 - [CLI Overview](/cli/overview)
 - [Authentication](/guides/authentication)
 - [Roles and Permissions](/guides/rbac)

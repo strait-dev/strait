@@ -97,7 +97,7 @@ A bundle holds at most 1,000 resources and 1 MiB, and the request body has the l
 
 ## Deploy a bundle
 
-A deployment can carry a bundle, so that a promote changes the configuration of the project and a rollback changes it back.
+A [deployment](/concepts/deployments) can carry a bundle, so that a promote changes the configuration of the project and a rollback changes it back.
 
 ```bash
 curl -X POST http://localhost:8080/v2/deployments \

@@ -13,7 +13,7 @@ The call is not one `serve()` can read.
 
 - A `Strait-Deadline` that is not an RFC 3339 time.
 - A call whose `X-Run-Id` starts with `dsc_` without `X-Strait-Call: describe`, or a describe call with another body than `{"type":"describe"}`.
-- A body that is not a call.
+- A body that is not a call. A workflow call is then refused with `invalid_call` in the header `Strait-Refusal`, and Strait does not try it again.
 
 ## What to do
 

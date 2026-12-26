@@ -56,14 +56,16 @@ curl http://localhost:8080/health -H "X-Internal-Secret: $INTERNAL_SECRET"
     "database": "up",
     "redis": "up",
     "worker_pool": "up",
-    "queue_depth": "up"
+    "queue_depth": "up",
+    "audit_emit_health": "up",
+    "audit_dml_guard": "up"
   }
 }
 ```
 
 ## Readiness: `/health/ready`
 
-`/health/ready` answers a different question: should this instance receive traffic right now? It returns `200` when the instance is ready and `503 Service Unavailable` when a critical dependency is down, or when the node has no sample younger than two sampling periods. Point your load balancer and your Kubernetes readiness probe here.
+`/health/ready` answers a different question: should this instance receive traffic right now? It returns `200` when the instance is ready and `503 Service Unavailable` when a critical dependency is down, or when the newest sample of the node is too old: more than twice `HEALTH_SAMPLE_INTERVAL` plus `HEALTH_CHECK_TIMEOUT`, 8 seconds with the defaults. The internal view then shows one component, `health_sampler`, as `down`. Point your load balancer and your Kubernetes readiness probe here.
 
 ```bash
 curl http://localhost:8080/health/ready
@@ -92,7 +94,9 @@ With the internal secret, `/health/ready` returns the full component inventory, 
     { "name": "database", "status": "up", "latency_ms": 2 },
     { "name": "redis", "status": "down", "latency_ms": 500, "error": "redis ping failed: context deadline exceeded" },
     { "name": "worker_pool", "status": "up", "latency_ms": 0 },
-    { "name": "queue_depth", "status": "up", "latency_ms": 3 }
+    { "name": "queue_depth", "status": "up", "latency_ms": 3 },
+    { "name": "audit_emit_health", "status": "up", "latency_ms": 1 },
+    { "name": "audit_dml_guard", "status": "up", "latency_ms": 0 }
   ]
 }
 ```
@@ -159,7 +163,7 @@ Set the platform's kill timeout to at least 35 seconds more than `WORKER_DRAIN_T
 
 A load balancer in front of a gateway has a timeout of its own for a target that leaves. Set it to at least `WORKER_DRAIN_TIMEOUT` too, or it cuts the streams while calls finish.
 
-Keep the internal secret off your probes. The minimal public body is all a probe needs, and it keeps subsystem detail out of logs that scrape probe responses.
+Keep the internal secret off your probes. The minimal public body is all a probe needs, and it keeps subsystem detail out of logs that scrape probe responses. A wrong secret counts as a failed sign-in of its address, and after too many of them the endpoint answers `429`, which fails the probe.
 
 ## Related
 

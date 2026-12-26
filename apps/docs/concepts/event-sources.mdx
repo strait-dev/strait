@@ -153,7 +153,7 @@ The optional `schema` of a source stores a JSON Schema that describes its payloa
 
 ### Signatures
 
-When the sender signs its events, set `signature_algorithm` on the source, with `signature_header` and `signature_secret`. The three go together: a create or a change with only some of them is refused. Strait then answers `401` to an event whose signature is missing, wrong or used before.
+When the sender signs its events, set `signature_algorithm` on the source, with `signature_header` and `signature_secret`. The three go together: a create or a change with only some of them is refused. The algorithm is `hmac-sha256`, `github-sha256` or `stripe-v1`. Strait then answers `401` to an event whose signature is missing, wrong or used before.
 
 ## End-to-End Example
 

@@ -37,7 +37,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions" \
 | Field | Meaning |
 | :--- | :--- |
 | `webhook_url` | Where to send. Use `https`. |
-| `event_types` | The [event types](#event-types) to send. At least one. |
+| `event_types` | The [event types](#event-types) to send. At least one. Name each type: `*` is refused with `400`. |
 | `kinds` | Only runs of these kinds: `job`, `pipeline`, `workflow`. Left out or empty means all. |
 | `top_level_only` | `true` leaves out runs that another run started, such as the steps of a pipeline and child runs. The default is `false`. |
 | `enabled` | Whether the subscription is on. The default is `true`. |
@@ -129,11 +129,11 @@ When you delete a subscription, Strait cancels its deliveries that are still wai
 | `undo.failed` | The undo of a pipeline run ends and at least one undo job failed. |
 | `slo.budget_warning` | A job's success rate [objective](/concepts/slos) has under 20% of its error budget left. |
 | `approval.requested` | An [approval](/concepts/approvals) starts to wait for an answer. |
-| `approval.escalated` | An approval reached the people of its escalation list, who may now answer it too. |
 | `approval.approved` | An approval is approved. `reason_code` is `auto_approved_on_timeout` when no person did it. |
 | `approval.rejected` | An approval is rejected. |
 | `approval.expired` | Nobody answered an approval in time. |
 | `approval.canceled` | The run of an approval ended before anybody answered. |
+| `approval.escalated` | Accepted in a subscription, but not sent today: an approval step of a pipeline has no escalation list. |
 | `cleanup.failed` | A [cleanup run](/concepts/workflow-lifecycle#cleanup) of a workflow ended `failed`, `dead_letter`, or `timed_out`, so a cleanup was left undone. |
 
 A subscription must name at least one of these types. Any other value is rejected with `400`, and an empty list with `422`.

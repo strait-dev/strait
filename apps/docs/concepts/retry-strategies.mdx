@@ -71,7 +71,7 @@ It is not a [run timeout](/concepts/runs#timeouts): it never interrupts an attem
 }
 ```
 
-A retry that is due outside the window waits until it opens. The first attempt of a run is not held back; use the job's execution window for that. When the clocks change, the window follows the local time.
+A retry that is due outside the window waits until it opens. The first attempt of a run is not held back; use the job's [run window](/concepts/scheduling#run-windows) for that. When the clocks change, the window follows the local time.
 
 Retries that waited for the window all become due when it opens. Limit them with `max_concurrency` or a rate limit if your service cannot take them together.
 
@@ -121,7 +121,7 @@ A connected worker sends the same fields in [`declared_error`](/reference/worker
 Set `max_attempts` to control how many attempts a run may make. A trigger can set `max_attempts` for one run. A run keeps the attempt budget it was created with, so editing the job does not change runs that already exist.
 
 <Note>
-A pipeline step that sets its own backoff (see below) overrides the job's delays for that step's runs.
+A pipeline step always uses its own backoff (see below), `exponential` when it sets none. The `backoff` and `delays_secs` of the job do not apply to that step's runs.
 </Note>
 
 ### Pipeline step level
@@ -131,9 +131,9 @@ A pipeline step can override retry behavior for that step's runs:
 | Field | Description |
 | :--- | :--- |
 | `retry_max_attempts` | Maximum attempts for this step. `0`, or leaving it out, keeps the job's `max_attempts`; a negative value or a value above `100` (the bound of `max_attempts`) is refused with `400`. |
-| `retry_backoff` | `exponential` or `fixed`. |
-| `retry_initial_delay_secs` | Initial delay (and the constant delay for `fixed`). |
-| `retry_max_delay_secs` | Cap on the delay for `exponential`. |
+| `retry_backoff` | `exponential` (the default) or `fixed`. |
+| `retry_initial_delay_secs` | Initial delay (and the constant delay for `fixed`). Left out, it is the job's. |
+| `retry_max_delay_secs` | Cap on the delay for `exponential`. Left out, it is the job's. |
 
 ```json
 {
@@ -147,7 +147,7 @@ A pipeline step can override retry behavior for that step's runs:
 
 ## Circuit Breakers
 
-When an endpoint fails repeatedly, Strait can pause dispatches to that endpoint for a short period. Runs are retried later instead of continuing to hit an unhealthy service.
+When an endpoint fails repeatedly, Strait pauses dispatches to that endpoint for a short period: after 5 failures in a row, for 1 minute. Runs are retried later instead of continuing to hit an unhealthy service.
 
 | State | What happens |
 | :--- | :--- |
@@ -157,11 +157,11 @@ When an endpoint fails repeatedly, Strait can pause dispatches to that endpoint 
 
 Circuit breakers are useful when a dependency is down and repeated calls would only create more failures.
 
-While the circuit is open or the endpoint's health score is below the unhealthy threshold, runs for it are held: they stay `queued` with the reason in `error`, use no attempt, and are not called. They wait as long as the outage lasts and are never moved to `dead_letter` for waiting. A run that has not started yet still expires at its start deadline (`expires_at`).
+While the circuit is open or the endpoint's health score is below 30, runs for it are held: they stay `queued` with the reason in `error`, use no attempt, and are not called. They wait as long as the outage lasts and are never moved to `dead_letter` for waiting. A run that has not started yet still expires at its start deadline (`expires_at`).
 
 About once a minute Strait lets one held run through as a probe. A probe is a real call, so a failed one uses an attempt of that run; the run with the fewest attempts goes first. When a call succeeds, the held runs are released, within the job's concurrency limits. An endpoint that was unhealthy first runs at a reduced rate, and its score recovers as calls succeed.
 
-A run that cannot be called because the job is at its concurrency capacity is snoozed instead: it shows `waiting` with the wake time in `next_retry_at`, uses no attempt, and returns to the queue at that time. The same happens for a setup error that may pass, and a run snoozed for one more than `MAX_SNOOZE_COUNT` times (50 by default) ends `dead_letter` with `system_error`.
+A run that cannot be called because the job is at its concurrency capacity is snoozed instead: it shows `waiting` with the wake time in `next_retry_at`, uses no attempt, and returns to the queue at that time. This can go on for as long as the job is full. A setup error that may pass snoozes the run too, but a run snoozed for one more than `MAX_SNOOZE_COUNT` times (50 by default) ends `dead_letter` with `system_error`.
 
 A failure that happens before a request is sent, such as Strait failing to load a secret, does not count against the endpoint.
 
@@ -184,7 +184,7 @@ Strait calls the fallback after the primary fails with a timeout, a connection e
 
 `dead_letter` holds runs that exhausted all retries. Inspect the failure and replay the run after the issue is fixed.
 
-Some runs should not keep retrying. A malformed payload, missing customer record, or unsupported state can fail the same way every time. Set `poison_pill_threshold` to move repeated identical failures to `dead_letter` early instead of running through the full retry budget:
+Some runs should not keep retrying. A malformed payload, missing customer record, or unsupported state can fail the same way every time. Set `poison_pill_threshold` to move repeated identical failures to `dead_letter` early instead of running through the full retry budget. It is off by default:
 
 ```json
 {

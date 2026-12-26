@@ -17,8 +17,8 @@ type AuditDeadletterCounter interface {
 // exhausting in-memory retries; any row is a compliance signal and
 // oncall should investigate.
 //
-// Alerting rules for this probe live in strait-dev/infra RUNBOOK.md
-// under the audit-emit-health section. The health endpoint reports
+// The alerting rules for this probe live in
+// monitoring/grafana/audit-alerts.yaml. The health endpoint reports
 // degraded (not down) on a non-empty deadletter, so ops can page
 // without taking the service out.
 func NewAuditProbe(store AuditDeadletterCounter) Checker {

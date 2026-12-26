@@ -92,7 +92,8 @@ This is infrastructure configuration for the operator of the Strait server.
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `AUDIT_SIEM_ENDPOINT` | _(disabled)_ | HTTP(S) URL to POST batched events to. |
+| `AUDIT_SIEM_ENDPOINT` | _(disabled)_ | HTTP(S) URL to POST batched events to. It cannot contain a user name or a password. |
+| `AUDIT_SIEM_AUTH_TOKEN` | _(none)_ | Token that Strait sends to the endpoint. Required when the endpoint is set. |
 | `AUDIT_SIEM_BATCH_SIZE` | `100` | Events per batch. |
 | `AUDIT_SIEM_FLUSH_INTERVAL` | `10s` | Max time between flushes. |
 
@@ -122,6 +123,7 @@ The events of a deleted project are not removed by retention.
 | `INTERNAL_SECRET` | _(required)_ | Base secret used to derive the audit signing keys. |
 | `AUDIT_RETENTION_DEFAULT_DAYS` | `365` | Shortest retention window in days: `0` (keep forever) or at least `365`. |
 | `AUDIT_SIEM_ENDPOINT` | _(disabled)_ | SIEM forwarding target URL. |
+| `AUDIT_SIEM_AUTH_TOKEN` | _(none)_ | Token for the SIEM endpoint. Required when it is set. |
 | `AUDIT_SIEM_BATCH_SIZE` | `100` | Events per SIEM batch. |
 | `AUDIT_SIEM_FLUSH_INTERVAL` | `10s` | Max interval between SIEM flushes. |
 

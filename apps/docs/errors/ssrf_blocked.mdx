@@ -1,0 +1,20 @@
+---
+title: "ssrf_blocked"
+description: "The address of a sync is one Strait may not call."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. Status 422.
+
+## What it means
+
+The address of a sync is one Strait may not call. Nothing was registered.
+
+## When it happens
+
+- The `url` of a sync is a private or local address. `field` is `url`.
+- The endpoint answers with the URL of its build, and that is such an address.
+
+## What to do
+
+- Sync the public address where `serve()` answers.
+- When the URL of the build is at fault, set the `url` option of [`serve()`](/sdks/configuration#serve-options).

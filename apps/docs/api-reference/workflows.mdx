@@ -79,6 +79,8 @@ Rules:
 
 A [private worker](/guides/private-workers) registers its workflows when it connects, instead of calling this route.
 
+To have Strait ask your endpoint what it runs, call `POST /v2/endpoints/sync` with its `url` and `environment`. It registers the workflows, the jobs and their schedules in one call. See [Sync an endpoint](/guides/sync-endpoint).
+
 ## Manage Workflows
 
 | Operation | Method and path | Permission |

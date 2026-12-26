@@ -201,9 +201,7 @@ jobs:
       # vnd.docker.reference.type=attestation-manifest which `docker buildx
       # imagetools inspect` below already validates. They are NOT stored in
       # cosign's attestation format, so `cosign verify-attestation` cannot
-      # read them. The Kyverno policy in strait-dev/infra only verifies
-      # image signatures, not attestation predicates, so the recursive
-      # cosign verify above is the full gate we need.
+      # read them. The recursive cosign verify above covers the image signatures.
 
       - name: Tag the scanned and signed image
         env:

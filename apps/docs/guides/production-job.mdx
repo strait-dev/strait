@@ -37,8 +37,8 @@ Return:
 | Endpoint result | What Strait does |
 |---|---|
 | `2xx` | Marks the run `completed`. |
-| `408`, `429`, or `5xx` | Retries if attempts remain. |
-| Other `4xx` | Ends the run without another attempt. |
+| `408`, `425`, `429`, or `5xx` | Retries if attempts remain. |
+| Other `4xx`, or a redirect | Ends the run without another attempt. |
 | Timeout | Retries if attempts remain, and otherwise moves the run to `dead_letter`. |
 
 Make the endpoint idempotent by `Strait-Idempotency-Key` or by a business key in the payload. Strait may retry after network failures.

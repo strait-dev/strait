@@ -178,7 +178,7 @@ A fire that fails for another reason, such as a database that does not answer, i
 
 ## Delayed Runs
 
-Set `scheduled_at` when you trigger a job to create one run for a later time. No schedule is made.
+Set `scheduled_at` when you trigger a job to create one run for a later time. No schedule is made. The time must be in the future, at most 30 days ahead.
 
 ```bash
 curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
@@ -189,7 +189,7 @@ curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
       "to": "customer@example.com",
       "template": "trial-ending"
     },
-    "scheduled_at": "2027-05-08T14:00:00Z"
+    "scheduled_at": "2027-01-08T14:00:00Z"
   }'
 ```
 

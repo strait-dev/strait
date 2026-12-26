@@ -4,7 +4,7 @@ description: "Find and move workflow runs that made no progress for 15 minutes."
 icon: "hourglass"
 ---
 
-Use this runbook when `StraitWorkflowRunsStuck` fires: at least one open [workflow](/concepts/durable-workflows) run made no progress for 15 minutes. The alert names the `reason`.
+Use this runbook when `StraitWorkflowRunsStuck` fires: at least one open [workflow](/concepts/durable-workflows) run has been more than 15 minutes past the time it should have moved, for 10 minutes. A run that sleeps or waits for an event is not stuck before its due time. The alert names the `reason`.
 
 | Reason | What it means |
 |---|---|
@@ -36,9 +36,9 @@ Expected result: the runs behind the alert, with their project.
 ## 2. Check the Reason
 
 1. `queued`: check that an engine runs and holds the queue, as in [Queue Backlog](/operations/queue-backlog). A run of a workflow served by a [private worker](/guides/private-workers) stays queued while no worker that serves its code version is connected.
-2. `lease`: the lease sweep should take the run back within a minute. When it does not, check [Background Task Failures](/operations/background-task-failures) for the lease sweep.
+2. `lease`: the lease sweep should take the run back within a minute. When it does not, check that the `reaper` loop has a holder in [Leader Gap](/operations/leader-gap), and that it did not fail in [Background Task Failures](/operations/background-task-failures).
 3. `no_wait`: a wait closed without moving the run. Read the run's events with `GET /v2/runs/{run_id}/events` and keep the run id for a bug report.
-4. `overdue_wait`: the timer that resolves the wait did not fire. Check that the timer loop runs, in [Background Task Failures](/operations/background-task-failures).
+4. `overdue_wait`: the timer that resolves the wait did not fire. Check that the `timers` loop has a holder in [Leader Gap](/operations/leader-gap).
 
 Expected result: one cause for each reason.
 

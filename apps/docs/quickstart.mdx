@@ -33,7 +33,7 @@ You need Docker, Node.js 22 or later, and the [Strait CLI](/cli/overview#install
    strait trigger hello --input '{"name":"Ada"}' --wait
    ```
 
-   The command prints the run with the status `completed` and its result.
+   The command prints the run with the status `completed` and its result. If you signed in to another server before, or set `STRAIT_API_KEY` or `STRAIT_SERVER`, the CLI uses that server and not the local one.
 
 4. See the steps that Strait saved. Use the id of the run from step 3:
 

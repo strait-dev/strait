@@ -59,6 +59,7 @@ Any page is also Markdown: add `.md` to its address.
 - [Dispatch Modes](https://docs.strait.dev/concepts/execution-modes): Choose how Strait runs your jobs: call your HTTP endpoint or dispatch to a connected worker.
 - [SDK Integration](https://docs.strait.dev/guides/sdk-integration): Mount serve() on every host, keep the raw body and headers intact, run workers in Kubernetes, and move from earlier versions of the SDK.
 - [Sync an endpoint](https://docs.strait.dev/guides/sync-endpoint): Tell Strait which code is live at your serve() endpoint after your host deploys it, with one call from CI.
+- [Deploy from CI](https://docs.strait.dev/guides/deploy-from-ci): Run strait sync in GitHub Actions after your host deploys, so Strait knows which code is live.
 - [Run Private Workers](https://docs.strait.dev/guides/private-workers): Use worker mode when Strait cannot call your service directly.
 
 ## Runs and Reliability
@@ -71,6 +72,7 @@ Any page is also Markdown: add `.md` to its address.
 - [Adaptive Concurrency](https://docs.strait.dev/concepts/adaptive-concurrency): Let Strait adjust execution capacity to the queue and the database.
 - [Large Values](https://docs.strait.dev/concepts/large-values): Send payloads and results of up to 10 MB between runs through object storage.
 - [Cost Budgets](https://docs.strait.dev/concepts/cost-budgets): Cap what an organization, a project, or a job spends per run, per day, or per month, and choose what happens when the cap is reached.
+- [Usage and Limits](https://docs.strait.dev/concepts/usage-and-limits): What Strait counts for each project, the limits that whoever runs it can set, and what happens when a project reaches one.
 - [SLOs and Anomaly Detection](https://docs.strait.dev/concepts/slos): Evaluate job reliability objectives and detect cost and job anomalies automatically.
 - [Debug Bundles](https://docs.strait.dev/concepts/debug-bundles): Collect detailed execution data for a run to troubleshoot failures.
 
@@ -88,6 +90,7 @@ Any page is also Markdown: add `.md` to its address.
 - [Projects](https://docs.strait.dev/concepts/projects): Organize your jobs, pipelines, and settings into isolated projects.
 - [Environments](https://docs.strait.dev/concepts/environments): Run the same job against different endpoints: staging vs production, or US vs EU.
 - [Bundles](https://docs.strait.dev/concepts/bundles): Keep the configuration of a project in one file, check what it would change, and apply it all or nothing.
+- [Deployments](https://docs.strait.dev/concepts/deployments): Record each build you ship to an environment, choose which one is active, and go back to an earlier one.
 - [Authentication](https://docs.strait.dev/guides/authentication): How applications, people, runs and whoever runs the instance sign in to the API.
 - [Roles and Permissions](https://docs.strait.dev/guides/rbac): Decide what people and API keys may do, with roles, permissions and policies.
 - [Security](https://docs.strait.dev/guides/security): How Strait protects endpoints, requests, and access.
@@ -124,6 +127,7 @@ Any page is also Markdown: add `.md` to its address.
 - [Full Database Pool](https://docs.strait.dev/operations/database-pool-full): Handle requests that Strait refuses quickly with a 429 because a database connection pool is full.
 - [Database Failover](https://docs.strait.dev/operations/database-failover): Promote a PostgreSQL standby when the primary is lost, and check that Strait reconnected and lost no accepted run.
 - [Leader Gap](https://docs.strait.dev/operations/leader-gap): Find out why a background loop such as schedules, timers or the event relay has no process running it, and bring it back.
+- [Audit Alerts](https://docs.strait.dev/operations/audit-alerts): Respond when audit events wait in the dead-letter table, the audit queue is full, a SIEM gets no copies, or the audit chain does not verify.
 - [Background Task Failures](https://docs.strait.dev/operations/background-task-failures): Find the background task that panicked, lost an error or does not stop, and bring its work back.
 - [Gateway Deploy](https://docs.strait.dev/operations/gateway-deploy): Restart or replace gateways one at a time while your workers stay connected and their calls finish.
 - [Live Updates Outage](https://docs.strait.dev/operations/live-updates-outage): Diagnose Redis and event relay failures that affect live updates, SSE, webhooks, and worker signalling.
@@ -172,6 +176,7 @@ Any page is also Markdown: add `.md` to its address.
 - [Protocol Compatibility](https://docs.strait.dev/reference/protocol-compat): Which worker protocol versions Strait accepts, and which SDK releases speak them.
 - [Workflow Protocol](https://docs.strait.dev/reference/workflow-protocol): The messages between Strait and the code of a workflow: the signed call, the journal, step saves, step types, outcomes and error codes.
 - [Workflow Limits](https://docs.strait.dev/reference/workflow-limits): The size, count and time limits of workflows: values, steps, branches, waits, calls, saves and registration.
+- [Alert Reference](https://docs.strait.dev/reference/alerts): Every Prometheus alert that Strait ships, when it fires, how urgent it is, and what to do.
 - [Glossary](https://docs.strait.dev/glossary): Core Strait terms in one place, each linked to a deeper explanation.
 - [FAQ](https://docs.strait.dev/faq): Common questions about what Strait is, which kind of work to use, and how to run it.
 
@@ -192,9 +197,10 @@ Any page is also Markdown: add `.md` to its address.
 - [Webhooks API](https://docs.strait.dev/api-reference/webhooks): Common API operations for webhook subscriptions, tests, rotation, and delivery replay.
 - [Events API](https://docs.strait.dev/api-reference/event-sources): Send events, manage event sources and event triggers, and follow the runs that wait.
 - [Workflows API](https://docs.strait.dev/api-reference/workflows): Register, list, read, trigger, turn off and archive workflows.
+- [Pipelines API](https://docs.strait.dev/api-reference/pipelines): Common API operations for creating, checking, triggering, versioning and simulating pipelines.
 - [Workers API](https://docs.strait.dev/api-reference/workers): Create a job for private workers, and list, inspect and disconnect the workers of a project.
 - [Projects API](https://docs.strait.dev/api-reference/projects): Create, list, rename and delete projects, and read and change the settings of one.
-- [Usage API](https://docs.strait.dev/api-reference/usage): Read a project's usage meters and limit standing, and handle the limit errors, headers, and 429 and 503 responses.
+- [Usage API](https://docs.strait.dev/api-reference/usage): Read a project's usage meters, limit standing and analytics, and handle the limit errors, headers, and 429 and 503 responses.
 - [Instance API](https://docs.strait.dev/api-reference/admin-ops): The routes for whoever runs the installation: make the first API key, suspend a project, pause deliveries, and keep the members of organizations.
 - [Generated API Fields](https://docs.strait.dev/api-reference/generated-fields): Request body field tables generated from the runtime OpenAPI schema.
 

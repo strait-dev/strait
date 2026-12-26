@@ -20,9 +20,8 @@ import (
 	"strait/internal/telemetry"
 )
 
-// Alerting rules for this subsystem live in strait-dev/infra RUNBOOK.md
-// §audit-emit-health. The in-code health probe that feeds those alerts
-// is in internal/health/audit_probe.go.
+// Alerting rules for this subsystem live in monitoring/grafana/audit-alerts.yaml.
+// The in-code health probe that feeds those alerts is in internal/health/audit_probe.go.
 
 // Audit events that do not join their request's transaction go through one group
 // committer: a single goroutine that appends whatever waits in its queue to the

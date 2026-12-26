@@ -143,6 +143,7 @@ groups:
           severity: warning
         annotations:
           summary: Strait cache is failing open
+          runbook_url: https://docs.strait.dev/operations/live-updates-outage
           description: |
             Cache operations have been falling back to local cache or
             PostgreSQL for 5 minutes. Check Redis health, cachebus
@@ -157,6 +158,7 @@ groups:
           severity: warning
         annotations:
           summary: Strait cachebus lag is high
+          runbook_url: https://docs.strait.dev/operations/live-updates-outage
           description: |
             Cachebus receive lag p95 is above 1 second. Cross-replica L1
             invalidation may be delayed, although versioned Redis CAS still
@@ -642,7 +644,7 @@ groups:
           description: |
             At least one undo job of a pipeline run failed all its attempts,
             so the work of its step is still there. Read the undo steps of
-            the run (compensation-plan) and reverse that work by hand.
+            the run (undo-plan) and reverse that work by hand.
 
       - alert: StraitPipelineDeadLetter
         expr: sum by (kind) (increase(strait_pipeline_dead_letters_total[15m])) > 0

@@ -1,0 +1,141 @@
+---
+title: "Audit Alerts"
+description: "Respond when audit events wait in the dead-letter table, the audit queue is full, a SIEM gets no copies, or the audit chain does not verify."
+icon: "scroll-text"
+---
+
+Use this runbook when one of these alerts fires. They are in `grafana/audit-alerts.yaml`, a rule file of its own that Prometheus must load too.
+
+| Alert | Severity | Meaning | Go to |
+|---|---|---|---|
+| `AuditChainVerificationFailed` | critical | A check of a project's audit chain did not pass in the last 5 minutes. | [Step 1](#1-if-the-chain-did-not-verify) |
+| `AuditDLQRising` | warning | For 15 minutes, audit events have gone to the dead-letter table. | [Step 2](#2-if-events-go-to-the-dead-letter-table) |
+| `AuditDrainerSaturated` | warning | The queue of audit events in a process has been more than 90 percent full for 5 minutes. | [Step 3](#3-if-the-audit-queue-is-full) |
+| `AuditSIEMForwardFailing` | warning | Strait stopped sending copies to your SIEM for a moment, because it did not take them. | [Step 4](#4-if-the-siem-gets-no-copies) |
+
+For an entry that is lost for good, see [A lost audit entry](/operations/crash-data-loss#a-lost-audit-entry).
+
+## Prerequisites
+
+- Metrics and logs of every Strait process
+- Read access to the database
+- `INTERNAL_SECRET`, to read and replay dead letters
+
+## 1. If the Chain Did Not Verify
+
+The alert counts checks that someone asked for with `GET /v2/audit-events/verify`. Strait does not check the chain by itself. Read the `reason`:
+
+```promql
+sum by (reason) (increase(strait_audit_chain_verify_failed_total[15m]))
+```
+
+| `reason` | Meaning |
+|---|---|
+| `verifier_error` | The check could not finish. It says nothing about the chain. |
+| `chain_broken` | The check finished, and the stored entries are wrong. |
+
+**`verifier_error`**: search the API log for `failed to verify audit chain`. The line has the `project_id` and the `error`. Fix the database, or give the server back the secret or encryption key it needs to read the signing key of the project. Then check again.
+
+**`chain_broken`**: treat it as a security incident.
+
+1. Find the project. A check that finished leaves an `audit.chain_verified` event in the audit log of its project, with `valid` in its details.
+2. Check again with an API key of that project that has `audit:read`, and save the answer. Do not add `incremental=true`.
+
+    ```bash
+    curl -sS "$STRAIT_BASE_URL/v2/audit-events/verify" \
+      -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+    ```
+
+3. Read `error` and `broken_at_id`:
+
+    | `error` starts with | What was found |
+    |---|---|
+    | `entry hash mismatch`, `signature mismatch` | An entry was changed, or was not signed by this project's key. |
+    | `chain gap`, `chain broken`, `chain fork` | An entry was removed, added or moved. |
+    | `chain ends at` | Entries were removed from the end, or added there. |
+    | `retention anchor` | The mark that retention left at the start of the chain was changed. |
+
+4. Keep the evidence before anything else: [export](/guides/audit-events#exporting) the events of the project and take a [backup](/guides/self-host-backup-restore) of the database.
+5. Find who could write to the database at that time. The application role cannot change audit entries, unless the check `audit_dml_guard` of [readiness](/operations/health-readiness#critical-and-non-critical-checks) says so.
+
+Do not edit the entries to make the chain verify. If you restored the database from a backup, compare the chain with an export from before the restore.
+
+Expected result: you know the project, the reason, and for a broken chain the entry where it breaks.
+
+## 2. If Events Go to the Dead-Letter Table
+
+An event goes to `audit_events_deadletter` when the audit log refused it on every try. It is not lost: Strait writes it again by itself.
+
+```sql
+SELECT project_id, action, last_error, attempt_count, count(*), min(queued_at) AS oldest
+FROM audit_events_deadletter
+GROUP BY project_id, action, last_error, attempt_count
+ORDER BY count(*) DESC
+LIMIT 50;
+```
+
+1. Read `last_error` and fix its cause. An error about time or connections is the database: see [Database Saturation](/operations/database-saturation).
+2. Watch the retries. `strait_audit_reclaimer_success_total` should grow. `strait_audit_reclaimer_failed_total` has the `reason` of the ones that failed.
+3. Look at the rows whose `attempt_count` reached `AUDIT_DLQ_MAX_RECLAIM_ATTEMPTS`, 10 by default. Strait leaves those to you. Once the cause is fixed, list and replay them for each project:
+
+    ```bash
+    curl -sS "$STRAIT_BASE_URL/v2/instance/audit-dead-letters?limit=50" \
+      -H "X-Internal-Secret: $INTERNAL_SECRET" \
+      -H "X-Project-Id: $PROJECT_ID" | jq
+
+    curl -sS -X POST \
+      "$STRAIT_BASE_URL/v2/instance/audit-dead-letters/$AUDIT_DEAD_LETTER_ID/replay" \
+      -H "X-Internal-Secret: $INTERNAL_SECRET" \
+      -H "X-Project-Id: $PROJECT_ID"
+    ```
+
+<Warning>
+A dead letter older than `AUDIT_DLQ_MAX_AGE_DAYS`, 30 days by default, is deleted, and its event is then lost. Replay it before that, or raise the setting while you look for the cause.
+</Warning>
+
+Expected result: the table is empty, and the `audit_emit_health` check is `up`.
+
+## 3. If the Audit Queue Is Full
+
+Audit events wait in memory for one writer. When the queue is more than three quarters full, a request that makes an event waits up to 5 seconds for it to be written. When it is full, the request waits for room, so the API gets slow.
+
+1. Do not kill or restart the process. It holds the events in memory, and a killed process loses them.
+2. Check the database first: is it reachable, and how long do writes take? Follow [Database Failover](/operations/database-failover) or [Database Saturation](/operations/database-saturation). The queue empties by itself once writes work again.
+3. If the database is healthy, more events arrive than one writer can store. Add `api` processes, since each has a queue and a writer of its own, or find the caller that sends the burst. A larger `AUDIT_ASYNC_BUFFER_SIZE` only helps with short bursts, and more events are then lost if the process is killed.
+
+Expected result: `strait_audit_drainer_queue_depth` goes back to near zero, and `strait_audit_events_backpressure_total` stops growing.
+
+## 4. If the SIEM Gets No Copies
+
+After 5 batches in a row that failed, Strait sends nothing to `AUDIT_SIEM_ENDPOINT` for 30 seconds, and then tries one batch. The audit log is not affected, but the copies of the failed batches are not sent again.
+
+```promql
+sum by (reason) (increase(strait_audit_siem_failed_total[15m]))
+```
+
+| `reason` | What to do |
+|---|---|
+| `network_error` | Check the address, DNS, TLS and the firewall between the `engine` processes and the SIEM. |
+| `siem_5xx_exhausted` | The SIEM answered with a server error three times. Look at the SIEM. |
+| `circuit_open` | A batch that was dropped while Strait waited. Look for the first reason beside it. |
+| `siem_4xx` | The SIEM refused the batch. Check `AUDIT_SIEM_AUTH_TOKEN` and the size of a batch. |
+
+A `siem_4xx` alone does not fire this alert, since the SIEM answers. Watch `strait_audit_siem_failed_total` too when every copy matters.
+
+Then fill the gap: [export](/guides/audit-events#exporting) the events of that time for each project, and load them into the SIEM.
+
+Expected result: `strait_audit_siem_breaker_state` is `0`, and `strait_audit_siem_forwarded_total` grows.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| None of these alerts ever fires, not even in a test | Prometheus does not load `audit-alerts.yaml`. Add it to `rule_files`. |
+| Dead letters come back after a replay | The cause is not fixed. Read `last_error` again. |
+| `StraitAuditEventsLost` fires too | Events are lost for good. Go to [A lost audit entry](/operations/crash-data-loss#a-lost-audit-entry) first. |
+
+## Next
+
+- [What a Crash Can Lose](/operations/crash-data-loss)
+- [Audit Logging](/concepts/audit-logging)
+- [Alert Reference](/reference/alerts)

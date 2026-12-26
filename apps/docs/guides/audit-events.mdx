@@ -42,6 +42,7 @@ All filters combine with AND logic. Every filter is optional.
 | `resource_id` | string | Specific resource identifier |
 | `from` | string | Start of time window (RFC3339) |
 | `to` | string | End of time window (RFC3339) |
+| `order` | string | `desc` for newest first, the default, or `asc` |
 
 **Find all actions by a specific user:**
 
@@ -104,7 +105,7 @@ One response holds at most the project's export row cap (`AUDIT_EXPORT_ROW_CAP_D
 | `json`, `ndjson` | `{"_capped": true, "exported": 1000000, "next": "1000000-1204511"}` |
 | `csv` | a row whose first three cells are `_capped`, the number exported, and the cursor |
 
-Request the same export again with `cursor=<next>` to continue it. The end of the export is fixed by the first request, so events recorded while you page through are left out. Each page counts toward the hourly export limit.
+Request the same export again with `cursor=<next>` to continue it. The end of the export is fixed by the first request, so events recorded while you page through are left out. Each page counts toward the limit of 10 exports an hour for each project.
 
 ## Chain Verification
 

@@ -116,6 +116,8 @@ Jobs retry automatically when an attempt times out or returns a retryable error.
 }
 ```
 
+`max_attempts` is 1 to 100, and 3 when left out. `timeout_secs` limits one attempt. It is at most 86400 (24 hours), and 300 when left out. A deployment can change both defaults. For the other time limits of a run, see [Timeouts](/concepts/runs#timeouts).
+
 Supported retry strategies:
 
 | Strategy | Use it when |
@@ -163,9 +165,11 @@ This allows up to 10 concurrent runs and at most 100 starts per minute.
 
 When a run ends, Strait can call you: create a [webhook subscription](/concepts/webhook-subscriptions) with `"kinds": ["job"]`.
 
-For per-customer or per-resource limits, use `concurrency_key` when triggering a run.
+For per-customer or per-resource limits, set `max_concurrency_per_key` on the job and send a `concurrency_key` with each trigger. Runs with the same key then share that limit.
 
 A run over a concurrency limit stays `queued`. It starts as soon as a run of the job finishes or you raise the limit, higher priority first and then oldest first. Runs of a paused or disabled job wait the same way until you resume or enable it.
+
+Set the `priority` of a run when you trigger it, from 0 to 10. Each retry raises it by the job's `retry_priority_boost`, 1 by default and at most 10, so that a retry does not wait behind new work. The priority never goes over 10.
 
 ## Avoid Duplicate Work
 
@@ -179,7 +183,15 @@ curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -d '{ "payload": { "user_id": "user_abc123" } }'
 ```
 
-Use `dedup_window_secs` or `debounce_window_secs` when duplicate triggers come from events rather than client retries.
+When duplicate triggers come from events rather than client retries, set one of these on the job:
+
+| Field | What happens to triggers in the window |
+|---|---|
+| `dedup_window_secs` | A trigger with the same payload as an earlier one answers with the run of the earlier one. |
+| `debounce_window_secs` | Each trigger replaces the one before it and starts the window again. One run starts when the window ends, with the last payload. |
+| `batch_window_secs` | Triggers are collected, and one run starts with all of them. |
+
+Send `debounce_key` or `batch_key` with a trigger to group triggers separately, for example one group for each customer.
 
 `debounce_window_secs` and `batch_window_secs` are at most 86400 (24 hours); a longer window is a `400`. A buffered trigger that has still not started 24 hours after its window ended, for example because its job stayed disabled or a limit left no room, is dropped and never starts. A debounced trigger that is dropped, this way or because its job is paused or disabled or a usage limit refuses it, is recorded as a `trigger.rejected` event with the reason.
 
@@ -188,6 +200,38 @@ A batch starts one run, when its window ends or when it holds `batch_max_size` i
 A batch whose window ends while its job is paused or disabled keeps its items and starts its run after the job is resumed. A batch run counts toward the project quotas and the job's rate limit like any other run: when there is no room, the items stay buffered and the batch starts once there is.
 
 A job uses one of the two: creating or updating a job so that both windows are above zero is a `400`. To switch, set the old window to `0` in the same `PATCH /v2/jobs/{job_id}`. Setting `batch_window_secs` to `0` turns batching off, and triggers already collected start a batch run shortly after. A trigger already waiting out a debounce window still fires when that window ends.
+
+## Test a Trigger
+
+Send `"dry_run": true` with a trigger to check it without starting a run. The answer is `200`.
+
+## Pause and Check a Job
+
+| Operation | Endpoint |
+|---|---|
+| Stop starting runs, and go on later | `POST /v2/jobs/{job_id}/pause` and `/resume` |
+| Read how the job is doing | `GET /v2/jobs/{job_id}/health?window=1d`, with `1h`, `1d`, `7d` (the default) or `30d` |
+| Copy the job | `POST /v2/jobs/{job_id}/clone` |
+
+## Job Groups
+
+A job group holds jobs that you want to see and pause together. Create one with a `name` and a `slug`, then set `job_group_id` on each job:
+
+```bash
+curl -X POST http://localhost:8080/v2/job-groups \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "name": "Billing", "slug": "billing" }'
+```
+
+| Operation | Endpoint |
+|---|---|
+| List the jobs of a group | `GET /v2/jobs?job_group_id={job_group_id}` |
+| Count its runs by status | `GET /v2/job-groups/{job_group_id}/stats` |
+| Pause every job in it | `POST /v2/job-groups/{job_group_id}/pause` |
+| Resume every job in it | `POST /v2/job-groups/{job_group_id}/resume` |
+
+A resume also resumes the jobs of the group that you had paused one by one. Deleting a group keeps its jobs. Job groups belong to the whole project, so an API key bound to one environment cannot use them.
 
 ## Environments
 

@@ -1,0 +1,183 @@
+---
+title: "Deploy from CI"
+description: "Run strait sync in GitHub Actions after your host deploys, so Strait knows which code is live."
+icon: "rocket"
+---
+
+Your host deploys your code. Strait does not see that deploy, so the last step of your CI job tells it: `strait sync` asks your app what it runs and registers the answer. [Sync an endpoint](/guides/sync-endpoint) explains what a sync changes.
+
+This guide is for an app that answers Strait at a `serve()` URL. An app on a [private worker](/guides/private-workers) has no such URL: it registers with `register`.
+
+## Prerequisites
+
+- An app with a `serve()` endpoint, deployed at an address that your Strait server can reach, such as `https://app.example.com/api/strait`
+- The signing secret of the app, the value of its `STRAIT_SIGNING_SECRET` (32 to 4096 bytes)
+- A Strait server that the CI runner can reach. For a server in a private network, use a runner inside that network
+- The slug of the environment, such as `production`
+
+## 1. Choose the Permissions
+
+Give the key only what the sync needs:
+
+| Permission | When the sync needs it |
+|---|---|
+| `deployments:write` | Always. |
+| `secrets:write` | To send the signing secret, which the first sync of an address must do. Also to move a workflow, or a job that has secrets, to another address. A host that gives each build its own address does that on every sync. |
+| `schedules:write` | When the sync changes schedules that your code declares. |
+| `jobs:trigger`, `workflows:trigger` | With `schedules:write`: the one for what the changed schedules start, jobs or workflows, or both. |
+
+## 2. Create the Key
+
+The dashboard cannot make this key today. Its form does not offer `deployments:write` or `secrets:write`, and a key can only give permissions that it has itself, so a key from the dashboard cannot make it either.
+
+The person who runs the Strait server makes it with the internal secret, the value of `INTERNAL_SECRET` on the server. If that is not you, send them this step. Find the project ID in the dashboard: open the project menu and choose **Project settings**.
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/instance/projects/$STRAIT_PROJECT_ID/api-keys" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "ci-deploy",
+    "scopes": ["deployments:write", "secrets:write"],
+    "expires_in_days": 90
+  }' | jq -r '.key // .'
+```
+
+Add the schedule permissions to `scopes` when your code declares schedules. To limit the key to one environment, add its ID as `environment_id`.
+
+Strait shows the key only in this answer. Copy it now.
+
+<Warning>
+The internal secret opens the routes of the whole server. Use it on your own machine or on the server. Never store it in CI.
+</Warning>
+
+If you already have a key with `api-keys:manage` and every permission in the list, you can [make the CI key with the CLI](/cli/api-keys#create-a-key-for-ci) and do not need the internal secret.
+
+The key ends after `expires_in_days`. Before that, rotate it and store the new value in CI. A [rotated key](/guides/authentication) keeps its permissions.
+
+## 3. Store the Secrets
+
+In the GitHub repository, open **Settings > Secrets and variables > Actions** and add two secrets. With the GitHub CLI, each command asks for the value:
+
+```bash
+gh secret set STRAIT_API_KEY
+gh secret set STRAIT_SIGNING_SECRET
+```
+
+`STRAIT_SIGNING_SECRET` must have the same value as in your app.
+
+## 4. Add the Job
+
+The sync must run after the new build is live. Here `deploy` stands for the job that deploys your app:
+
+```yaml
+# .github/workflows/deploy.yml
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: deploy-production
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Deploy your app here"
+
+  strait-sync:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install the Strait CLI
+        env:
+          VERSION: 0.3.3
+        run: |
+          ASSET="strait_${VERSION}_linux_amd64.tar.gz"
+          BASE="https://github.com/strait-dev/cli/releases/download/v${VERSION}"
+          curl -fsSLO "${BASE}/${ASSET}"
+          curl -fsSLO "${BASE}/checksums.txt"
+          grep "  ${ASSET}$" checksums.txt | sha256sum -c -
+          tar xzf "${ASSET}" strait
+          sudo mv strait /usr/local/bin/
+
+      - name: Sync with Strait
+        env:
+          STRAIT_SERVER: https://strait.your-company.com
+          STRAIT_API_KEY: ${{ secrets.STRAIT_API_KEY }}
+          STRAIT_SIGNING_SECRET: ${{ secrets.STRAIT_SIGNING_SECRET }}
+        run: |
+          strait sync \
+            --url https://app.example.com/api/strait \
+            --env production \
+            --with-signing-secret \
+            --wait-ready 2m
+```
+
+- `--with-signing-secret` sends the value of `STRAIT_SIGNING_SECRET`. Only the first sync of an address needs it, and the first one after you change the secret. After that you can remove the flag and the secret from the job. If no later sync moves work to another address, the key can also do without `secrets:write`.
+- `--wait-ready 2m` waits until the URL answers with a status below 500, for at most two minutes. It does not check which build answers. When your host keeps the old build online during a deploy, wait for the host to finish before this job starts.
+
+## 5. Check the Result
+
+In CI the command prints its answer as JSON:
+
+```json
+{
+  "environment": "production",
+  "code_version": "3f9c2ab",
+  "url": "https://app.example.com/api/strait",
+  "status": "created",
+  "workflows": [{ "slug": "send-invoice", "status": "created" }],
+  "jobs": [{ "slug": "resize-image", "status": "unchanged" }],
+  "schedules": [],
+  "missing_workflows": [],
+  "changed": true
+}
+```
+
+Check that `code_version` is the build you deployed. If it is the one before, the sync ran too early: run the job again.
+
+A sync of code that Strait already knows answers `unchanged` and succeeds, so it is safe to run the job again. To roll back, deploy the older build and sync it.
+
+## When It Fails
+
+A refused sync registers nothing. The command exits with a code other than 0, so the GitHub Actions step fails, and the log has the error:
+
+```json
+{
+  "error": {
+    "code": "signing_secret_required",
+    "message": "...",
+    "hint": "this endpoint is new to Strait: set STRAIT_SIGNING_SECRET to the app's signing secret and run sync again with --with-signing-secret (the key needs secrets:write)"
+  }
+}
+```
+
+`message` says what went wrong and `hint` names the next step.
+
+| Exit code | `code` | What to do |
+|---|---|---|
+| 3 | `usage` | A flag is missing or wrong, or `STRAIT_SIGNING_SECRET` is empty or not 32 to 4096 bytes. GitHub gives an empty value for a secret that does not exist: check its name. |
+| 3 | `upgrade_required` | The CLI is older than the server accepts. Raise `VERSION`. |
+| 4 | `forbidden` | The key lacks the permission that the message names, or belongs to another environment. A key keeps the permissions it was made with, so [make a new one](#2-create-the-key). |
+| 4 | another code | The key is missing, wrong, revoked or expired. Check the secret `STRAIT_API_KEY`. |
+| 5 | `environment_not_found` | The project has no environment with the slug in `--env`. |
+| 7 | `signing_secret_required` | This is the first sync of the address. Add `--with-signing-secret`. |
+| 7 | `describe_invalid` | Strait refused what the app answered, such as a wrong cron in a schedule. Fix the code, deploy it and sync again. |
+| 7 | `ssrf_blocked` | Strait may not call that address, such as a private one. |
+| 8 | `describe_signature_invalid` | The app and Strait have different signing secrets. Set the app's value in CI and sync with `--with-signing-secret`. |
+| 8 | `endpoint_unreachable` | The app did not answer in time or answered an error. Check the URL and the deploy, or wait longer with `--wait-ready`. |
+
+The CLI tries a network failure again by itself, three times in total. [Exit Codes](/cli/overview#exit-codes) has the full list.
+
+To see what a key may do, run `strait whoami` with the same `STRAIT_SERVER` and `STRAIT_API_KEY`.
+
+## Next
+
+- [Sync an endpoint](/guides/sync-endpoint)
+- [API keys in the CLI](/cli/api-keys)
+- [Roles and Permissions](/guides/rbac)

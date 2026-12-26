@@ -302,8 +302,7 @@ apps/cli/out/
 backups/
 
 # ==============================================================================
-# Infrastructure is in a separate private repo (strait-dev/infra).
-# These entries kept for local development if infra is cloned alongside.
+# Terraform state and variables, which can hold secrets.
 .terraform/
 *.tfstate
 *.tfstate.backup

@@ -13,6 +13,7 @@ groups:
           component: audit
         annotations:
           summary: "Audit deadletter queue is growing"
+          runbook_url: https://docs.strait.dev/operations/audit-alerts
           description: |
             Audit events are spilling to the deadletter table faster than the
             reclaimer can drain them. Investigate `audit_deadletter` rows and
@@ -26,6 +27,7 @@ groups:
           component: audit
         annotations:
           summary: "Audit async drainer queue is saturated"
+          runbook_url: https://docs.strait.dev/operations/audit-alerts
           description: |
             The audit async drain channel has been above 90% of its buffer
             capacity for five minutes. The database is away, or emit
@@ -43,6 +45,7 @@ groups:
           component: audit
         annotations:
           summary: "Audit SIEM forwarder circuit breaker opened"
+          runbook_url: https://docs.strait.dev/operations/audit-alerts
           description: |
             The audit SIEM forwarder transitioned to the open state in the last
             five minutes. Check the destination endpoint health and
@@ -56,6 +59,7 @@ groups:
           component: audit
         annotations:
           summary: "Audit chain verification failed"
+          runbook_url: https://docs.strait.dev/operations/audit-alerts
           description: |
             One or more audit chain verification attempts did not pass in
             the last five minutes. Either a verifier error occurred

@@ -53,7 +53,7 @@ An id has a prefix that says what it is, and 26 characters: `run_01ma47ahe7fhfrz
 | `whr_` | Review of a webhook URL | `grant_` | Resource policy |
 | `rec_` | Audit event | `psim_` | Pipeline simulation |
 | `pdl_` | Pipeline dead letter | `adl_` | Audit event that could not be written |
-| `val_` | Value in object storage | | |
+| `val_` | Value in object storage | `ndl_` | Notification delivery |
 
 A worker keeps the name it gave itself. An organization and a person have the id of your sign-in service.
 
@@ -124,18 +124,22 @@ Routes that create or change settings, such as creating a job or rotating a key,
 
 | Area | Path |
 |---|---|
-| Jobs, pipelines, workflows | `/v2/jobs`, `/v2/pipelines`, `/v2/workflows` |
+| Jobs, pipelines, workflows | `/v2/jobs`, `/v2/job-groups`, `/v2/bulk-triggers`, `/v2/pipelines`, `/v2/workflows` |
+| Sync of an endpoint | `/v2/endpoints/sync` |
+| Calls from inside a run | `/v2/sdk/runs/{run_id}` |
 | Runs of every kind | `/v2/runs` |
 | Dead letters | `/v2/dead-letters`, `/v2/pipeline-dead-letters` |
 | Schedules | `/v2/schedules` |
 | Events | `/v2/events`, `/v2/event-sources`, `/v2/event-triggers` |
 | Waits | `/v2/waits` |
-| Approvals | `/v2/approvals`, `/v2/approval-routes` |
+| Approvals | `/v2/approvals` |
 | Webhooks | `/v2/webhook-subscriptions`, `/v2/webhook-deliveries`, `/v2/url-reviews` |
-| Notifications and log drains | `/v2/notification-channels`, `/v2/log-drains` |
+| Notifications and log drains | `/v2/notification-channels`, `/v2/notification-deliveries`, `/v2/log-drains` |
 | Projects and settings | `/v2/projects`, `/v2/settings` |
 | Environments, secrets, deployments | `/v2/environments`, `/v2/secrets`, `/v2/deployments`, `/v2/bundles` |
-| Access | `/v2/me`, `/v2/api-keys`, `/v2/members`, `/v2/roles`, `/v2/oidc-mappings`, `/v2/support-grants` |
+| Access | `/v2/me`, `/v2/api-keys`, `/v2/members`, `/v2/roles`, `/v2/oidc-mappings`, `/v2/resource-policies`, `/v2/tag-policies`, `/v2/support-grants` |
+| Sign-in of the CLI | `/v2/device-codes` |
+| Live updates in a browser | `/v2/stream-tokens`, `/v2/activity/stream` |
 | Audit | `/v2/audit-events` |
 | Usage and cost | `/v2/usage/meters`, `/v2/cost-budgets`, `/v2/cost-holds` |
 | Statistics | `/v2/stats`, `/v2/analytics` |
@@ -143,13 +147,19 @@ Routes that create or change settings, such as creating a job or rotating a key,
 | Workers | `/v2/workers` |
 | The instance | `/v2/instance` |
 
+The API also has `/v2/approval-routes`. Strait stores these routes, but they do not affect approvals today.
+
 For common task flows before the raw endpoint explorer, start here:
 
 - [Jobs API](/api-reference/jobs)
+- [Pipelines API](/api-reference/pipelines)
 - [Runs API](/api-reference/runs)
+- [Workflows API](/api-reference/workflows)
 - [Webhooks API](/api-reference/webhooks)
 - [Events API](/api-reference/event-sources)
 - [Workers API](/api-reference/workers)
+- [Projects API](/api-reference/projects)
+- [Usage API](/api-reference/usage)
 - [Instance API](/api-reference/admin-ops)
 - [Generated API Fields](/api-reference/generated-fields)
 

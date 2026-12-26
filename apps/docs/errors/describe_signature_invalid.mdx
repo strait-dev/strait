@@ -1,0 +1,21 @@
+---
+title: "describe_signature_invalid"
+description: "The endpoint holds another signing secret than Strait."
+---
+
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. Status 502.
+
+## What it means
+
+The endpoint holds another signing secret than Strait. Nothing was registered.
+
+## When it happens
+
+- The endpoint answered the signed describe call with 401 or 403.
+- The secret was changed in the app, and Strait still has the old one.
+- Something in front of the app, such as the password page of a host, refuses the call.
+
+## What to do
+
+- Set `STRAIT_SIGNING_SECRET` to the value the app has, and run `strait sync --with-signing-secret`. The key then also needs `secrets:write`.
+- Let calls to the path of `serve()` pass the protection of your host.

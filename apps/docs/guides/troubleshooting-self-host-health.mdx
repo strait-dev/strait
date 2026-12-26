@@ -59,10 +59,12 @@ docker exec strait-app /nodejs/bin/node -p process.env.OIDC_PRIVATE_KEY_PEM | op
 
 | Subsystem | What to check |
 |---|---|
-| `postgres` | `DATABASE_URL`, container state, max connections, migrations. |
-| `redis` | `REDIS_URL`, container state, network path. |
-| `migrations` | Failed migration logs and dirty schema state. |
-| `worker_pool` | Worker mode enabled and worker capacity. |
+| `database` | `DATABASE_URL`, container state, max connections. |
+| `redis` | `REDIS_URL`, container state, network path. The server keeps serving and reports `degraded`. |
+| `worker_pool` | Every slot is busy. Raise `WORKER_CONCURRENCY` or add an engine. |
+| `queue_depth` | More runs wait than the threshold: 100 times `WORKER_CONCURRENCY`, and at least 1,000. See [Queue Backlog](/operations/queue-backlog). |
+
+A failed migration stops the start, so it is in the logs and not in this answer. See [Migrations failed](/guides/troubleshooting#migrations-failed).
 
 ## Next
 

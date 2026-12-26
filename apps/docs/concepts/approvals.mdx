@@ -55,4 +55,11 @@ Name the approvers and the timeout on the step. [Pipeline Approvals](/guides/pip
 
 ## Settings
 
+The built-in reason codes are:
+
+| Verdict | Codes |
+|---|---|
+| Approve | `approved_as_requested`, `approved_after_review`, `approved_exception` |
+| Reject | `not_needed`, `too_risky`, `wrong_input`, `wrong_target`, `against_policy`, `needs_more_info` |
+
 `PATCH /v2/settings/approvals` changes the settings you name: `allow_self_approval`, and `reason_codes`, your own codes beside the built-in ones. A code of yours fits both verdicts. The call needs the permission `rbac:manage` and a key that is not bound to an environment.

@@ -43,7 +43,11 @@ A `StraitError` with the code the server answered.
 | [`code_changed`](/errors/code_changed) | The code no longer fits the steps a workflow run already saved. |
 | [`code_version_conflict`](/errors/code_version_conflict) | This code version was registered before with other content. |
 | [`conflict`](/errors/conflict) | The request conflicts with the current state of a resource. |
+| [`describe_invalid`](/errors/describe_invalid) | The endpoint answered, but not with a description Strait can register. |
+| [`describe_signature_invalid`](/errors/describe_signature_invalid) | The endpoint holds another signing secret than Strait. |
+| [`endpoint_unreachable`](/errors/endpoint_unreachable) | Strait could not get an answer from the endpoint. |
 | [`enqueue_throttled`](/errors/enqueue_throttled) | The project starts runs faster than its enqueue rate allows. |
+| [`environment_not_found`](/errors/environment_not_found) | The project has no environment with this slug. |
 | [`forbidden`](/errors/forbidden) | The key is valid but may not do this. |
 | [`gateway_timeout`](/errors/gateway_timeout) | The server took too long to answer. |
 | [`gone`](/errors/gone) | The run has ended, or the attempt was taken over. |
@@ -63,6 +67,8 @@ A `StraitError` with the code the server answered.
 | [`server_older`](/errors/server_older) | This SDK speaks a newer protocol version than the server. |
 | [`service_degraded`](/errors/service_degraded) | The usage service could not check a limit, so the call was refused. |
 | [`service_unavailable`](/errors/service_unavailable) | The server is not available now. |
+| [`signing_secret_required`](/errors/signing_secret_required) | Strait has no endpoint at this address in the environment, so it needs the signing secret. |
+| [`ssrf_blocked`](/errors/ssrf_blocked) | The address of a sync is one Strait may not call. |
 | [`too_large`](/errors/too_large) | A value of a workflow is above a size limit. |
 | [`too_many_steps`](/errors/too_many_steps) | The journal of the workflow run is full. |
 | [`unsupported_step_type`](/errors/unsupported_step_type) | Strait does not know this type of step. |
@@ -103,6 +109,8 @@ From `serve()`, its adapters and `verifyRequest`.
 
 | Code | Means |
 | --- | --- |
+| [`duplicate_call`](/errors/duplicate_call) | The handler got this call before. |
+| [`protocol_unsupported`](/errors/protocol_unsupported) | The call is of a workflow protocol version this SDK does not speak. |
 | [`strait.bad_signature`](/errors/strait.bad_signature) | The signature does not match. |
 | [`strait.call_too_large`](/errors/strait.call_too_large) | The body of the call is larger than the handler takes, or could not be read. |
 | [`strait.deadline_exceeded`](/errors/strait.deadline_exceeded) | The attempt reached its deadline (`Strait-Deadline`). |
@@ -121,6 +129,7 @@ From `serve()`, its adapters and `verifyRequest`.
 | [`strait.stale_signature`](/errors/strait.stale_signature) | `X-Strait-Timestamp` is more than 300 seconds from the host's clock, either way. |
 | [`strait.unknown_job`](/errors/strait.unknown_job) | The handler serves no job with the name of the call. |
 | [`strait.unreadable_environment`](/errors/strait.unreadable_environment) | `serve()` could not read `STRAIT_API_URL` or `STRAIT_BASE_URL` from the environment. |
+| [`unknown_workflow`](/errors/unknown_workflow) | The handler does not serve the workflow of the call. |
 | [`version_gone`](/errors/version_gone) | Strait called a deploy for a code version it no longer runs. |
 
 ## Worker errors and notices

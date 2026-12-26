@@ -42,8 +42,7 @@ An enabled channel gets all of these. You cannot pick events for one channel.
 | `run.version_held` | A workflow run is [paused because its code version is gone](/concepts/workflow-versions#held-runs). |
 | `cleanup.failed` | A [cleanup run](/concepts/workflow-lifecycle#cleanup) of a workflow left a cleanup undone. |
 | `approval.requested` | A run reaches a step that requires human approval. |
-| `approval.reminder` | A pending approval has not been acted on. |
-| `approval.escalated` | An approval reached the people of its escalation list. |
+| `approval.reminder` | Half of the time to answer an approval has passed without an answer. |
 | `approval.expired` | An approval window closed without a decision. |
 | `approval.completed` | An approval was granted or denied. |
 | `budget.threshold_reached` | The month's spend crosses 80%, 90%, or 100% of the project budget. Each level is sent once per month per project. |
@@ -190,4 +189,5 @@ Strait can send one notification more than once, for example when a server stops
 
 | Environment Variable | Required For | Description |
 | :--- | :--- | :--- |
+| `RESEND_FROM_EMAIL` | Email channels | The address that emails come from. Required when `RESEND_API_KEY` is set. |
 | `RESEND_API_KEY` | Email channels | API key for the Resend email service. Without it, creating an email channel returns `400` with `email transport is not configured: set RESEND_API_KEY`, and a delivery for an existing email channel ends `failed` with the same reason. |

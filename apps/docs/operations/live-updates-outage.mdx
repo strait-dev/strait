@@ -4,7 +4,7 @@ description: "Diagnose Redis and event relay failures that affect live updates, 
 icon: "radio-receiver"
 ---
 
-Use this runbook when live updates stop, SSE streams fail, subscription webhooks arrive late, worker signalling degrades, or readiness reports Redis as down. Two alerts lead here: `StraitEventOutboxStalled` (go to step 3) and `StraitEventOutboxFailed` (go to step 4).
+Use this runbook when live updates stop, SSE streams fail, subscription webhooks arrive late, worker signalling degrades, or readiness reports Redis as down. Four alerts lead here: `StraitCacheFailOpen` and `StraitCacheBusLagHigh` (go to step 2), `StraitEventOutboxStalled` (go to step 3) and `StraitEventOutboxFailed` (go to step 4).
 
 PostgreSQL remains the source of truth. Changes are written to an event outbox in PostgreSQL, and the event relay publishes them after the commit: live updates through Redis, and webhook and notification deliveries as rows the delivery workers pick up. The relay runs in `engine` and `all` mode processes, and one of them leads at a time.
 
@@ -33,6 +33,8 @@ Check:
 - memory pressure
 
 Expected result: Strait can publish and subscribe again. Live updates sent while Redis was down are not sent again; each node ends its open streams once it has subscribed again, and clients read current state when they reconnect.
+
+Caches use Redis too. `StraitCacheFailOpen` means that cache reads or writes failed for 5 minutes, and Strait read from its own memory or PostgreSQL instead. Answers stay right, and the database gets more load. `StraitCacheBusLagHigh` means that the messages that clear a cache on the other nodes take more than a second to arrive, so a node can show an old value for longer. When Redis is healthy, check the CPU of the nodes and the network to Redis.
 
 These metrics describe the node's side:
 

@@ -49,7 +49,6 @@ Each SSE message contains a JSON object with a `type` field. The table below cov
 | :--- | :--- | :--- |
 | `status_change` | The status of the run changed. | `run_id`, `job_id`, `project_id`, `from`, `to`, `seq`, `timestamp`, `event_id`, `version`, and `error` when `to` is `failed` |
 | `event` | SDK-emitted event (logs, custom data, or progress). | `event_type`, `run_id`, `level`, `message`, `data` |
-| `progress` | Percentage-based progress update from the SDK. | `percent`, `message`, `timestamp` |
 | `stream_chunk` | Incremental output chunk (e.g. streamed HTTP response body). | `chunk`, `stream_id`, `done`, `timestamp` |
 
 **Status change**: sent whenever the status of a run changes.
@@ -66,10 +65,10 @@ Status changes come from Strait's event relay after the change is saved. Deliver
 {"type": "event", "event_type": "log", "run_id": "...", "level": "info", "message": "Processing row 42", "data": {}, "timestamp": "2026-06-01T12:00:01Z"}
 ```
 
-**Progress**: report completion percentage from long-running work.
+**Progress**: how far long-running work got. It is an `event` whose `event_type` is `progress`, with the numbers in `data`.
 
 ```json
-{"type": "event", "event_type": "progress", "percent": 50, "message": "Halfway", "timestamp": "2026-06-01T12:00:02Z"}
+{"type": "event", "event_type": "progress", "run_id": "...", "level": "info", "message": "Halfway", "data": {"percent": 50, "step": "import", "eta_secs": 30}, "timestamp": "2026-06-01T12:00:02Z"}
 ```
 
 **Stream chunk**: incremental output, typically from streamed API responses.

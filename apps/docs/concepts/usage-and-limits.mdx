@@ -1,0 +1,146 @@
+---
+title: "Usage and Limits"
+description: "What Strait counts for each project, the limits that whoever runs it can set, and what happens when a project reaches one."
+icon: "gauge"
+---
+
+## Common Tasks
+
+- [Read usage through the API](/api-reference/usage)
+- [Set limits](/configuration/environment-variables#usage-limits)
+- [Cap what runs cost](/concepts/cost-budgets)
+
+Strait counts what each project uses, and can refuse work past a limit. There are no plans or tiers: a project has no limit until whoever runs Strait sets one, except for the few [built-in limits](#limits-with-a-built-in-value).
+
+## What the meters count
+
+| Meter | Counts |
+| :--- | :--- |
+| `runs` | Each job run and workflow run, once, when it is created. |
+| `compute_cost` | The flat cost Strait records for a run that made a call, in micro-USD. |
+| `reported_cost` | What your runs [reported they spent](/concepts/cost-budgets#reporting-what-a-run-costs) themselves, in micro-USD. |
+| `token_cost`, `turns`, `actions` | Reserved. The API returns them, and they stay `0` today. |
+
+How a run counts:
+
+- It counts whatever started it: a trigger, a schedule, an event, or another run. It also counts if it later fails.
+- A retry, a step of a workflow, and a trigger repeated with the same idempotency key create no new run, so they count nothing.
+- A pipeline run counts nothing itself. The job runs of its steps do.
+- A child run that a workflow starts with `invoke` counts.
+
+The days and months of a meter are UTC. A [cost budget](/concepts/cost-budgets) uses the timezone of the project instead.
+
+## Who sets the limits
+
+Whoever runs the deployment sets them. No API route and no dashboard page changes them. There are two places:
+
+- **`USAGE_LIMITS`**, an environment variable that Strait reads when it starts. It holds a `default` for every project and values for single projects. A value of the project comes before `default`, and `default` before the built-in value. Strait does not start with a limit it does not know or a value that is not valid.
+- **The `project_settings` table**, for quotas of queued and running runs, jobs, API requests and workers. See [Projects](/concepts/projects#limits).
+
+```json
+{
+  "default": { "runs_per_month": 100000, "jobs": 200 },
+  "projects": { "prj_01ma47ahe7fhfrztc0j3r8me8g": { "runs_per_month": "unlimited" } }
+}
+```
+
+`USAGE_ENFORCEMENT` says what a limit does: `enforce`, the default, refuses. `warn` lets the work through and logs it. `disabled` does not check. The meters count in all three. The worker limits refuse in all three. See [Environment Variables](/configuration/environment-variables#usage-limits) for the exact rules.
+
+## The limits
+
+| Limit | What it caps |
+| :--- | :--- |
+| `runs_per_day`, `runs_per_month` | Runs created in the UTC day or month. |
+| `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules` | How many of each a project holds. |
+| `event_triggers` | Event waits that job runs hold open at once. |
+| `projects` | Projects of one organization. Set it under `default`. |
+| `pipeline_steps` | Steps of one pipeline. |
+| `max_dispatch_priority` | The highest priority a run may have. |
+| `rest_requests_per_minute` | API requests of the project, all keys together. |
+| `run_retention_days`, `record_retention_days` | The longest time the project may choose to keep runs and audit events in its [settings](/concepts/projects#settings). |
+
+### Limits with a built-in value
+
+These hold even when nothing is set:
+
+| Limit | Built-in value | What it caps |
+| :--- | :--- | :--- |
+| `subscriptions_per_source` | 100 | [Event triggers](/concepts/event-triggers) of one event source. |
+| `stored_events` | 1,000,000 | Events the project keeps stored. |
+| `workers` | 1,000 | Worker streams open at once. |
+| `workers_per_key` | 100 | Worker streams open at once with one API key. |
+| `worker_messages_per_second` | 200 | Log lines and tool messages one worker stream sends per second. |
+
+### What does not stop spend or concurrency
+
+`USAGE_LIMITS` also accepts limits on cost, turns and actions, and one named `concurrency`. They refuse nothing today. A cost limit only appears next to the meters when you read usage.
+
+- To stop spend, use a [cost budget](/concepts/cost-budgets).
+- To cap how many runs execute at once, use [`max_running_runs`](/concepts/projects#limits), or the [concurrency settings of a job](/concepts/jobs).
+
+## What happens at a limit
+
+The call that reaches the limit is allowed, and the next one is refused with `429` and the code [`limit_exceeded`](/errors/limit_exceeded). Nothing is written.
+
+```json
+{
+  "error": {
+    "code": "limit_exceeded",
+    "message": "project limit reached: runs_per_month",
+    "kind": "runs_per_month",
+    "limit": 100000,
+    "current": 100000,
+    "reset_at": "2026-04-01T00:00:00Z"
+  }
+}
+```
+
+A limit of a day or a month resets by itself: `reset_at` and the `Retry-After` header say when. A limit on how many you hold does not: delete one, or have the limit raised. Setting a limit below what a project already has deletes nothing and only refuses new ones.
+
+Some cases differ:
+
+| Case | What happens |
+| :--- | :--- |
+| A schedule fires at the run limit | That time starts no run. |
+| A debounced trigger is due at the run limit | It is dropped. |
+| A batch is due at the run limit | It waits, and starts when there is room. |
+| A workflow calls `invoke` at the run limit | The step fails with [`strait.quota_exceeded`](/errors/strait.quota_exceeded). |
+| An event source has all the event triggers it may have | `409` with `limit_exceeded`. |
+| A worker connects past a worker limit | The stream is refused with `ERROR_CODE_QUOTA_EXCEEDED`. Open streams stay. |
+| A worker sends messages too fast | Its stream is read more slowly. Nothing is lost. |
+| A retention setting is above its limit | `400`. |
+| The project sends too many API requests | `429` with [`rate_limited`](/errors/rate_limited). |
+
+When Strait cannot check a limit, it does not guess: with `enforce` the call answers `503` with [`service_degraded`](/errors/service_degraded), and you can send it again.
+
+## Read your usage
+
+`GET /v2/usage/meters` answers with the meters, the amounts per day, and how much of each meter limit is left. It needs `usage:read`:
+
+```bash
+curl -s "http://localhost:8080/v2/usage/meters?from=2026-03-01&to=2026-03-15" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+Without `from` and `to` it covers the current month. A key bound to one environment still reads the whole project.
+
+- **Headers.** When a project has a run limit, its API answers carry `X-Strait-Usage-Limit`, `X-Strait-Usage-Remaining` and `X-Strait-Usage-Reset`. See [Usage headers](/api-reference/usage#usage-headers).
+- **Stored events.** `GET /v2/events/storage` shows how many events the project keeps.
+- **The whole organization.** Its cost history, the cost of each project, a CSV export and cost anomalies have their own routes. See the [Usage API](/api-reference/usage).
+- **Dashboard.** Open **Usage**. **Limits** shows what is used, what is left and when it resets. **Project costs** and **Anomalies** are for owners and admins of the organization.
+
+## Limits and budgets
+
+| | Limit | [Cost budget](/concepts/cost-budgets) |
+| :--- | :--- | :--- |
+| Caps | How many runs, resources or requests | What runs cost |
+| Set by | Whoever runs Strait | You, over the API or in the dashboard |
+| At the cap | Refuses new work | Blocks the run, holds it for approval, or only warns |
+| A run is checked | When it is created | Before each call |
+
+## Related
+
+- [Projects](/concepts/projects)
+- [Cost Budgets](/concepts/cost-budgets)
+- [SLOs and Anomaly Detection](/concepts/slos)
+- [Usage API](/api-reference/usage)

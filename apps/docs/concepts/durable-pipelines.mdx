@@ -54,7 +54,7 @@ Write job steps so they can run more than once safely. Use idempotency keys with
       "depends_on": ["create-order"]
     },
     {
-      "step_ref": "approve-high-value",
+      "step_ref": "approve-order",
       "step_type": "approval",
       "approval_approvers": ["user_ana"],
       "approval_timeout_secs": 3600,
@@ -63,7 +63,7 @@ Write job steps so they can run more than once safely. Use idempotency keys with
     {
       "step_ref": "reserve-inventory",
       "job_id": "job_01ma47ahe9fhfrztc0j3r8me8g",
-      "depends_on": ["approve-high-value"]
+      "depends_on": ["approve-order"]
     },
     {
       "step_ref": "send-confirmation",
@@ -74,7 +74,7 @@ Write job steps so they can run more than once safely. Use idempotency keys with
 }
 ```
 
-This pipeline waits up to 24 hours for payment, pauses for approval on high-value orders, reserves inventory, and sends a confirmation.
+This pipeline waits up to 24 hours for payment, pauses for approval, reserves inventory, and sends a confirmation.
 
 ## Completion Estimates
 

@@ -9,8 +9,6 @@
     "test:integration:clean": "./scripts/test-integration-clean.sh",
     "lint": "./scripts/lint-go.sh",
     "dev": "go run ./cmd/strait",
-    "deploy": "make deploy",
-    "deploy:staging": "make deploy-staging",
     "clean": "git clean -xdf .turbo node_modules"
   }
 }

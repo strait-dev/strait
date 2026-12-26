@@ -46,6 +46,7 @@ curl -sS "$STRAIT_BASE_URL/v2/runs?kind=pipeline&status=failed&top_level=true" \
 | `triggered_by` | Started in one way, such as `event` |
 | `bulk_operation_id` | Of one bulk trigger |
 | `payload_contains` | Whose payload holds a JSON object |
+| `dispatch_mode` | Of jobs that Strait calls in one way: `http` or `worker` |
 | `failure_reason` | That failed for one [reason](/concepts/runs#failure-reasons) |
 
 ## Read Run Events
@@ -84,6 +85,10 @@ A [hidden dead letter](/concepts/runs#hidden-dead-letters) is in none of these l
 
 `reason` is at most 500 characters; a longer one answers `400`. It becomes the run's `error` and the `reason` of the `canceled` event on the run's timeline. Without a reason, both read `canceled by user`.
 
+## List Dead Letters
+
+`GET /v2/dead-letters` takes the filters `kind`, `target_id` and `failure_reason`, and `from` and `to` for a time range. `masked=true` lists the [hidden ones](/concepts/runs#hidden-dead-letters), for a caller with `dead-letters:replay`.
+
 ## Common Operations
 
 | Operation | Method and path |
@@ -121,6 +126,8 @@ A [hidden dead letter](/concepts/runs#hidden-dead-letters) is in none of these l
 | Stream run chunks | `GET /v2/runs/{run_id}/chunk-stream` |
 | Read the graph of a pipeline run | `GET /v2/runs/{run_id}/graph` |
 | Read why steps ran or waited | `GET /v2/runs/{run_id}/step-decisions` |
+| Get the [debug view](/concepts/pipeline-debugger) of a pipeline run | `GET /v2/runs/{run_id}/debug-view` |
+| Read whether the dependencies of a job run are met | `GET /v2/runs/{run_id}/dependencies` |
 | Compare two pipeline runs | `GET /v2/runs/{run_id}/compare?with_run_id=` |
 | Undo a pipeline run | `GET /v2/runs/{run_id}/undo-plan`, `POST /v2/runs/{run_id}/undo` |
 | Skip a step by hand | `POST /v2/runs/{run_id}/steps/{step_ref}/skip` |
