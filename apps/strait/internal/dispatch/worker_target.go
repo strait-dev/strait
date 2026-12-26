@@ -65,7 +65,8 @@ func (t *WorkerTarget) Send(ctx context.Context, payload []byte, opts Options) (
 	run.Payload, run.PayloadRef = payload, opts.PayloadRef
 	run.Attempt = opts.Attempt
 
-	task, err := t.Workers.WorkerDispatch(workers.WithCall(ctx, opts.Key, opts.Deadline), &run, t.Job)
+	ctx = workers.WithResume(workers.WithCall(ctx, opts.Key, opts.Deadline), opts.Resume)
+	task, err := t.Workers.WorkerDispatch(ctx, &run, t.Job)
 	if err != nil {
 		return Result{}, workerError(err)
 	}

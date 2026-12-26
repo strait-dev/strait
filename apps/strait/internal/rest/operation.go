@@ -293,13 +293,13 @@ func PerMinute(requests int) RateLimit { return RateLimit{kind: limitPerMinute, 
 func (l RateLimit) step(s *Server, limits *routeLimits) (Guard, bool) {
 	switch l.kind {
 	case limitPerMinute:
-		return Guard{fmt.Sprintf("limit %d a minute", l.requests), limits.perAddress(l.requests, time.Minute)}, true
+		return Guard{fmt.Sprintf("limit %d a minute", l.requests), limits.perCaller(l.requests, time.Minute)}, true
 	case limitTrigger:
 		return Guard{"limit of triggers, shared", unlessCounted(limits.trigger)}, true
 	case limitBulkTrigger:
 		return Guard{"limit of bulk triggers, shared", unlessCounted(limits.bulkTrigger)}, true
 	case limitEventSend:
-		return Guard{"limit of triggers, own", limits.perAddress(limits.triggerRequests, limits.triggerWindow)}, true
+		return Guard{"limit of triggers, own", limits.perCaller(limits.triggerRequests, limits.triggerWindow)}, true
 	case limitAuditVerify:
 		return Guard{"limit of audit checks", s.auditVerifyRateLimit}, true
 	case limitNone:

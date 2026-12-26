@@ -142,8 +142,8 @@ func (e *Executor) dispatchHeaders(ctx context.Context, job *domain.Job, run *do
 	return buildDispatchHeaders(run, inputs.secrets, inputs.checkpoint), nil
 }
 
-// maxCheckpointHeaderBytes leaves a larger checkpoint out of the request.
-const maxCheckpointHeaderBytes = 64 << 10
+// maxCheckpointBytes leaves a larger checkpoint out of the call.
+const maxCheckpointBytes = 64 << 10
 
 const secretHeaderPrefix = "X-Secret-"
 
@@ -181,19 +181,35 @@ func buildDispatchHeaders(run *domain.JobRun, secrets []domain.JobSecret, cp *do
 		offset += keyLen
 	}
 
-	if run.Attempt > 1 {
-		if cp != nil {
-			data, _ := json.Marshal(cp.State) //nolint:errchkjson // read from jsonb; anything else sends an empty header
-			if len(data) <= maxCheckpointHeaderBytes {
-				headers["X-Last-Checkpoint"] = string(data)
-				headers["X-Checkpoint-At"] = cp.CreatedAt.Format(time.RFC3339)
-			}
+	if resume := callResume(run, cp); resume != nil {
+		if len(resume.Checkpoint) > 0 {
+			headers["X-Last-Checkpoint"] = string(resume.Checkpoint)
+			headers["X-Checkpoint-At"] = resume.CheckpointAt.Format(time.RFC3339)
 		}
-		if run.Error != "" {
-			headers["X-Previous-Error"] = run.Error
+		if resume.PreviousError != "" {
+			headers["X-Previous-Error"] = resume.PreviousError
 		}
 	}
 	return headers
+}
+
+// callResume is what the earlier attempts of a run left for this one, over HTTP and on a worker alike. It is nil on
+// the first attempt and when they left nothing. A checkpoint over the limit is left out.
+func callResume(run *domain.JobRun, cp *domain.RunCheckpoint) *domain.CallResume {
+	if run.Attempt <= 1 {
+		return nil
+	}
+	resume := domain.CallResume{PreviousError: run.Error}
+	if cp != nil {
+		data, _ := json.Marshal(cp.State) //nolint:errchkjson // read from jsonb; anything else sends no checkpoint
+		if len(data) > 0 && len(data) <= maxCheckpointBytes {
+			resume.Checkpoint, resume.CheckpointAt = data, cp.CreatedAt
+		}
+	}
+	if len(resume.Checkpoint) == 0 && resume.PreviousError == "" {
+		return nil
+	}
+	return &resume
 }
 
 func dispatchCheckpointCacheKey(runID string) string {

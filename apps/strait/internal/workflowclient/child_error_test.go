@@ -13,7 +13,7 @@ import (
 
 // childFailure is the error Strait saves on an invoke whose child ended dead_letter without a typed error.
 func childFailure() *ErrorBody {
-	return &ErrorBody{Type: TypeChildFailed, Message: "the child run failed", Retry: new(false), Reason: "dead_letter"}
+	return &ErrorBody{Type: TypeChildFailed, Message: "the child run failed", Retry: new(false), Reason: "job_error"}
 }
 
 // invokeOnce calls one invoke and returns the error the code got.
@@ -44,7 +44,7 @@ func TestInvoke_WFL091_TheChildErrorCarriesTheChildRunID(t *testing.T) {
 		require.True(t, ok, "%v", err)
 		assert.Equal(t, TypeChildFailed, typed.Type)
 		assert.Equal(t, "run_child", typed.ChildRunID())
-		assert.Equal(t, "dead_letter", typed.Reason)
+		assert.Equal(t, "job_error", typed.Reason)
 		assert.Equal(t, Key("", "child", 0), typed.Step())
 	})
 	t.Run("WFL-091 a failed answer to the save that opens the invoke", func(t *testing.T) {
@@ -59,7 +59,7 @@ func TestInvoke_WFL091_TheChildErrorCarriesTheChildRunID(t *testing.T) {
 		typed, ok := errors.AsType[*Error](err)
 		require.True(t, ok, "%v", err)
 		assert.Equal(t, "run_child", typed.ChildRunID())
-		assert.Equal(t, "dead_letter", typed.Reason)
+		assert.Equal(t, "job_error", typed.Reason)
 	})
 	t.Run("WFL-091 the error of any other step names no child", func(t *testing.T) {
 		t.Parallel()

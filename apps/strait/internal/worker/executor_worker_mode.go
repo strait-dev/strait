@@ -90,6 +90,7 @@ func (e *Executor) callWorker(ctx context.Context, run *domain.JobRun, job *doma
 	if err != nil {
 		return dispatch.Result{}, err
 	}
+	opts.Resume = callResume(run, e.dispatchCheckpoint(ctx, run))
 	target := &dispatch.WorkerTarget{Workers: e.workerDispatcher, Run: run, Job: job}
 	return dispatch.Call(ctx, target, run.Payload, opts)
 }

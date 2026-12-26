@@ -259,10 +259,14 @@ func (s *Server) rateLimitKeyByIP(r *http.Request) (string, error) {
 	return clientIPFromRequest(r, s.trustedProxies), nil
 }
 
-// rateLimitKeyByCaller is rateLimitKeyByIP, but a person with a valid session token of the dashboard has a bucket of
-// their own: the dashboard calls for all of them from one address. A token that does not verify is counted by its
-// address, so nobody gets a new bucket by writing a new name in a token.
+// rateLimitKeyByCaller is rateLimitKeyByIP, but an API key that has signed in has a bucket of its own, and so has a
+// person with a valid session token of the dashboard: many of either share one address, such as that of a CI service
+// or of the dashboard. A credential that does not verify is counted by its address, so nobody gets a new bucket by
+// writing a new name in a token.
 func (s *Server) rateLimitKeyByCaller(r *http.Request) (string, error) {
+	if id := apiKeyIDFromContext(r.Context()); id != "" {
+		return "key:" + id, nil
+	}
 	if sessionIDFromContext(r.Context()) != "" {
 		return personBucket + actorFromContext(r.Context()), nil
 	}
@@ -273,6 +277,22 @@ func (s *Server) rateLimitKeyByCaller(r *http.Request) (string, error) {
 		}
 	}
 	return s.rateLimitKeyByIP(r)
+}
+
+// presentsCredential says the request carries a credential whose sign-in protects itself, so the limit of its address
+// does not count it: a valid key has only the limits that an operator or its project sets (REST-107). A key or a
+// token of a machine that does not verify counts towards the lockout of the address, after ten of them. A token of a
+// run has no lockout, so its signature is checked here. A session is counted, in the bucket of the person.
+func presentsCredential(s *Server, r *http.Request) bool {
+	token, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if token = strings.TrimSpace(token); !isBearer || token == "" || s.sessions != nil && s.sessions.Claims(token) {
+		return false
+	}
+	if !strings.HasPrefix(r.URL.Path, sdkPrefix+"/") {
+		return true
+	}
+	_, err := crypto.ParseRunToken(s.config.JWTSigningKey, token, s.authNow)
+	return err == nil
 }
 
 // personBucket starts the rate limit key of a signed-in person.
@@ -1659,8 +1679,9 @@ type resolvedRateLimit struct {
 }
 
 // resolveRateLimit determines the applicable rate limit by cascading through:
-// API key override → project quota → global defaults → person → per-IP.
-func (s *Server) resolveRateLimit(ctx context.Context, r *http.Request, projectID, apiKeyID string) resolvedRateLimit {
+// API key override → project quota → global defaults → person. A caller that none of them limits has no limit: the
+// request has signed in, and the limit of an address is for those that have not.
+func (s *Server) resolveRateLimit(ctx context.Context, projectID, apiKeyID string) resolvedRateLimit {
 	// 1. Try API key-level rate limit (from context, no DB hit).
 	if apiKeyID != "" {
 		if apiKey, ok := ctx.Value(ctxAuthKeyObjKey).(*domain.APIKey); ok && apiKeyHasRateLimit(apiKey) {
@@ -1686,12 +1707,6 @@ func (s *Server) resolveRateLimit(ctx context.Context, r *http.Request, projectI
 	// 5. Fall back to global default rate limit per project.
 	if projectID != "" && s.config.DefaultAPIKeyRateLimit > 0 {
 		return resolvedRateLimit{limit: s.config.DefaultAPIKeyRateLimit, windowSecs: s.config.DefaultAPIKeyRateWindowSecs, key: "rl:project:" + projectID}
-	}
-
-	// 6. Fall back to per-IP rate limit when no key/project limits matched.
-	if s.config.RateLimitRequests > 0 {
-		ip := clientIPFromRequest(r, s.trustedProxies)
-		return resolvedRateLimit{limit: s.config.RateLimitRequests, windowSecs: s.addressRateLimitWindowSecs(), key: "rl:ip:" + ip}
 	}
 
 	return resolvedRateLimit{}
@@ -1799,7 +1814,7 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 		}
 
 		projectID := projectIDFromContext(ctx)
-		base := s.resolveRateLimit(ctx, r, projectID, apiKeyIDFromContext(ctx))
+		base := s.resolveRateLimit(ctx, projectID, apiKeyIDFromContext(ctx))
 		if base.err != nil {
 			slog.Error("the limits of a project cannot be read, refusing its request", fieldProjectID, projectID, fieldError, base.err)
 			respondError(w, r, http.StatusServiceUnavailable, "the limits of the project cannot be read, try again")
@@ -1851,14 +1866,13 @@ func (s *Server) countRateLimits(ctx context.Context, base resolvedRateLimit, pr
 
 // limitWorkflowStep counts a request of the workflow step routes in the rate limit of the run's project, which
 // the call token names; the routes read the token in their handler, so this runs there and not as middleware.
-// Only the project's buckets count it: the per-IP fallback of resolveRateLimit is for callers without a
-// project, and a workflow endpoint saves for every run of its project from a few addresses. It returns how
+// Only the project's buckets count it: a workflow endpoint saves for every run of its project from a few addresses. It returns how
 // long to wait when the request is refused, and an error when the plan cannot be read (refused, fail closed).
-func (s *Server) limitWorkflowStep(ctx context.Context, r *http.Request, projectID string) (time.Duration, error) {
+func (s *Server) limitWorkflowStep(ctx context.Context, _ *http.Request, projectID string) (time.Duration, error) {
 	if s.rateLimiter == nil || projectID == "" {
 		return 0, nil
 	}
-	base := s.resolveRateLimit(ctx, r, projectID, "")
+	base := s.resolveRateLimit(ctx, projectID, "")
 	if base.err != nil {
 		slog.ErrorContext(ctx, "rate limit plan lookup failed, failing closed", fieldError, base.err)
 		return 0, fmt.Errorf("rate limit plan of project: %w", base.err)

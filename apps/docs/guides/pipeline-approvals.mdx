@@ -33,7 +33,7 @@ Add a step with `step_type: "approval"` to your pipeline definition. The step pa
 |-------|------|----------|-------------|
 | `step_ref` | string | Yes | Unique name for the step |
 | `step_type` | string | Yes | Must be `"approval"` |
-| `approval_approvers` | string[] | Yes | Who can answer: user ids, or `role:` with a role id for everybody who holds the role |
+| `approval_approvers` | string[] | Yes | Who can answer: user ids, `role:` with a role id for everybody who holds the role, or `apikey:` with the id of an API key |
 | `approval_timeout_secs` | int | No | Seconds before auto-expiry (omit for no timeout) |
 | `depends_on` | string[] | No | Steps that must complete first |
 

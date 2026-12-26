@@ -75,17 +75,18 @@ func (c *Controls) Cancel(ctx context.Context, scope store.TenantScope, runID, r
 // ChildStepError is the error the invoke step of a parent saves when its child ended without a result. A child that
 // failed with a typed error gives it to the parent with its type, message and data, so the parent's code catches it
 // by type; it is not tried again, because the child has used its own tries. Any other end is strait.child_failed,
-// with the state of the child as its reason.
+// and its message says how the child ended. The reason is job_error in both: a client refuses a call whose journal
+// holds a reason that is not in the protocol, and the status of a run is not one.
 func ChildStepError(state domain.RunStateName, declared *domain.DeclaredError, message string) *StepError {
 	noRetry := false
 	if declared != nil && declared.Type != "" && !strings.HasPrefix(declared.Type, "strait.") {
 		return &StepError{
 			Type: declared.Type, Message: declared.Message, Data: declared.Data, Retry: &noRetry,
-			Reason: string(state),
+			Reason: string(domain.FailureReasonJobError),
 		}
 	}
 	if message == "" {
 		message = "the child run ended " + string(state)
 	}
-	return &StepError{Type: ErrTypeChildFailed, Message: message, Retry: &noRetry, Reason: string(state)}
+	return &StepError{Type: ErrTypeChildFailed, Message: message, Retry: &noRetry, Reason: string(domain.FailureReasonJobError)}
 }

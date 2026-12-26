@@ -112,13 +112,13 @@ Most lists start with the newest item. The events of a run, its child runs and i
 
 ## Rate Limiting
 
-A limit on requests holds for a project or for one API key. Without one, only the limit on addresses applies, which the operator sets with `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW`. Both are off by default.
+A request with a valid API key is limited only when the operator or the project sets a limit, for the project or for one key. A request with no valid credential counts towards the limit of its IP address, 100 a minute by default (`RATE_LIMIT_REQUESTS`).
 
 A request over the limit answers `429` with `Retry-After`. `X-RateLimit-Limit` and `X-RateLimit-Remaining` say where you stand. While Strait cannot read the limits of the project, a request answers `503` and is not let through.
 
 The API nodes share the count through Redis. While Redis does not answer, each node counts alone, so with several nodes a project can pass its limit for that time.
 
-Two routes have a limit of their own: triggering one job, 10 in a minute, and bulk triggering, 5 in a minute.
+Routes that create or change settings, such as creating a job or rotating a key, have a fixed limit for each key. Triggering has none unless the operator sets `TRIGGER_RATE_LIMIT_REQUESTS`; bulk triggering is then limited to 5 calls in a minute.
 
 ## Endpoint Categories
 

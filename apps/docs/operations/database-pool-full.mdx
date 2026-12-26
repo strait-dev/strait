@@ -8,7 +8,7 @@ Use this runbook when `StraitDatabasePoolShedding` fires, or when callers get a 
 
 The alert fires when one pool refuses more than one request a second, and more than 1% of all requests, for 5 minutes. A short burst of refusals does not fire it.
 
-Each kind of request has its own connection pool. When a pool is full, a request waits in line for at most `DB_BACKPRESSURE_MAX_WAIT` (75 ms), or 2 seconds for a read of `/v2/analytics`, and is then refused with a `429`. The refusal is on purpose: it is cheap, it happens before any work is done, and it keeps the database at a load it can serve. A refused trigger created no run, so the caller can send it again.
+Each kind of request has its own connection pool. When a pool is full, a request waits in line for at most `DB_BACKPRESSURE_MAX_WAIT` (1 second), or 2 seconds for a read of `/v2/analytics`, and is then refused with a `429`. A request that finds a line too long to end in that time is refused at once. The refusal is on purpose: it is cheap, it happens before any work is done, and it keeps the database at a load it can serve. A refused trigger created no run, so the caller can send it again.
 
 ## Prerequisites
 
@@ -113,7 +113,7 @@ Expected result: callers get no more `429` with this message.
 |---|---|
 | Refusals go on after the pool grew | Statements are slow, or another pool is full now. Go back to step 2. |
 | `too many connections` after the change | The pools of all processes exceed `max_connections`. Lower them or raise the server's limit. |
-| Refusals come only in short bursts | The line absorbs most of a burst. If callers retry, leave it. If not, raise `DB_BACKPRESSURE_MAX_WAIT` a little. |
+| Refusals come only in short bursts | The line absorbs most of a burst. If callers retry, leave it. If not, raise `DB_BACKPRESSURE_MAX_WAIT`, to 2 seconds at most. |
 | No `429`, but runs start late | The `dispatch` or `timer` pool is full. They serve no requests and refuse nothing. See [Check Connection Budget](/operations/database-saturation#3-check-connection-budget). |
 
 ## Next

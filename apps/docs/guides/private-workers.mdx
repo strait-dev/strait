@@ -34,7 +34,7 @@ The `queue_name` lets you route work to the right set of workers.
 
 ## Write the Handler
 
-With the TypeScript SDK, define the job once with `defineJob` and run it on a worker with `createWorker` from `@strait/ts/worker`. The worker opens one gRPC stream to Strait and takes the calls of its queues. It needs no public address and no signing secret. To write a worker in another language, use the [worker protocol](/reference/worker-protocol).
+With the TypeScript SDK, define the job once with `defineJob` and run it on a worker with `createWorker` from `@strait/ts/worker`. The worker opens one gRPC stream to Strait and takes the calls of its queues. It needs no public address. When the job has a signing secret, give the worker the same one in `STRAIT_SIGNING_SECRET`: it then refuses a call that Strait did not sign. Without one it takes the calls as they come and says so once in its log. To write a worker in another language, use the [worker protocol](/reference/worker-protocol).
 
 ```typescript
 // src/jobs.ts
@@ -114,6 +114,8 @@ A handler that fails is tried again as the job's retry policy says. When another
 If a `gateway` process dies, or the network breaks before Strait notices, your worker can keep its calls: it connects again with the same worker ID and reports each one in `in_flight_tasks`, with the status `running` while it still works on it. [Reconnecting with Calls](/reference/worker-protocol#reconnecting-with-calls) has the other statuses. After the death of a gateway it has until three times `WORKER_HEARTBEAT_TIMEOUT` after its last heartbeat, 90 seconds by default. Calls it does not report are tried again.
 
 A run that was not sent to a worker yet goes to another one and spends no attempt.
+
+A later attempt gets what the one before left: the last checkpoint that the run saved, up to 64 KiB, when it was saved, and the error that ended the last attempt. A long job can go on from there and not start again.
 
 Use idempotent handlers when possible. A run may be attempted more than once after timeouts, disconnects, or process restarts.
 

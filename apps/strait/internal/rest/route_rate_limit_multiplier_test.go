@@ -14,7 +14,7 @@ import (
 )
 
 // The route limits are fixed numbers in the route table, for example 10 API key changes a minute
-// per address. A test backend that serves a whole suite from one address scales them with
+// per caller. A test backend that serves a whole suite from one address scales them with
 // RouteRateLimitMultiplier; the unset value keeps them as they are.
 func TestRouteRateLimitMultiplier(t *testing.T) {
 	t.Parallel()

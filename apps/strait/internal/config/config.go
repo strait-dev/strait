@@ -154,9 +154,11 @@ type Config struct {
 	// may occupy. DBBackpressureOccupancyThreshold is the share for writes.
 	DBBackpressureReadOccupancyThreshold float64 `env:"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD" default:"0.85" min:"none"`
 	// DBBackpressureMaxWait is how long a request waits for a slot before it is
-	// shed. Zero sheds a request that finds the pool full without waiting. The
+	// shed: long enough for a burst of a few hundred requests to drain. A line
+	// that would not drain in that time is refused at once, so an overload does
+	// not wait. Zero sheds a request that finds the pool full without waiting. The
 	// analytics pool has a longer wait of its own, which zero turns off too.
-	DBBackpressureMaxWait time.Duration `env:"DB_BACKPRESSURE_MAX_WAIT" default:"75ms" min:"none"`
+	DBBackpressureMaxWait time.Duration `env:"DB_BACKPRESSURE_MAX_WAIT" default:"1s" min:"none"`
 
 	// QueuePgQueTickInterval is how often the ready-event log closes a batch.
 	QueuePgQueTickInterval time.Duration `env:"QUEUE_PGQUE_TICK_INTERVAL" default:"50ms"`
@@ -176,8 +178,7 @@ type Config struct {
 	DLQMaxPerJob      int    `env:"DLQ_MAX_PER_JOB" default:"1000" min:"0"`
 	DLQOverflowPolicy string `env:"DLQ_OVERFLOW_POLICY" default:"drop_oldest"`
 
-	// RateLimitRequests is the per-IP flood guard for requests that carry no API key and
-	// no project. It stays on by default because nothing else limits that traffic.
+	// RateLimitRequests is the per-IP flood guard for requests that have not signed in. It stays on by default because nothing else limits that traffic.
 	// The per-key default below is off until an operator sets it: a project with no
 	// configured limit is not throttled by a built-in number (REST-107). The supported
 	// way to cap every project is `default.rest_requests_per_minute` in USAGE_LIMITS.
@@ -187,7 +188,8 @@ type Config struct {
 	DefaultAPIKeyRateLimit      int `env:"DEFAULT_API_KEY_RATE_LIMIT" default:"0" secret:"false" min:"0"`
 	DefaultAPIKeyRateWindowSecs int `env:"DEFAULT_API_KEY_RATE_WINDOW_SECS" default:"60" secret:"false"`
 
-	TriggerRateLimitRequests int           `env:"TRIGGER_RATE_LIMIT_REQUESTS" default:"10" min:"0"`
+	// TriggerRateLimitRequests is off until an operator sets it, for the same reason.
+	TriggerRateLimitRequests int           `env:"TRIGGER_RATE_LIMIT_REQUESTS" default:"0" min:"0"`
 	TriggerRateLimitWindow   time.Duration `env:"TRIGGER_RATE_LIMIT_WINDOW" default:"1m"`
 
 	// RouteRateLimitMultiplier scales the fixed per-route limits, such as the 30 job creations

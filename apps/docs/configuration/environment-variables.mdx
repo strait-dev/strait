@@ -183,11 +183,11 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 
 | Variable | Default | Description |
 |---|---|---|
-| `RATE_LIMIT_REQUESTS` | `100` | Requests allowed per IP per window, for requests with no API key. `0` turns the limit off. |
-| `RATE_LIMIT_WINDOW` | `1m` | Global rate-limit window. |
-| `TRIGGER_RATE_LIMIT_REQUESTS` | `10` | Trigger requests allowed per window. `0` keeps the limit of `10`, unless `RATE_LIMIT_REQUESTS` is `0` too: then this limit and every per-route limit are off. |
+| `RATE_LIMIT_REQUESTS` | `100` | Requests allowed per IP address per window, for requests with no valid credential. A person who signed in to the dashboard has the same number of their own. `0` turns the limit off. |
+| `RATE_LIMIT_WINDOW` | `1m` | Window of `RATE_LIMIT_REQUESTS`. |
+| `TRIGGER_RATE_LIMIT_REQUESTS` | `0` | Trigger requests allowed per API key per window. `0` means no limit. When it is set, one key can also make 5 bulk trigger requests a minute. When this and `RATE_LIMIT_REQUESTS` are both `0`, the fixed per-route limits are off too. |
 | `TRIGGER_RATE_LIMIT_WINDOW` | `1m` | Trigger rate-limit window. |
-| `ROUTE_RATE_LIMIT_MULTIPLIER` | `1` | Scales the fixed per-route limits, such as 30 job creations a minute per address. For a test backend that serves a whole suite from one address. The server refuses to start with a value below `1` or above `1000`, and with a value above `1` unless `STRAIT_ENV` is `development`, `dev`, or `test`. |
+| `ROUTE_RATE_LIMIT_MULTIPLIER` | `1` | Scales the fixed per-route limits, such as 30 job creations a minute per API key. For a test backend that serves a whole suite from one address. The server refuses to start with a value below `1` or above `1000`, and with a value above `1` unless `STRAIT_ENV` is `development`, `dev`, or `test`. |
 | `DEFAULT_API_KEY_RATE_LIMIT` | `0` | Requests per API key window for a key whose project has no configured limit. `0` turns the limit off. |
 | `DEFAULT_API_KEY_RATE_WINDOW_SECS` | `60` | Default API key rate-limit window in seconds. |
 | `MAX_BULK_TRIGGER_ITEMS` | `500` | Max items in one bulk trigger request. |
@@ -202,7 +202,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD` | `50ms` | Average wait for a connection of a fully opened pool that starts database admission shedding. `0` keeps `50ms` for API requests, and stops the job executor from slowing its claims on a busy pool. |
 | `DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` | `0.90` | Share of [their pool](#connection-pools) that write requests (POST, PUT, PATCH, DELETE) may occupy, rounded up to a whole connection. A write over the share waits in line for `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429. |
 | `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` | `0.85` | Share of their pool that read requests (GET, HEAD, OPTIONS) may occupy, rounded up. Lower than the write share so reads are shed first. |
-| `DB_BACKPRESSURE_MAX_WAIT` | `75ms` | Longest a request waits in line for a database slot before it is shed, at most `2s`. Reads of `/v2/analytics` wait up to 2 seconds whatever the value, because a page sends several at once to a small pool. `0` sheds a request that finds the pool full at once, analytics included. The 429 carries a `Retry-After` taken from the queue depth, 1 to 30 seconds. |
+| `DB_BACKPRESSURE_MAX_WAIT` | `1s` | Longest a request waits in line for a database slot before it is shed, at most `2s`. Reads of `/v2/analytics` wait up to 2 seconds whatever the value, because a page sends several at once to a small pool. `0` sheds a request that finds the pool full at once, analytics included. The 429 carries a `Retry-After` taken from the queue depth, 1 to 30 seconds. |
 
 ## Security
 

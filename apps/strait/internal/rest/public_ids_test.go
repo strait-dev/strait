@@ -227,3 +227,31 @@ func TestREST029_TheAnswerLeavesWhatIsNotOurs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, *answer.NextCursor, read, "the cursor of an answer is read back as it was")
 }
+
+// TestPIPE115_AnApproverIsReadAndWrittenByItsPublicID covers every list of approvers of the API. A key or a role kept by
+// its public id matches nobody, so the approval could never be answered.
+func TestPIPE115_AnApproverIsReadAndWrittenByItsPublicID(t *testing.T) {
+	t.Parallel()
+	id := domain.NewIDString()
+	public := []string{"user_ana", "role:" + publicid.Encode(domain.IDPrefixRole, id), "apikey:" + publicid.Encode(domain.IDPrefixAPIKey, id)}
+	stored := []string{"user_ana", "role:" + id, "apikey:" + id}
+
+	var step struct {
+		Steps []pipelineStepRequest `json:"steps"`
+	}
+	raw := mustJSONBytes(t, map[string]any{"steps": []any{map[string]any{"step_ref": "ok", "approval_approvers": public}}})
+	require.NoError(t, decodeJSONBody(raw, reflect.ValueOf(&step).Elem(), unknownRefused, true))
+	require.Len(t, step.Steps, 1)
+	assert.Equal(t, stored, step.Steps[0].ApprovalApprovers)
+
+	var route ApprovalRouteRequest
+	raw = mustJSONBytes(t, map[string]any{"approvers": public, "escalate_to": public})
+	require.NoError(t, decodeJSONBody(raw, reflect.ValueOf(&route).Elem(), unknownRefused, true))
+	assert.Equal(t, stored, route.Approvers)
+	assert.Equal(t, stored, route.EscalateTo)
+
+	asked, ok := publicAnswer(ApprovalResponse{ID: id, Approvers: stored, EscalateTo: stored}).(ApprovalResponse)
+	require.True(t, ok)
+	assert.Equal(t, public, asked.Approvers)
+	assert.Equal(t, public, asked.EscalateTo)
+}

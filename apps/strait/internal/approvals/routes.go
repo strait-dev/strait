@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 )
 
@@ -33,6 +34,9 @@ const (
 	// anyAdmin is every person whose role holds all permissions. An action no
 	// route matches waits for them.
 	anyAdmin = store.ApprovalAnyAdmin
+
+	// apiKeyPrefix starts the actor id of an API key.
+	apiKeyPrefix = "apikey:"
 )
 
 // TimeoutOutcome is what happens to an approval nobody answered in time.
@@ -143,16 +147,28 @@ func checkApprovers(kind error, entries []string) ([]string, error) {
 	kept := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		role, isRole := strings.CutPrefix(entry, store.ApprovalRolePrefix)
+		key, isKey := strings.CutPrefix(entry, apiKeyPrefix)
 		switch {
 		case entry == "" || strings.TrimSpace(entry) != entry || strings.HasPrefix(entry, reservedPrefix):
 			return nil, invalid(kind, "%q is not an approver", entry)
 		case isRole && uuid.Validate(role) != nil:
 			return nil, invalid(kind, "%q is not a role id", role)
+		case isKey && uuid.Validate(key) != nil:
+			return nil, invalid(kind, "%q is not an API key id", key)
+		case namesBareKey(entry):
+			return nil, invalid(kind, "write an API key as %s%s", apiKeyPrefix, entry)
 		case !slices.Contains(kept, entry):
 			kept = append(kept, entry)
 		}
 	}
 	return kept, nil
+}
+
+// namesBareKey says the entry is the public id of an API key without apiKeyPrefix. It would be kept as the id of a
+// person nobody is, and the approval could not be answered.
+func namesBareKey(entry string) bool {
+	_, err := domain.ParseID(domain.IDPrefixAPIKey, entry)
+	return err == nil
 }
 
 // mostSpecific returns the route that wins: one for the tool, then one for the

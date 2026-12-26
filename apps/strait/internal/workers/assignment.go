@@ -47,6 +47,7 @@ func callOf(ctx context.Context, run *domain.JobRun, job *domain.Job, key string
 		EndsAt:         CallDeadlineFromContext(ctx),
 		Trace:          traceContext(ctx, run.Metadata),
 		PayloadRef:     run.PayloadRef,
+		Resume:         ResumeFromContext(ctx),
 	}
 }
 
@@ -144,7 +145,23 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 	if err := s.sign(a, &task, now); err != nil {
 		return nil, err
 	}
+	addResume(a, call.Resume)
 	return sendable(a)
+}
+
+// addResume puts what earlier attempts left on the assignment. It is a help to the code and not its input, so it is
+// left out when the message would be too large with it: the call would be refused on every attempt.
+func addResume(a *workerv1.TaskAssignment, resume *domain.CallResume) {
+	if resume == nil {
+		return
+	}
+	a.LastCheckpointJson, a.PreviousError = resume.Checkpoint, resume.PreviousError
+	if len(resume.Checkpoint) > 0 {
+		a.CheckpointAt = timestamppb.New(resume.CheckpointAt)
+	}
+	if proto.Size(a) > maxAssignmentBytes {
+		a.LastCheckpointJson, a.CheckpointAt, a.PreviousError = nil, nil, ""
+	}
 }
 
 // sign signs the assignment like an HTTP call: over the timestamp, the run ID as it is

@@ -6,6 +6,7 @@ package publicid
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -41,6 +42,35 @@ func UUID(id string) string {
 		return id
 	}
 	return parsed.String()
+}
+
+// approverPrefixes is what the id after the start of an approver names. An approver without one of these is a person or
+// the subject of a token, whose text is not an id of Strait.
+var approverPrefixes = map[string]domain.IDPrefix{"apikey:": domain.IDPrefixAPIKey, "role:": domain.IDPrefixRole}
+
+// Approver returns an entry of a list of approvers with the id it names in its public form.
+func Approver(entry string) string {
+	for start, prefix := range approverPrefixes {
+		if id, ok := strings.CutPrefix(entry, start); ok {
+			return start + Encode(prefix, id)
+		}
+	}
+	return entry
+}
+
+// StoredApprover is Approver backwards. An entry whose id is of another kind, or is no id, is returned as it is, and
+// approvals.CheckApprovers refuses it.
+func StoredApprover(entry string) string {
+	for start, prefix := range approverPrefixes {
+		id, ok := strings.CutPrefix(entry, start)
+		if !ok {
+			continue
+		}
+		if parsed, err := domain.ParseID(prefix, id); err == nil {
+			return start + parsed.String()
+		}
+	}
+	return entry
 }
 
 // Target returns the id of what a run of kind is a run of. A kind that is not known is a job's: the events of job runs

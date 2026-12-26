@@ -81,6 +81,13 @@ var actorIDs = &idRule{
 	},
 }
 
+// approverIDs is the rule of who may answer an approval: a person by the text of the sign-in service, "role:" with the id
+// of a role, or "apikey:" with the id of a key.
+var approverIDs = &idRule{
+	write: func(_ reflect.Value, text string) string { return publicid.Approver(text) },
+	read:  func(_ reflect.Value, text string) (string, error) { return publicid.StoredApprover(text), nil },
+}
+
 var actorPrefixes = map[string]domain.IDPrefix{"apikey:": domain.IDPrefixAPIKey, "run:": domain.IDPrefixRun}
 
 // publicActor is who did something as the customer is told.
@@ -288,6 +295,7 @@ var fieldIDs = fieldRules(map[domain.IDPrefix][]string{
 	domain.IDPrefixWorkflow:            {"workflow_id"},
 }, map[*idRule][]string{
 	actorIDs:        {"actor_id", "created_by", "enabled_by", "granted_by", "paused_by", "requested_by", "sent_by", "updated_by"},
+	approverIDs:     {"approval_approvers", "approvers", "escalate_to"},
 	organizationIDs: {"org_id", fieldOrgID},
 	pageCursors:     {"cursor", "next_cursor"},
 	anyID:           {fieldResourceID},

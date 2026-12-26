@@ -49,7 +49,7 @@ var sourceGuards = []guard{
 		"TestStateTable_PROTO045_TheSpecShowsTheTableOfTheGateway",
 	}},
 	{dir: "internal/workflows", tests: []string{
-		"TestNewCallRequest_SignedEnvelope_PROTO039_WFL163", "TestProtocolMessages_WFL231_WhatTheServerSendsFitsTheSchemas",
+		"TestNewCallRequest_SignedEnvelope_PROTO039_WFL163", "TestProtocolMessages_WFL231_WhatTheServerSendsFitsTheSchemas", "TestInvoke_WFL091_TheErrorOfAChildFitsTheProtocol",
 	}},
 	{dir: "internal/workflowclient"},
 	{dir: "internal/workers/protocol", tests: []string{"TestProtocolBreakingChanges", "TestProtocolFixtures", "TestSDK163_EverySharedErrorCodeHasAPage", "TestSDK163_TheSharedNamesStandAlone"}},

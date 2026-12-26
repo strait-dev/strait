@@ -1357,7 +1357,14 @@ type TaskAssignment struct {
 	// timeout_ms is the same span counted from the moment the gateway sent the assignment.
 	Deadline *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=deadline,proto3" json:"deadline,omitempty"`
 	// Set for RUN_KIND_WORKFLOW only. The input of the run is in payload_json or payload_ref.
-	WorkflowCall  *WorkflowCall `protobuf:"bytes,19,opt,name=workflow_call,json=workflowCall,proto3" json:"workflow_call,omitempty"`
+	WorkflowCall *WorkflowCall `protobuf:"bytes,19,opt,name=workflow_call,json=workflowCall,proto3" json:"workflow_call,omitempty"`
+	// The state of the last checkpoint of the run, as JSON. Set for a job, on an attempt after the first,
+	// when the run saved one of at most 64 KiB. It is the X-Last-Checkpoint of an HTTP call.
+	LastCheckpointJson []byte `protobuf:"bytes,20,opt,name=last_checkpoint_json,json=lastCheckpointJson,proto3" json:"last_checkpoint_json,omitempty"`
+	// When that checkpoint was saved.
+	CheckpointAt *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=checkpoint_at,json=checkpointAt,proto3" json:"checkpoint_at,omitempty"`
+	// The error that ended the attempt before this one, for a job. It is the X-Previous-Error of an HTTP call.
+	PreviousError string `protobuf:"bytes,22,opt,name=previous_error,json=previousError,proto3" json:"previous_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1523,6 +1530,27 @@ func (x *TaskAssignment) GetWorkflowCall() *WorkflowCall {
 		return x.WorkflowCall
 	}
 	return nil
+}
+
+func (x *TaskAssignment) GetLastCheckpointJson() []byte {
+	if x != nil {
+		return x.LastCheckpointJson
+	}
+	return nil
+}
+
+func (x *TaskAssignment) GetCheckpointAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CheckpointAt
+	}
+	return nil
+}
+
+func (x *TaskAssignment) GetPreviousError() string {
+	if x != nil {
+		return x.PreviousError
+	}
+	return ""
 }
 
 // SavedResult is the saved outcome of one workflow step. Replay matches a step by its name and
@@ -4061,7 +4089,7 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	" \x01(\x03R\n" +
 	"durationMs\x12F\n" +
 	"\x0edeclared_error\x18\v \x01(\v2\x1f.strait.worker.v1.DeclaredErrorR\rdeclaredError\x12L\n" +
-	"\x10workflow_outcome\x18\f \x01(\v2!.strait.worker.v1.WorkflowOutcomeR\x0fworkflowOutcome\"\xff\x06\n" +
+	"\x10workflow_outcome\x18\f \x01(\v2!.strait.worker.v1.WorkflowOutcomeR\x0fworkflowOutcome\"\x99\b\n" +
 	"\x0eTaskAssignment\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x19\n" +
 	"\bjob_slug\x18\x02 \x01(\tR\ajobSlug\x12\x14\n" +
@@ -4084,7 +4112,10 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\vpayload_ref\x18\x11 \x01(\v2\x1a.strait.worker.v1.ValueRefR\n" +
 	"payloadRef\x126\n" +
 	"\bdeadline\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\bdeadline\x12C\n" +
-	"\rworkflow_call\x18\x13 \x01(\v2\x1e.strait.worker.v1.WorkflowCallR\fworkflowCall\x1a;\n" +
+	"\rworkflow_call\x18\x13 \x01(\v2\x1e.strait.worker.v1.WorkflowCallR\fworkflowCall\x120\n" +
+	"\x14last_checkpoint_json\x18\x14 \x01(\fR\x12lastCheckpointJson\x12?\n" +
+	"\rcheckpoint_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\fcheckpointAt\x12%\n" +
+	"\x0eprevious_error\x18\x16 \x01(\tR\rpreviousError\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xfa\x01\n" +
@@ -4448,46 +4479,47 @@ var file_worker_v1_worker_proto_depIdxs = []int32{
 	16, // 32: strait.worker.v1.TaskAssignment.payload_ref:type_name -> strait.worker.v1.ValueRef
 	45, // 33: strait.worker.v1.TaskAssignment.deadline:type_name -> google.protobuf.Timestamp
 	28, // 34: strait.worker.v1.TaskAssignment.workflow_call:type_name -> strait.worker.v1.WorkflowCall
-	16, // 35: strait.worker.v1.SavedResult.output_ref:type_name -> strait.worker.v1.ValueRef
-	1,  // 36: strait.worker.v1.TaskResult.failure_reason:type_name -> strait.worker.v1.FailureReason
-	16, // 37: strait.worker.v1.TaskResult.output_ref:type_name -> strait.worker.v1.ValueRef
-	18, // 38: strait.worker.v1.TaskResult.declared_error:type_name -> strait.worker.v1.DeclaredError
-	41, // 39: strait.worker.v1.TaskResult.workflow_outcome:type_name -> strait.worker.v1.WorkflowOutcome
-	45, // 40: strait.worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	45, // 41: strait.worker.v1.LogLine.logged_at:type_name -> google.protobuf.Timestamp
-	24, // 42: strait.worker.v1.ToolCatalog.tools:type_name -> strait.worker.v1.ToolDefinition
-	2,  // 43: strait.worker.v1.ErrorDetail.code:type_name -> strait.worker.v1.ErrorCode
-	40, // 44: strait.worker.v1.WorkflowRegistered.error:type_name -> strait.worker.v1.WorkflowError
-	31, // 45: strait.worker.v1.WorkflowCall.journal:type_name -> strait.worker.v1.JournalStep
-	29, // 46: strait.worker.v1.WorkflowCall.limits:type_name -> strait.worker.v1.CallLimits
-	30, // 47: strait.worker.v1.WorkflowCall.cleanup:type_name -> strait.worker.v1.CleanupOf
-	31, // 48: strait.worker.v1.CleanupOf.journal:type_name -> strait.worker.v1.JournalStep
-	16, // 49: strait.worker.v1.JournalStep.result_ref:type_name -> strait.worker.v1.ValueRef
-	33, // 50: strait.worker.v1.JournalStep.error:type_name -> strait.worker.v1.StepError
-	32, // 51: strait.worker.v1.JournalStep.child:type_name -> strait.worker.v1.ChildRun
-	35, // 52: strait.worker.v1.StepSave.steps:type_name -> strait.worker.v1.StepWrite
-	16, // 53: strait.worker.v1.StepWrite.result_ref:type_name -> strait.worker.v1.ValueRef
-	33, // 54: strait.worker.v1.StepWrite.error:type_name -> strait.worker.v1.StepError
-	36, // 55: strait.worker.v1.StepWrite.wait:type_name -> strait.worker.v1.StepWait
-	44, // 56: strait.worker.v1.StepWrite.branches:type_name -> strait.worker.v1.StepWrite.BranchesEntry
-	45, // 57: strait.worker.v1.StepWait.until:type_name -> google.protobuf.Timestamp
-	37, // 58: strait.worker.v1.StepWait.invoke:type_name -> strait.worker.v1.InvokeTarget
-	16, // 59: strait.worker.v1.StepWait.input_ref:type_name -> strait.worker.v1.ValueRef
-	39, // 60: strait.worker.v1.StepSaveReply.saved:type_name -> strait.worker.v1.SavedStep
-	31, // 61: strait.worker.v1.StepSaveReply.resolved:type_name -> strait.worker.v1.JournalStep
-	40, // 62: strait.worker.v1.StepSaveReply.error:type_name -> strait.worker.v1.WorkflowError
-	16, // 63: strait.worker.v1.SavedStep.result_ref:type_name -> strait.worker.v1.ValueRef
-	33, // 64: strait.worker.v1.SavedStep.error:type_name -> strait.worker.v1.StepError
-	32, // 65: strait.worker.v1.SavedStep.child:type_name -> strait.worker.v1.ChildRun
-	33, // 66: strait.worker.v1.WorkflowOutcome.error:type_name -> strait.worker.v1.StepError
-	36, // 67: strait.worker.v1.StepWrite.BranchesEntry.value:type_name -> strait.worker.v1.StepWait
-	3,  // 68: strait.worker.v1.WorkerService.StreamTasks:input_type -> strait.worker.v1.WorkerMessage
-	4,  // 69: strait.worker.v1.WorkerService.StreamTasks:output_type -> strait.worker.v1.ServerMessage
-	69, // [69:70] is the sub-list for method output_type
-	68, // [68:69] is the sub-list for method input_type
-	68, // [68:68] is the sub-list for extension type_name
-	68, // [68:68] is the sub-list for extension extendee
-	0,  // [0:68] is the sub-list for field type_name
+	45, // 35: strait.worker.v1.TaskAssignment.checkpoint_at:type_name -> google.protobuf.Timestamp
+	16, // 36: strait.worker.v1.SavedResult.output_ref:type_name -> strait.worker.v1.ValueRef
+	1,  // 37: strait.worker.v1.TaskResult.failure_reason:type_name -> strait.worker.v1.FailureReason
+	16, // 38: strait.worker.v1.TaskResult.output_ref:type_name -> strait.worker.v1.ValueRef
+	18, // 39: strait.worker.v1.TaskResult.declared_error:type_name -> strait.worker.v1.DeclaredError
+	41, // 40: strait.worker.v1.TaskResult.workflow_outcome:type_name -> strait.worker.v1.WorkflowOutcome
+	45, // 41: strait.worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	45, // 42: strait.worker.v1.LogLine.logged_at:type_name -> google.protobuf.Timestamp
+	24, // 43: strait.worker.v1.ToolCatalog.tools:type_name -> strait.worker.v1.ToolDefinition
+	2,  // 44: strait.worker.v1.ErrorDetail.code:type_name -> strait.worker.v1.ErrorCode
+	40, // 45: strait.worker.v1.WorkflowRegistered.error:type_name -> strait.worker.v1.WorkflowError
+	31, // 46: strait.worker.v1.WorkflowCall.journal:type_name -> strait.worker.v1.JournalStep
+	29, // 47: strait.worker.v1.WorkflowCall.limits:type_name -> strait.worker.v1.CallLimits
+	30, // 48: strait.worker.v1.WorkflowCall.cleanup:type_name -> strait.worker.v1.CleanupOf
+	31, // 49: strait.worker.v1.CleanupOf.journal:type_name -> strait.worker.v1.JournalStep
+	16, // 50: strait.worker.v1.JournalStep.result_ref:type_name -> strait.worker.v1.ValueRef
+	33, // 51: strait.worker.v1.JournalStep.error:type_name -> strait.worker.v1.StepError
+	32, // 52: strait.worker.v1.JournalStep.child:type_name -> strait.worker.v1.ChildRun
+	35, // 53: strait.worker.v1.StepSave.steps:type_name -> strait.worker.v1.StepWrite
+	16, // 54: strait.worker.v1.StepWrite.result_ref:type_name -> strait.worker.v1.ValueRef
+	33, // 55: strait.worker.v1.StepWrite.error:type_name -> strait.worker.v1.StepError
+	36, // 56: strait.worker.v1.StepWrite.wait:type_name -> strait.worker.v1.StepWait
+	44, // 57: strait.worker.v1.StepWrite.branches:type_name -> strait.worker.v1.StepWrite.BranchesEntry
+	45, // 58: strait.worker.v1.StepWait.until:type_name -> google.protobuf.Timestamp
+	37, // 59: strait.worker.v1.StepWait.invoke:type_name -> strait.worker.v1.InvokeTarget
+	16, // 60: strait.worker.v1.StepWait.input_ref:type_name -> strait.worker.v1.ValueRef
+	39, // 61: strait.worker.v1.StepSaveReply.saved:type_name -> strait.worker.v1.SavedStep
+	31, // 62: strait.worker.v1.StepSaveReply.resolved:type_name -> strait.worker.v1.JournalStep
+	40, // 63: strait.worker.v1.StepSaveReply.error:type_name -> strait.worker.v1.WorkflowError
+	16, // 64: strait.worker.v1.SavedStep.result_ref:type_name -> strait.worker.v1.ValueRef
+	33, // 65: strait.worker.v1.SavedStep.error:type_name -> strait.worker.v1.StepError
+	32, // 66: strait.worker.v1.SavedStep.child:type_name -> strait.worker.v1.ChildRun
+	33, // 67: strait.worker.v1.WorkflowOutcome.error:type_name -> strait.worker.v1.StepError
+	36, // 68: strait.worker.v1.StepWrite.BranchesEntry.value:type_name -> strait.worker.v1.StepWait
+	3,  // 69: strait.worker.v1.WorkerService.StreamTasks:input_type -> strait.worker.v1.WorkerMessage
+	4,  // 70: strait.worker.v1.WorkerService.StreamTasks:output_type -> strait.worker.v1.ServerMessage
+	70, // [70:71] is the sub-list for method output_type
+	69, // [69:70] is the sub-list for method input_type
+	69, // [69:69] is the sub-list for extension type_name
+	69, // [69:69] is the sub-list for extension extendee
+	0,  // [0:69] is the sub-list for field type_name
 }
 
 func init() { file_worker_v1_worker_proto_init() }
