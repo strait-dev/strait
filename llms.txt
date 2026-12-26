@@ -1,46 +1,144 @@
 # Strait
 
-> Open-source job orchestration for background jobs, scheduled work, private workers, and workflows.
+> Durable workflows for AI agents and humans. Strait is an open source durable execution engine that you host yourself. It saves each step of your code as it runs, so a run continues where it stopped after a crash, a restart or a deploy.
 
-Strait coordinates work that runs on your infrastructure. It handles triggers, retries, schedules, pipeline steps, approvals, live updates, and `dead_letter` recovery.
+Strait is one Go binary with PostgreSQL and Redis. It never runs your code: it calls an HTTP endpoint of your app, or streams runs over gRPC to a worker that you connect.
 
-## Documentation
+It runs three kinds of work:
 
-- [Introduction](https://docs.strait.dev/introduction): What Strait does and when to use it
-- [Choose Your Path](https://docs.strait.dev/choose-your-path): Local and production self-host setup
-- [Quickstart](https://docs.strait.dev/quickstart): Run Strait locally and trigger a job
-- [Create a Production Job](https://docs.strait.dev/guides/production-job): Add retries, limits, idempotency, and failure handling
+- Workflow: a durable function in your own code, with saved steps, sleeps and waits for events. Use it when the work has more than one step.
+- Job: one piece of code with retries, a schedule and limits. Use it when the work has one step.
+- Pipeline: a fixed graph of steps that you declare through the API, with branches and approvals.
 
-## Use Cases
+Facts to rely on:
 
-- [Background Jobs](https://docs.strait.dev/use-cases/background-jobs)
-- [Scheduled Work](https://docs.strait.dev/use-cases/scheduled-work)
-- [Multi-Step Pipelines](https://docs.strait.dev/use-cases/multi-step-pipelines)
-- [Private Network Jobs](https://docs.strait.dev/use-cases/private-network-jobs)
-- [Replay Failed Work](https://docs.strait.dev/use-cases/replay-failed-work)
+- A saved step does not run again. A step that was running during a crash can, so make its effects idempotent.
+- The SDK is for TypeScript, `@strait/ts` on npm. Other languages use the REST API and the open protocols.
+- `strait dev` starts a local server with no key and no account.
+- Strait is self-hosted only. There is no hosted service.
 
-## Concepts
+Any page is also Markdown: add `.md` to its address.
+
+## Get Started
+
+- [Introduction](https://docs.strait.dev/introduction)
+- [Quick Start](https://docs.strait.dev/quickstart)
+- [Choose Your Path](https://docs.strait.dev/choose-your-path)
+- [Set Up a Project](https://docs.strait.dev/guides/project-setup)
+- [Use the Dashboard](https://docs.strait.dev/guides/dashboard)
+
+## Workflows
+
+- [Workflows](https://docs.strait.dev/concepts/durable-workflows)
+- [Workflow Waits](https://docs.strait.dev/concepts/workflow-waits)
+- [Workflow Versions](https://docs.strait.dev/concepts/workflow-versions)
+- [Workflow Lifecycle](https://docs.strait.dev/concepts/workflow-lifecycle)
+
+## Jobs
 
 - [Jobs](https://docs.strait.dev/concepts/jobs)
-- [Runs](https://docs.strait.dev/concepts/runs)
-- [Pipelines](https://docs.strait.dev/concepts/pipelines)
-- [Retry Strategies](https://docs.strait.dev/concepts/retry-strategies)
-- [Scheduling](https://docs.strait.dev/concepts/scheduling)
-- [Event Triggers](https://docs.strait.dev/concepts/event-triggers)
-- [Execution Modes](https://docs.strait.dev/concepts/execution-modes)
+- [Create a Production Job](https://docs.strait.dev/guides/production-job)
+- [Bulk Triggers](https://docs.strait.dev/concepts/batch-operations)
+- [Job Chaining](https://docs.strait.dev/concepts/job-chaining)
 - [Versioning](https://docs.strait.dev/concepts/versioning)
+- [Canary Deployments](https://docs.strait.dev/concepts/canary-deployments)
 
-## SDKs
+## Pipelines
 
-- [TypeScript SDK](https://docs.strait.dev/sdks/typescript)
-- [Python SDK](https://docs.strait.dev/sdks/python)
-- [Go SDK](https://docs.strait.dev/sdks/go)
-- [Ruby SDK](https://docs.strait.dev/sdks/ruby)
-- [Rust SDK](https://docs.strait.dev/sdks/rust)
+- [Pipelines](https://docs.strait.dev/concepts/pipelines)
+- [Durable Pipelines](https://docs.strait.dev/concepts/durable-pipelines)
+- [Pipeline Approvals](https://docs.strait.dev/guides/pipeline-approvals)
+- [Approvals](https://docs.strait.dev/concepts/approvals)
+- [Undo](https://docs.strait.dev/concepts/compensating-transactions)
+- [Pipeline Simulator](https://docs.strait.dev/concepts/pipeline-simulator)
+- [Pipeline Test Suites](https://docs.strait.dev/concepts/pipeline-test-suites)
+- [Pipeline Debugger](https://docs.strait.dev/concepts/pipeline-debugger)
 
-## Reference
+## Connect Your Code
 
-- [REST API](https://docs.strait.dev/api-reference/overview)
-- [CLI](https://docs.strait.dev/cli/overview)
+- [Dispatch Modes](https://docs.strait.dev/concepts/execution-modes)
+- [SDK Integration](https://docs.strait.dev/guides/sdk-integration)
+- [Sync an endpoint](https://docs.strait.dev/guides/sync-endpoint)
+- [Run Private Workers](https://docs.strait.dev/guides/private-workers)
+
+## Runs and Reliability
+
+- [Runs](https://docs.strait.dev/concepts/runs)
+- [Inspect Runs and Logs](https://docs.strait.dev/guides/inspect-runs)
+- [Handle Failed Runs](https://docs.strait.dev/guides/handle-failed-runs)
+- [Idempotency](https://docs.strait.dev/guides/idempotency)
+- [Retry Strategies](https://docs.strait.dev/concepts/retry-strategies)
+- [Adaptive Concurrency](https://docs.strait.dev/concepts/adaptive-concurrency)
+- [Large Values](https://docs.strait.dev/concepts/large-values)
+- [Cost Budgets](https://docs.strait.dev/concepts/cost-budgets)
+- [SLOs and Anomaly Detection](https://docs.strait.dev/concepts/slos)
+- [Debug Bundles](https://docs.strait.dev/concepts/debug-bundles)
+
+## Schedules and Events
+
+- [Schedules](https://docs.strait.dev/concepts/scheduling)
+- [Events and Event Sources](https://docs.strait.dev/concepts/event-sources)
+- [Event Triggers](https://docs.strait.dev/concepts/event-triggers)
+- [Waits](https://docs.strait.dev/concepts/waits)
+- [Wait for an Event](https://docs.strait.dev/guides/wait-for-events)
+- [Create Webhooks and Event Sources](https://docs.strait.dev/guides/webhooks-and-events)
+
+## Projects and Access
+
+- [Projects](https://docs.strait.dev/concepts/projects)
+- [Environments](https://docs.strait.dev/concepts/environments)
+- [Bundles](https://docs.strait.dev/concepts/bundles)
+- [Authentication](https://docs.strait.dev/guides/authentication)
+- [Roles and Permissions](https://docs.strait.dev/guides/rbac)
+- [Security](https://docs.strait.dev/guides/security)
+- [Audit Events](https://docs.strait.dev/guides/audit-events)
+- [Audit Logging](https://docs.strait.dev/concepts/audit-logging)
+
+## Self-Hosting
+
+- [Self-Hosting](https://docs.strait.dev/guides/self-hosting)
+- [Deployment](https://docs.strait.dev/guides/deployment)
+- [Self-Host Upgrades](https://docs.strait.dev/guides/self-host-upgrades)
+- [Self-Host Backup and Restore](https://docs.strait.dev/guides/self-host-backup-restore)
 - [Environment Variables](https://docs.strait.dev/configuration/environment-variables)
-- [Architecture](https://docs.strait.dev/architecture)
+
+## Compare
+
+- [Strait and Workflow Engines](https://docs.strait.dev/compare/workflow-engines)
+- [Strait and Message Queues](https://docs.strait.dev/compare/message-queues)
+- [Strait and Cron](https://docs.strait.dev/compare/cron)
+- [When Not to Use Strait](https://docs.strait.dev/compare/when-not-to-use-strait)
+
+## TypeScript SDK
+
+- [SDK Overview](https://docs.strait.dev/sdks/overview)
+- [TypeScript Quickstart](https://docs.strait.dev/sdks/typescript-quickstart)
+- [Other Languages](https://docs.strait.dev/sdks/other-languages)
+- [SDK Configuration](https://docs.strait.dev/sdks/configuration)
+- [TypeScript SDK](https://docs.strait.dev/sdks/typescript)
+- [Error codes](https://docs.strait.dev/errors/index)
+
+## REST API
+
+- [API Reference Overview](https://docs.strait.dev/api-reference/overview)
+- [Jobs API](https://docs.strait.dev/api-reference/jobs)
+- [Runs API](https://docs.strait.dev/api-reference/runs)
+- [Webhooks API](https://docs.strait.dev/api-reference/webhooks)
+- [Events API](https://docs.strait.dev/api-reference/event-sources)
+- [Workflows API](https://docs.strait.dev/api-reference/workflows)
+- [Workers API](https://docs.strait.dev/api-reference/workers)
+- [Projects API](https://docs.strait.dev/api-reference/projects)
+- [Usage API](https://docs.strait.dev/api-reference/usage)
+- [Instance API](https://docs.strait.dev/api-reference/admin-ops)
+- [Generated API Fields](https://docs.strait.dev/api-reference/generated-fields)
+
+## CLI
+
+- [CLI Overview](https://docs.strait.dev/cli/overview)
+- [API Keys](https://docs.strait.dev/cli/api-keys)
+
+## Source
+
+- [Server, dashboard and docs](https://github.com/strait-dev/strait)
+- [TypeScript SDK](https://github.com/strait-dev/strait-ts)
+- [CLI](https://github.com/strait-dev/cli)
