@@ -154,10 +154,13 @@ func (t *Table) mount(r chi.Router, timeout time.Duration) {
 	usage := Guard{"usageHeaders", s.usageHeaders}
 	sdkHeaders := Guard{"sdkResponseHeaders", s.sdkResponseHeaders}
 
-	t.open(r, level{plane: PlanePublic})
+	openRoute := Guard{"addressRateLimit", limits.countOpenRoute}
+
+	t.open(r, level{plane: PlanePublic}, openRoute)
 	t.open(r, level{plane: PlaneDeviceLogin},
+		openRoute,
 		acceptsJSON, sendsJSON,
-		Guard{"cliAuthRateLimit", limits.perAddress(cliAuthRateLimitRequests, cliAuthRateLimitWindow)},
+		Guard{"cliAuthRateLimit", limits.perCaller(cliAuthRateLimitRequests, cliAuthRateLimitWindow)},
 		inTime)
 	// The token of a stream is read before the key, which refuses a request without one.
 	for _, section := range t.sections {
@@ -316,37 +319,73 @@ func guardNames(guards []Guard) []string {
 
 // routeLimits makes the limits of routes from the config.
 type routeLimits struct {
-	// perAddress admits a number of requests of one client address, or of one person with a session, in a window.
-	// Each call counts on its own.
-	perAddress           func(requests int, window time.Duration) func(http.Handler) http.Handler
+	// address counts a request of a client address that has not signed in, in one bucket for all routes.
+	address func(http.Handler) http.Handler
+	// presentsCredential says the limit of the address leaves the request to its sign-in.
+	presentsCredential func(*http.Request) bool
+	// perCaller admits a number of requests of one API key, one person with a session, or else one client address, in
+	// a window. Each call counts on its own.
+	perCaller            func(requests int, window time.Duration) func(http.Handler) http.Handler
 	triggerRequests      int
 	triggerWindow        time.Duration
 	trigger, bulkTrigger func(http.Handler) http.Handler
 }
 
-// newRouteLimits reads the limits. They apply when the limit for every request or the one for triggers is
-// configured, so that a deployment always has them and a test can turn all of them off.
+// countAddress counts the requests that carry no credential, in the bucket of their address.
+func (l *routeLimits) countAddress(next http.Handler) http.Handler {
+	limited := l.address(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isOperationalHealthPath(r.URL.Path) || l.presentsCredential(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		limited.ServeHTTP(w, r)
+	})
+}
+
+// countOpenRoute counts the requests to a route that nobody signs in to and that countAddress let past because they
+// carry a credential. It means nothing there, so writing one in a request must not lift the limit.
+func (l *routeLimits) countOpenRoute(next http.Handler) http.Handler {
+	limited := l.address(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isOperationalHealthPath(r.URL.Path) && l.presentsCredential(r) {
+			limited.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func unlimited(next http.Handler) http.Handler { return next }
+
+// newRouteLimits reads the limits. The fixed limits of routes apply when the limit of an address or the one for
+// triggers is configured, so that a deployment always has them and a test can turn all of them off. The limits of
+// triggers apply only when an operator sets one: a project is not throttled by a built-in number (REST-107).
 func newRouteLimits(s *Server) *routeLimits {
-	limits := &routeLimits{triggerRequests: s.config.TriggerRateLimitRequests, triggerWindow: s.config.TriggerRateLimitWindow}
-	if limits.triggerRequests <= 0 {
-		limits.triggerRequests = defaultTriggerRateLimit
+	limits := &routeLimits{
+		address: unlimited, trigger: unlimited, bulkTrigger: unlimited,
+		presentsCredential: func(r *http.Request) bool { return presentsCredential(s, r) },
+		triggerRequests:    s.config.TriggerRateLimitRequests, triggerWindow: s.config.TriggerRateLimitWindow,
 	}
 	if limits.triggerWindow <= 0 {
 		limits.triggerWindow = time.Minute
+	}
+	if s.config.RateLimitRequests > 0 {
+		limits.address = limitRequests(s.config.RateLimitRequests, s.config.RateLimitWindow, s.rateLimitKeyByCaller)
 	}
 	enabled := s.config.RateLimitRequests > 0 || s.config.TriggerRateLimitRequests > 0
 	// The multiplier is 1 in every deployment; config.Load refuses a larger value outside development and test,
 	// where a suite that shares one address needs the room.
 	multiplier := max(s.config.RouteRateLimitMultiplier, 1)
-	limits.perAddress = func(requests int, window time.Duration) func(http.Handler) http.Handler {
-		if !enabled {
-			return func(next http.Handler) http.Handler { return next }
+	limits.perCaller = func(requests int, window time.Duration) func(http.Handler) http.Handler {
+		if !enabled || requests <= 0 {
+			return unlimited
 		}
-		// rateLimitKeyByCaller reads X-Forwarded-For across the trusted proxies, as the lockout of failed sign-ins
-		// does. The remote address alone is the load balancer's, and every client would share one bucket.
 		return limitRequests(requests*multiplier, window, s.rateLimitKeyByCaller)
 	}
-	limits.trigger = limits.perAddress(limits.triggerRequests, limits.triggerWindow)
-	limits.bulkTrigger = limits.perAddress(bulkTriggerRateLimit, time.Minute)
+	if limits.triggerRequests > 0 {
+		limits.trigger = limits.perCaller(limits.triggerRequests, limits.triggerWindow)
+		limits.bulkTrigger = limits.perCaller(bulkTriggerRateLimit, time.Minute)
+	}
 	return limits
 }

@@ -39,7 +39,7 @@ func TestREST544_EachRateLimitStepHasItsOwnWindow(t *testing.T) {
 		{"a key limit with no window is no limit", defaults, &domain.APIKey{ID: "key-1", RateLimitRequests: 100}, project, "proj-1", resolvedRateLimit{limit: 200, windowSecs: 22, key: "rl:project:proj-1"}},
 		{"the default by key", defaults, &domain.APIKey{ID: "key-1"}, nil, "proj-1", resolvedRateLimit{limit: 300, windowSecs: 33, key: "rl:apikey:key-1"}},
 		{"the default by project", defaults, nil, nil, "proj-1", resolvedRateLimit{limit: 300, windowSecs: 33, key: "rl:project:proj-1"}},
-		{"the limit by address", defaults, nil, nil, "", resolvedRateLimit{limit: 400, windowSecs: 44, key: "rl:ip:192.0.2.1"}},
+		{"the limit of an address is not for a caller that signed in", defaults, nil, nil, "", resolvedRateLimit{}},
 		{"no limit set", &config.Config{}, nil, nil, "proj-1", resolvedRateLimit{}},
 	} {
 		t.Run("REST-544 "+tc.name, func(t *testing.T) {

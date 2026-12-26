@@ -45,9 +45,6 @@ const (
 	approvalDecideRateLimit = 60
 )
 
-// defaultTriggerRateLimit is the triggers a minute of a server whose config names none.
-const defaultTriggerRateLimit = 10
-
 // operations is every operation of the API. Each area adds its own in its routes_<area>.go.
 func (s *Server) operations() *Table {
 	return s.tableOf(
@@ -151,25 +148,8 @@ func (s *Server) routes() chi.Router {
 	if requestTimeout <= 0 {
 		requestTimeout = defaultRequestTimeout
 	}
-	if s.config.RateLimitRequests > 0 {
-		globalRateLimit := limitRequests(
-			s.config.RateLimitRequests,
-			s.config.RateLimitWindow,
-			s.rateLimitKeyByCaller,
-		)
-		r.Use(func(next http.Handler) http.Handler {
-			limited := globalRateLimit(next)
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if isOperationalHealthPath(r.URL.Path) {
-					next.ServeHTTP(w, r)
-					return
-				}
-				limited.ServeHTTP(w, r)
-			})
-		})
-	}
-
 	table := s.operations()
+	r.Use(table.limits.countAddress)
 	s.openAPI = table.openAPI()
 
 	if s.metricsHandler != nil {
@@ -195,17 +175,19 @@ func (s *Server) routes() chi.Router {
 
 	table.mount(r, requestTimeout)
 
+	open := r.With(table.limits.countOpenRoute)
+
 	// API Reference
-	r.Get("/reference", s.handleAPIReference)
-	r.Get("/reference/openapi.json", s.handleOpenAPISpec)
+	open.Get("/reference", s.handleAPIReference)
+	open.Get("/reference/openapi.json", s.handleOpenAPISpec)
 	r.With(s.instanceSecretAuth).Get("/reference/instance-openapi.json", s.handleInstanceOpenAPISpec)
-	r.Get("/reference/openapi.yaml", http.RedirectHandler("/reference/openapi.json", http.StatusMovedPermanently).ServeHTTP)
+	open.Get("/reference/openapi.yaml", http.RedirectHandler("/reference/openapi.json", http.StatusMovedPermanently).ServeHTTP)
 
 	// SDK configuration schema, served publicly so IDEs and SDK CI can fetch it.
-	r.Get("/schemas/v1/strait.json", s.handleStraitJSONSchema)
+	open.Get("/schemas/v1/strait.json", s.handleStraitJSONSchema)
 
 	// Agent discovery (RFC 9728 OAuth Protected Resource Metadata).
-	r.Get("/.well-known/oauth-protected-resource", s.handleOAuthProtectedResource)
+	open.Get("/.well-known/oauth-protected-resource", s.handleOAuthProtectedResource)
 	return mux
 }
 

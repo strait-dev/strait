@@ -129,7 +129,7 @@ The variables teams change most often:
 |---|---|---|
 | `WORKER_CONCURRENCY` | `25` | HTTP runs the server may have going when it starts. It grows to `ADAPTIVE_CONCURRENCY_MAX` under load |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
-| `RATE_LIMIT_REQUESTS` | `100` | Requests per minute per IP for requests with no API key. `0` turns the limit off |
+| `RATE_LIMIT_REQUESTS` | `100` | Requests per minute per IP address for requests with no valid credential. `0` turns the limit off |
 | `DEFAULT_JOB_TIMEOUT_SECS` | `300` | Default job timeout |
 | `DEFAULT_JOB_MAX_ATTEMPTS` | `3` | Default retry attempts |
 

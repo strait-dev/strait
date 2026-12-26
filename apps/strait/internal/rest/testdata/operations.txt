@@ -400,10 +400,12 @@ DELETE /v2/webhook-subscriptions/{webhook_subscription_id}
 
 GET /health
 	public
+	addressRateLimit
 	requireUUIDPath
 
 GET /health/ready
 	public
+	addressRateLimit
 	requireUUIDPath
 
 GET /v2/activity/stream
@@ -3373,6 +3375,7 @@ POST /v2/deployments/{deployment_id}/rollback
 
 POST /v2/device-codes
 	device login
+	addressRateLimit
 	requireJSONAccept
 	requireJSONContentType
 	cliAuthRateLimit
@@ -3395,6 +3398,7 @@ POST /v2/device-codes/approve
 
 POST /v2/device-codes/token
 	device login
+	addressRateLimit
 	requireJSONAccept
 	requireJSONContentType
 	cliAuthRateLimit

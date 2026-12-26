@@ -63,7 +63,7 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 		{"RateLimitRequests", cfg.RateLimitRequests, 100},
 		{"DefaultAPIKeyRateLimit", cfg.DefaultAPIKeyRateLimit, 0},
 		{"RateLimitWindow", cfg.RateLimitWindow, time.Minute},
-		{"TriggerRateLimitRequests", cfg.TriggerRateLimitRequests, 10},
+		{"TriggerRateLimitRequests", cfg.TriggerRateLimitRequests, 0},
 		{"TriggerRateLimitWindow", cfg.TriggerRateLimitWindow, time.Minute},
 		{"BackpressureEnabled", cfg.BackpressureEnabled, true},
 		{"BackpressureDefaultMaxTokens", cfg.BackpressureDefaultMaxTokens, 1000},

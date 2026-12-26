@@ -82,7 +82,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 
 1. **Outer chain** (`routes.go`): CORS, security headers, request id, tracing, audit context, logging,
    metrics, Sentry, panic recovery, API version header, the database backpressure
-   gate, then the per-IP rate limit. A project whose limits cannot be read gets 503, not the default limit.
+   gate, then the limit of the client address (`routeLimits.countAddress`). It leaves a request with a
+   credential to its sign-in, so a route that nobody signs in to counts it again (`countOpenRoute`). A project whose limits cannot be read gets 503, not the default limit.
 2. **Authenticate** (`middleware.go`): `Bearer strait_...` is an API key looked up by hash through
    `apikeycache` (revocation is a barrier, see `specs/revoke-barrier`); other bearers are the
    internal secret, an SDK run token (`sdk*.go`), a dashboard session or an OIDC token. A person

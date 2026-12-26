@@ -101,8 +101,9 @@ func TestConfigRateLimit(t *testing.T) {
 
 	t.Run("REST-107 a project with no configured limit is not throttled by a built-in default", func(t *testing.T) {
 		t.Parallel()
-		// The config a fresh install loads: both env limits are zero (see TestLoad_RESTRateLimitDefaults).
-		ts := newUsageRLServer(t, `{"projects":{"other":{"rest_requests_per_minute":1}}}`, &config.Config{DefaultAPIKeyRateWindowSecs: 60})
+		// The config a fresh install loads: only the limit of an address is on (see TestLoad_RESTRateLimitDefaults).
+		ts := newUsageRLServer(t, `{"projects":{"other":{"rest_requests_per_minute":1}}}`,
+			&config.Config{RateLimitRequests: 100, RateLimitWindow: time.Minute, DefaultAPIKeyRateWindowSecs: 60})
 
 		got := statuses(ts, 1500, func() *http.Request { return projectRequest("p1", "k1", &domain.APIKey{}) })
 

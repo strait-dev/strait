@@ -61,11 +61,14 @@ To restrict outbound traffic, Strait only allows webhooks on standard and common
 
 Strait rate-limits requests at multiple levels.
 
-### Global Rate Limit
-Controlled by the `RATE_LIMIT_REQUESTS` environment variable, which is `0` (off) until an operator sets it. When set, it limits the total number of requests a single IP can make within the `RATE_LIMIT_WINDOW`. A project with no configured limit is not throttled by any built-in value; set `default.rest_requests_per_minute` in `USAGE_LIMITS` to cap every project.
+### Requests With No Credential
+`RATE_LIMIT_REQUESTS` limits how many requests one IP address can make in `RATE_LIMIT_WINDOW` without a valid credential: 100 a minute by default. A person who signed in to the dashboard has the same number of their own, whatever address they share. After 10 failed sign-ins, Strait refuses the address for a while.
 
-### Per-Trigger Rate Limit
-Controlled by `TRIGGER_RATE_LIMIT_REQUESTS`. This specifically limits the `/trigger` endpoints to prevent accidental or malicious job flooding.
+### Requests With an API Key
+A valid API key is not held back by any built-in number, and neither are the calls that your jobs and workflows make to Strait while they run. Set `default.rest_requests_per_minute` in `USAGE_LIMITS` to cap every project, or `DEFAULT_API_KEY_RATE_LIMIT` for a key whose project has no limit.
+
+### Triggers
+`TRIGGER_RATE_LIMIT_REQUESTS` limits how often one API key can call the trigger routes in `TRIGGER_RATE_LIMIT_WINDOW`. It is `0`, which is off, until an operator sets it.
 
 ### Limits on Access Changes
 Routes that change roles, members and policies have stricter limits of their own.
