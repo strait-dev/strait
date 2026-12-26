@@ -54,7 +54,7 @@ organization, or the project when it has none) and the run's lock before it touc
 
 ## Workflow runs
 
-Decision of the founder (2026-12-15): cost budgets hold workflow runs too. Each claim of a workflow run is one
+Cost budgets hold workflow runs too. Each claim of a workflow run is one
 call. The executor admits it at the claim (`worker.Executor.admitWorkflowCall`, then `usage.Budgets.Admit` with
 `RunClaim.WorkflowID`), which reserves, holds or refuses as for a job run. The end of the call
 (`store.Queries.EndWorkflowCall` with `WorkflowCallEnd.Charge`, `settleWorkflowCallSQL`) writes the ledger row of
@@ -64,7 +64,7 @@ nothing: its reservation stops counting and expires (`WfCallLate`). A per-run bu
 
 | Action | Code |
 |---|---|
-| `WfSkipAdmit` | the code before: the executor handed a claimed workflow run to the engine with no budget check |
+| `WfSkipAdmit` | not in the code: the executor hands a claimed workflow run to the engine with no budget check |
 | `WfCallEnd` | the end of a call that still holds its claim, with its charge |
 | `WfCallLate` | the end of a call whose run was canceled or ended meanwhile |
 

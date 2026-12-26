@@ -68,11 +68,11 @@ the model covers as any delivery row and export; no action or promise changes fo
 
 `OutboxFindingUnserializedProducers.cfg` shows what happens without it: the later `seq` commits and
 is published, then the earlier one. This is by design, not a defect to fix in the relay: the doc
-comment of `events.Publish` states the requirement. Only the crash test harness calls it today.
+comment of `events.Publish` states the requirement. Only the crash test harness calls it.
 
 ## Configurations
 
-| File | Model | Checks | Result today |
+| File | Model | Checks | Result |
 |---|---|---|---|
 | `Outbox.cfg` | the code | `TypeOK`, `NothingFromUncommitted`, `RowsExactlyOnce`, `RowsInOrder`, `FailureIsolated`, `FencedPassWritesNothing`, `FencedRelayWritesNothing`, `SuccessorKeepsFence`, `ClientNeverGoesBack`, `EveryEventDelivered` | holds, 260,341 distinct states |
 | `OutboxAnalytics.cfg` | the code with the export loop, one event with an analytics row and one without | the same, `ExportedHasRow`, `EveryEventDelivered` including analytics | holds, 19,210 states |

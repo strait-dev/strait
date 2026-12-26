@@ -8,11 +8,10 @@ Gives ids their public form, such as `run_01ma47ahe7fhfrztc0j3r8me8g`, at the mo
 - `Target`: the id of the job, pipeline or workflow of a run, by the kind of the run.
 - `Approver` and `StoredApprover`: an entry of a list of approvers, `apikey:<id>` or `role:<id>`, on its way out and in.
 - `Object`: a JSON message with the ids of its own fields changed.
-
 - `UUID`: the way back, for the fake receivers of the tests.
 
-The first three and `Approver` leave an id that has no public form as it is: one that is public already, the text id of another system
-such as an identity provider, and a UUID that is not version 7.
+All but `UUID` leave an id that has no public form as it is: one that is public already, the text id of another
+system such as an identity provider, and a UUID that is not version 7.
 
 ## Hides
 
@@ -24,8 +23,8 @@ None. It is a pure function of its input.
 
 ## Edges
 
-Imports `domain`. Imported by whatever sends a message: `events`, `webhook`, `notification`, `logdrain`, `dispatch` and
-`workers`. `rest` and `bundle` use the approver functions.
+Imports `domain`. Imported by whatever sends a message (`events`, `webhook`, `notification`, `logdrain`, `dispatch` and
+`workers`), and by `rest`, `bundle`, `pipelines`, `projects`, `scheduler` and `usage`.
 
 ## Data
 

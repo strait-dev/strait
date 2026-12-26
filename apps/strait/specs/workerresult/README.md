@@ -18,11 +18,11 @@ process has no executor and applies none: it records, and an engine or the sweep
 5. No recorded answer is left lying, whoever died (`EveryAnswerSettles`).
 6. Every move of the run is in the move table (`RunMovesLegal`).
 
-## What the code does not do yet
+## Where the code differs from the model
 
 Two cases are not the model's:
 
-- A task row that an older server wrote holds no claim. Its answer is checked against the attempt of the run
+- A task row of a server that did not write the claim holds none. Its answer is checked against the attempt of the run
   alone, which is `WorkerResultBrokenAttempt.cfg`, until the last such row is closed.
 - The model gives up the task of a run that still runs under its claim in one case only: the last empty call of
   a lost worker (`GiveUpLast`), whose run the reaper ends later. An answer that comes in between finds its task

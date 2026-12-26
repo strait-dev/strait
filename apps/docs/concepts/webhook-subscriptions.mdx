@@ -134,7 +134,7 @@ When you delete a subscription, Strait cancels its deliveries that are still wai
 | `approval.rejected` | An approval is rejected. |
 | `approval.expired` | Nobody answered an approval in time. |
 | `approval.canceled` | The run of an approval ended before anybody answered. |
-| `cleanup.failed` | A [cleanup run](/concepts/workflow-lifecycle#cleanup) of a code-first workflow ended `failed`, `dead_letter`, or `timed_out`, so a cleanup was left undone. |
+| `cleanup.failed` | A [cleanup run](/concepts/workflow-lifecycle#cleanup) of a workflow ended `failed`, `dead_letter`, or `timed_out`, so a cleanup was left undone. |
 
 A subscription must name at least one of these types. Any other value is rejected with `400`, and an empty list with `422`.
 
@@ -206,7 +206,7 @@ The [undo](/concepts/compensating-transactions) of a pipeline run is sent when i
 }
 ```
 
-An approval delivery names the approval, its run and what waits: a held action in `action_id`, or a pipeline step in `step_run_id`. It does not carry the summary or the note of the answer. Read those with `GET /v2/approvals/{approval_id}`.
+An approval delivery names the approval, its run and, in `step_run_id`, the pipeline step that waits. It does not carry the summary or the note of the answer. Read those with `GET /v2/approvals/{approval_id}`.
 
 ```json
 {
@@ -214,7 +214,7 @@ An approval delivery names the approval, its run and what waits: a held action i
   "project_id": "prj_01ma47ahej2c8dkq5w3n9txv4b",
   "approval_id": "apr_01ma47ahe7fhfrztc0j3r8me8g",
   "run_id": "run_01ma47aheeev49h2q807ke76dn",
-  "action_id": "act_01ma47ahe9f5y8f1eydvgg26r8",
+  "step_run_id": "pstep_01ma47ahe9f5y8f1eydvgg26r8",
   "status": "rejected",
   "reason_code": "too_risky",
   "expires_at": "2026-03-22T10:00:00Z",
@@ -295,7 +295,7 @@ Deliveries can arrive out of order: when one is retried, a later one can reach y
 
 New fields can be added to a body without a new `version`, so ignore the ones you do not know. The `version` changes only when a field that is there changes its meaning. The keys of one kind of body always come in the same order. Verify the signature over the raw bytes you received, not over JSON you parsed and wrote again.
 
-Subscription deliveries for runs, approvals and `slo.budget_warning`, and [event wait notifications](/concepts/webhooks) carry the header and the three fields. A job's own callback URL, and deliveries written before an upgrade, or by an instance of the earlier version during one, do not.
+Subscription deliveries for runs, approvals and `slo.budget_warning`, and [event wait notifications](/concepts/webhooks) carry the header and the three fields. Deliveries to a job's own callback URL do not.
 
 ## Circuit Breaker
 

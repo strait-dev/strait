@@ -1,24 +1,45 @@
 ---
 title: "Choose Your Path"
-description: "Pick how to run Strait on your own machine or servers."
+description: "The pages to read for a workflow, a job or a pipeline, and the ways to run Strait on your machine or servers."
 icon: "route"
 ---
 
-Strait is self-hosted. You run the API, scheduler, worker plane, PostgreSQL, and Redis on your own machine or servers. Your job code runs on your own infrastructure too.
+First pick the kind of work. The [Introduction](/introduction#choose-a-kind-of-work) says when to use each. Then pick where Strait runs.
 
-| Question | Local development | Production self-host |
+## Build a Workflow
+
+1. [Quick Start](/quickstart): run a workflow on your machine.
+2. [Workflows](/concepts/durable-workflows): how steps are saved and what runs again after a crash.
+3. [Workflow Waits](/concepts/workflow-waits): sleeps, events, child runs and parallel branches.
+4. [TypeScript SDK](/sdks/typescript#workflows): every step call and option.
+5. [Workflow Versions](/concepts/workflow-versions): deploy new code while runs are open.
+
+## Build a Job
+
+1. [Run a job with the API](/quickstart#run-a-job-with-the-api): one job and one run.
+2. [Create a Production Job](/guides/production-job): retries, limits, idempotency and failure handling.
+3. [Dispatch Modes](/concepts/execution-modes): an HTTP endpoint, or a [private worker](/guides/private-workers) inside your network.
+4. [Schedules](/concepts/scheduling): run it at set times.
+
+## Build a Pipeline
+
+1. Create the jobs that the steps run, as above.
+2. [Pipelines](/concepts/pipelines): connect them with dependencies, conditions and waits.
+3. [Pipeline Approvals](/guides/pipeline-approvals): stop until a person says yes.
+4. [Undo](/concepts/compensating-transactions): take back finished steps when a later one fails.
+
+## Where to Run Strait
+
+| Goal | Use | You get |
 |---|---|---|
-| Who runs it? | You, on one machine | Your team |
-| How do you start it? | `make dev` or `make selfhost` | Docker Compose or your own orchestrator |
-| What base URL do clients use? | `http://localhost:8080` | Your deployed URL |
-| Where does job code run? | Your infrastructure | Your infrastructure |
-| How do users create projects and API keys? | Dashboard, or the API without it | Dashboard, or the API without it |
-| How are upgrades applied? | `git pull`, then restart | You pull, test, and deploy |
-| Where do run records live? | Your PostgreSQL database | Your PostgreSQL database |
+| Build an app against Strait | [`strait dev`](/cli/overview#run-a-project-on-your-machine) | A local server that finds your code by itself. No key, no account, no dashboard. |
+| Try the whole product on your machine | [`make selfhost`](#local-setup) | The API and the dashboard, with a project and keys of your own. |
+| Run real work | [Self-Hosting](/guides/self-hosting), then [Deployment](/guides/deployment) | Your own production instance. |
+| Change Strait itself | `make dev` in the Strait repository | The API, built from the checkout. The first project and key are made [with the internal secret](/guides/self-hosting#without-the-dashboard). |
 
 ## Local Setup
 
-Use this path when you want a local Strait to try the API or to build against. You need Docker.
+This starts the API, the dashboard, PostgreSQL and Redis. You need Docker, Git and `make`. [Self-Hosting](/guides/self-hosting) has the full list and what the command sets up.
 
 ```bash
 git clone https://github.com/strait-dev/strait.git
@@ -26,13 +47,11 @@ cd strait
 make selfhost
 ```
 
-`make selfhost` makes the secrets and starts the API, the dashboard, PostgreSQL and Redis. See [Self-Hosting](/guides/self-hosting) for what it sets up.
-
 1. Open `http://localhost:3000` and sign up.
 2. Create a project.
 3. Create an API key in the settings of the project, and copy it.
 
-Then export the connection settings and go on with the [Quick Start](/quickstart):
+Then export the connection settings:
 
 ```bash
 export STRAIT_BASE_URL=http://localhost:8080
@@ -41,8 +60,6 @@ export STRAIT_API_KEY=strait_replace_with_your_key
 
 [Set Up a Project](/guides/project-setup) and [Use the Dashboard](/guides/dashboard) have the details.
 
-`make dev` starts only the API with PostgreSQL and Redis, for work on Strait itself. It has no dashboard, so make the first project and API key [with the internal secret](/guides/self-hosting#without-the-dashboard).
-
 ## Production Self-Hosting
 
-For a production deployment, read [Self-Hosting](/guides/self-hosting) before exposing the API. Configure PostgreSQL backups, Redis persistence, TLS, `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, `ENCRYPTION_KEY`, `SECRET_ENCRYPTION_KEY`, retention, monitoring, and upgrade procedures before processing real workloads.
+Before you expose the API, set up backups of PostgreSQL, TLS, your own secrets and monitoring. The [production checklist](/guides/deployment#production-checklist) lists every item.

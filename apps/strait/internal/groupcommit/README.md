@@ -1,8 +1,8 @@
 # groupcommit
 
 Groupcommit turns the calls that arrive together into one database statement. `workers` uses it for the
-rows of worker tasks and for what an engine reads of the fleet, and `worker` for the records it writes
-right before a call.
+rows of worker tasks and for what an engine reads of the fleet, `worker` for the records it writes
+right before a call, and `workflows` for the saves of steps.
 
 ## Interface
 

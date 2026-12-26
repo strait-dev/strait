@@ -1,9 +1,8 @@
 # crashpoint
 
 Named kill points on the run, trigger, requeue, recovery, schedule fire, pipeline transition, timer,
-and delivery paths. The worker, the worker plane, the queue, the API, the scheduler, the pipeline module, and the
-delivery loops call `Hit(point)` at each point; the crash harness in `internal/crash` arms points to
-kill a process there.
+workflow, and delivery paths. The modules that own those paths call `Hit(point)` at each point; the crash harness in
+`internal/crash` arms points to kill a process there.
 
 ## Interface
 
@@ -82,8 +81,8 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event),
 `internal/workers` (the task row of a run sent to a worker, and its answer), `internal/rest` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
 fire transaction), `internal/pipelines` (step transition and timer batch), and `internal/webhook`,
-`internal/notification` and `internal/logdrain` (the claim and the outcome of a delivery), and `internal/events` (the
-analytics export). Read by
+`internal/notification` and `internal/logdrain` (the claim and the outcome of a delivery), `internal/events` (the
+analytics export), and `internal/workflows` (a workflow call, a save of steps and a batch of wait timers). Read by
 `internal/crash` for the names and the hit marker.
 Imports only the standard library.
 

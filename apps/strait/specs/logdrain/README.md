@@ -23,8 +23,7 @@ everystate -workers auto -config specs/logdrain/LogDrain.cfg specs/logdrain/LogD
 ### Pause, stop and age
 
 `LogDrainFixed.cfg` adds a global pause, a drain that stops after it failed for 7 days, and the age of the
-feed. The code has the stop and the age. The pause of the claim is not in it yet; the rules that keep a pause
-from costing a run are.
+feed. The code has all three.
 
 | Property | Meaning |
 |---|---|
@@ -101,7 +100,7 @@ drain turned on again once. A relay pass commits within the tick of its insert o
 | `StopDrain` | `StopLogDrain` |
 | `Sweep` | `SweepLogDrainFeed`: the cursor of a drain that is off passes its old rows, and the rows every drain passed leave the feed |
 | `TurnOn` | `UpdateLogDrain` with `enabled` |
-| `Pause` | not in the code yet: the claim has to read it |
+| `Pause` | a row in `delivery_pause`, which `ClaimLogDrains` reads through `deliveries_paused()` |
 | `Lift` | the first claim after it, which finds that the batch waited |
 | `Tick` | time passes |
 

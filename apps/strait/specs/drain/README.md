@@ -37,12 +37,11 @@ everystate -config specs/drain/Drain.cfg specs/drain/Drain.tla
 | `DrainBrokenEarlyClose.cfg` | `closeAfterIdle`: the event channel closes once the pool is idle | a run finishing in the drain announces nothing |
 | `DrainBrokenNoCheck.cfg` | `checkBeforeSend`: the executor looks for a cancel before it sends | a canceled run is sent |
 
-`Workflows` names the runs of kind workflow. `executeInner` hands such a run to
-`executeWorkflowCall` before it registers the claim with the heartbeat sender, so a workflow call
+`Workflows` names the runs of kind workflow. Without a claim registered with the heartbeat sender, a workflow call
 beats only when its journal save renews the attempt (the save statement of `internal/store/workflow_journal.go`, at most once a third of the
 lease). A call that saves nothing for `STALE_THRESHOLD` (20 s by default, under the 60 s default
 call timeout) looks lost to the reaper, which finds no job for the run and moves it to `dead_letter`
-with "heartbeat lost". `DrainBrokenWorkflowBeat.cfg` was that finding. The fix, `beatWorkflow`, is in the code: `executeWorkflowCall` registers the claim, and the sweep of workflow calls judges an attempt by its lease alone (`store.ListStaleWorkflowCalls`), which the heartbeat renews.
+with "heartbeat lost". `DrainBrokenWorkflowBeat.cfg` shows it. So `beatWorkflow` in `executeWorkflowCall` registers the claim, and the sweep of workflow calls judges an attempt by its lease alone (`store.ListStaleWorkflowCalls`), which the heartbeat renews.
 
 The first finding is the window every check-then-send has: a cancel that commits after the look and before
 the request leaves is not seen. Closing it needs a lock held across the call to the customer.

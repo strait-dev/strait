@@ -1,6 +1,6 @@
 ---
 title: "Adaptive Concurrency"
-description: "Let Strait adjust execution capacity based on current load and failures."
+description: "Let Strait adjust execution capacity to the queue and the database."
 sidebarTitle: "Adaptive Concurrency"
 ---
 
@@ -19,14 +19,14 @@ Use it when workload changes during the day and a fixed concurrency value is eit
 Use adaptive concurrency when:
 
 - Traffic varies by hour, day, or upstream event.
-- A downstream service starts failing when too many requests run at once.
+- Your database slows down when too many runs go at once.
 - You want a guardrail without constantly tuning one fixed worker count.
 
 For simple jobs, start with `max_concurrency` first. Add adaptive concurrency when total workload changes enough that a fixed value becomes hard to manage.
 
 ## How It Behaves
 
-Strait re-evaluates capacity on a fixed interval using three signals: how deep the queue is, how much of the current limit was in use since the last check, and how long the executor waits for a database connection. It does not look at success or failure rates; per-job retries and circuit breakers handle failing endpoints separately.
+Strait re-evaluates capacity on a fixed interval using three signals: how deep the queue is, how much of the current limit was in use since the last check, and how long the executor waits for a database connection. It does not look at failure rates: [retries and circuit breakers](/concepts/retry-strategies) handle failing endpoints, and `max_concurrency` of a job protects a service it calls.
 
 **Scaling up.** When the queue is backing up (more than twice the current limit) and over 70% of the limit was in use at some moment since the last check, Strait raises the limit. The increase is tiered by how deep the backlog is:
 

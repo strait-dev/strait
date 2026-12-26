@@ -147,7 +147,7 @@ Settings hold for the whole project, so a key of one environment cannot change t
 | `retention_record_days` | How long Record entries are kept. |
 | `retention_record_forever` | Keeps Record entries with no end date. |
 | `hidden_fields` | Fields whose values a [debug bundle](/concepts/debug-bundles#what-is-hidden) shows only as a hash, each a path of object keys such as `customer.email`. At most 64, none by default. A change replaces the whole list. |
-| `workflow_max_steps` | The most steps one run of a [code-first workflow](/concepts/durable-workflows) may save. 1 to 10000, default 1000. |
+| `workflow_max_steps` | The most steps one run of a [workflow](/concepts/durable-workflows) may save. 1 to 10000, default 1000. |
 | `workflow_max_branches` | The most branches of one `all`, `race` or `select` in a workflow. 1 to 1000, default 200. |
 | `workflow_cleanup_timeout_secs` | How long the [cleanups](/concepts/workflow-lifecycle#cleanup) of a workflow run may take. 60 to 3600, default 300. |
 | `preferences.description` | A free-text description of the project. |

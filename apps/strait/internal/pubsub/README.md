@@ -27,7 +27,7 @@ How many Redis connections exist, reconnecting, and routing a message to subscri
 
 ## Edges
 
-Imports `redisadapter`. Imported by `rest`, `workers`, `cache`, `events` and `cmd/strait`.
+Imports `redisadapter` and `telemetry`. Imported by `rest`, `workers`, `cache`, `events` and `cmd/strait`.
 
 ## Data
 

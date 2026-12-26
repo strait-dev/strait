@@ -20,7 +20,7 @@ builds one `Server` per `api` or `all` process, and an `OpsHandler` per `engine`
   route.
 - `GET /health` answers `status`, `version`, `timestamp`, `api_version` and `min_cli_version`. The last two are
   `APIVersion` and `MinCLIVersion` of `api_version.go`, the one place they are kept: a CLI reads them before it sends
-  anything else (CLI-010).
+  anything else.
 - `NewOpsHandler(OpsHandlerDeps)` (`ops.go`): `/livez`, `/readyz` and `/metrics` for a process with no HTTP API.
   `SetReady` opens readiness, `Drain` refuses it for good. `/metrics` asks for the internal secret with the
   same lockout as here; a health probe that presents a wrong `X-Internal-Secret` counts toward that
@@ -61,15 +61,14 @@ OpenAPI document is generated and cached.
   project transaction.
 - `usageReader`, `enqueueAdmitter`, the project and API key caches, `access` and `projects`: narrow
   interfaces wired in `cmd/strait`.
-- `ConnectionLimit` (gRPC): the worker connection limit seam, a nil value admits every worker.
 - The audit group commit: `auditAppender` stands for `internal/record`, which the gRPC package cannot
   import.
 
 ## Edges
 
-Imports `access`, `bundle`, `projects`, `store`, `runs`, `queue`, `pipelines`, `domain`, `crypto`, `usage`,
-`record`, `events`, `cache`, `ratelimit`, `telemetry`, `config`, `debug`, `webhook`, `eventfilter`
-and others; some of these edges are on the depguard allowlist and only shrink (see
+Imports most modules of `internal/`: the ones that own an area (`access`, `approvals`, `bundle`, `insights`, `pipelines`,
+`projects`, `runs`, `triggers`, `usage`, `workflows`), `store`, `queue`, `record` and `events` among them, but neither
+`worker` nor `workers`. Some of these edges are on the depguard allowlist and only shrink (see
 [architecture overview](../../docs/architecture/overview.md#imports-between-packages)). Imported by
 `cmd/strait`, `e2e` and the crash and load harnesses.
 
@@ -171,10 +170,16 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 7. **Streams** (`/v2/runs/{run_id}/stream`, event and activity streams) skip the timeout and the
    buffered transaction and use the project context only, so the handler must filter by project.
    `streamKey` checks the key or the person who opened one again while it is open, and ends it when they lost access.
-8. **Worker plane** (`internal/workers`): a worker authenticates with an API key over gRPC metadata,
-   registers its queues, and receives `TaskAssignment`s on the stream. Heartbeats are batched into
-   one database statement per interval. Results come back on the same stream and are finalized by the
-   `WorkerRunResultFinalizer`, which owns the run transition for results that arrive outside the wait.
+
+### Rate limits of a caller
+
+`projectRateLimit` counts a request in the bucket of the first limit it finds (`resolveRateLimit`): the limit of the API
+key itself, the limit in the settings of the project, then `DEFAULT_API_KEY_RATE_LIMIT`, which is off by default. The
+first and the last count each key alone, and the last counts each signed-in person alone. The limit of a project is one
+bucket for all of its callers. A limit of the project in `USAGE_LIMITS` replaces the limit in the settings and the
+default, and a key keeps its own bucket beside it only when that one is tighter (`applyConfigRateLimit`). The internal
+secret is not counted. A workflow step save has no middleware for this: its handler counts it in the buckets of the project
+(`limitWorkflowStep`).
 
 ## Invariants and gotchas
 
@@ -320,10 +325,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 - Integration tests (`-tags integration`) run the middleware chain against Postgres and Redis.
   `internal/e2e` drives the whole API.
 - `internal/crash/scope_test.go` drives every operation as the application role and fails on a
-  statement without a scope (DB-025). Worker plane kills are in `grpcworker.go` and the crash
-  matrix.
-- Specs: `db-admission`, `request-keys`, `event-signature`, `row-edit`, `key-hint`, `project-state`, `revoke-barrier`, `ratelease`,
-  `connlease`, `workerliveness`, `auditgroup`, `triggers`, `admission`.
+  statement without a scope (DB-025).
+- Specs: `db-admission`, `request-keys`, `event-signature`, `row-edit`, `key-hint`, `project-state`, `revoke-barrier`,
+  `ratelease`, `auditgroup`, `triggers`, `admission`.
 
 ## Changing it
 

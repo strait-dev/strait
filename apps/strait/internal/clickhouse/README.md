@@ -11,7 +11,7 @@ cost (`store.GetJobCostEstimate`), which is bounded and goes on without it. `int
 
 - `New(Config, logger) (*Client, error)`: nil client when disabled (a valid state). `Healthy`, `Close`,
   `DB`, `Exec`, `Query`, `QueryRow`.
-- `CreateSchema(ctx, client)`: renames what an earlier release named otherwise, creates the tables below if they are
+- `CreateSchema(ctx, client)`: renames what has a former name, creates the tables below if they are
   missing, adds later columns, and sets the token windows. Processes may run it at the same time.
 - `Client.EnsureSchema(ctx)`: `CreateSchema`, once in the life of a client made by `New`. `Ping(ctx)` says why the server
   does not answer. `New` does not connect, so a server that is down gives a client all the same.
@@ -81,15 +81,15 @@ analytics, webhook and event trigger events, and the summing rollups). Retention
   `insert_deduplicate` on servers that have it, and older servers refuse it, so the client asks once.
 - **An error from a view is not a refusal.** The rows are in the table by then, and the same batch sent again completes
   the daily tables.
-- Rows of the relay carry `environment_id`, empty for the whole project and for rows written before the column.
+- Rows of the relay carry `environment_id`, empty for the whole project. Empty may also mean not known.
   `webhook_delivery_events`, `job_metadata` and the daily tables have none, and no read filters by it: the API refuses a key
   of one environment. A read of one environment has to use the raw rows.
 - What goes through `Enqueue` (webhook deliveries) has no token and can be lost with the process or land twice.
 - **A time argument goes through `withMilliseconds`.** The driver writes a `time.Time` to the second, so a window would miss
   the rows of its last second. `Client.Exec`, `Query` and `QueryRow` do it; a query over `Client.DB()` does not. The bound
   value is the text of a Unix time, which a column with milliseconds reads and a `Date` does not: cast it first.
-- **The daily tables hold counts and sums only.** They once summed averages, which gives no average; a read of durations
-  uses the raw rows. Each start replaces the query of the views, which repairs the tables of an older release.
+- **The daily tables hold counts and sums only.** A sum of averages gives no average, so a read of durations uses the
+  raw rows. Each start replaces the query of the views.
 - **A dead letter is a failed run** in every report (`runFailed`). The daily table counts it in `total` and not in `failed`,
   so `GetRunTimeline` adds the dead letters of whole days from `run_analytics`.
 - The driver does not watch the context while it dials, so the URL carries a dial timeout of 5 seconds.
@@ -98,11 +98,9 @@ analytics, webhook and event trigger events, and the summing rollups). Retention
 - The exporter buffer is bounded by bytes. A stalled ClickHouse costs `Enqueue` no more than a healthy
   one.
 - A flush that panics is logged and loses its batch; the loop goes on with the next one.
-- `UsageEventRecord` and its insert remain in the exporter, but no caller writes them; billing was
-  removed from the server.
-- **A process of an earlier release cannot export after the rename of `run_analytics.execution_mode` to `dispatch_mode`.**
-  ClickHouse answers its insert with an unknown column, which is no `ErrRefused`: the batch stays open, and a current
-  process sends it. A column or table that gets a new name is renamed in `CreateSchema`, never copied, so it
+- Nothing writes a `UsageEventRecord`, though the exporter has its insert.
+- **A process of another release may not know a renamed column.** ClickHouse answers its insert with an unknown column,
+  which is no `ErrRefused`: the batch stays open, and a process that knows the name sends it. A column or table that gets a new name is renamed in `CreateSchema`, never copied, so it
   keeps its rows and its insert tokens.
 - **Every statement of `CreateSchema` goes through `changeSchema`.** Two processes that change one table can each hold
   what the other waits for, two minutes by default. `changeSchema` waits a second and tries again, so a statement has

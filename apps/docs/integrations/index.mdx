@@ -10,7 +10,7 @@ Strait connects to PostgreSQL, Redis, and optional monitoring tools.
 
 <CardGroup cols={2}>
   <Card title="PostgreSQL" icon="database">
-    Required. Strait stores all state in Postgres and uses a PgQue-backed ready-event log plus `LISTEN`/`NOTIFY` for queue semantics and worker wake-ups.
+    Required. Strait keeps all state and its queue in PostgreSQL.
   </Card>
   <Card title="Redis" icon="bolt">
     Required. Powers rate limiting, pub/sub, SSE streaming for the dashboard, live run updates, and gRPC worker-plane signalling.
@@ -21,10 +21,13 @@ Strait connects to PostgreSQL, Redis, and optional monitoring tools.
 
 <CardGroup cols={2}>
   <Card title="OpenTelemetry" icon="signal">
-    Export traces, metrics, and logs via OTLP to any OpenTelemetry-compatible backend.
+    Export traces and logs over OTLP to any OpenTelemetry-compatible backend.
   </Card>
   <Card title="Grafana" icon="chart-line" href="/operations/observability">
-    Pre-built dashboards for job throughput, run latency, queue depth, and error rates. Shipped in `apps/strait/monitoring/grafana/`.
+    Pre-built dashboards for workflows, jobs, the queue and the API, in `apps/strait/monitoring/grafana/` of the Strait repository.
+  </Card>
+  <Card title="Prometheus" icon="gauge" href="/operations/metrics">
+    Scrape every metric of Strait from `/metrics`.
   </Card>
   <Card title="ClickHouse" icon="chart-bar" href="/concepts/clickhouse-analytics">
     Analytics for run history, cost, and throughput.
@@ -38,9 +41,9 @@ Strait connects to PostgreSQL, Redis, and optional monitoring tools.
 
 <CardGroup cols={2}>
   <Card title="Datadog" icon="chart-area" href="/concepts/log-drains">
-    Forward job execution logs to Datadog in real time via log drains.
+    Send the logs of finished runs to Datadog with a log drain.
   </Card>
   <Card title="Splunk" icon="magnifying-glass" href="/concepts/log-drains">
-    Stream structured logs to Splunk for centralized analysis.
+    Send the logs of finished runs to Splunk with a log drain.
   </Card>
 </CardGroup>

@@ -111,12 +111,12 @@ bun run generate:api-fields
 | `max_concurrency` | integer | No |  |
 | `max_concurrency_per_key` | integer | No |  |
 | `name` | string | No |  |
-| `payload_schema` |  | No |  |
+| `payload_schema` | any | No |  |
 | `poison_pill_threshold` | integer | No | Consecutive identical errors before a run goes to the dead letters. null or 0 turns this off. |
 | `queue_name` | string | No |  |
 | `rate_limit_max` | integer | No |  |
 | `rate_limit_window_secs` | integer | No |  |
-| `result_schema` |  | No |  |
+| `result_schema` | any | No |  |
 | `retry_delays_secs` | array | No |  |
 | `retry_policy` | any | No |  |
 | `retry_priority_boost` | integer | No |  |
@@ -220,7 +220,7 @@ bun run generate:api-fields
 | `description` | string | No |  |
 | `enabled` | boolean | No |  |
 | `name` | string | No |  |
-| `schema` |  | No |  |
+| `schema` | any | No |  |
 | `signature_algorithm` | string | No |  |
 | `signature_header` | string | No |  |
 | `signature_secret` | string | No |  |

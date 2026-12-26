@@ -3,7 +3,7 @@
 A handoff is the work between one step ending and the steps behind it starting: lock the run,
 record the end, count it toward the dependents, create the job runs of the ready steps, commit.
 
-Two changes cut it, and this page records what each saved. Figures come from two places: the step
+This page records what each change to it saved, so "before" and "after" are builds of that change. Figures come from two places: the step
 benchmarks in `internal/pipelines/transition_bench_test.go` (statements, commits and round trips
 counted at the pgx tracer, the dependency listener running as on a server), and the capacity
 scenarios in `test/loadtest/sysbench` (areas 03-chain-50, 04-fanout-1000 and 05-dag-diamond, default
@@ -39,7 +39,7 @@ alone.
 
 ## Per unit, from the sysbench scenarios
 
-Before is v2 at bbc2a8170, after is v2 at cb11c4171.
+Before is `bbc2a8170`, after is `cb11c4171`.
 
 | Area | Figure | Before | After |
 |---|---|---:|---:|
@@ -81,7 +81,7 @@ Fix, in `internal/queue`:
   second batch only held events that arrived later, and each of those woke the executor itself, so
   the extra round trips only added latency.
 
-Engine transactions also lease project rate limit tokens now (`internal/pipelines/transition.go` and
+Engine transactions also lease project rate limit tokens (`internal/pipelines/transition.go` and
 `EnqueueInTx`). Every step end took one token from the project's `project_rate_limits` row, and the
 row lock held until commit serialized all of a project's transactions: 57 percent of lock waits in
 the diamond at 25 runs a second. A transaction now takes a lease of tokens at commit and spends it
@@ -103,7 +103,7 @@ Maximum sustainable load, default configuration:
 | Fan-out 1,000 wide | fan-outs started together | 4 | 4 | 2 |
 | Diamond | runs/s | 25 | 25 | 50 |
 
-The diamond is still short of master. After the changes Postgres CPU per unit (16.9 ms) is on par
+After the changes the diamond is short of the `master` build of that run. There Postgres CPU per unit (16.9 ms) is on par
 with master, but at 50 runs a second the handoff p99 reads about 2.8 s with the 50 connection
 pool, most of it idle in transaction. With `DB_MAX_CONNS=200` the diamond completes 184 units a
 second at a load of 50 with a handoff p99 of 905 ms and 1.7 percent shed, which is just outside the
@@ -125,7 +125,7 @@ client's next write, per transaction) was run against the diamond at 50 runs a s
 |---|---:|---|
 | Idle in transaction between statements of a step end (the Go side of the transition: JSON merge, output transform, hooks, logging) | 4 to 5 percent of the transaction, about 1.4 percent in the engine alone | Real but small. Most of what `pg_stat_activity` shows as idle in transaction under saturation is client scheduling latency on the shared 4 vCPU box, not Go work |
 | Wait for the project's `project_rate_limits` row lock (a bucket token taken inside the transaction by a step end, a batch enqueue or the API pipeline trigger) | statement mean 18 ms before, 99 statements left in a whole traced window after | The real hold. The row lock lasts until commit, so it serialized every transaction of the project |
-| Events relay: the Redis realtime publish and the cache invalidation inside the pass transaction | 1.3 to 1.5 ms per pass, while holding the audit chain head | Left alone. Moving the publish after commit would let a crash between commit and publish lose a broadcast, which weakens at-least-once. It belongs to the relay and is flagged for the audit chain head work |
+| Events relay: the Redis realtime publish and the cache invalidation inside the pass transaction | 1.3 to 1.5 ms per pass, while holding the audit chain head | Left alone. Moving the publish after commit would let a crash between commit and publish lose a broadcast, which weakens at-least-once. |
 | A second pool connection taken while one is held | none found on the step end path | |
 | HTTP calls inside a step end transaction | none found | |
 
@@ -134,7 +134,7 @@ Fix: the process leases tokens outside the transaction and spends them inside it
 - `PrepareLease` and `PgQueQueue.PrepareLeases` top up the local lease of each project before a
   transaction begins, single flight, credited whole and not at all on error. The step end
   (`StepCallback`, both the lone path and the group commit path) and the pipeline trigger
-  middleware (`rlsTxMiddleware`, only for `ScopePipelinesTrigger` requests) call it before `Begin`.
+  middleware (`rlsTxMiddleware`, only for requests that trigger a pipeline) call it before `Begin`.
 - `consumeForRuns` admits the runs a transition creates together from the lease in one decision, so
   a batch enqueue takes no bucket row lock. When the lease cannot cover the batch it refuses whole
   and falls back to the bucket row, as before.
@@ -147,7 +147,7 @@ Fix: the process leases tokens outside the transaction and spends them inside it
   statements were taken that way, and after it none.
 
 Admission is unchanged: the bucket is still the limit and a lease only moves the spend ahead of the
-transaction. No auth, RBAC or tenant boundary changed.
+transaction.
 
 Group commit already covers every step end: `handoff_group.go` groups all step ends of a project, not
 only fan-in, with a per caller fallback (`finishRunAlone`) so each caller gets its own error. The

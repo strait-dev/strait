@@ -50,16 +50,14 @@ a dispatch gets a `workertask.Result`.
 
 ## Seams
 
-- `ConnectionLimit`: real. `usage.ConnectionLimiter` in `cmd/strait`, and fakes in tests.
-- `WorkerRunResultFinalizer`: one adapter, the executor, and fakes in tests.
-- `ReadyRunEnqueuer`: one adapter, the queue, and fakes in tests.
-- `Selector`: one adapter, `LiveWorkers`, and fakes in tests.
-- `SecretDecryptor`: one adapter, the encryptor `cmd/strait` builds, and fakes in tests.
+Each is real, with one adapter in the server and fakes in tests: `ConnectionLimit` (`usage.ConnectionLimiter`), `WorkerRunResultFinalizer`
+(the executor), `ReadyRunEnqueuer` (the queue), `Selector` (`LiveWorkers`) and `SecretDecryptor` (the encryptor
+`cmd/strait` builds).
 
 ## Edges
 
-Imports `apikeycache`, `cache`, `config`, `crypto`, `dispatch/workertask`, `crashpoint`, `domain`, `pubsub`,
-`ratelimit`, `store`, `telemetry` and `wake` (the channel names). Imported by `dispatch` and `cmd/strait`. The generated protocol types in
+Imports `apikeycache`, `cache`, `config`, `crypto`, `dispatch/workertask`, `crashpoint`, `domain`, `groupcommit`,
+`publicid`, `pubsub`, `ratelimit`, `store`, `telemetry` and `wake` (the channel names). Imported by `dispatch` and `cmd/strait`. The generated protocol types in
 [proto/workerv1](proto/workerv1/README.md) are open to every package. [protocol](protocol/README.md) holds the
 protocol's versions, limits, message rules, state table and error codes. The written spec with its examples is
 [protocol/worker/v1](../../protocol/worker/v1/README.md).
@@ -109,7 +107,7 @@ when none does. A gateway writes it when it registers a worker, and clears it on
 still holds its own name. `registration_id` names the stream that wrote the row, in every process that holds
 streams, and is null once that stream has ended. `api_key_id` names the API key that owns the live stream: a
 registration under the same worker id with a different key is refused while the row is live or holds an open
-task, and the liveness flush fills the identity of a row written before the column existed.
+task, and the liveness flush fills the identity of a row that has none.
 
 The liveness flush writes the rows of all workers of the process, of every project, in one statement. The names
 a worker registers with are checked for control characters first (`validateRegisteredText`), its host name and
@@ -122,7 +120,7 @@ database refuses for a value is written again in halves, so that one row never s
 |---|---|---|
 | `gateway_id` | engine | the gateway the row is addressed to |
 | `engine_id` | engine | the engine that waits; null when the engine held the stream itself |
-| `call` | engine | `domain.WorkerCall`: what the assignment needs and the run and job rows do not say, and the claim of the run the task was given for. It holds no secret and no token. On an attempt after the first it holds what the one before left (`CallResume`), which is the customer's data, as the result in this row is. Null only in rows an older server wrote |
+| `call` | engine | `domain.WorkerCall`: what the assignment needs and the run and job rows do not say, and the claim of the run the task was given for. It holds no secret and no token. On an attempt after the first it holds what the one before left (`CallResume`), which is the customer's data, as the result in this row is. A row may have none |
 | `delivered_at` | gateway | the gateway claimed the row and will send it or decline it. The index of what a gateway has to do names it, so a claim writes every index once and the acknowledgement and the answer write none |
 | `declined_at` | gateway | the row was claimed and not sent |
 | `cancel_requested_at` | engine | the worker has to be told to stop; the gateway clears it |
@@ -295,7 +293,6 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   segment of a path is refused this way (`store.ErrWorkflowSlug`). A `WorkflowDefinition` may name
   `version_gone_policy`; only a key with workflows:write changes it, and each `WorkflowRegistered` answer names
   the policy the workflow has afterwards.
-
 - `NewServer` refuses a nil publisher, and refuses to start when TLS is configured and cannot
   load, so API keys never cross in plain text by accident.
 - A worker authenticates with an API key that has the `workers:connect` scope. Every statement
@@ -346,8 +343,7 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 - `credits` change the total of a stream (`setCredits`) and leave the slots of its calls taken, so the free slots are
   below zero while a worker runs more calls than it now asks for. An engine in another process may offer a call until the
   next liveness flush. The gateway declines it, which costs no attempt.
-- A worker that registers with `no_jobs` is kept as one that lists a single empty slug (`noJob`), which no job has, so an
-  engine of an earlier release sends it no job either.
+- A worker that registers with `no_jobs` is kept as one that lists a single empty slug (`noJob`), which no job has.
 - A worker that lists `job_slugs` gets only runs of those jobs. A run whose job no connected worker of the
   queue runs waits two seconds out of the queue, and spends no attempt.
 - A task row never holds a signing secret or a run token. `call` says whether the job signs its calls, and
@@ -430,8 +426,8 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   it. A new message needs a row there, in the [written spec](../../protocol/worker/v1/README.md) and in an example.
 - A drain never uses `endDelivery` or `lose` of the hand-off: those say that the worker is gone, and a cancel would then
   be finished without telling the worker.
-- The end of a stream waits for a claim pass that is under way (`endStream`). Without that, a task the pass had claimed
-  and not yet declined was closed as one the worker lost, and the run paid an attempt for a call nobody got.
+- The end of a stream waits for a claim pass that is under way (`endStream`). Without that, a task the pass has claimed
+  and not yet declined is closed as one the worker lost, and the run pays an attempt for a call nobody got.
 - A worker that closes its connection right after it sends an answer may lose the answer. It should wait for the
   gateway to end the stream, or for the stream's end after its own `CloseSend`.
 - A panic in a goroutine of a stream closes that stream with `Internal` (disconnect reason
@@ -451,7 +447,6 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   whole and counted in `strait_audit_events_dropped_total`, like one of the API.
 - A stream that is refused leaves no `worker.connected` event, and a `worker.disconnected` one only when
   it replaced a connected stream of the same worker.
-
 - A `step_save` is handed to the `StepSaver` of `WithStepSaver` with the worker, project and environment of
   the stream's registration, never of the message, and its `StepSaveReply` is queued on the same stream. The
   save statement checks the assignment against `worker_tasks` of this worker. The save runs beside the
@@ -459,10 +454,10 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   room is answered `rate_limited` with `retry_after_ms` and nothing is written. A `TaskResult` waits for the
   saves of its run that are being written, for at most 10 seconds. A reply that does not fit the send queue
   is dropped: the worker sends the save again and gets the saved rows.
-- `tool_catalog` is part of the protocol, but nothing handles it yet: a registered worker may send it, and it is
-  ignored and counted against one of the stream's message rates. A
-  message this build does not know is refused, and a stream that keeps sending one closes.
-- `sent_at` and `logged_at` win over the older number fields of a heartbeat and a log line.
+- `tool_catalog` is part of the protocol, and nothing handles it: a registered worker may send it, and it is ignored
+  and counted with the log lines. A message this build does not know is refused, and a stream that keeps sending one
+  closes.
+- `sent_at` and `logged_at` win over the number fields of a heartbeat and a log line.
 
 ## Testing
 

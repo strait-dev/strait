@@ -1,8 +1,7 @@
 # pipetrace
 
-Checks every pipeline run a test makes against [specs/pipelinerun](../../../../specs/pipelinerun/README.md), for rule 3 of
-the TLA+ gate of P5. The database records the moves, so a test records without calling anything, and a crash test records
-across its kills.
+Checks every pipeline run a test makes against [specs/pipelinerun](../../../../specs/pipelinerun/README.md). The
+database records the moves, so a test records without calling anything, and a crash test records across its kills.
 
 ## Interface
 

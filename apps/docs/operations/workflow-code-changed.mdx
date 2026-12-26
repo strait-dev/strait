@@ -1,10 +1,10 @@
 ---
 title: "Workflow Code Changed"
-description: "Respond when code-first workflow runs end code_changed because a deploy changed their steps."
+description: "Respond when workflow runs end code_changed because a deploy changed their steps."
 icon: "code-compare"
 ---
 
-Use this runbook when `StraitWorkflowCodeChanged` fires: a run of a [code-first workflow](/concepts/durable-workflows) ended `code_changed` in the last 15 minutes. The code that runs the run's version no longer has the steps in its journal, so the run became a dead letter, with no retry and no cleanup run.
+Use this runbook when `StraitWorkflowCodeChanged` fires: a run of a [workflow](/concepts/durable-workflows) ended `code_changed` in the last 15 minutes. The code that runs the run's version no longer has the steps in its journal, so the run became a dead letter, with no retry and no cleanup run.
 
 This is almost always a deploy that changed a workflow under the same code version, or changed the steps of a version that still has open runs.
 

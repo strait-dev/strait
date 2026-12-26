@@ -6,7 +6,7 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
 
 ## Interface
 
-- `NewRun(job, Spec)` builds a run: identity, version, queue and execution mode from the job, and
+- `NewRun(job, Spec)` builds a run: identity, version, queue and dispatch mode from the job, and
   `scheduled` or `queued` by the run's time. `Spec.JobDefaults` adds the job's tags and default run
   metadata under the run's own and a start deadline (`StartDeadline`: the caller's TTL, the job's,
   `DEFAULT_RUN_TTL_SECS`, then the attempt timeout plus a minute). Trigger, bulk trigger, event
@@ -131,7 +131,7 @@ How a key is claimed, and that a waiting run is inserted without a ready event.
 
 ## Edges
 
-Imports `deadletter`, `domain`, `events`, `store` and `usage`. Imported by `api`, `pipelines`, `workflows`,
+Imports `deadletter`, `domain`, `events`, `store` and `usage`. Imported by `rest`, `triggers`, `pipelines`, `workflows`,
 `scheduler` and `cmd/strait`, so this module imports neither `pipelines` nor `workflows`.
 
 ## Data
@@ -166,5 +166,5 @@ real queue. Scenario IDs are `RUNS-*`.
 
 ## Changing it
 
-Update the callers in `api`, `scheduler` and `cmd/strait`, this README, `docs/architecture/run-lifecycle.md`, and
+Update the callers in `rest`, `triggers`, `scheduler` and `cmd/strait`, this README, `docs/architecture/run-lifecycle.md`, and
 `specs/triggers` when the key rule changes.

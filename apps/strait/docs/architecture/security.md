@@ -24,7 +24,7 @@ request.
 For an API key scoped to one environment, `access.StartTargets` refuses a target outside the
 environment on job triggers, `POST /v2/events`, event source subscriptions, pipeline
 trigger and retry, run progression (approve, skip, force-complete, resume, pause, cancel,
-compensate), and pipeline and canary changes (before the change and after it). Dispatch wakes only
+undo), and pipeline and canary changes (before the change and after it). Dispatch wakes only
 the waits registered there, and its `results` leave out everything outside the environment,
 including what an earlier delivery of the same event did. A pipeline counts as in the
 environment when it runs at least one job and every job it can run is in it; one that runs no

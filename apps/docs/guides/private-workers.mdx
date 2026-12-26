@@ -97,7 +97,7 @@ Keep workers close to the systems they call. If a job reads from a private datab
 With the TypeScript SDK, `worker.run()` does these steps when the process gets SIGTERM. In another language, when your worker shuts down:
 
 1. Send a drain request.
-2. Wait for the confirmation. After it, Strait sends this connection no new calls. An older server does not confirm, so wait 5 seconds at most.
+2. Wait for the confirmation. After it, Strait sends this connection no new calls. Wait 5 seconds at most.
 3. Finish the calls you have and send their results.
 4. Close your side of the stream and wait for it to end. Closing the connection right after an answer can lose that answer.
 
@@ -123,12 +123,12 @@ Use idempotent handlers when possible. A run may be attempted more than once aft
 
 Each task carries `timeout_secs`, the time Strait waits for that attempt: the run's own timeout, which the trigger's `timeout_secs` or a pipeline step set, or else the job's, cut short when the run timeout ends sooner. A worker that is still running after it receives a cancel.
 
-## Run Code-first Workflows
+## Run Workflows
 
-A worker can also run [code-first workflows](/concepts/durable-workflows): one function that Strait calls, saves step by step, and calls again after a wait, a crash or a deploy. The worker does not need an HTTP endpoint or a signing secret. The stream carries the calls, and TLS with the API key authenticates it.
+A worker can also run [workflows](/concepts/durable-workflows): one function that Strait calls, saves step by step, and calls again after a wait, a crash or a deploy. The worker does not need an HTTP endpoint or a signing secret. The stream carries the calls, and TLS with the API key authenticates it.
 
 <Note>
-The TypeScript SDK runs code-first workflows on a worker: pass them to `createWorker({ workflows })`, as the [TypeScript SDK](/sdks/typescript#workflows) shows. The messages below are the [Workflow Protocol](/reference/workflow-protocol) on the worker stream, as `apps/strait/proto/worker/v1/worker.proto` defines them, for a worker in another language. The reference client, `apps/strait/internal/workflowclient`, serves calls over HTTP today. It has no worker stream transport yet, so the Go code on this page shows the shape of a workflow function and is not a package you can import.
+The TypeScript SDK runs workflows on a worker: pass them to `createWorker({ workflows })`, as the [TypeScript SDK](/sdks/typescript#workflows) shows. The messages below are the [Workflow Protocol](/reference/workflow-protocol) on the worker stream, as `apps/strait/proto/worker/v1/worker.proto` defines them, for a worker in another language. The Go code on this page shows the shape of a workflow function. It is not a package you can import.
 </Note>
 
 ### Register Workflows
@@ -162,7 +162,7 @@ Strait sends a call only to a worker that lists the workflow and the code versio
 
 ### Write the Workflow
 
-A call arrives as a `TaskAssignment` with the kind `RUN_KIND_WORKFLOW` and a `workflow_call`. It holds the input, the journal of steps saved so far, and the budget. The function below uses the step calls of the reference client.
+A call arrives as a `TaskAssignment` with the kind `RUN_KIND_WORKFLOW` and a `workflow_call`. It holds the input, the journal of steps saved so far, and the budget. The function below uses the step calls of the reference client in the Strait repository, `apps/strait/internal/workflowclient`.
 
 ```go
 func sendInvoice(c *workflowclient.Context, input jsontext.Value) (any, error) {
@@ -226,5 +226,5 @@ A worker call starts with a budget of 5 minutes and a timeout of 15 minutes, aga
 - [Dispatch Modes](/concepts/execution-modes)
 - [SDK Integration](/guides/sdk-integration)
 - [Create a Production Job](/guides/production-job)
-- [Code-first Workflows](/concepts/durable-workflows)
+- [Workflows](/concepts/durable-workflows)
 - [Workflow Protocol](/reference/workflow-protocol)

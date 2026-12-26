@@ -1,8 +1,8 @@
 # coveragecheck
 
-The coverage check. It reads the coverage matrices of the Strait v2 plan (one markdown file
+The coverage check. It reads the coverage matrices of the plan repo (one markdown file
 per module, plus an index) and the Go tests in this repository, and fails when a matrix
-contradicts itself, its index, or the tests. It replaces the port ledger. Nothing in the
+contradicts itself, its index, or the tests. Nothing in the
 server imports it; the `cmd/coveragecheck` command runs it. This repository's `build and vet` job
 and the plan repo's CI job `coverage.yml` call that command with the plan checkout and this repo
 side by side.
@@ -131,4 +131,4 @@ The scenario ID prefix is `TOOL`.
 A new check needs a rule name in `Rules`, a row in `tools.md`, a test that names the row, and
 a line in the table above. A change to the matrix format (a column, a section, a status mark)
 changes `parse.go` and `docs/coverage/conventions.md` together, and the fixture. A new phase
-changes the `phases` map, `phaseOrder`, and ticket 14.
+changes the `phases` map and `phaseOrder`.

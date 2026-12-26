@@ -39,14 +39,14 @@ answer, the reading of more journal pages, the counters of branches, and how a p
 
 ## Seams
 
-- `Transport`: `HTTPTransport` and the fake Strait of the tests. A worker stream is the second adapter the
-  protocol names; it is not built yet.
+- `Transport`: `HTTPTransport` and the fake Strait of the tests. Real. The protocol also names a worker stream, which
+  this client does not have.
 - `Options.Now` and `Env.Now`: the clock of the signature window and of the budget.
 
 ## Edges
 
 Imports `crypto` (the signature of a call, as the server signs it) and the standard library, and the tick module
-for its tasks. Imported by nothing in the server.
+for its tasks. Imported by no server package; the tests of `workflows`, the crash harness and the load tests use it.
 
 ## Data
 

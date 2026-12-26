@@ -110,7 +110,7 @@ The error decides, and the status does not:
 | :--- | :--- |
 | `retry` is `false` | The run ends `failed` with the reason `non_retryable`. This is an expected end, so the run does not go to `dead_letter`, and the answer does not count against the endpoint. |
 | `retry` is `true` or left out | The run is retried as its policy says, and ends `dead_letter` when the attempts are spent. This holds for a `400` too. |
-| No typed error | The status decides, as before. |
+| No typed error | The status decides. |
 
 The run shows the error in `declared_error` until another attempt fails. The whole document is at most 64 KiB. Strait ignores one it cannot read, and the status decides. A typed error is an answer, so Strait does not call the fallback endpoint after it.
 

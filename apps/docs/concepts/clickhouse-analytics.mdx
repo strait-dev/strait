@@ -91,21 +91,6 @@ Both `CLICKHOUSE_ENABLED` and `CLICKHOUSE_EXPORT_ENABLED` must be `true` for ana
 
 ClickHouse is a reporting store, not a second source of truth. Point Grafana, Metabase, or any ClickHouse-compatible client at `CLICKHOUSE_DATABASE` to build dashboards over the exported tables. Strait keeps serving runs from PostgreSQL regardless of whether the exporter is keeping up or the ClickHouse service is reachable.
 
-### Renamed Columns and Tables
-
-Strait renames these itself when a new version first reaches ClickHouse. All rows stay. Update your own queries, dashboards and views when you upgrade:
-
-| Old name | New name |
-| :--- | :--- |
-| Column `execution_mode` of `run_analytics` | `dispatch_mode` |
-| Table `billing_events` | `usage_events` |
-
-A process of the old version cannot send finished runs to ClickHouse after the rename. The runs wait in PostgreSQL, and a process of the new version sends them. If you go back to the old version, first undo the rename of the column:
-
-```sql
-ALTER TABLE run_analytics RENAME COLUMN dispatch_mode TO execution_mode;
-```
-
 ## Related
 
 - [SLOs and Anomaly Detection](/concepts/slos)

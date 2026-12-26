@@ -14,7 +14,7 @@ variable it stands for. `strait.json` is not read.
 | --- | --- | --- |
 | `STRAIT_SIGNING_SECRET` | `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The endpoint signing secret. `serve()` refuses to start without it, except with `NODE_ENV=development`. On a worker, unset means unsigned calls are accepted. |
 | `STRAIT_API_KEY` | `createClient()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | An API key of the project. A worker key needs the `workers:connect` scope. |
-| `STRAIT_API_URL` | `createClient()`, `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The Strait REST API. Default `https://api.strait.dev`. |
+| `STRAIT_API_URL` | `createClient()`, `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The address of your Strait server. Always set it: the default, `https://api.strait.dev`, is not your server. |
 | `STRAIT_BASE_URL` | the same | The older name of `STRAIT_API_URL`, read when `STRAIT_API_URL` is not set. Use `STRAIT_API_URL`. |
 | `STRAIT_WORKER_ADDR` | `createWorker()`, `readStraitEnv()` | The worker gateway, `host:port` or a URL. |
 | `STRAIT_ALLOW_HTTP` | `createClient()`, `serve()`, `createWorker()`, `readStraitEnv()` | `true` or `1` allows plain `http://` for a Strait that is not on localhost, in a private network. |
@@ -89,7 +89,7 @@ worker the whole process: it drains on SIGTERM and SIGINT and sets the exit code
 | `workflows` | none | The workflows the worker runs, of either API flavor. |
 | `tools` | none | Typed tools from `defineTool`, checked at start and sent as the catalog. |
 | `apiKey` | `STRAIT_API_KEY` | The worker key, with the `workers:connect` scope. |
-| `address` | `STRAIT_WORKER_ADDR` | The gateway, such as `grpc.strait.dev:443`, or `localhost:50051` for a local server. A bare host gets `https`; plain `http` is allowed only for local hosts, or with `allowHttp`. |
+| `address` | `STRAIT_WORKER_ADDR` | The gateway, such as `strait.your-company.com:443`, or `localhost:50051` for a local server. A bare host gets `https`; plain `http` is allowed only for local hosts, or with `allowHttp`. |
 | `allowHttp` | `STRAIT_ALLOW_HTTP`, else `false` | Allows plain `http://` for a self-hosted Strait that is not on localhost. See [Workers and apps in a private network](/guides/self-hosting#workers-and-apps-in-a-private-network). |
 | `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL`, then `https://api.strait.dev` | The REST API, for large values and the run API. |
 | `signingSecret` | `STRAIT_SIGNING_SECRET` | The endpoint signing secret, or a list while one rotates. Unset accepts unsigned calls. |
@@ -133,7 +133,8 @@ A missing key, a missing address, bad `slots`, two jobs with one slug or a long 
 
 | Option | Default | What it is |
 | --- | --- | --- |
-| `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL`, then `https://api.strait.dev` | The URL of the Strait API: `https://`, or `http://` for localhost only. |
+| `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL`, then `https://api.strait.dev` | The URL of the Strait API: `https://`, or `http://` for localhost only unless `allowHttp` is set. |
+| `allowHttp` | `STRAIT_ALLOW_HTTP`, else `false` | Allows plain `http://` for a server that is not on localhost, in a private network. The API key then travels without encryption. |
 | `apiKey` | `STRAIT_API_KEY` | The API key, sent as a bearer token. It is required, except in a browser, which refuses it. It is never logged or put in an error. |
 | `timeout` | `"30s"` | How long one attempt of a call may take, as a duration or in milliseconds. |
 | `retry.maxRetries` | `3` | How many times a call is sent again after its first request. `0` turns retries off. |
@@ -142,7 +143,8 @@ A missing key, a missing address, bad `slots`, two jobs with one slug or a long 
 | `fetch` | the global `fetch` | The `fetch` to send requests with, for tests, mocks and proxies. |
 
 429 is always retried, after `Retry-After` when it is at most `retry.maxDelay`. 500, 502, 503, 504, network errors and
-timeouts are retried only for reads and for calls with an `Idempotency-Key`. An operation that takes an
+timeouts are retried only for reads and for calls with an `Idempotency-Key`. So is the 409 of a key whose first request
+is still being processed. An operation that takes an
 `Idempotency-Key` gets one when you give none, the same on every retry, so a retry never runs a job twice.
 
 ```ts
@@ -152,7 +154,7 @@ import { createClient } from "@strait/ts";
 const strait = createClient();
 
 const patient = createClient({
-  apiUrl: "https://api.strait.dev",
+  apiUrl: "https://strait.your-company.com",
   apiKey: process.env.STRAIT_API_KEY,
   timeout: "1m",
   // Retries after the first request: maxRetries: 2 sends up to 3 requests.

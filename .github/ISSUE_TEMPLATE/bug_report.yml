@@ -1,6 +1,6 @@
 name: Bug Report
 description: Report a bug in Strait
-labels: ["bug", "triage"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
@@ -59,8 +59,8 @@ body:
     id: version
     attributes:
       label: Strait version
-      description: Output of `strait version` or the Docker image tag.
-      placeholder: v0.12.0
+      description: The Docker image tag, or the `version` in the answer of `GET /health`.
+      placeholder: v2.0.0
     validations:
       required: false
 

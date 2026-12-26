@@ -23,8 +23,8 @@ the API wires to the store and its caches.
   `Actor` holds no permission, so `Authorize` refuses it everywhere; only the debug bundle route takes it.
   `HoldsSupportKey` tells such a header from an API key, and `CanGrantSupport` admits who may make a grant: a
   signed-in admin of the project.
-  `Projectless` lets the named routes run for a person who names no project. The token is verified before the
-  lockout of the address is read, so only refused tokens meet it and count toward it.
+- `SessionAuthenticator.Projectless` lets the named routes run for a person who names no project. The token of a
+  session is verified before the lockout of the address is read, so only refused tokens meet it and count toward it.
 - `SessionAuthenticator.Ended(ctx, session)` says whether a session that was admitted before has ended, for a
   stream that outlives its token.
 - `SessionVerifier` verifies the token alone with its `SigningKeys`: a `KeySet`, which fetches and caches an
@@ -112,7 +112,7 @@ person's token ceiling, role, and resource policies combine.
 
 ## Edges
 
-Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `rest`.
+Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `rest` and `approvals`.
 
 ## Data
 

@@ -1,7 +1,7 @@
 # All step tools of one workflow run
 
-Row 28 of the P5 specs: every step tool in one code-first workflow run, with kills, lost replies, late
-messages, lost leases and repeated saves between any two steps. The promises of rows 2, 7, 10, 16 and 18
+Every step tool in one code-first workflow run, with kills, lost replies, late
+messages, lost leases and repeated saves between any two steps. The promises of the models of the single tools
 must hold while the tools are mixed. The function of the run is:
 
 ```ts
@@ -85,8 +85,8 @@ The code has all four, so they are TRUE in every configuration but the mutation 
 
 ## Findings
 
-Each finding was the code as it was. All four are fixed, and their Broken configuration keeps the old code
-as a mutation that fails on the promise it names.
+The model found four faults, which the code no longer has. The Broken configuration of each keeps it as a mutation
+that fails on the promise it names.
 
 1. `WorkflowAllToolsBrokenMetResend.cfg`, `NoFalseCodeChange`. Call 1 saves `r` running. Call 2 walks
    the journal (met 1), and its first save holds `r` completed after its retry; the server updated the row

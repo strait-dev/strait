@@ -188,8 +188,7 @@ that code version current, so a sync of an older build rolls back. It applies th
 code, and removes nothing but a schedule that left the code.
 _Avoid_: Deploy, push, publish
 _In code today_: `POST /v2/endpoints/sync`, the CLI's `strait sync`, `rest.endpointSyncAPI`.
-"Deployment" names only the `/v2/deployments` routes, which stay until a decision before launch; a sync does not use
-them.
+"Deployment" names only the `/v2/deployments` routes; a sync does not use them.
 
 **Describe call**:
 The signed call of a sync that asks `serve()` what it runs. It has `X-Strait-Call: describe`, a run id of the form

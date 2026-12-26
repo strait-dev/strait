@@ -1,7 +1,7 @@
 # wftrace
 
-Records what a test saw a workflow run do, for rule 5 of the P5 models: each move of the run, each journal row and each
-wait, one line for each step, in the JSON lines `everystate conform` reads. It is a `tracelog.Log` that keeps the state of
+Records what a test saw a workflow run do: each move of the run, each journal row and each wait, one line for each
+step, in the JSON lines `everystate conform` reads to check it against a model of `specs/`. It is a `tracelog.Log` that keeps the state of
 the run in the names of a model, so a test names only what changed.
 
 ## Interface

@@ -27,7 +27,7 @@ not safe to repeat: the transaction is what makes it happen once.
 
 ## Configurations
 
-| File | Model | Checks | Result today |
+| File | Model | Checks | Result |
 |---|---|---|---|
 | `JobStats.cfg` | the code | `TypeOK`, `CountedAtMostOnce`, `PublishedIsCounted`, `EveryFinishCounted` | holds, 2,288 distinct states |
 | `JobStatsBroken.cfg` | the fold commits apart from the mark | `CountedAtMostOnce` | violated: a rollback after the fold counts the batch again |

@@ -1,54 +1,76 @@
 ---
 title: "Introduction"
-description: "Run background jobs and pipelines on your own Strait instance."
+description: "Strait is an open source durable execution engine. Learn what it does and whether you need a workflow, a job or a pipeline."
 icon: "book-open"
 og:image: "/images/og.png"
 ---
 
-Strait runs background jobs and multi-step pipelines. You define the work, where it runs, and when it should happen. Strait handles queueing, retries, schedules, dependencies, durable waits, and run history.
+Durable workflows for AI agents and humans.
 
-You run Strait yourself. It is a single Go binary that uses PostgreSQL and Redis. Your job code stays in your own infrastructure: Strait sends it HTTP requests, or your code connects back to Strait through the worker plane.
+Strait is an open source durable execution engine. It saves each step of your workflows as it runs, so a run continues where it stopped after a crash, a restart or a deploy.
 
-## What You Can Build
+You run Strait yourself: one Go binary, PostgreSQL and Redis. Your code stays in your app. Strait calls it over HTTP, or streams runs over gRPC to a worker that you connect.
 
-- Background jobs for imports, reports, email, cleanup, cache warming, and maintenance.
-- Scheduled jobs with cron expressions, time zones, retries, and history.
-- Event-driven jobs that process external events with replay for failed work.
-- Pipelines where one step waits for another step, event, approval, or long-running process.
-- Operational recovery flows for failed runs, `dead_letter` review, and replay.
+## Choose a Kind of Work
 
-## How Strait Runs Work
+| Kind | What it is | Use it when | Start here |
+|---|---|---|---|
+| **Workflow** | A durable function in your own code | The work has several steps, sleeps, or waits for an event or a person, and must go on after a crash | [Workflows](/concepts/durable-workflows) |
+| **Job** | One unit of background work | One piece of code has to run outside a request, with retries, a schedule or limits | [Create a Production Job](/guides/production-job) |
+| **Pipeline** | A fixed graph of steps that you declare through the API | You have jobs already and want Strait to run them in order, with branches and approvals | [Pipelines](/concepts/pipelines) |
 
-1. Create a project on your Strait instance.
-2. Create a job with an `endpoint_url` or `dispatch_mode: "worker"`.
-3. Trigger the job from your app, an SDK, a schedule, or an event source.
-4. Strait records a run, dispatches the work, retries failures, and stores the result.
-5. You inspect, stream, replay, or recover runs from the API or dashboard.
+Not sure? Use a workflow when the work has more than one step, and a job when it has one. All three share the same runs, schedules, events and dashboard, and a workflow can start a job.
 
-A normal run moves from `queued` to `running` to `completed`. If the endpoint fails and retries are exhausted, the run moves to `dead_letter` so you can inspect and replay it after the underlying problem is fixed.
+## What a Workflow Looks Like
 
-## Self-Hosting
+This workflow writes a draft, waits up to three days for a person to approve it, then publishes it. `writeDraft` and `publish` are your own functions.
 
-| Need | Use |
-|---|---|
-| Try Strait on your machine | `make dev` or `make selfhost` (see [Choose Your Path](/choose-your-path)) |
-| Run Strait for real work | Docker Compose or your own orchestrator (see [Self-Hosting](/guides/self-hosting)) |
-| Job code that must stay inside your own network | [Private workers](/guides/private-workers) |
-| Compliance, residency, or air-gap requirements | Run it in your own network: Strait needs no outside service |
+```ts
+import { defineEvent, defineWorkflow } from "@strait/ts";
+import { z } from "zod";
+
+const reviewed = defineEvent("draft.{draftId}.reviewed", z.object({ approved: z.boolean() }));
+
+export const publishPost = defineWorkflow(
+  { slug: "publish-post", input: z.object({ draftId: z.string(), topic: z.string() }) },
+  async ({ draftId, topic }, step) => {
+    const draft = await step.run("write", () => writeDraft(topic));
+    const review = await step.waitForEvent("review", reviewed({ draftId }), { timeout: "3d" });
+    if (!review?.approved) {
+      return { status: "not published" };
+    }
+    await step.run("publish", () => publish(draft));
+    return { status: "published" };
+  }
+);
+```
+
+If your app stops during the wait, the draft is already saved. The next call gets it back and does not write it again.
+
+A step that was running when the app crashed can run again, so make its effects [idempotent](/guides/idempotency). A saved step does not run again.
+
+## How a Run Works
+
+1. Your app registers its workflows and jobs with Strait. You create pipelines through the API.
+2. An API call, a [schedule](/concepts/scheduling) or an [event](/concepts/event-sources) starts a run.
+3. Strait saves the run in PostgreSQL, calls your code, and retries what fails.
+4. You follow, replay or cancel the run from the CLI, the API or the dashboard.
+
+A run that uses all its attempts becomes a `dead_letter`. Strait keeps it, so you can fix the cause and [replay it](/guides/handle-failed-runs).
 
 ## Read Next
 
 <CardGroup cols={2}>
-  <Card title="Choose Your Path" icon="route" href="/choose-your-path">
-    Pick local setup or production self-hosting.
-  </Card>
   <Card title="Quick Start" icon="rocket" href="/quickstart">
-    Create one job, trigger one run, and verify the result.
+    Run your first workflow on your machine.
   </Card>
-  <Card title="Create a Production Job" icon="check-circle" href="/guides/production-job">
-    Add retries, limits, idempotency, metadata, and failure handling.
+  <Card title="Choose Your Path" icon="route" href="/choose-your-path">
+    Follow the pages for your kind of work, and pick where to run Strait.
   </Card>
-  <Card title="Use Cases" icon="list-checks" href="/use-cases/background-jobs">
-    Start from the pipeline you want to operate.
+  <Card title="Architecture" icon="sitemap" href="/architecture">
+    See how Strait fits next to your app.
+  </Card>
+  <Card title="When Not to Use Strait" icon="ban" href="/compare/when-not-to-use-strait">
+    Check whether a simpler tool is enough.
   </Card>
 </CardGroup>

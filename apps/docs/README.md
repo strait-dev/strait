@@ -27,7 +27,7 @@ This runs `mintlify dev` on port 3001 for a local preview with hot reload.
 | `check:openapi` | Runs `scripts/check-openapi-breaking.mjs`, which refuses a breaking change of the OpenAPI files. See [Breaking changes](#breaking-changes). | Part of `lint`. Run it alone after a change of a route. |
 | `openapi:baseline` | Runs the same script with `--write`, which saves the OpenAPI files as the new baseline. | When you add to the API, and for a wanted break: see [Breaking changes](#breaking-changes). |
 | `test` | Runs the tests of `check:openapi`, one for each kind of break. | Part of `lint`. Run it alone after a change of that script. |
-| `lint` | Runs `check:openapi`, `test` and `scripts/lint-docs.mjs`, the docs consistency linter. Enforces frontmatter (`title` and `description` on every page), no em-dash or en-dash characters (house style uses ASCII hyphens), every opening code fence has a language tag, internal links and anchors resolve, example hosts are normalized, and no orphan pages (every `.mdx` file is referenced in `docs.json`). It refuses routes that v2 does not have, and the paths and words of v1 (`OLD_WORDS` in the script). It also checks several other invariants against the Go source, listed in the script's own header comment. | Before every commit that touches `apps/docs`; CI enforces it via `.github/workflows/docs.yml`. |
+| `lint` | Runs `check:openapi`, `test` and `scripts/lint-docs.mjs`, the docs consistency linter. Enforces frontmatter (`title` and `description` on every page), no em-dash or en-dash characters (house style uses ASCII hyphens), every opening code fence has a language tag, internal links and anchors resolve, example hosts are normalized, and no orphan pages (every `.mdx` file is referenced in `docs.json`). It refuses routes that the server does not have, and old paths and words (`OLD_WORDS` in the script). It also checks several other invariants against the Go source, listed in the script's own header comment. | Before every commit that touches `apps/docs`; CI enforces it via `.github/workflows/docs.yml`. |
 | `typecheck` | No-op (`echo 'No typecheck needed for Mintlify docs'`). | Never needs to be run; kept only so the script exists for turbo/CI tooling that expects it. |
 
 ## Breaking changes
@@ -51,7 +51,7 @@ The baseline holds the files without their texts. Save it again with each additi
 bun run --cwd apps/docs openapi:baseline
 ```
 
-To take a wanted break, for example before the launch of v2:
+To take a wanted break:
 
 1. Run `check:openapi` and read every line. Each one is something a client must change.
 2. Run `openapi:baseline`. It prints the same lines and saves the new baseline.
@@ -66,7 +66,7 @@ To take a wanted break, for example before the launch of v2:
 | `compare/` | Comparisons against message queues, cron, workflow engines, and when not to use Strait |
 | `concepts/` | Core platform concepts: jobs, runs, pipelines, retries, webhooks, and related |
 | `configuration/` | Environment variable reference |
-| `development/` | Internal engineering notes such as release checklists and performance write-ups |
+| `development/` | The checklist for the notes of a release |
 | `examples/` | Runnable snippets and request payload examples used by the linter's fixture checks |
 | `guides/` | Task-oriented how-to guides (authentication, self-host backup/restore, troubleshooting, and related) |
 | `images/` | Static images referenced by pages and `docs.json` metadata |

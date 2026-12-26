@@ -89,7 +89,7 @@ A server that is older than this message sends no new call either, but it does n
 | `registration` | Who the worker is, the [queues and jobs](#queues-and-jobs) it serves, how many calls it can hold, and the calls it still has from an earlier stream. |
 | `heartbeat` | The worker is alive, and `slots_available` calls fit in it. A stream that stays silent is closed. See [Free Slots](#free-slots). |
 | `task_result` | The outcome of one call. |
-| `step_save` | Steps that a call of a [code-first workflow](/guides/private-workers) saves. |
+| `step_save` | Steps that a call of a [workflow](/guides/private-workers) saves. |
 | `log_line` | One log line of a running call. |
 | `ack` | The worker received an assignment. |
 | `credits` | How many calls the worker can hold at once, as a total. `0` pauses the worker. See [Credits](#credits). |

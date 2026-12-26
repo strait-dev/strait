@@ -74,13 +74,13 @@ A run that is `paused` with `open` stands for "running, pause asked for".
 | `WorkflowCallBrokenUnlocked.cfg` | the check and the write are not one locked step | breaks `NoStaleSave` |
 | `WorkflowCallBrokenOwnResult.cfg` | the client keeps its own result, and no claim check | breaks `SamePast` |
 | `WorkflowCallBrokenBlindSleep.cfg` | the end of a call does not look at its wait | breaks `NoLostWake` |
-| `WorkflowCallBrokenPauseFences.cfg` | a pause ends the claim, as `releasesRunClaim` does today | breaks `PauseKeepsStep` |
+| `WorkflowCallBrokenPauseFences.cfg` | a pause ends the claim, as `releasesRunClaim` does for a job run | breaks `PauseKeepsStep` |
 | `WorkflowCallBrokenCountAll.cfg` | every lost call counts | breaks `ProgressSurvives` |
 | `WorkflowCallBrokenEarlyCleanup.cfg` | the cleanup run starts with the cancel | breaks `CleanupAlone` |
 | `WorkflowCallBrokenLostEnd.cfg` | an end whose connection broke is not written again | breaks `OutcomeKept` |
 | `WorkflowCallBrokenRefusedOutput.cfg` | an output the database refuses fails the statement of the end each time | breaks `OutcomeKept` |
 | `WorkflowCallBrokenSDKScope.cfg` | the job routes of the SDK plane take the token of a call (2 calls, 1 fault) | breaks `CompleteIsWhole`: Claim, SDKEnd |
-| `WorkflowCallBrokenSweepPause.cfg` | the lease sweep moves a run with a pause request to `queued`, and the next claim starts without it (the code before `EndStaleWorkflowCall`) | breaks `PauseNotLost`: Claim, Pause (a request), LeaseOut |
+| `WorkflowCallBrokenSweepPause.cfg` | the lease sweep moves a run with a pause request to `queued`, and the next claim starts without it, without `EndStaleWorkflowCall` | breaks `PauseNotLost`: Claim, Pause (a request), LeaseOut |
 
 ## Left out
 

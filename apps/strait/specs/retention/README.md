@@ -15,7 +15,7 @@ No event is deleted before the analytics export read it (`NoEventLostToTheExport
 | Action | Code |
 |---|---|
 | `Finish` | a run reaches a final state and gets `finished_at` |
-| `Replay` | only when the in-place replay constant is on, a mutation: the dead-letter requeue in place an earlier version of the code did. The code now creates a new run without the key (`JobKind.Replay`, `internal/runs/job_kind.go`), so the first run stays final |
+| `Replay` | only when the in-place replay constant is on, a mutation: a requeue of the dead letter in place. The code creates a new run without the key (`JobKind.Replay`, `internal/runs/job_kind.go`), so the first run stays final |
 | `Pick` | `store.ListRetentionProjects`, outside a transaction |
 | `Delete` | `store.DeleteRetainedRuns`: the rule is applied by the statement that locks the runs |
 | `Trigger` | a trigger with the same key: `store.GetRunByIdempotencyKey`, else a new run |

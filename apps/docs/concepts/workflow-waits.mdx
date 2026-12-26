@@ -1,6 +1,6 @@
 ---
 title: "Workflow Waits"
-description: "Sleeps, event waits, child runs and groups of branches in a code-first workflow, and how Strait resolves each."
+description: "Sleeps, event waits, child runs and groups of branches in a workflow, and how Strait resolves each."
 icon: "hourglass"
 ---
 
@@ -36,7 +36,7 @@ An event wait resolves with an event sent to its key, `POST /v2/events`, with or
 
 `invoke` starts a child run of a job or a workflow of the same project. The child is created in the transaction of the save that opens the wait, once for its step key, so a call that saves the step again does not start a second child.
 
-- A workflow does not invoke a pipeline in this release: the save is refused with `unsupported_step_type` and no child starts.
+- A workflow cannot invoke a pipeline: the save is refused with `unsupported_step_type` and no child starts.
 - A target that does not exist, or that belongs to another project, fails the step with `strait.target_not_found`.
 - An older version of a job that calls another endpoint than the job does now fails the step with `strait.target_not_found` when the job has secrets. A run carries the secrets the job has now.
 - The input of a child workflow must match the input schema of the version the child runs, as the input of a trigger must. The save is refused with `bad_request` at the input and no child starts. An input sent by reference, as `input_ref`, is read and checked the same way; a reference to a value the run did not upload, that is gone, or whose bytes do not have its size and SHA-256 is refused with `value_missing` at `input_ref`.
@@ -61,6 +61,6 @@ When a race or a select is decided, or an `all` with `failFast` fails, Strait cl
 
 ## Next
 
-- [Code-first Workflows](/concepts/durable-workflows)
+- [Workflows](/concepts/durable-workflows)
 - [Workflow Protocol](/reference/workflow-protocol#step-types)
 - [Workflow Limits](/reference/workflow-limits)

@@ -64,7 +64,7 @@ Lower trigger rate, add worker capacity, or reduce job concurrency only after co
 | HTTP job never starts | Endpoint unreachable or rejected by SSRF guard. |
 | Worker job never starts | No worker connected to the queue, or none that lists the job in `job_slugs`. |
 | Some runs start, others wait | Concurrency or rate limits are active. |
-| Self-hosted runs never move | API was started without worker mode or dependencies are unhealthy. |
+| Self-hosted runs never move | No `engine` or `all` process runs, or its dependencies are unhealthy. |
 
 ## Next
 

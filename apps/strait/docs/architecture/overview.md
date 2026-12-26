@@ -1,6 +1,6 @@
 # Architecture overview
 
-How the Go server in `apps/strait` is put together today: the modes, the packages, and the path
+How the Go server in `apps/strait` is put together: the modes, the packages, and the path
 a run takes from trigger to dispatch. Words come from the [glossary](../../../../GLOSSARY.md). A
 package with its own `README.md` documents itself there; this file covers what crosses
 packages.
@@ -176,12 +176,12 @@ itself; check there first.
 | `redisadapter/` | Deadlines, a circuit breaker, and a named failure policy for every Redis command |
 | `usage/` | Usage meters per project, per-project limits from config, run cost records, and project cost budgets; see [usage and limits](usage-and-limits.md) |
 | `telemetry/` | OpenTelemetry tracing, Prometheus metrics, Pyroscope, Sentry |
-| `errors/` | Stack-capturing error wrapping for critical paths; no package imports it yet |
+| `errors/` | Stack-capturing error wrapping for critical paths; no package outside its own tests imports it |
 | `groupcommit/` | Calls that arrive together share one statement; the worker plane and the call records of the executor use it |
 | `httputil/` | HTTP client helpers: SSRF guards, timeouts |
 | `config/` | Env var loading through `aconfig` |
 | `docscheck/` | The repository checks: module READMEs and their names and links, dashes, dependency policy |
-| `coveragecheck/` | The check that the v2 plan's coverage matrices agree with each other and the Go tests; run by `cmd/coveragecheck` |
+| `coveragecheck/` | The check that the coverage matrices (private, maintainers only) agree with each other and the Go tests; run by `cmd/coveragecheck` |
 | `loadtest/` | Throughput, chaos, and endurance harness |
 | `e2e/` | End-to-end test suite |
 | `crash/` | Crash harness: runs the real binary, kills it, and checks that no run is lost or repeated (`-tags crash`) |
@@ -237,7 +237,7 @@ Around the table:
 - `workflowclient`, the client of code-first workflows, imports `crypto` and nothing else of the server, and no
   server package imports it.
 
-Much of the server does not fit the table yet: `worker`, `queue`, `scheduler`, and
+Much of the server does not fit the table: `worker`, `queue`, `scheduler`, and
 the other packages that are not modules may use the shared packages, and each of their other
 internal imports is a line in [`allowlist.txt`](../../internal/depguardcheck/allowlist.txt)
 with the module whose work removes it. That list only shrinks. `worker` may also
@@ -285,14 +285,14 @@ and [architecture.mdx](../../../docs/architecture.mdx); self-hosting is in
 
 | Area | Pages under `apps/docs` |
 |---|---|
-| Jobs and runs | `concepts/jobs.mdx`, `concepts/runs.mdx`, `concepts/execution-modes.mdx`, `concepts/versioning.mdx`, `concepts/job-chaining.mdx`, `concepts/batch-operations.mdx` |
+| Jobs and runs | `concepts/jobs.mdx`, `concepts/runs.mdx`, `concepts/execution-modes.mdx`, `concepts/versioning.mdx`, `concepts/job-chaining.mdx`, `concepts/batch-operations.mdx`, `concepts/projects.mdx` |
 | Pipelines | `concepts/pipelines.mdx`, `concepts/compensating-transactions.mdx`, `concepts/durable-pipelines.mdx`, `concepts/pipeline-simulator.mdx`, `concepts/pipeline-test-suites.mdx`, `concepts/pipeline-debugger.mdx` |
 | Workflows | `concepts/durable-workflows.mdx`, `concepts/workflow-waits.mdx`, `concepts/workflow-versions.mdx`, `concepts/workflow-lifecycle.mdx`, `concepts/large-values.mdx`, `reference/workflow-protocol.mdx`, `reference/workflow-limits.mdx` |
 | Approvals | `concepts/approvals.mdx`, `guides/pipeline-approvals.mdx` |
 | Resilience and operations | `concepts/retry-strategies.mdx`, `concepts/adaptive-concurrency.mdx`, `concepts/canary-deployments.mdx`, `concepts/cost-budgets.mdx`, `concepts/environments.mdx`, `concepts/bundles.mdx` |
-| Triggers and events | `concepts/scheduling.mdx`, `concepts/event-triggers.mdx`, `concepts/event-sources.mdx`, `concepts/webhooks.mdx`, `concepts/webhook-subscriptions.mdx`, `guides/event-triggers.mdx` |
-| Monitoring | `concepts/clickhouse-analytics.mdx`, `concepts/audit-logging.mdx`, `concepts/log-drains.mdx`, `concepts/notifications.mdx`, `concepts/debug-bundles.mdx`, `concepts/slos.mdx`, `guides/audit-events.mdx` |
+| Triggers and events | `concepts/scheduling.mdx`, `concepts/event-triggers.mdx`, `concepts/event-sources.mdx`, `concepts/webhooks.mdx`, `concepts/webhook-subscriptions.mdx`, `concepts/waits.mdx`, `guides/webhooks-and-events.mdx`, `guides/wait-for-events.mdx` |
+| Monitoring | `concepts/real-time.mdx`, `concepts/clickhouse-analytics.mdx`, `concepts/audit-logging.mdx`, `concepts/log-drains.mdx`, `concepts/notifications.mdx`, `concepts/debug-bundles.mdx`, `concepts/slos.mdx`, `guides/audit-events.mdx` |
 | Security | `guides/authentication.mdx`, `guides/rbac.mdx`, `guides/security.mdx`, `guides/idempotency.mdx` |
-| Integration and operations | `guides/sdk-integration.mdx`, `guides/deployment.mdx`, `guides/handle-failed-runs.mdx` |
+| Integration and operations | `guides/sdk-integration.mdx`, `guides/deployment.mdx`, `guides/self-hosting.mdx`, `guides/private-workers.mdx`, `guides/dashboard.mdx`, `guides/handle-failed-runs.mdx`, `guides/troubleshooting.mdx` |
 | SDK and error codes | `sdks/`, and `errors/`: one page for each code the TypeScript SDK links to, server codes included. A new or changed error code of the API or a protocol changes its page. |
 | Reference | `api-reference/`, the runtime OpenAPI document at `/reference/openapi.json`, `configuration/environment-variables.mdx`, and `.env.example` |

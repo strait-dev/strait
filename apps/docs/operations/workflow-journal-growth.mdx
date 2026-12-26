@@ -1,12 +1,12 @@
 ---
 title: "Workflow Journal Growth"
-description: "Find why the step journal of code-first workflows grows, and keep it in check."
+description: "Find why the step journal of workflows grows, and keep it in check."
 icon: "database"
 ---
 
 Use this runbook when `StraitWorkflowJournalGrowth` fires: the step journal (`workflow_run_steps`) holds more than 1 GiB on disk and grew more than 20 percent in a day.
 
-Every step of every [code-first workflow](/concepts/durable-workflows) run is one row of the journal, with its result inline up to the inline limit. Growth comes from more runs, more steps for each run, larger results, or rows that are never deleted.
+Every step of every [workflow](/concepts/durable-workflows) run is one row of the journal, with its result inline up to the inline limit. Growth comes from more runs, more steps for each run, larger results, or rows that are never deleted.
 
 ## Prerequisites
 
@@ -28,7 +28,7 @@ Expected result: the projects that wrote most in the last day.
 
 ## 2. Check for Orphan Rows
 
-Retention deletes the journal rows of a run with the run. Rows whose run no longer exists are left only by runs deleted before that change, and are never read again:
+Retention deletes the journal rows of a run with the run. A row whose run does not exist is an orphan, and is never read. Count them:
 
 ```sql
 SELECT count(*) AS orphan_rows
@@ -36,7 +36,7 @@ FROM workflow_run_steps s
 WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = s.run_id);
 ```
 
-Expected result: 0, or a count that does not grow. Delete such rows in small batches outside of peak hours. A count that grows means some delete of runs misses the journal: keep the count and a run id for a bug report.
+Expected result: 0. Any other count means some delete of runs misses the journal: keep the count and a run id for a bug report, then delete the rows in small batches outside of peak hours.
 
 ## 3. Check the Default Partition
 

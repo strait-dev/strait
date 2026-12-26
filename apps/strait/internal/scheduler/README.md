@@ -62,7 +62,7 @@ ticks, and the order of the passes in each reaper job.
 ## Edges
 
 Imports `config`, `crashpoint`, `crypto`, `deadletter`, `domain`, `fanout`, `httputil`,
-`insights`, `queue`, `runs`, `store`, `telemetry` and `usage`. Only `cmd/strait`
+`insights`, `publicid`, `queue`, `runs`, `store`, `telemetry` and `usage`. Only `cmd/strait`
 imports it, and the crash tests in `internal/crash`, which read the registry of singletons. Run creation
 goes through `internal/runs`, never through the store directly.
 
@@ -70,8 +70,8 @@ goes through `internal/runs`, never through the store directly.
 
 Owns no table. It writes through the store: `runs` and their attempts, `schedules`, the debounce and
 batch buffers, the pending chain rows, parked and gated runs, audit dead letters, API key rotation, and
-the retention deletes. The housekeeping of the reaper also empties the history of the enqueue outbox,
-which nothing writes anymore. It reads `jobs` and the pipeline tables to decide moves.
+the retention deletes. The housekeeping of the reaper also empties the history of the enqueue outbox, a table that
+nothing writes. It reads `jobs` and the pipeline tables to decide moves.
 
 ## How it works
 
@@ -110,8 +110,8 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    try of each key off, from 5 minutes to 6 hours, so keys that cannot rotate hold up no other. A pass
    claims for one minute at most. The mark of the old key and its audit event are one transaction, and a
    rotation that ended early is made again, which revokes the key it left (`specs/auditedchange`). The
-   claim takes nothing while a process holds the `reaper` lock, because the release before this one
-   rotates under it; it can go once no such release runs.
+   claim takes nothing while a process holds the `reaper` lock, because a process of another release may rotate
+   under it.
 4. **Ready-run reconciler** (`ready_run_reconciler.go`). Every 10 s it re-emits ready events for
    `queued` runs that lost theirs, releases parked runs that have room and runs behind endpoint
    gates that opened. It is the repair for a crash between a run's row and its event.
@@ -210,11 +210,7 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
 ## Testing
 
 - Unit tests with fake stores for every loop. Integration tests (`-tags integration`) run the real
-  store and Postgres: `reaper_integration_test.go`, `cron_*_integration_test.go`,
-  `retention_integration_test.go`, `leader_liveness_integration_test.go`.
-- Crash tests in `internal/crash` kill the process at `SchedulerAfterScheduleAdvance`,
-  `SchedulerBeforeFireCommit`, `SchedulerBeforeStaleMoves` and `SchedulerAfterStaleMoves`
-  (`schedules_crash_test.go`, `run_batch_test.go`, `kill_matrix_jobs_test.go`).
+  store and Postgres. Crash tests in `internal/crash` kill the process at the `crashpoint.Scheduler*` points.
 - Specs: `schedules`, `schedule-edits`, `schedule-locks`, `cron-shards`, `leader-failover`, `lock-sessions`, `activation`, `depwait`,
   `dependency-release`, `debounce`, `retention`, `purge`, `delete-alert`, `admission`, and the reaper steps
   in `runs`, `claim` and `lockorder`.

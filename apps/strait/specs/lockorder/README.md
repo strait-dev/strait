@@ -69,7 +69,7 @@ lock child first disagree: the parent has the lower id.
 
 | Actor | Code |
 |---|---|
-| `step` | the end of a job run and of its step in one transaction. Today these are two: `StepCallback.OnJobRunTerminal` (`internal/pipelines/callback.go`) locks the pipeline run (`Queries.LockPipelineStepByJobRunID`) after the job run is done, and takes no job row. |
+| `step` | the end of a job run and of its step in one transaction. In the code these are two: `StepCallback.OnJobRunTerminal` (`internal/pipelines/callback.go`) locks the pipeline run (`Queries.LockPipelineStepByJobRunID`) after the job run is done, and takes no job row. |
 | `nested` | a step fails `Pipe2`, whose open job runs are canceled, and the step of `Pipe1` hears of it (`failPipelineAndCancel`, `propagateToParent`). |
 | `tree` | `StepCallback.EndRuns` (`internal/pipelines/end_run.go`) of a run with the runs below it, over `Queries.LockPipelineRunTreesScoped`. A bulk cancel of job runs takes the same rows in the same order (`LockPipelineRunsOfBulkCancelScoped`). |
 | `driver` | `TimerDriver.FireDue` (`internal/pipelines/timers.go`): `Queries.TakeDueTimers`, then `LockPipelineRunsOfTimers`, then the end of the tree. |
@@ -87,12 +87,12 @@ lock child first disagree: the parent has the lower id.
 
 Where the code has to follow the model:
 
-- `NestedLocksParentFirst`: today the failed end of a nested run takes its parent last, which is safe
+- `NestedLocksParentFirst`: the failed end of a nested run takes its parent last, which is safe
   only because it moves no job run. A transaction that does both takes the run above before the job runs.
 - `TreeMovesOnce`: `closeRun` (`internal/pipelines/end_run.go`) cancels the job runs of each pipeline
   run in a statement of its own. Postgres breaks the deadlock this allows and `Queries.RunInTx` runs
   the transaction again, so nothing is lost, but one set over the tree has no deadlock to break.
-- `EndLeavesTimer`: a run that ended leaves its `pipeline_timeout` timer, as today. It comes due
+- `EndLeavesTimer`: a run that ended leaves its `pipeline_timeout` timer. It comes due
   and finds nothing to do.
 
 ## A parent and its child run

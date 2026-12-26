@@ -59,8 +59,9 @@ errors.
 
 ## Edges
 
-Imports only `domain` from this module. `access`, `rest`, `bundle`, `workers`, `config`, `dispatch`, `notification`,
-`projects`, `scheduler`, `store`, `webhook`, `worker` and `cmd/strait` import it.
+Imports only `domain` from this module. `access`, `rest`, `bundle`, `workers`, `config`, `debug`, `dispatch`,
+`notification`, `projects`, `queue`, `scheduler`, `store`, `webhook`, `worker`, `workflows`, `workflowclient` and
+`cmd/strait` import it.
 
 ## Data
 

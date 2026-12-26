@@ -95,7 +95,7 @@ session lock is kept alive, and the cost shard layout. Callers see typed errors 
 
 ## Edges
 
-Imports `domain`, `dbscan`, `crypto`, `config` and `wake`. Imported by almost everything
+Imports `domain`, `dbscan`, `crypto`, `config`, `wake` and the embedded `migrations`. Imported by almost everything
 else; the import rules are enforced by `internal/depguardcheck`.
 
 ## Data
@@ -104,8 +104,8 @@ Every table of the product, by area: runs (`runs`, `run_attempts`, `run_slots`, 
 tables), jobs and versions, pipelines and their step runs, `timers` and dead letters, the event outbox
 and the Record, webhook and notification deliveries, the delivery pause and the review of webhook URLs, API keys, support grants, RBAC, projects, environments and secrets,
 usage and cost (`usage_daily`, `usage_leases`, `billing_cost_events`, `cost_*`), idempotency keys, workers,
-and the retention sweeps. The schema is the embedded migrations (`apps/strait/migrations`); a database
-created by Strait v1 is refused.
+and the retention sweeps. The schema is the embedded migrations (`apps/strait/migrations`). A database that holds the
+table `strait_schema_migrations` is refused (`ErrMigrationV1Database`): this binary needs a database of its own.
 
 ## How it works
 
@@ -317,8 +317,6 @@ created by Strait v1 is refused.
   and it maps the violation to that sentinel by the name of the index (`violatesUnique` and the names in
   `pg_errors.go`), never by "any unique violation". The sentinel keeps the violation as a second cause
   (`refusedAs`), so `RefusalOf` still sees it.
-- **A migration is never edited once applied,** and each has an up and a down file
-  (`docs/contributing/migrations.md`).
 
 ### Failure modes and recovery
 
@@ -348,16 +346,10 @@ created by Strait v1 is refused.
 |---|---|---|
 | `DB_MAX_CONNS`, `DB_MIN_CONNS` | 50, 10 | Total connections and the floor; below 16 one shared pool serves every path, beside 3 or 4 lock sessions when the process runs the scheduler. |
 | `DB_API_MAX_CONNS`, `DB_TRIGGER_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_TIMER_MAX_CONNS`, `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS`, `DB_LOCK_MAX_CONNS` | 0 | Pin one pool; 0 takes the share `PlanPools` gives it in the mode (`pool_split.go`). |
-| `DB_STATEMENT_TIMEOUT` | 30 s | Per statement. |
-| `DB_IDLE_IN_TRANSACTION_TIMEOUT` | 30 s | Ends a transaction left open. |
-| `DB_LOCK_TIMEOUT` | 5 s | Wait for a row lock. |
-| `DB_TRANSACTION_TIMEOUT` | 60 s | Longest transaction. |
-| `DB_MAX_CONN_LIFETIME`, `DB_MAX_CONN_IDLE_TIME` | 30 m, 5 m | Connection recycling. |
 | `DB_PGBOUNCER_MODE` | false | `DATABASE_URL` goes through a transaction-mode pooler; `api` mode only, and needs `DATABASE_DIRECT_URL`. |
 | `DB_PGBOUNCER_PREPARED_STATEMENTS` | false | The pooler tracks prepared statements. Without it queries use the unnamed statement (`unpreparedExecMode`), never the simple protocol, which sends JSON bytes as `bytea`. |
-| `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_PURGE_URL` | none | The pools' endpoints and roles. |
 
-The complete list, with admission settings, is on the
+The complete list, with the timeouts and the admission settings, is on the
 [environment variables page](../../../docs/configuration/environment-variables.mdx). Cost and throughput of
 statements per run are in [capacity](../../docs/perf/capacity.md).
 
@@ -380,8 +372,3 @@ indexes that lead with `(project_id, environment_id)`, and an entry in the envir
 that cannot be goes on the allowlist with its reason. A change to a move, the claim fence or the batch changes
 `specs/runs` and `specs/moves`. A new claim of rows follows `specs/rowclaim` and registers in
 `claimedTableWriters`.
-
-What not to do: do not use `FOR UPDATE SKIP LOCKED` (`internal/skiplocklint`); do not take a `SystemScope` in
-a request path; do not read one row of `usage_daily` or a counter shard as the total; do not write a run's
-state outside a move; do not take a session advisory lock outside `RunWithAdvisoryLock`; do not edit an
-applied migration; and do not add an unbounded delete.

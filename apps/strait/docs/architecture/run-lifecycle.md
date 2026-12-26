@@ -168,26 +168,18 @@ snapshots, so it is left as it is.
 A table that a run updates twice writes a new row version and an entry in every index each time,
 unless the update is HOT, and an update is HOT only when no index names a column it changes. This
 includes a column in the predicate of a partial index. So an index is kept only for a query that reads
-it, and the reader is named in the migration that drops one. The table says what the plain HTTP path wrote
-before and what it writes now.
+it.
 
-| Table | Before | Now | What was dropped and why |
-|---|---|---|---|
-| `runs` | a claim non-HOT, an entry in every index of the table that holds the run | HOT, page filled to 50 percent | Nothing was dropped. The eight indexes that named `state` name `index_state`, which a claim does not change. A completion still writes its entries. A plain run writes about 5 fewer index entries and 400 fewer bytes of WAL. |
-| `run_attempts` | close of an attempt non-HOT, an entry in each of its 2 live indexes | HOT | `idx_run_attempts_open` had no reader (every reader reaches an open attempt through the unique key on run and attempt number) and its predicate named `outcome`. |
-| `record_entries` | an entry in 7 indexes | 6 | `record_entries_project_kind_seq`: no query filters the Record by kind. |
-| `project_rate_limits` | a take from a bucket non-HOT | HOT, page filled to 50 percent | `idx_project_rate_limits_updated_at_desc`: its one reader is the gauge sampler, which reads a table of one row per project every 15 seconds and now sorts them. |
+| Table | A move of a run costs it | Rule that keeps it so |
+|---|---|---|
+| `runs` | A claim is HOT, on a page filled to 50 percent. A completion writes an entry in each state index. | The state indexes name `index_state`, which a claim does not change, and not `state`. |
+| `run_attempts` | A heartbeat and the close of an attempt are HOT. | No index names `outcome`. Every reader reaches the open attempt through the unique key on run and attempt number. |
+| `record_entries` | One entry in each index. | No index on the kind: no query filters the Record by it. |
+| `project_rate_limits` | A take from a bucket is HOT, on a page filled to 50 percent. | No index on `updated_at`. The gauge sampler sorts one row per project every 15 seconds. |
+| `worker_tasks` | The acknowledgement and the answer are HOT, on a page filled to 50 percent. The close is not. | No index names `status`. Those of the open tasks name `finished_at`, which changes once. |
+| `pipeline_step_runs` | The finish of a step is HOT. | No index on the status: a filter on it also names the pipeline run, whose few steps the unique key on `(pipeline_run_id, step_ref)` finds. |
 
-The worker path drops two indexes of `worker_tasks` (`idx_worker_tasks_assignment` is served by the
-primary key, `idx_worker_tasks_project_worker` by the worker index, because a worker id is global). A
-task is updated up to three times, when it is acknowledged, answered and closed, and each changes
-`status`, so no index of the table names it. Those of the open tasks name `finished_at`, which is null for
-exactly the open ones and changes once: the acknowledgement and the answer are HOT, on a page filled to
-50 percent. A query for open tasks has to ask for `finished_at IS NULL` beside the statuses it wants.
-
-The pipeline path drops `idx_step_runs_pipeline_run_status`:
-every status filter names the pipeline run, whose few step runs the unique key on `(pipeline_run_id,
-step_ref)` finds, and without it finishing a step run is HOT.
+A query for open worker tasks has to ask for `finished_at IS NULL` beside the statuses it wants.
 
 `index_state` is a stored generated column, so it cannot drift from `state`. An index on an expression
 over `state` would not do: Postgres counts it as naming `state`, and the claim is then not HOT. A
@@ -237,25 +229,21 @@ A count still checks the state of each slot's run and does not count slots alone
 fault takes a run off a limit at worst and never makes a count wrong. Both halves are read by one
 statement, so a run claimed between them is not counted twice or missed.
 
-### Worker and pipeline paths
+### What each path writes
 
-The same harness runs a job answered by a gRPC worker (`WRITES_PATH=worker`) and a three-step linear
-pipeline of job steps (`WRITES_PATH=pipeline`, one run is one pipeline run), at 50 and 15 starts per
-second. Counts are per run, and per pipeline run for the third; the earlier value is first.
+`TestP3WritesPerRun` counts what a run writes: a plain HTTP job, a job answered by a gRPC worker
+(`WRITES_PATH=worker`), and a pipeline of three job steps in a line (`WRITES_PATH=pipeline`, counted per pipeline
+run), at 50 and, for the pipeline, 15 starts per second.
 
 | Path | Transactions | Rows | WAL bytes | Index entries |
 |---|---|---|---|---|
-| Plain HTTP | 17.7 then 17.5 | 30.6 then 30.5 | 15.8 KiB then 15.1 KiB | 72.3 then 64.2 |
-| Worker | 24.2 then 24.3 | 35.3 then 35.3 | 19.2 KiB then 17.8 KiB | 90.4 then 76.1 |
-| Pipeline, 3 steps | 112 then 113 | 139 then 139 | 66.1 KiB then 63.0 KiB | 296.8 then 268.0 |
+| Plain HTTP | 17.5 | 30.5 | 15.1 KiB | 64.2 |
+| Worker | 24.3 | 35.3 | 17.8 KiB | 76.1 |
+| Pipeline, 3 steps | 113 | 139 | 63.0 KiB | 268.0 |
 
-The worker path adds `worker_tasks` (1 insert and 2 non-HOT updates: the result is stored, then the task
-is finished) and about 6 more transactions per run than the plain path for the task and its result.
-The pipeline path adds per step a `pipeline_step_runs` row (1 insert and 3.6 updates: the start claim, the
-move to running, the dependency count of a dependent, and the finish), three progression tables
-(`pipeline_progression_events`, `_claims`, `_processed`: one insert each, and the claim deleted) and 7
-outbox events in place of 3. The outbox and the Record dominate the WAL on every path, and the relay and
-the chain allocation own them.
+The worker path adds one row of `worker_tasks`, its updates, and about 7 transactions for the task and its result.
+The pipeline path adds, for each step, a `pipeline_step_runs` row with 3.6 updates, a row in each of the three
+progression tables, and 7 outbox events in place of 3. The outbox and the Record are most of the WAL on every path.
 
 ## The claim
 
@@ -494,7 +482,7 @@ The database enforces both, and `code_changed` is allowed on `dead_letter` only.
 | `crash` | The attempt's heartbeat was lost, or a worker reported the task abandoned. | Yes |
 | `system_error` | Strait could not run the attempt. | See below |
 | `non_retryable` | The customer's code declared an error that is not retried, the target answered with a `3xx` or another `4xx`, the outbound address guard refused it, or a `block` cost budget stopped it. | Never |
-| `code_changed` | The code a waiting run would resume no longer matches. No path records it today. | Never |
+| `code_changed` | The code of a workflow no longer matches the saved steps of the run (`internal/workflows/version.go`). | Never |
 
 `failure_reason` is also the label on `strait_dispatch_attempts_total`, a filter on
 `GET /v2/runs`, and a field of the on-failure trigger payload.

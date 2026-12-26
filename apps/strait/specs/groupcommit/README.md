@@ -15,7 +15,7 @@ rows, moves and answers through it, so a lost turn there would stop every call o
 6. A batch saves all items that are not refused, or none of them, also when the process dies (`AllOrNone`).
 7. An answer names the row that is saved, also when one item is sent twice, in one batch or in two (`AnswerIsSaved`).
 8. The journal of a run never holds more than `max_steps` rows, also when several saves of the run share a statement
-   (`StepsBounded`). The code broke this one until the fix in Findings.
+   (`StepsBounded`). See Findings.
 9. Every batch takes the item that has waited longest (`InOrder`), so no item waits behind newer ones for ever.
 10. A batch of more than one item has at most `MaxBytes` (`BytesBounded`): one large save goes alone and does not
     hold back many small ones.
@@ -93,7 +93,7 @@ Saver's group against `GroupCommitSaver.cfg`.
 | `GroupCommitBrokenRefusalFails.cfg` | a refusal is an error of the statement | breaks `RefusalIsAlone` |
 | `GroupCommitBrokenTwoCommits.cfg` | the items commit one by one | breaks `AllOrNone` |
 | `GroupCommitBrokenOwnRow.cfg` | a repeated save is answered with what the caller sent | breaks `AnswerIsSaved` |
-| `GroupCommitBrokenStepCap.cfg` | the code before the fix: each save of a statement judged alone, three saves of one run, max_steps 1 | breaks `StepsBounded` |
+| `GroupCommitBrokenStepCap.cfg` | each save of a statement judged alone, three saves of one run, max_steps 1 | breaks `StepsBounded` |
 | `GroupCommitBrokenGapForever.cfg` | the gap ends only when a full batch waits | breaks `EveryCallerReturns`: a save behind a batch of two waits for company that never comes |
 | `GroupCommitBrokenGapAlways.cfg` | every batch is followed by the gap | breaks `LoneGoesAtOnce`: a call that saves one step after the other waits each time |
 | `GroupCommitBrokenBytes.cfg` | only `MaxBatch` bounds a batch | breaks `BytesBounded` |
@@ -106,9 +106,9 @@ Saver's group against `GroupCommitSaver.cfg`.
 ## Findings
 
 `GroupCommitBrokenStepCap.cfg`, in the code's words: a run has max_steps 1 and an empty journal. Two branches of
-one call save steps b and c, and both saves join one group and one round. workflowSaveSQL judged each save against
-the journal as it was before the statement: 0 rows plus 1 new row is not over 1, for each. Both were saved, and the
-journal held 2 rows. Fixed: the `judged` part of workflowSaveSQL adds, for each save, the new rows of the saves of
+one call save steps b and c, and both saves join one group and one round. If workflowSaveSQL judges each save against
+the journal as it was before the statement, 0 rows plus 1 new row is not over 1, for each. Both are saved, and the
+journal holds 2 rows. So the `judged` part of workflowSaveSQL adds, for each save, the new rows of the saves of
 the same run before it in the round (a window sum). A save refused as over the limit still counts for the saves
 after it, as `Earlier` in the model does: a refusal too many, never a row too many. Test:
 `workflows.TestConform_SaverStepCap`.

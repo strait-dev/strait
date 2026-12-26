@@ -6,7 +6,7 @@ endpoint that the jobs dispatch to, and judges each scenario from Postgres and t
 ledger. Only tests and `cmd/report` call it; no product code imports it. Everything except
 `doc.go` builds only with `-tags loadtest`.
 
-The P0 baseline tests that start the real binary in `all` mode themselves live in
+The baseline tests that start the real binary in `all` mode themselves live in
 `apps/strait/test/loadtest`, not here; see [testing.md](../../docs/testing.md#load-tests).
 
 ## Interface
@@ -25,7 +25,7 @@ Entry points are the `Test*` functions in `loadtest_test.go`, run through `make 
 | `loadtest-chaos` | `TestChaosAll` | up to 4 h |
 | `loadtest-all` | quick, throughput, concurrency | |
 | `loadtest-report` | HTML and JSON report from `loadtest-results/` | |
-| `loadtest-unit` | unit tests of the framework itself | under 1 min |
+| `loadtest-unit` | unit tests of the framework itself | |
 | `loadtest-flush` | delete queued and running load test runs from Postgres | |
 
 Other tests run directly: `TestEnduranceWeekend` and `TestProductionValidation` (needs
@@ -65,7 +65,7 @@ Exported types a test builds on:
 - `ChaosEngine` with `AllChaosScenarios` and `RunScenario`; the result is a `ChaosResult` with a
   `Verdict` of `PASS` or `FAIL` and one violation per missed bar.
 
-Environment variables:
+Environment variables, beside those of the table above:
 
 | Variable | Default | Description |
 |---|---|---|
@@ -74,15 +74,7 @@ Environment variables:
 | `LOADTEST_DATABASE_URL` | `$DATABASE_URL` | PostgreSQL for metrics and run outcomes |
 | `LOADTEST_REDIS_URL` | `$REDIS_URL` | Redis for metrics |
 | `LOADTEST_QUICK` | unset | `true` for the quick validation (up to 3 min) |
-| `LOADTEST_TENANTS` | `20` | Tenant count for the production simulation (full: 500 to 2,000) |
 | `LOADTEST_DURATION` | `1m` for the simulation, `24h` for endurance | Duration of simulation and endurance tests (full simulation: 4h) |
-| `LOADTEST_TENANT_RATE_SCALE` | `20` | Multiplies each simulated tenant's 1 to 25 runs a minute (full: 1) |
-| `LOADTEST_TIME_OF_DAY` | unset | `true` applies the time of day curve to the simulation |
-| `LOADTEST_FAIRNESS_RATIO`, `LOADTEST_FAIRNESS_FLOOR` | `3`, `100ms` | LOAD-004 bound |
-| `LOADTEST_SETTLE` | `2m` | How long accepted runs get to start or end before they count as lost |
-| `LOADTEST_BREAK_*` | see the table above | LOAD-005 steps |
-| `LOADTEST_ERROR_RUNS` | `5` | Runs of each error scenario |
-| `LOADTEST_BACKPRESSURE_*` | see the table above | LOAD-007 cap, refill, rate, duration and bounds |
 | `LOADTEST_TARGET_RATE` | auto | Overrides the endurance target rate |
 | `LOADTEST_POSTGRES_CONTAINER` | `strait-postgres` | Container the chaos scenarios kill for Postgres |
 | `LOADTEST_REDIS_CONTAINER` | `strait-redis` | Container the chaos scenarios kill for Redis |
@@ -226,17 +218,9 @@ prove (`DUR-`), with the scenario name kept in the title so
 LOADTEST_UNSIGNED_DISPATCH=true go test -tags=loadtest -run TestChaosScenarios/worker_sigkill -timeout 30m -v ./internal/loadtest/...
 ```
 
-File map: `harness.go` (infrastructure), `ramp.go` and `scenarios.go` (ramps and tier
-scenarios), `tenant_simulator.go` (multi-tenant traffic), `endurance.go` (stability and leak
-detection), `chaos.go` (scenario actions and runner), `checks.go` (what the row checks read and judge), `chaos_outcome.go` (ledger, outcome
-reads, `chaosExpectations`, `evaluateChaos`), `server.go` (customer endpoint), `metrics.go`
-(Go runtime, Postgres pool, and Redis samples), `report.go` and `markdown_report.go` (reports),
-`worker_scenario.go` (worker-mode load), `workerfleet*.go` (a fleet of
-workers for one gateway, also a command in [cmd/workerfleet](cmd/workerfleet/README.md); each worker
-counts the tasks it holds, reports its free slots in its heartbeats, and the `FleetReport` keeps
-`MostHeld` and `OverSlots` for the credit check of WRK-162), `audit_loadtest.go` (audit emit harness),
-`queue_bloat_gate.go` and `queue_benchmark_report.go` (queue engine acceptance),
-`performance_baseline_report.go` and `runtime_profiles.go` (baseline report and pprof capture).
+`workerfleet*.go` is a fleet of workers for one gateway, also a command in
+[cmd/workerfleet](cmd/workerfleet/README.md). Each worker counts the tasks it holds and reports its free slots in its
+heartbeats, and the `FleetReport` keeps `MostHeld` and `OverSlots` for the credit check of WRK-162.
 
 ## Changing it
 

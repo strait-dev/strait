@@ -21,10 +21,9 @@ stands in the queue for the same lock alone, as in Postgres.
    run after the commit, so the key is free again.
 6. A plain save takes the attempt and the journal only, in the order of the run ids.
 
-## Where the design was wrong
+## Why the key comes before the attempt
 
-Section 6 of design.md says a save takes only the attempt and the journal, and section 4 says an open takes the lock of the
-event key. Together they deadlock: the open holds the attempt and waits for the key, the event holds the key and waits for
+An open that takes the attempt first and the lock of the event key after it deadlocks: the open holds the attempt and waits for the key, the event holds the key and waits for
 the run, and a cancel holds the run and waits for the attempt. `WorkflowWaitLocksBroken.cfg` shows it.
 
 ## What each action stands for
@@ -51,7 +50,7 @@ an event or the due timers wake) and `cancel` (the same locks as the end of a ca
 |---|---|---|
 | `WorkflowWaitLocks.cfg`, `WorkflowWaitLocksLive.cfg` | the rules | hold, 118,590 states |
 | `WorkflowWaitLocksOneCommit.cfg` | the event wakes its runs in its own transaction | holds, 259,055 states |
-| `WorkflowWaitLocksBroken.cfg` | design.md: the open takes the attempt, then the key | breaks `NoDeadlock` |
+| `WorkflowWaitLocksBroken.cfg` | the open takes the attempt, then the key | breaks `NoDeadlock` |
 | `WorkflowWaitLocksBrokenUnsorted.cfg` | a block of runs in the order the waits were found | breaks `NoDeadlock` |
 | `WorkflowWaitLocksBrokenTwoKeys.cfg` | one message takes two keys in its own order | breaks `NoDeadlock` |
 

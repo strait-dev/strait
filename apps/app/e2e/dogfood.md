@@ -1,6 +1,6 @@
 # Strait Local Dogfood
 
-The dogfood suite is a local release-readiness pipeline for the Strait
+The dogfood suite is a local check before a release for the Strait
 dashboard and service. It runs against real local infrastructure and exercises
 the product through the browser first.
 
@@ -51,6 +51,7 @@ starting the full stack.
 | Batch | Purpose |
 |---|---|
 | `smoke` | Proves the local API, dashboard, fake endpoint, auth, project context, stats, and analytics endpoints are usable. |
+| `harness` | The local stack and its setup. |
 | `dashboard` | Dashboard health, metrics, activity, and core dashboard views. |
 | `jobs` | Browser-first job create/edit/delete and HTTP job operation plus job list/detail coverage. |
 | `grpc` | Browser-created worker-mode job dispatched through a real local gRPC worker process. |
@@ -66,31 +67,11 @@ starting the full stack.
 | `settings` | Browser-first API key create/revoke, project switching/isolation, organization, project, and settings surfaces. |
 | `permissions` | Owner versus limited-member behavior, direct denied actions, and project isolation. |
 | `visual` | Responsive layout, charts, keyboard accessibility, and theme checks. |
-| `all` | All release-readiness batches except visual-only checks. |
-
-## Coverage Matrix
-
-| Area | Dogfood contract | Status |
-|---|---|---|
-| Harness | One command starts or reuses the local stack and runs selected batches. | Implemented; pending live local stack pass |
-| Dashboard health | Browser verifies dashboard health cards and API verifies stats and analytics response shapes. | Implemented; pending live local stack pass |
-| HTTP jobs | Browser creates, edits core fields, triggers, pauses, resumes, deletes, inspects, and verifies backend state. | Implemented; pending live local stack pass |
-| gRPC worker jobs | Harness starts a real local worker, browser triggers worker-mode job, UI shows result. | Implemented; pending live local stack pass |
-| Runs | Browser verifies completed and failed runs, opens run details, retries failed rows, and cancels an active run. | Implemented; pending live local stack pass |
-| Schedules | Browser creates, edits, pauses with a reason, resumes, and deletes schedules. | Implemented; pending live local stack pass |
-| Pipelines | Browser creates and deletes a simple pipeline. Trigger/pause/resume and DAG coverage remain in focused pipeline specs. | Implemented; pending live local stack pass |
-| Webhooks | Browser creates, searches, views, sends a test delivery to the fake endpoint, and deletes subscriptions; focused specs cover delivery attempts. | Implemented; pending live local stack pass |
-| DLQ | Browser inspects dead-letter runs, retries rows, and discards supported rows. | Implemented; pending live local stack pass |
-| Events/waits | Browser confirms the waits page reflects real pipeline event activity with search and status filters. | Implemented; pending live local stack pass |
-| API keys | Browser creates and revokes project API keys, including one-time secret visibility and backend list verification. | Implemented; pending live local stack pass |
-| Projects/settings | Browser switches between same-organization projects and confirms active-project data isolation. | Implemented; pending live local stack pass |
-| Permissions | Owner can mutate; limited member can read core surfaces but cannot mutate jobs, runs, schedules, pipelines, webhooks, DLQ, API keys, or settings and sees clean errors. | Implemented; pending live local stack pass |
-| Command actions | Browser opens command-palette quick actions and verifies advertised job, schedule, and pipeline create paths show working forms. | Implemented; pending live local stack pass |
-| Navigation/filters/pagination | Browser navigates via the sidebar and verifies search/status-filter/cursor-pagination behavior against seeded jobs, runs, schedules, pipelines, DLQ, events, logs, and webhooks. | Implemented; pending live local stack pass |
+| `all` | Every batch except `harness` and `visual`. |
 
 ## Exclusions
 
-This dogfood pass intentionally excludes email magic links, SSO, passkeys, marketing/contact forms, and third-party
+The suite leaves out email magic links, SSO, passkeys, marketing/contact forms, and third-party
 provider callback wiring. Those need separate staged or provider-contract
 checks.
 

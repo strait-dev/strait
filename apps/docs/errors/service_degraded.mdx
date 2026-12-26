@@ -16,4 +16,4 @@ A call that counts toward a per-project limit could not be checked, because the 
 ## What to do
 
 - Try again after `Retry-After`. The client retries a 503 for reads and for calls with an `Idempotency-Key` on its own.
-- If it keeps failing on a server you run, check the usage store. Otherwise contact support with the `requestId`.
+- If it keeps failing, check PostgreSQL on the server, which holds the usage counts.

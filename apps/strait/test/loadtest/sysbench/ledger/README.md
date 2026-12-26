@@ -1,7 +1,7 @@
 # System benchmark ledger
 
 Recorded runs of `test/loadtest/sysbench`, the end-to-end benchmark that drives two prebuilt
-`strait` binaries (the pre-v2 baseline and a v2 build) against the same Postgres and Redis.
+`strait` binaries, a baseline and a candidate, against the same Postgres and Redis.
 Each dated directory holds the generated `report.md` and one raw result file per
 `<scenario>__<binary>__r<round>.json`. Regenerate a report from raw files with:
 
@@ -9,12 +9,13 @@ Each dated directory holds the generated `report.md` and one raw result file per
 go run ./test/loadtest/sysbench -report -out test/loadtest/sysbench/ledger/<date> > report.md   # from apps/strait
 ```
 
-The method, flags, and scenario list are in `docs/testing.md` and `main.go`. This file records
-what each run measured and what to trust in it.
+The method and flags are in [the sysbench README](../README.md). This file records what each run measured and what
+to trust in it. In it `master` is the last 1.x build, and `v2-local`, `v2-old`, `v2-new` and `v2-head` are labels of
+later builds.
 
 ## Runs
 
-| Date | Baseline (master) | v2 | Machine | Report |
+| Date | Baseline | Candidate | Machine | Report |
 |---|---|---|---|---|
 | 2026-12-08 | `ac094a3c8` | `950e5aa80` (v2-local) | 4 vCPU, 8 GB sandbox; Postgres 18 and Redis 8 in Docker on the same host | [report](2026-12-08/report.md) |
 | 2026-12-08, 200 connections | `ac094a3c8` | `950e5aa80` (v2-old), `280f54ffd` (v2-new, one connection trigger), `798bf1640` (v2-head) | same host | [report](2026-12-08-pool200/report.md) |
@@ -32,7 +33,7 @@ what each run measured and what to trust in it.
 - Open-loop load (vegeta) for the trigger scenarios, so a slow server does not slow the offered
   rate. The customer endpoint is local and records the first call per run id, which gives
   trigger to start and, for pipelines, completion to next step.
-- Runs completed are read from the database: `runs.state` on v2 and
+- Runs completed are read from the database: `runs.state`, and
   `job_run_terminal_state.status` on master (master leaves `job_runs` rows queued).
 - Round trips and WAL per run come from `pg_stat_statements`, `pg_stat_database`, and
   `pg_current_wal_lsn()` over the load window plus drain; the harness queries are tagged and
@@ -140,8 +141,3 @@ The first batch is `2026-12-09` (rounds 2 to 4 measured), the second is `2026-12
 - Cause of the earlier budgeted regression, from the wait events sampled during the benchmark:
   44 backends waiting on `Lock/transactionid` and 17 on `Lock/tuple`, all on the one
   `cost_budget_counters` row that the budget trigger updated for every cost.
-
-## Plan-repo rows this run informs
-
-LOAD-001, LOAD-009, LOAD-011, LOAD-013, LOAD-014, LOAD-033. The plan repository is not edited
-from this tree; the row text was handed over in the round report.

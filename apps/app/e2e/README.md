@@ -1,6 +1,7 @@
 # E2E Tests
 
-Playwright tests for the Strait dashboard. Run these to verify end-to-end user flows before submitting changes to the frontend.
+Playwright tests of the dashboard against a real server. This file says how to run them, which settings the server
+needs, and the rules for a new test.
 
 ## Source Of Truth
 
@@ -102,8 +103,8 @@ The focused suites split coverage by stability and blast radius:
 
 All suites run under a single Playwright project, `chromium` (Desktop
 Chrome), configured in `playwright.config.ts`. "Focused suites" narrows which
-spec directories run, not which browsers -- there is no cross-browser
-coverage today.
+spec directories run, not which browsers. There is no
+cross-browser coverage.
 
 ## Environment variables
 
@@ -131,7 +132,7 @@ When running the dashboard e2e tests against a local Strait backend with the
 managed fake endpoint, start the backend with `ALLOW_PRIVATE_ENDPOINTS=true` so
 job dispatch and webhook delivery can call the loopback test server.
 
-## Running against a v2 server
+## Settings of the server under test
 
 - Run the Go server as a native process, not in a container: the managed fake
   endpoint listens on `127.0.0.1`, which a containerized server cannot reach.
@@ -141,9 +142,9 @@ job dispatch and webhook delivery can call the loopback test server.
   and `DEFAULT_API_KEY_RATE_LIMIT=100000`. `bun run dogfood` sets them.
 - Set `USAGE_LIMITS='{"default":{"runs_per_day":100000}}'` on the server, so
   that the usage page has a limit to show.
-- The fixtures write the v2 schema directly: `runs` (with `state`,
+- The fixtures write the tables directly: `runs` (with `state`,
   `failure_reason` and `definition_id`) and `project_roles` with uuid ids.
-  Run statuses are the 11 of v2, and `GET /v2/stats` returns
+  There are 11 run states, and `GET /v2/stats` returns
   `queued`, `running` and `scheduled`.
 - `use-sync-external-store` is a direct devDependency of the app. Under bun's
   isolated linker Vite cannot pre-bundle it as a transitive dependency, which
@@ -154,7 +155,7 @@ job dispatch and webhook delivery can call the loopback test server.
 1. Create a spec file in the appropriate `e2e/tests/<category>/` directory
 2. Import the test fixture: `import { test, expect } from "../../fixtures";`
    The fixture re-exports Playwright's `test` and `expect` plus custom helpers: an authenticated `page` (already logged in) and an `api` helper for creating test data.
-3. Tests using the `chromium` project get an authenticated `page` with `storageState`. The `chromium` project uses stored authentication so tests start already logged in -- no manual login step needed.
+3. Tests using the `chromium` project get an authenticated `page` with `storageState`. The `chromium` project uses stored authentication so tests start already logged in.
 4. Auth tests should use `test.use({ storageState: { cookies: [], origins: [] } })` to clear session
 5. Use the `api` fixture to seed test data via the Go API
 6. Prefer `TestDataFactory` for backend resources so cleanup is registered with the test
@@ -187,6 +188,10 @@ e2e/
   support/
     auth-db.ts            # Seed users, organizations, and projects directly against the auth DB
     env.ts                 # Load .env / .dev.vars for the Playwright process
+    ids.ts                 # Ids of seeded rows
+    not-found.ts           # Not-found assertions
+    row-actions.ts         # Menus of table rows
+    webhooks.ts            # Webhook helpers
     fake-endpoint-server.mjs # Managed local fake job endpoint
     navigation.ts          # Shared navigation helpers
     route-crashes.ts       # Route-crash assertions
@@ -217,6 +222,10 @@ e2e/
     onboarding/           # New user flow
     approvals/            # Approvals inbox: list, answer, phone width
     dlq/                  # Failed run review
+    deployments/          # Deployments
+    operate/              # Operations on runs and jobs
+    usage/                # Usage page
+    workflows/            # Workflows
     events-logs/          # Events, waits
     navigation/           # Sidebar, routing
     error-states/         # 404, auth errors
@@ -230,8 +239,7 @@ real gRPC worker, and both an owner and a limited-member browser session.
 
 ## CI
 
-The `E2E` pipeline (`.github/workflows/e2e.yml`) already exists and runs the
-full suite: it provisions Postgres and Redis, builds and starts the Go
+The `E2E` workflow (`.github/workflows/e2e.yml`) runs the full suite: it provisions Postgres and Redis, builds and starts the Go
 backend and the app, installs Playwright, and runs the entire test suite
 sharded across 2 runners (`playwright test --shard=N/2`). The first shard also
 builds and smoke tests the dashboard image. CI calls it for the `ci:e2e` label and on the

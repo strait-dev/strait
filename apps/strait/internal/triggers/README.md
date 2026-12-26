@@ -41,7 +41,7 @@ The dedupe window, the claim of a signature, the order of the writes, and which 
 
 ## Edges
 
-Imports `runs` and the shared packages.
+Imports `domain`, `runs` and `store`. Imported by `rest`.
 
 ## Data
 

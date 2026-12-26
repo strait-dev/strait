@@ -1,10 +1,10 @@
 ---
 title: "Workflow Protocol"
-description: "The messages between Strait and the code of a code-first workflow: the signed call, the journal, step saves, step types, outcomes and error codes."
+description: "The messages between Strait and the code of a workflow: the signed call, the journal, step saves, step types, outcomes and error codes."
 icon: "network-wired"
 ---
 
-This page is for the author of the code that answers workflow calls, or for reading a failed call in your logs. The [TypeScript SDK](/sdks/typescript) implements it. In another language, that code is your own. To write a workflow, start with [Code-first Workflows](/concepts/durable-workflows).
+This page is for the author of the code that answers workflow calls, or for reading a failed call in your logs. The [TypeScript SDK](/sdks/typescript) implements it. In another language, that code is your own. To write a workflow, start with [Workflows](/concepts/durable-workflows).
 
 The protocol is version `1.0`. "Client" is the code on your side: the HTTP handler at the address you register (`serve()` in the [TypeScript SDK](/sdks/typescript)), or a [private worker](/guides/private-workers). The JSON schemas, test vectors and limits are in the Strait repository under `apps/strait/protocol/workflow/v1/`.
 
@@ -260,4 +260,4 @@ Strait speaks the current version and the one before it. Each side names its ver
 
 - [Workflow Limits](/reference/workflow-limits)
 - [Workflows API](/api-reference/workflows)
-- [Code-first Workflows](/concepts/durable-workflows)
+- [Workflows](/concepts/durable-workflows)

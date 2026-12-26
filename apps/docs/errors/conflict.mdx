@@ -11,7 +11,7 @@ The request is valid, but the state of something it touches does not allow it no
 
 ## When it happens
 
-- A trigger with an `Idempotency-Key` that an active run already has.
+- A request with an `Idempotency-Key` whose first request is still being processed. When that one is done, the same key gets its answer.
 - A trigger of a paused job or a disabled pipeline, or of a job that has too many dead letters.
 - A name or slug that is already in use, such as the slug of a project or an environment.
 - A change based on a state that changed since you read it, such as the members of a project.

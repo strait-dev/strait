@@ -3,9 +3,9 @@
 Durable outbound webhook delivery and inbound signature checks. A delivery is a row in
 `webhook_deliveries`; the `DeliveryWorker` claims due rows with a lease, POSTs each to its endpoint
 with a signed body, and writes the outcome: delivered, rescheduled with backoff, dead (the
-dead-letter state), or canceled when its subscription is gone or off. Rows are written by the store in the transactions that change what they announce (run moves,
-the outbox relay's sinks) and by the API; `cmd/strait` runs the worker in every mode, and `internal/rest` calls
-`ValidateSignature` for inbound event sources.
+dead-letter state), or canceled when its subscription is gone or off. Rows are written by the store in the transactions
+that change what they announce (run moves, the outbox relay's sinks) and by the API; `cmd/strait` runs the worker in
+`engine` and `all` modes, and `internal/rest` calls `ValidateSignature` for inbound event sources.
 
 ## Interface
 
@@ -46,8 +46,8 @@ the circuit breaker's shared state, backoff and jitter, and transport tuning.
 
 ## Edges
 
-Imports `clickhouse`, `crashpoint`, `crypto`, `deadletter`, `domain`, `httputil`, `redisadapter`
-and `telemetry`. Imported by `internal/rest`, `cmd/strait`, and the `depguardcheck` model.
+Imports `clickhouse`, `crashpoint`, `crypto`, `deadletter`, `domain`, `httputil`, `publicid`, `redisadapter`, `store`
+and `telemetry`. Imported by `internal/rest` and `cmd/strait`.
 
 ## Data
 

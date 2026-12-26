@@ -3,8 +3,7 @@
 Asks a person to say yes or no before something goes on, and waits for the answer. A pipeline step
 or a held action asks; the module picks who answers, tells them, takes the first valid answer, and
 ends the wait when the time is up or the run ends. The API lists and answers approvals and manages
-their routes and settings. Approval steps and cost gates of pipelines ask today; no held action does
-yet.
+their routes and settings. Approval steps and cost gates of pipelines ask for one.
 
 ## Interface
 
@@ -140,7 +139,7 @@ States: `pending` moves once to `approved`, `rejected`, `expired` or `canceled`.
   a row and sends it after the commit.
 - The note of an answer is kept with the decision only. The Record cannot be edited, so it does not
   hold free text.
-- Edit then approve is always refused: no subject has an input to edit yet.
+- Edit then approve is always refused: no subject has an input to edit.
 
 ## Testing
 

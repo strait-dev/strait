@@ -639,8 +639,8 @@ Load unit: triggers/s. Kind: rate.
 
 ## How to read this run
 
-- Four columns, one session, one box. A is master `ac094a3c8`, B is v2 before the P3 work
-  `950e5aa80`, C is v2 at the previous matrix `f35d1942b`, and D is v2 now, `731614ee2`. All four
+- Four columns, one session, one box. A is `master` at `ac094a3c8`, B is `v2-before`
+  at `950e5aa80`, C is `v2-evening` at `f35d1942b`, and D is `v2-final` at `731614ee2`. The names are labels of builds. All four
   were built from their commits and measured back to back on the same 4 vCPU, 8 GB sandbox, with
   Postgres and Redis in Docker on the same host, the load generator and the customer endpoint on
   the same four cores. Read every figure as relative to the other columns.
@@ -673,9 +673,9 @@ Load unit: triggers/s. Kind: rate.
 - Every cell is valid: the customer endpoint never fails, and no cell had an endpoint circuit
   open.
 
-## Did v2 get better
+## D against the earlier builds
 
-Yes. D against the earlier columns, from the summary table:
+D is better. D against the earlier columns, from the summary table:
 
 - D against A (master): better in 15 of 16 areas, worse in none, log drains not measured. At
   least nine are a gap of 2x or more: the chain of 50 (8 against 4), fan-out (4 against 2), the
@@ -684,7 +684,7 @@ Yes. D against the earlier columns, from the summary table:
   SSE streams (10,000 against 0). A zero is a master that missed the objective at its first
   rung. Worker runs are better too. HTTP runs and tenants are a tie at 500 a second, and
   D wins the tie on start p99 (40 ms against 55 ms for HTTP runs, noisy).
-- D against B (the v2 before the P3 work): better in 13, worse in 2. The two are a webhook start
+- D against B: better in 13, worse in 2. The two are a webhook start
   p99 of 66 ms against 58 ms at the same maximum, and 1,000 SSE streams at a stream p99 of 54 ms
   against 20 ms, both one round or inside the noise.
 - D against C (the previous matrix): better in 14, worse in 1. The worse one is API reads, 800 a
@@ -702,7 +702,7 @@ the limit, not the code.
 
 ## How much can it handle
 
-This is what D, the current build, held on one 4 vCPU, 8 GB box with Postgres, Redis, the load
+This is what D held on one 4 vCPU, 8 GB box with Postgres, Redis, the load
 generator and the customer endpoint all on the same four cores, with default settings. Medians of
 three rounds with the range, unless it says one round. "Held" means the p99 stayed under a second,
 no errors, at most 1% shed, and everything that was accepted finished. A bigger box, Postgres on
@@ -782,8 +782,8 @@ the box; the figures that matter are quoted here.
    project: 186 readings behind another insert of the same row, 55 and 12 behind the insert into
    `runs`, 26 and 14 behind other sessions. The statement costs 2.28 ms per run at 0.27 calls per
    run, the largest in that area. The diamond breaks at 100 runs a second with 2.6% shed and a
-   handoff p99 of 805 ms. Master has the same row: its HTTP runs show 31 readings on it. Perf 3
-   added rate-limit leases and the row is still one per project, so a pipeline that creates a
+   handoff p99 of 805 ms. Master has the same row: its HTTP runs show 31 readings on it. A process
+   takes leases of the limit, and the row is still one per project, so a pipeline that creates a
    step run per node still updates it per node.
 4. The wait for a claim. At saturation the start latency is the queue wait: at 800 HTTP runs a
    second the p99 start is 231 ms and 227 of it is queued to claimed (trigger to queued 7 ms,
@@ -851,6 +851,6 @@ the box; the figures that matter are quoted here.
 `test/loadtest/sysbench/capacity.sh -r 3 -1 <areas>` builds the four refs, runs the matrix and
 rewrites `capacity.md` and `capacity.json` next to this file. This file is written by hand and is
 appended to the generated report; it is not regenerated. With no refs it measures `ac094a3c8`,
-`950e5aa80`, `f35d1942b` and the head of v2-local. `-a 01-http-runs -c default` reruns one area and
+`950e5aa80`, `f35d1942b` and the ref `v2-local`; pass four refs to measure others. `-a 01-http-runs -c default` reruns one area and
 leaves the other cells in place. Plan on about 65 minutes a round for every area on every column
 on 4 vCPU and 8 GB, and nothing else on the box while it runs.

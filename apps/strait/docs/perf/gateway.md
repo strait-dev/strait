@@ -18,7 +18,7 @@ It passes. With an api, an engine and a gateway process at 5f4ec1dd6, 10,000 wor
 | Triggers refused | 1% | 0.19% |
 | Queue health | the limits of [queue-health.md](queue-health.md) | none broken |
 
-The credit check of WRK-162 came later. Each fleet worker counts the tasks it holds, reports its free
+The credit check of WRK-162 is not in that run. With the check, each fleet worker counts the tasks it holds, reports its free
 slots in its heartbeats and counts an assignment that reaches it with every slot taken; after the drain
 no `worker_tasks` row of the job may be open. At the small size (500 workers of 8 slots, 200 runs a
 second for a minute) no worker held more than 2 tasks, none was over its slots and no task was left open.
@@ -103,7 +103,7 @@ not measured. Read them against each other, not as what a production node does.
 
 The first two columns are from before a gateway process delivered the runs of an engine. The topology
 and the revision both differ from the others, so the difference is not the cost of the split alone. The
-third column is the write that joined its batch; the fourth is the one in use now.
+third column is the write that joined its batch; the fourth is the one in use.
 
 A socket costs about 125 KB: 50 KB of it is the stacks of 9 goroutines and 60 to 80 KB is heap. The
 gateway process peaked at 1.9 GB with 10,000 workers. From 1,000 to 20,000 workers a socket cost 112 to
@@ -125,14 +125,14 @@ In `all` mode at d3df8b2a2, with `fsync` off and a hold of 1 or 2 minutes:
 
 ## What limits it
 
-**The liveness write, until 24cac5a8e.** `FlushWorkerLiveness` joined the batch to the rows it updated to
+**The liveness write, fixed in 24cac5a8e.** `FlushWorkerLiveness` joined the batch to the rows it updated to
 learn which workers it renewed. Postgres expected 1 row from that update and picked a nested loop, so the
 cost grew with the square of the batch: 13.8 million pairs for 3,716 workers, and 4.7 s for the longest
-write. It now groups the two lists instead of joining them, and a write of 3,068 workers takes 59 ms.
+write. Since that commit it groups the two lists instead of joining them, and a write of 3,068 workers takes 59 ms.
 
-**The choice of a worker, until 537c85063.** The engine read every live worker of the queue for each batch
+**The choice of a worker, fixed in 537c85063.** The engine read every live worker of the queue for each batch
 of runs, and every live worker again for the queues it claims from, with a count of the open tasks of each.
-With 10,000 workers on one queue that was 0.6 to 1.0 cores of Postgres. It now keeps the fleet in memory,
+With 10,000 workers on one queue that was 0.6 to 1.0 cores of Postgres. Since that commit it keeps the fleet in memory,
 reads it once a second and confirms the workers it chose by key
 ([how](../../internal/workers/README.md#the-choice-of-a-worker)). Both revisions in `split` mode with `fsync`
 on, 200 runs a second and a hold of 2 minutes, two runs each:
@@ -164,10 +164,10 @@ nothing else running:
 A reading of a full fleet uses three processes of Postgres for a part of its time. At one reading a second it
 stays below 0.1 cores for each engine.
 
-**A connect storm, until f423e84f5.** 10,000 workers that connected within 1 s were refused about 30,000
+**A connect storm, fixed in f423e84f5.** 10,000 workers that connected within 1 s were refused about 30,000
 times before all were in. Each connect checked its stream limit with a Redis call of its own, the wait for
 one of the 30 Redis connections of the process counted against the 500 ms of the call, and the circuit
-breaker opened while Redis used 0.08 cores. The connects that wait now share one Redis call, the breaker
+breaker opened while Redis used 0.08 cores. Since that commit the connects that wait share one Redis call, the breaker
 counts only what Redis did, and the registration writes its row and its lease in one statement. With
 default settings, `LOADTEST_GATEWAY_RAMP=1s` and a hold of 25 s, `fsync` on:
 

@@ -38,12 +38,11 @@ the mismatch check, `step.patched`, the `hold` policy, and the replay of a dead 
 9. **A resume by hand clears `version_held`.** Otherwise the flag outlives the pause it marked.
 8. **A replay has a key**: the new run is unique for the old run and the request. The old run is never written.
 
-## Where the design was not complete
+## Why these rules
 
-- design.md compares the number of saved steps "at the end". A changed workflow would run new steps, with their
-  side effects, before that. The promise in specs.md needs rule 1.
-- Rule 3 is new.
-- The plan does not say what state a held run has. `paused` needs no new state and no new move.
+- A check of the number of saved steps only at the end lets a changed workflow run new steps, with their side effects,
+  before it. Hence rule 1.
+- A held run is `paused`, which needs no state and no move of its own.
 
 ## What each action stands for
 
@@ -81,7 +80,7 @@ the mismatch check, `step.patched`, the `hold` policy, and the replay of a dead 
 
 ## Findings
 
-Fixed. `WorkflowVersionBrokenHeldPause.cfg` was the finding `WorkflowVersionFindingHeldPause.cfg`. In the code's
+`WorkflowVersionBrokenHeldPause.cfg` is a fault the model found and the code no longer has. In the code's
 words: version 2 is deployed and version 1 no longer answers. The run pinned to version 1 is claimed and its call ends
 with `version_gone`; with `hold`, the run is paused and its attempt gets `version_held`. A person resumes it: the run is
 queued and `version_held` stays. A person pauses it again. The endpoint of version 1 registers again, and

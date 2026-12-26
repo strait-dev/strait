@@ -1,11 +1,12 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "name": "Strait",
+  "description": "Strait is an open source durable execution engine. It saves each step of your workflows as it runs, so a run continues where it stopped after a crash, a restart or a deploy.",
   "theme": "luma",
   "colors": {
-    "primary": "#FF4F00",
-    "light": "#FF4F00",
-    "dark": "#FF4F00"
+    "primary": "#C2380B",
+    "light": "#FF7A4D",
+    "dark": "#FE5722"
   },
   "favicon": "/favicon.svg",
   "logo": {
@@ -13,436 +14,401 @@
     "light": "/logo/light.svg",
     "href": "https://strait.dev"
   },
-  "metadata": {
-    "og:site_name": "Strait Docs",
-    "og:image": "/images/og.png",
-    "og:description": "Documentation for Strait, the open-source job orchestration platform for background jobs and workflows.",
-    "og:type": "website",
-    "og:locale": "en_US",
-    "twitter:card": "summary_large_image",
-    "twitter:site": "@leonardomso",
-    "twitter:image": "/images/og.png",
-    "robots": "index, follow"
-  },
   "navigation": {
-    "versions": [
+    "tabs": [
       {
-        "version": "0.1.x",
-        "default": true,
-        "tabs": [
+        "tab": "Documentation",
+        "groups": [
           {
-            "tab": "Documentation",
-            "groups": [
-              {
-                "group": "Getting Started",
-                "pages": [
-                  "introduction",
-                  "choose-your-path",
-                  "guides/project-setup",
-                  "guides/dashboard",
-                  "quickstart"
-                ]
-              },
-              {
-                "group": "Use Cases",
-                "pages": [
-                  "use-cases/background-jobs",
-                  "use-cases/scheduled-work",
-                  "use-cases/multi-step-pipelines",
-                  "use-cases/private-network-jobs",
-                  "use-cases/replay-failed-work"
-                ]
-              },
-              {
-                "group": "Build Jobs",
-                "pages": [
-                  "guides/production-job",
-                  "guides/private-workers",
-                  "guides/webhooks-and-events",
-                  "guides/wait-for-events",
-                  "sdks/typescript-quickstart",
-                  "sdks/other-languages"
-                ]
-              },
-              {
-                "group": "Operate Production",
-                "pages": [
-                  "guides/inspect-runs",
-                  "guides/handle-failed-runs",
-                  "operations/observability",
-                  "operations/metrics",
-                  "operations/health-readiness",
-                  "operations/incident-response",
-                  "operations/crash-data-loss",
-                  "operations/queue-backlog",
-                  "operations/database-saturation",
-                  "operations/database-pool-full",
-                  "operations/database-failover",
-                  "operations/leader-gap",
-                  "operations/background-task-failures",
-                  "operations/gateway-deploy",
-                  "operations/live-updates-outage",
-                  "operations/large-value-cleanup",
-                  "operations/analytics-export-lag",
-                  "operations/event-sink-behind",
-                  "operations/webhook-delivery-backlog",
-                  "operations/worker-fleet-scaling",
-                  "operations/workflow-stuck-runs",
-                  "operations/workflow-code-changed",
-                  "operations/workflow-save-refusals",
-                  "operations/workflow-journal-growth",
-                  "operations/workflow-held-runs",
-                  "concepts/debug-bundles"
-                ]
-              },
-              {
-                "group": "Troubleshooting",
-                "pages": [
-                  "guides/troubleshooting",
-                  "guides/troubleshooting-runs-queued",
-                  "guides/troubleshooting-run-failed",
-                  "guides/troubleshooting-private-worker",
-                  "guides/troubleshooting-webhooks",
-                  "guides/troubleshooting-event-triggers",
-                  "guides/troubleshooting-self-host-health"
-                ]
-              },
-              {
-                "group": "Tutorials",
-                "pages": [
-                  "tutorials/webhook-processor",
-                  "tutorials/data-pipeline"
-                ]
-              },
-              {
-                "group": "Core Concepts",
-                "pages": [
-                  "concepts/jobs",
-                  "concepts/runs",
-                  "concepts/pipelines",
-                  "concepts/projects"
-                ]
-              },
-              {
-                "group": "Code-first Workflows",
-                "pages": [
-                  "concepts/durable-workflows",
-                  "concepts/workflow-waits",
-                  "concepts/workflow-versions",
-                  "concepts/workflow-lifecycle"
-                ]
-              },
-              {
-                "group": "Job Features",
-                "pages": [
-                  "concepts/scheduling",
-                  "concepts/event-sources",
-                  "concepts/event-triggers",
-                  "concepts/waits",
-                  "concepts/execution-modes",
-                  "concepts/batch-operations",
-                  "concepts/job-chaining",
-                  "concepts/large-values",
-                  "concepts/versioning",
-                  "concepts/environments",
-                  "concepts/bundles"
-                ]
-              },
-              {
-                "group": "Reliability",
-                "pages": [
-                  "concepts/retry-strategies",
-                  "concepts/durable-pipelines",
-                  "concepts/compensating-transactions",
-                  "concepts/adaptive-concurrency",
-                  "concepts/canary-deployments",
-                  "concepts/cost-budgets",
-                  "concepts/slos"
-                ]
-              },
-              {
-                "group": "Pipeline Tooling",
-                "pages": [
-                  "concepts/pipeline-simulator",
-                  "concepts/pipeline-test-suites",
-                  "concepts/pipeline-debugger"
-                ]
-              },
-              {
-                "group": "Monitoring",
-                "pages": [
-                  "concepts/real-time",
-                  "concepts/webhooks",
-                  "concepts/webhook-subscriptions",
-                  "concepts/log-drains",
-                  "concepts/clickhouse-analytics",
-                  "concepts/notifications",
-                  "concepts/audit-logging"
-                ]
-              },
-              {
-                "group": "Security and Access",
-                "pages": [
-                  "guides/authentication",
-                  "guides/security",
-                  "guides/sdk-integration",
-                  "guides/sync-endpoint",
-                  "guides/rbac",
-                  "guides/idempotency",
-                  "concepts/approvals",
-                  "guides/pipeline-approvals",
-                  "guides/wait-for-events",
-                  "guides/audit-events"
-                ]
-              },
-              {
-                "group": "Self-Hosting",
-                "pages": [
-                  "guides/self-hosting",
-                  "guides/deployment",
-                  "guides/self-host-upgrades",
-                  "guides/self-host-backup-restore"
-                ]
-              },
-              {
-                "group": "Configuration",
-                "pages": ["configuration/environment-variables"]
-              },
-              {
-                "group": "Integrations",
-                "pages": ["integrations/index"]
-              },
-              {
-                "group": "Compare",
-                "pages": [
-                  "compare/message-queues",
-                  "compare/cron",
-                  "compare/workflow-engines",
-                  "compare/when-not-to-use-strait"
-                ]
-              },
-              {
-                "group": "Reference",
-                "pages": [
-                  "architecture",
-                  "reference/worker-protocol",
-                  "reference/protocol-compat",
-                  "reference/workflow-protocol",
-                  "reference/workflow-limits",
-                  "glossary",
-                  "faq"
-                ]
-              },
-              {
-                "group": "Development",
-                "pages": [
-                  "development/performance-reliability-0-1-6",
-                  "development/system-benchmark",
-                  "development/release-docs-checklist"
-                ]
-              }
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "choose-your-path",
+              "guides/project-setup",
+              "guides/dashboard"
             ]
           },
           {
-            "tab": "SDKs",
-            "groups": [
-              {
-                "group": "Start Here",
-                "pages": [
-                  "sdks/overview",
-                  "sdks/typescript-quickstart",
-                  "sdks/other-languages"
-                ]
-              },
-              {
-                "group": "SDK Reference",
-                "pages": ["sdks/configuration", "sdks/typescript"]
-              },
-              {
-                "group": "Error Codes",
-                "pages": [
-                  "errors/index",
-                  {
-                    "group": "Client and Run Context",
-                    "pages": [
-                      "errors/already_finished",
-                      "errors/decode",
-                      "errors/http_status",
-                      "errors/invalid_config",
-                      "errors/invalid_input",
-                      "errors/invalid_output",
-                      "errors/missing_run_token",
-                      "errors/replay_exhausted",
-                      "errors/replay_mismatch",
-                      "errors/run_failed",
-                      "errors/timeout",
-                      "errors/transport",
-                      "errors/trigger_buffered",
-                      "errors/trigger_many_failed",
-                      "errors/workflow_not_registered"
-                    ]
-                  },
-                  {
-                    "group": "Server Codes",
-                    "pages": [
-                      "errors/analytics_not_configured",
-                      "errors/analytics_timeout",
-                      "errors/analytics_unavailable",
-                      "errors/authentication_required",
-                      "errors/bad_request",
-                      "errors/claim_lost",
-                      "errors/code_changed",
-                      "errors/code_version_conflict",
-                      "errors/conflict",
-                      "errors/enqueue_throttled",
-                      "errors/forbidden",
-                      "errors/gateway_timeout",
-                      "errors/gone",
-                      "errors/internal_error",
-                      "errors/invalid_run_status",
-                      "errors/length_required",
-                      "errors/limit_exceeded",
-                      "errors/method_not_allowed",
-                      "errors/not_found",
-                      "errors/not_implemented",
-                      "errors/not_supported_for_kind",
-                      "errors/payload_too_large",
-                      "errors/rate_limited",
-                      "errors/result_schema_validation_failed",
-                      "errors/run_cost_cap_exceeded",
-                      "errors/run_ended",
-                      "errors/server_older",
-                      "errors/service_degraded",
-                      "errors/service_unavailable",
-                      "errors/too_large",
-                      "errors/too_many_steps",
-                      "errors/unsupported_step_type",
-                      "errors/upgrade_required",
-                      "errors/url_not_allowed",
-                      "errors/validation_failed",
-                      "errors/value_missing"
-                    ]
-                  },
-                  {
-                    "group": "Workflow Error Types",
-                    "pages": [
-                      "errors/strait.branch_canceled",
-                      "errors/strait.child_failed",
-                      "errors/strait.cleanup_failed",
-                      "errors/strait.depth_exceeded",
-                      "errors/strait.invalid_input",
-                      "errors/strait.invalid_output",
-                      "errors/strait.invalid_result",
-                      "errors/strait.invalid_step",
-                      "errors/strait.not_json",
-                      "errors/strait.protocol_error",
-                      "errors/strait.quota_exceeded",
-                      "errors/strait.step_not_awaited",
-                      "errors/strait.target_not_found",
-                      "errors/strait.too_many_steps",
-                      "errors/strait.unsupported_step_type",
-                      "errors/strait.value_limit",
-                      "errors/strait.value_too_large",
-                      "errors/strait.value_unavailable",
-                      "errors/strait.wait_too_long"
-                    ]
-                  },
-                  {
-                    "group": "serve() Answers",
-                    "pages": [
-                      "errors/strait.bad_signature",
-                      "errors/strait.call_too_large",
-                      "errors/strait.deadline_exceeded",
-                      "errors/strait.duplicate_job",
-                      "errors/strait.duplicate_workflow",
-                      "errors/strait.invalid_call",
-                      "errors/strait.invalid_code_version",
-                      "errors/strait.invalid_workflow",
-                      "errors/strait.job_failed",
-                      "errors/strait.malformed_signature",
-                      "errors/strait.method_not_allowed",
-                      "errors/strait.missing_run_id",
-                      "errors/strait.missing_secret",
-                      "errors/strait.missing_signature",
-                      "errors/strait.raw_body_missing",
-                      "errors/strait.stale_signature",
-                      "errors/strait.unknown_job",
-                      "errors/strait.unreadable_environment",
-                      "errors/version_gone"
-                    ]
-                  },
-                  {
-                    "group": "Worker Errors",
-                    "pages": [
-                      "errors/auth_failed",
-                      "errors/credential_ended",
-                      "errors/invalid_message",
-                      "errors/output_too_large",
-                      "errors/quota_exceeded",
-                      "errors/reconnects_exhausted",
-                      "errors/strait.tool_output_invalid",
-                      "errors/tool_catalog_invalid",
-                      "errors/version_invalid",
-                      "errors/worker_config_invalid",
-                      "errors/worker_id_in_use",
-                      "errors/worker_stopped"
-                    ]
-                  },
-                  {
-                    "group": "Testing",
-                    "pages": [
-                      "errors/strait.test_invalid_error",
-                      "errors/strait.test_invalid_journal",
-                      "errors/strait.test_invalid_option",
-                      "errors/strait.test_invalid_output",
-                      "errors/strait.test_invalid_payload",
-                      "errors/strait.test_invalid_tool",
-                      "errors/strait.test_missing_package",
-                      "errors/strait.test_no_wait",
-                      "errors/strait.test_not_a_workflow",
-                      "errors/strait.test_not_json",
-                      "errors/strait.test_not_on_worker",
-                      "errors/strait.test_runaway",
-                      "errors/strait.test_worker_stopped"
-                    ]
-                  }
-                ]
-              }
+            "group": "Workflows",
+            "pages": [
+              "concepts/durable-workflows",
+              "concepts/workflow-waits",
+              "concepts/workflow-versions",
+              "concepts/workflow-lifecycle"
             ]
           },
           {
-            "tab": "API Reference",
-            "groups": [
-              {
-                "group": "Overview",
-                "pages": [
-                  "api-reference/overview",
-                  "api-reference/jobs",
-                  "api-reference/runs",
-                  "api-reference/webhooks",
-                  "api-reference/event-sources",
-                  "api-reference/workflows",
-                  "api-reference/workers",
-                  "api-reference/projects",
-                  "api-reference/usage",
-                  "api-reference/admin-ops",
-                  "api-reference/generated-fields"
-                ]
-              },
-              {
-                "group": "Endpoints",
-                "openapi": "api-reference/openapi.json"
-              }
+            "group": "Jobs",
+            "pages": [
+              "concepts/jobs",
+              "guides/production-job",
+              "concepts/batch-operations",
+              "concepts/job-chaining",
+              "concepts/versioning",
+              "concepts/canary-deployments"
             ]
           },
           {
-            "tab": "CLI",
-            "groups": [
+            "group": "Pipelines",
+            "pages": [
+              "concepts/pipelines",
+              "concepts/durable-pipelines",
+              "guides/pipeline-approvals",
+              "concepts/approvals",
+              "concepts/compensating-transactions",
+              "concepts/pipeline-simulator",
+              "concepts/pipeline-test-suites",
+              "concepts/pipeline-debugger"
+            ]
+          },
+          {
+            "group": "Connect Your Code",
+            "pages": [
+              "concepts/execution-modes",
+              "guides/sdk-integration",
+              "guides/sync-endpoint",
+              "guides/private-workers"
+            ]
+          },
+          {
+            "group": "Runs and Reliability",
+            "pages": [
+              "concepts/runs",
+              "guides/inspect-runs",
+              "guides/handle-failed-runs",
+              "guides/idempotency",
+              "concepts/retry-strategies",
+              "concepts/adaptive-concurrency",
+              "concepts/large-values",
+              "concepts/cost-budgets",
+              "concepts/slos",
+              "concepts/debug-bundles"
+            ]
+          },
+          {
+            "group": "Schedules and Events",
+            "pages": [
+              "concepts/scheduling",
+              "concepts/event-sources",
+              "concepts/event-triggers",
+              "concepts/waits",
+              "guides/wait-for-events",
+              "guides/webhooks-and-events"
+            ]
+          },
+          {
+            "group": "Projects and Access",
+            "pages": [
+              "concepts/projects",
+              "concepts/environments",
+              "concepts/bundles",
+              "guides/authentication",
+              "guides/rbac",
+              "guides/security",
+              "guides/audit-events",
+              "concepts/audit-logging"
+            ]
+          },
+          {
+            "group": "Monitoring",
+            "pages": [
+              "concepts/real-time",
+              "concepts/webhooks",
+              "concepts/webhook-subscriptions",
+              "concepts/notifications",
+              "concepts/log-drains",
+              "concepts/clickhouse-analytics",
+              "integrations/index"
+            ]
+          },
+          {
+            "group": "Self-Hosting",
+            "pages": [
+              "guides/self-hosting",
+              "guides/deployment",
+              "guides/self-host-upgrades",
+              "guides/self-host-backup-restore",
+              "configuration/environment-variables"
+            ]
+          },
+          {
+            "group": "Operate Production",
+            "pages": [
+              "operations/observability",
+              "operations/metrics",
+              "operations/health-readiness",
+              "operations/incident-response",
+              "operations/crash-data-loss",
+              "operations/queue-backlog",
+              "operations/database-saturation",
+              "operations/database-pool-full",
+              "operations/database-failover",
+              "operations/leader-gap",
+              "operations/background-task-failures",
+              "operations/gateway-deploy",
+              "operations/live-updates-outage",
+              "operations/large-value-cleanup",
+              "operations/analytics-export-lag",
+              "operations/event-sink-behind",
+              "operations/webhook-delivery-backlog",
+              "operations/worker-fleet-scaling",
+              "operations/workflow-stuck-runs",
+              "operations/workflow-code-changed",
+              "operations/workflow-save-refusals",
+              "operations/workflow-journal-growth",
+              "operations/workflow-held-runs"
+            ]
+          },
+          {
+            "group": "Troubleshooting",
+            "pages": [
+              "guides/troubleshooting",
+              "guides/troubleshooting-runs-queued",
+              "guides/troubleshooting-run-failed",
+              "guides/troubleshooting-private-worker",
+              "guides/troubleshooting-webhooks",
+              "guides/troubleshooting-event-triggers",
+              "guides/troubleshooting-self-host-health"
+            ]
+          },
+          {
+            "group": "Use Cases and Tutorials",
+            "pages": [
+              "use-cases/background-jobs",
+              "use-cases/scheduled-work",
+              "use-cases/multi-step-pipelines",
+              "use-cases/private-network-jobs",
+              "use-cases/replay-failed-work",
+              "tutorials/webhook-processor",
+              "tutorials/data-pipeline"
+            ]
+          },
+          {
+            "group": "Compare",
+            "pages": [
+              "compare/workflow-engines",
+              "compare/message-queues",
+              "compare/cron",
+              "compare/when-not-to-use-strait"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "architecture",
+              "reference/worker-protocol",
+              "reference/protocol-compat",
+              "reference/workflow-protocol",
+              "reference/workflow-limits",
+              "glossary",
+              "faq"
+            ]
+          },
+          {
+            "group": "Development",
+            "pages": ["development/release-docs-checklist"]
+          }
+        ]
+      },
+      {
+        "tab": "SDKs",
+        "groups": [
+          {
+            "group": "Start Here",
+            "pages": [
+              "sdks/overview",
+              "sdks/typescript-quickstart",
+              "sdks/other-languages"
+            ]
+          },
+          {
+            "group": "SDK Reference",
+            "pages": ["sdks/configuration", "sdks/typescript"]
+          },
+          {
+            "group": "Error Codes",
+            "pages": [
+              "errors/index",
               {
-                "group": "CLI Reference",
-                "pages": ["cli/overview", "cli/api-keys"]
+                "group": "Client and Run Context",
+                "pages": [
+                  "errors/already_finished",
+                  "errors/decode",
+                  "errors/http_status",
+                  "errors/invalid_config",
+                  "errors/invalid_input",
+                  "errors/invalid_output",
+                  "errors/missing_run_token",
+                  "errors/replay_exhausted",
+                  "errors/replay_mismatch",
+                  "errors/run_failed",
+                  "errors/timeout",
+                  "errors/transport",
+                  "errors/trigger_buffered",
+                  "errors/trigger_many_failed",
+                  "errors/workflow_not_registered"
+                ]
+              },
+              {
+                "group": "Server Codes",
+                "pages": [
+                  "errors/analytics_not_configured",
+                  "errors/analytics_timeout",
+                  "errors/analytics_unavailable",
+                  "errors/authentication_required",
+                  "errors/bad_request",
+                  "errors/claim_lost",
+                  "errors/code_changed",
+                  "errors/code_version_conflict",
+                  "errors/conflict",
+                  "errors/enqueue_throttled",
+                  "errors/forbidden",
+                  "errors/gateway_timeout",
+                  "errors/gone",
+                  "errors/internal_error",
+                  "errors/invalid_run_status",
+                  "errors/length_required",
+                  "errors/limit_exceeded",
+                  "errors/method_not_allowed",
+                  "errors/not_found",
+                  "errors/not_implemented",
+                  "errors/not_supported_for_kind",
+                  "errors/payload_too_large",
+                  "errors/rate_limited",
+                  "errors/result_schema_validation_failed",
+                  "errors/run_cost_cap_exceeded",
+                  "errors/run_ended",
+                  "errors/server_older",
+                  "errors/service_degraded",
+                  "errors/service_unavailable",
+                  "errors/too_large",
+                  "errors/too_many_steps",
+                  "errors/unsupported_step_type",
+                  "errors/upgrade_required",
+                  "errors/url_not_allowed",
+                  "errors/validation_failed",
+                  "errors/value_missing"
+                ]
+              },
+              {
+                "group": "Workflow Error Types",
+                "pages": [
+                  "errors/strait.branch_canceled",
+                  "errors/strait.child_failed",
+                  "errors/strait.cleanup_failed",
+                  "errors/strait.depth_exceeded",
+                  "errors/strait.invalid_input",
+                  "errors/strait.invalid_output",
+                  "errors/strait.invalid_result",
+                  "errors/strait.invalid_step",
+                  "errors/strait.not_json",
+                  "errors/strait.protocol_error",
+                  "errors/strait.quota_exceeded",
+                  "errors/strait.step_not_awaited",
+                  "errors/strait.target_not_found",
+                  "errors/strait.too_many_steps",
+                  "errors/strait.unsupported_step_type",
+                  "errors/strait.value_limit",
+                  "errors/strait.value_too_large",
+                  "errors/strait.value_unavailable",
+                  "errors/strait.wait_too_long"
+                ]
+              },
+              {
+                "group": "serve() Answers",
+                "pages": [
+                  "errors/strait.bad_signature",
+                  "errors/strait.call_too_large",
+                  "errors/strait.deadline_exceeded",
+                  "errors/strait.duplicate_job",
+                  "errors/strait.duplicate_workflow",
+                  "errors/strait.invalid_call",
+                  "errors/strait.invalid_code_version",
+                  "errors/strait.invalid_workflow",
+                  "errors/strait.job_failed",
+                  "errors/strait.malformed_signature",
+                  "errors/strait.method_not_allowed",
+                  "errors/strait.missing_run_id",
+                  "errors/strait.missing_secret",
+                  "errors/strait.missing_signature",
+                  "errors/strait.raw_body_missing",
+                  "errors/strait.stale_signature",
+                  "errors/strait.unknown_job",
+                  "errors/strait.unreadable_environment",
+                  "errors/version_gone"
+                ]
+              },
+              {
+                "group": "Worker Errors",
+                "pages": [
+                  "errors/auth_failed",
+                  "errors/credential_ended",
+                  "errors/invalid_message",
+                  "errors/output_too_large",
+                  "errors/quota_exceeded",
+                  "errors/reconnects_exhausted",
+                  "errors/strait.tool_output_invalid",
+                  "errors/tool_catalog_invalid",
+                  "errors/version_invalid",
+                  "errors/worker_config_invalid",
+                  "errors/worker_id_in_use",
+                  "errors/worker_stopped"
+                ]
+              },
+              {
+                "group": "Testing",
+                "pages": [
+                  "errors/strait.test_invalid_error",
+                  "errors/strait.test_invalid_journal",
+                  "errors/strait.test_invalid_option",
+                  "errors/strait.test_invalid_output",
+                  "errors/strait.test_invalid_payload",
+                  "errors/strait.test_invalid_tool",
+                  "errors/strait.test_missing_package",
+                  "errors/strait.test_no_wait",
+                  "errors/strait.test_not_a_workflow",
+                  "errors/strait.test_not_json",
+                  "errors/strait.test_not_on_worker",
+                  "errors/strait.test_runaway",
+                  "errors/strait.test_worker_stopped"
+                ]
               }
             ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api-reference/overview",
+              "api-reference/jobs",
+              "api-reference/runs",
+              "api-reference/webhooks",
+              "api-reference/event-sources",
+              "api-reference/workflows",
+              "api-reference/workers",
+              "api-reference/projects",
+              "api-reference/usage",
+              "api-reference/admin-ops",
+              "api-reference/generated-fields"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "openapi": "api-reference/openapi.json"
+          }
+        ]
+      },
+      {
+        "tab": "CLI",
+        "groups": [
+          {
+            "group": "CLI Reference",
+            "pages": ["cli/overview", "cli/api-keys"]
           }
         ]
       }
@@ -484,9 +450,27 @@
     "thumbsRating": true
   },
   "seo": {
-    "indexHiddenPages": false
+    "metatags": {
+      "og:site_name": "Strait Docs",
+      "og:image": "/images/og.png",
+      "og:description": "Strait is an open source durable execution engine. It saves each step of your workflows as it runs, so a run continues where it stopped after a crash, a restart or a deploy.",
+      "og:type": "website",
+      "og:locale": "en_US",
+      "twitter:card": "summary_large_image",
+      "twitter:site": "@leonardomso",
+      "twitter:image": "/images/og.png",
+      "robots": "index, follow"
+    }
   },
   "redirects": [
+    {
+      "source": "/development/system-benchmark",
+      "destination": "/guides/deployment"
+    },
+    {
+      "source": "/development/performance-reliability-0-1-6",
+      "destination": "/guides/deployment"
+    },
     {
       "source": "/guides/event-triggers",
       "destination": "/guides/wait-for-events"
@@ -566,10 +550,6 @@
     {
       "source": "/docs/cli/:slug",
       "destination": "/cli/:slug"
-    },
-    {
-      "source": "/configuration/:slug",
-      "destination": "/configuration/:slug"
     },
     {
       "source": "/guides/cloud-project-setup",

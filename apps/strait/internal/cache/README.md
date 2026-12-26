@@ -42,7 +42,7 @@ bus connection.
 
 ## Edges
 
-Imports `pubsub`, `redisadapter` and `store` (whether a context holds a connection, and when its
+Imports `domain`, `pubsub`, `redisadapter` and `store` (whether a context holds a connection, and when its
 transaction has committed). Imported by `rest`, `workers`, `apikeycache`, `worker`,
 `pipelines` and `cmd/strait`.
 

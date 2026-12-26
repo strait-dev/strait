@@ -1,12 +1,12 @@
 ---
-title: "Code-first Workflows"
+title: "Workflows"
 description: "Write a workflow as one function in your own code. Strait calls it, saves each step, and calls it again after a crash, a wait or a deploy."
 icon: "code"
 ---
 
-A code-first workflow is a function in your code that runs steps. Strait calls the function, and the function saves each step to Strait as it ends. When the function is called again, for example after a crash, a sleep or a deploy, it gets the saved steps back and skips them. Only the steps that never ended run again.
+A workflow is a durable function in your own code. It runs steps. Strait calls the function, and the function saves each step to Strait as it ends. When the function is called again, for example after a crash, a sleep or a deploy, it gets the saved steps back and skips them. Only the steps that never ended run again.
 
-Your code stays on your infrastructure. Strait calls it at an HTTP endpoint you register, or sends the call to a [private worker](/guides/private-workers) over its stream. A [pipeline](/concepts/pipelines) is a graph you declare to Strait. A code-first workflow is code you deploy yourself.
+Your code stays on your infrastructure. Strait calls it at an HTTP endpoint you register, or sends the call to a [private worker](/guides/private-workers) over its stream. A [pipeline](/concepts/pipelines) is a graph you declare to Strait, and a workflow is code you deploy yourself. See [Choose a Kind of Work](/introduction#choose-a-kind-of-work).
 
 With the [TypeScript SDK](/sdks/typescript#workflows), a workflow is a function of `defineWorkflow`:
 
@@ -99,7 +99,7 @@ A run of a job or a pipeline has no journal and answers `422` with `not_supporte
 
 A step can wait: a sleep, an event, a child run, or the first of several waits. A wait is saved when it opens and resolves in Strait, so the run uses no compute while it waits. Steps can also run in parallel branches with `all` and `race`. See [Workflow Waits](/concepts/workflow-waits).
 
-A workflow does not invoke a pipeline in this release. A step that invokes a pipeline is refused with `unsupported_step_type`, and no child run starts. Invoke a job or another workflow instead.
+A workflow cannot invoke a pipeline. A step that invokes a pipeline is refused with `unsupported_step_type`, and no child run starts. Invoke a job or another workflow instead.
 
 ## Versions
 
