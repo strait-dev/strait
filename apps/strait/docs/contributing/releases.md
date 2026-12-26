@@ -17,7 +17,7 @@ by hand.
    merge of a release pull request whose `ci-gate` passed and holds the same files as the head that
    gate checked. For the API image and the strait-app image it then builds without a cache, pushes
    to GHCR by digest, scans (Trivy), signs (cosign keyless), and only then tags the image with the
-   version and `latest`. An image that fails the scan is never tagged.
+   version and `latest`. The API image also gets `v<major>`, such as `v2`, which `strait dev` of the CLI pulls. An image that fails the scan is never tagged.
 
 Every push to `master` returns the open release pull request to draft and merges `master` into its
 branch ([`release-pr.sh`](../../../../.github/scripts/release-pr.sh)), whether or not
