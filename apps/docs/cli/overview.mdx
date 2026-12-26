@@ -68,12 +68,12 @@ You need Docker and Node.js. You do not need a key or an account.
   </Step>
   <Step title="Start Strait and your app">
     ```bash
-    strait dev --image <server-image>
+    strait dev
     ```
 
     This starts a Strait server, PostgreSQL and Redis in Docker, then the `dev` script of your `package.json`. When your app answers, the CLI registers it with the local server, and does so again every few seconds. Ctrl-C stops all of it.
 
-    Until a server image is published, name one with `--image` or `STRAIT_DEV_IMAGE`. To make one, [build it from the Strait repository](/guides/deployment#docker).
+    To use a server image of your own, name it with `--image` or `STRAIT_DEV_IMAGE`.
   </Step>
   <Step title="Run the workflow">
     In a second terminal:

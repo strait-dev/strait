@@ -201,6 +201,29 @@ curl -sS -X POST "http://localhost:8080/v2/instance/projects/$project_id/api-key
 
 The answer shows the `key` once. Store it, then use it as `STRAIT_API_KEY` above. [The first API key](/api-reference/admin-ops#the-first-api-key) has the details.
 
+## Workers and apps in a private network
+
+The TypeScript SDK sends the API key only over `https`, and over plain `http` to localhost. When your app runs in the same private network as Strait and you use no TLS there, set these for the app. They need `@strait/ts` 0.8.2 or later:
+
+```bash
+STRAIT_API_URL=http://strait-api:8080
+STRAIT_WORKER_ADDR=http://strait-api:50051
+STRAIT_ALLOW_HTTP=true
+```
+
+Write `http://` in the worker address: a bare `strait-api:50051` means `https`.
+
+The worker gateway listens on the loopback address of its container by default. To let workers in other containers connect without TLS, set these in `.env.selfhost`:
+
+```bash
+GRPC_BIND_ADDR=0.0.0.0
+GRPC_ALLOW_PLAINTEXT=true
+```
+
+<Warning>
+Without TLS, everybody who can read the traffic of that network can read the API key. Do this only in a network you trust, and do not open port 50051 to the internet. Outside such a network, use TLS.
+</Warning>
+
 ## Upgrading
 
 For the full operator checklist, use [Self-Host Upgrades](/guides/self-host-upgrades).
