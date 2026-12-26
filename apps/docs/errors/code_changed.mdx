@@ -16,6 +16,7 @@ The code no longer fits the steps a workflow run already saved.
 ## What to do
 
 - Wrap the change in `step.patched(id)`, so old runs keep the old way and new runs take the new one.
+- Before a deploy, run `checkDeploy` of `@strait/ts`: it says which open runs the new code would break.
 - Or deploy the change as a new code version, and keep the old version reachable until its runs end.
 
 ## Example
@@ -23,7 +24,7 @@ The code no longer fits the steps a workflow run already saved.
 ```ts
 import { defineWorkflow } from "@strait/ts";
 
-export const ship = defineWorkflow({ name: "ship" }, async (input: { orderId: string }, step) => {
+export const ship = defineWorkflow({ slug: "ship" }, async (input: { orderId: string }, step) => {
   if (await step.patched("label-v2")) {
     await step.run("print-label-v2", () => ({ printed: input.orderId }));
   } else {

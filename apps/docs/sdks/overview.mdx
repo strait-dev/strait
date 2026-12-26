@@ -8,7 +8,7 @@ og:image: "/images/og.png"
 Strait has one SDK, for TypeScript: `@strait/ts`. It defines jobs and durable workflows, runs them behind an HTTPS route with `serve()` or on a worker, tests them offline, and calls the REST API with a typed client. From any other language, use the [REST API and the worker protocol](/sdks/other-languages).
 
 <Note>
-`@strait/ts` 0.7.0 and later need a Strait v2 server. Versions below 0.7.0 speak v1 and are deprecated: see [Migrating from versions before 0.7](/guides/sdk-integration#migrating-from-earlier-versions).
+These pages are for `@strait/ts` 0.8 and a Strait v2 server. For an older version, see [Migrating from earlier versions](/guides/sdk-integration#migrating-from-earlier-versions).
 </Note>
 
 | Language | Use |
@@ -27,7 +27,7 @@ export STRAIT_BASE_URL="http://localhost:8080"
 
 ## Trigger a Job
 
-Trigger by the `id` of the job, not by its slug.
+With the TypeScript SDK, [`strait.trigger`](/sdks/typescript#the-client) takes the job itself. Over plain HTTP, trigger by the `id` of the job, not by its slug.
 
 ```bash
 curl -X POST "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID/trigger" \

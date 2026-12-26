@@ -11,13 +11,13 @@ The signature does not match.
 
 ## When it happens
 
-- The secret is not the endpoint signing secret shown in Strait.
+- The secret is not the one that Strait has for the endpoint.
 - A body parser changed the body before `serve()`. The signature covers the exact bytes Strait sent.
 - A secret rotation, with only one of the secrets given.
 
 ## What to do
 
-- Copy the endpoint signing secret again. During a rotation, pass both secrets as a list.
+- Set the same secret that `register` gave to Strait. During a rotation, pass both secrets as a list.
 - Make the body reach the handler as raw bytes, not parsed and serialized again. See the [integration guide](/guides/sdk-integration#raw-body-and-headers).
 
 ## Example
@@ -28,6 +28,6 @@ import { sendEmail } from "./jobs";
 
 export const POST = serve({
   jobs: [sendEmail],
-  secret: [process.env.STRAIT_SIGNING_SECRET_NEW ?? "", process.env.STRAIT_SIGNING_SECRET_OLD ?? ""],
+  signingSecret: [process.env.STRAIT_SIGNING_SECRET_NEW ?? "", process.env.STRAIT_SIGNING_SECRET_OLD ?? ""],
 });
 ```

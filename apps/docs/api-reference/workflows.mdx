@@ -4,7 +4,7 @@ description: "Register, list, read, trigger, turn off and archive code-first wor
 icon: "code-branch"
 ---
 
-Use these routes for [code-first workflows](/concepts/durable-workflows). Your code calls the register route when it starts; the planned SDKs will do it for you. You call the trigger route to start a run.
+Use these routes for [code-first workflows](/concepts/durable-workflows). Your code calls the register route when it is deployed; `register()` of the [TypeScript SDK](/sdks/typescript#register-and-code-versions) and `strait sync` do it for you. You call the trigger route to start a run.
 
 The full schemas are in the [OpenAPI document](/api-reference/overview). A server built without the workflows service answers `503` on these routes.
 

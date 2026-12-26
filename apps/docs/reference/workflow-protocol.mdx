@@ -4,9 +4,9 @@ description: "The messages between Strait and the code of a code-first workflow:
 icon: "network-wired"
 ---
 
-This page is for the author of the code that answers workflow calls, or for reading a failed call in your logs. No published Strait SDK implements it yet, so today that code is your own. To write a workflow, start with [Code-first Workflows](/concepts/durable-workflows).
+This page is for the author of the code that answers workflow calls, or for reading a failed call in your logs. The [TypeScript SDK](/sdks/typescript) implements it. In another language, that code is your own. To write a workflow, start with [Code-first Workflows](/concepts/durable-workflows).
 
-The protocol is version `1.0`. "Client" is the code on your side: the HTTP handler at the address you register (called `serve()` in the planned SDKs), or a [private worker](/guides/private-workers). The JSON schemas, test vectors and limits are in the Strait repository under `apps/strait/protocol/workflow/v1/`.
+The protocol is version `1.0`. "Client" is the code on your side: the HTTP handler at the address you register (`serve()` in the [TypeScript SDK](/sdks/typescript)), or a [private worker](/guides/private-workers). The JSON schemas, test vectors and limits are in the Strait repository under `apps/strait/protocol/workflow/v1/`.
 
 ## Transports
 

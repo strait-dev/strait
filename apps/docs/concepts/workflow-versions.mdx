@@ -33,15 +33,19 @@ The alert `StraitWorkflowCodeChanged` fires when a run ends this way. See the [r
 
 Wrap a new way of doing a step in `patched(id)`. It returns `true` for a run that reaches it for the first time, and saves a marker. It returns `false` for a run that already saved steps past that point before the change: such a run began on the old code and keeps the old way.
 
-The example below is the SDK shape that is planned. No SDK ships it yet. On the wire, `patched` is a step of type `patched` that the code saves when it takes the new way; see [Step Types](/reference/workflow-protocol#step-types).
+With the TypeScript SDK it is `step.patched(id)`. On the wire, `patched` is a step of type `patched` that the code saves when it takes the new way; see [Step Types](/reference/workflow-protocol#step-types).
 
 ```typescript
-// Planned SDK shape: no published package provides it yet.
-if (await step.patched("charge-in-cents")) {
-  await step.run("charge", () => chargeInCents(order));
-} else {
-  await step.run("charge", () => charge(order));
-}
+import { defineWorkflow } from "@strait/ts";
+import { charge, chargeInCents } from "./billing";
+
+export const checkout = defineWorkflow({ slug: "checkout" }, async (order: { orderId: string }, step) => {
+  if (await step.patched("charge-in-cents")) {
+    await step.run("charge", () => chargeInCents(order.orderId));
+  } else {
+    await step.run("charge", () => charge(order.orderId));
+  }
+});
 ```
 
 Remove the old branch only once no run that began before the change is still open.

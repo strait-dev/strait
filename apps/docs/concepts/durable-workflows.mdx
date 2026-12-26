@@ -8,13 +8,29 @@ A code-first workflow is a function in your code that runs steps. Strait calls t
 
 Your code stays on your infrastructure. Strait calls it at an HTTP endpoint you register, or sends the call to a [private worker](/guides/private-workers) over its stream. A [pipeline](/concepts/pipelines) is a graph you declare to Strait. A code-first workflow is code you deploy yourself.
 
-<Note>
-No published Strait SDK runs code-first workflows yet. Strait's side is complete: the routes, the signed calls and the step journal. Until an SDK ships, the code that answers a call implements the [Workflow Protocol](/reference/workflow-protocol) itself. Names such as `step.run`, `step.patched` and `serve()` on these pages are the SDK shape that is planned, not a package you can install today.
-</Note>
+With the [TypeScript SDK](/sdks/typescript#workflows), a workflow is a function of `defineWorkflow`:
+
+```ts
+import { defineEvent, defineWorkflow } from "@strait/ts";
+import { z } from "zod";
+
+export const paid = defineEvent("invoice.{invoiceId}.paid", z.object({ amount: z.number() }));
+
+export const sendInvoice = defineWorkflow(
+  { slug: "send-invoice", input: z.object({ invoiceId: z.string() }) },
+  async ({ invoiceId }, step) => {
+    await step.run("send", () => ({ sent: invoiceId }));
+    const payment = await step.waitForEvent("payment", paid({ invoiceId }), { timeout: "3d" });
+    return { status: payment === null ? "unpaid" : "paid" };
+  }
+);
+```
+
+`serve({ workflows: [sendInvoice] })` answers the calls over HTTP, and `createWorker({ workflows: [sendInvoice] })` takes them on a worker. In another language, the code that answers a call implements the [Workflow Protocol](/reference/workflow-protocol) itself.
 
 ## How a Run Moves
 
-1. **Register.** Each deploy of your code registers its workflows under a code version, such as a git hash. See [Workflows API](/api-reference/workflows). The slug of a new workflow starts with a letter or a digit and holds only letters, digits, `.`, `_` and `-`, as the [slug of a job](/concepts/jobs#slugs) does.
+1. **Register.** Each deploy of your code registers its workflows under a code version, such as a git hash. With the TypeScript SDK, [`register`](/sdks/typescript#register-and-code-versions) does this, and a worker does it when it connects. See [Workflows API](/api-reference/workflows). The slug of a new workflow starts with a letter or a digit and holds only letters, digits, `.`, `_` and `-`, as the [slug of a job](/concepts/jobs#slugs) does.
 2. **Trigger.** `POST /v2/workflows/{workflow_id}/trigger` creates a run. A [schedule](/concepts/scheduling) or an [event trigger](/concepts/event-triggers) can start one too. The run is pinned to the code version that is current at that moment.
 3. **Call.** Strait claims the run and calls your code with the input and the steps saved so far, called the journal.
 4. **Save.** Each step that ends is saved with `POST /v2/sdk/runs/{run_id}/steps` before the function goes on. A save is checked against the claim of the call, so only one call of a run can save at a time.
@@ -24,7 +40,7 @@ A run is a row of the run list with the kind `workflow`. It has the [statuses](/
 
 ## Saved Steps
 
-A step is named by its name, the branch it runs in, and a counter for a name that occurs more than once. The code that answers the call computes this key, as the [protocol](/reference/workflow-protocol#the-journal) says, and the same step has the same key in every call of the run.
+A step is named by its name, the branch it runs in, and a counter for a name that occurs more than once. The SDK, or your own code that answers the call, computes this key, as the [protocol](/reference/workflow-protocol#the-journal) says, and the same step has the same key in every call of the run.
 
 | Saved status | What the function does when it reaches the step |
 |---|---|
@@ -55,7 +71,7 @@ The route pages the steps by key, not by time, so sort them by `started_at`. A s
 
 ### Read the journal of a run
 
-`GET /v2/runs/{run_id}/journal` returns the saved steps in the form a call of the run carries them. Use it to replay a run on other code, for example to check before a deploy that new code still fits the runs that wait. An API key with `runs:read` is enough, and the read changes nothing.
+`GET /v2/runs/{run_id}/journal` returns the saved steps in the form a call of the run carries them. Use it to replay a run on other code, for example to check before a deploy that new code still fits the runs that wait. `checkDeploy` of the TypeScript SDK does this check for every open run. An API key with `runs:read` is enough, and the read changes nothing.
 
 - The answer has `steps`, and `next` when there are more. Send `next` as `after` to read the next page.
 - `type` is `run`, `sleep`, `sleep_until`, `wait_for_event`, `invoke`, `select`, `race`, `all`, `patched`, `defer` or `cleanup`.

@@ -1,316 +1,425 @@
 ---
 title: "CLI Overview"
-description: "Install and use the Strait command-line interface"
+description: "Install the Strait CLI, run a project on your machine, tell Strait which code is live, and follow, inspect and replay runs."
 icon: "terminal"
 og:image: "/images/og.png"
 ---
 
-The Strait CLI is a single Go binary covering job management, workflow orchestration, declarative GitOps, local development, and real-time monitoring.
+`strait` is the command line of Strait. It writes a new project, runs Strait on your machine, tells a server which code is live, and works with runs. It never builds, uploads or hosts your code: your host does that.
+
+This page is about CLI 0.3.1, which works with a v2 server.
 
 ## Installation
 
 <Tabs>
   <Tab title="Homebrew">
+    For macOS and Linux. Trust the tap once, then install:
+
     ```bash
+    brew trust strait-dev/tap
     brew install strait-dev/tap/strait
     ```
   </Tab>
   <Tab title="Go Install">
+    Needs Go 1.27 or later.
+
     ```bash
     go install github.com/strait-dev/cli/cmd/strait@latest
     ```
   </Tab>
   <Tab title="Binary Download">
-    Download pre-built binaries for macOS, Linux, and Windows from [GitHub Releases](https://github.com/strait-dev/cli/releases). Verify the tarball against the release's `checksums.txt` before running it.
+    [GitHub Releases](https://github.com/strait-dev/cli/releases) has binaries for macOS, Linux and Windows, for `amd64` and `arm64`. Check the archive against `checksums.txt` of the release before you run it.
 
     ```bash
-    # Example: Linux amd64, v0.1.0
-    VERSION=0.1.0
+    # Example: Linux amd64
+    VERSION=0.3.1
     ASSET="strait_${VERSION}_linux_amd64.tar.gz"
     BASE="https://github.com/strait-dev/cli/releases/download/v${VERSION}"
     curl -fsSLO "${BASE}/${ASSET}"
     curl -fsSLO "${BASE}/checksums.txt"
     grep "  ${ASSET}$" checksums.txt | sha256sum -c -
-    tar xzf "${ASSET}"
+    tar xzf "${ASSET}" strait
     sudo mv strait /usr/local/bin/
     ```
   </Tab>
 </Tabs>
 
-Verify the installation:
+Check the install:
 
 ```bash
-strait --version
+strait version
 ```
 
-## Quick Start
+`strait version --check-server` also asks your server which CLI versions it accepts.
+
+## Run a project on your machine
+
+You need Docker and Node.js. You do not need a key or an account.
+
+<Steps>
+  <Step title="Write the project">
+    ```bash
+    strait init ./my-app --host express
+    cd my-app
+    npm install
+    ```
+
+    `--host` says where your code will run: `cloudflare`, `express`, `lambda`, `netlify` or `vercel`. You get a TypeScript project with one workflow, `hello`, one test, and an `AGENTS.md` for coding agents. A file that exists is never overwritten.
+  </Step>
+  <Step title="Start Strait and your app">
+    ```bash
+    strait dev --image <server-image>
+    ```
+
+    This starts a Strait server, PostgreSQL and Redis in Docker, then the `dev` script of your `package.json`. When your app answers, the CLI registers it with the local server, and does so again every few seconds. Ctrl-C stops all of it.
+
+    Until a server image is published, name one with `--image` or `STRAIT_DEV_IMAGE`. To make one, [build it from the Strait repository](/guides/deployment#docker).
+  </Step>
+  <Step title="Run the workflow">
+    In a second terminal:
+
+    ```bash
+    strait trigger hello --input '{"name":"Ada"}' --wait
+    ```
+
+    The command waits for the run to end and prints it with its result.
+  </Step>
+  <Step title="Run the tests">
+    ```bash
+    strait test
+    ```
+
+    This runs the `test` script of your project with no key, no server and no network.
+  </Step>
+</Steps>
+
+While the local stack runs, a command uses it when you have set no key and no server. A key or a server that you set anywhere wins.
+
+### Run the stack in the background
 
 ```bash
-# Initialize a new project in the current directory
-strait init
+strait dev --detach          # start the stack and the app, then return
+strait dev status            # the stack, and whether the app runs
+strait dev logs --follow     # the logs of the app and the server
+strait dev sync              # register the app again
+strait dev stop              # stop the app, then remove the stack and its data
+```
 
-# Authenticate with your Strait account (opens browser)
+After `--detach`, run `strait dev sync` each time you add or rename a workflow.
+
+To start your app yourself, leave it out and run it with the settings of the stack:
+
+```bash
+strait dev --detach --no-app
+strait dev exec -- npm run dev
+strait dev sync --app-url http://localhost:3000/api/strait
+```
+
+`strait dev exec` adds `STRAIT_API_URL`, `STRAIT_API_KEY`, `STRAIT_WORKER_ADDR` and `STRAIT_SIGNING_SECRET` to that one command.
+
+<Note>
+On Linux with the `ufw` firewall, the server in Docker may not reach your app: runs do not start, and a sync fails with `endpoint_unreachable`. Allow the networks of Docker with `sudo ufw allow in from 172.16.0.0/12`.
+</Note>
+
+## Sign in
+
+```bash
+strait login --server https://strait.your-company.com
+strait whoami
+```
+
+`strait login` shows a code, opens the browser, and waits until you approve the code. It keeps an API key in the keychain of your system, or in a file that only you can read when there is no keychain. `strait whoami` shows the project, the permissions and the source of the key, never the key. `strait logout` removes the stored key.
+
+To store a key you already have, send it on stdin:
+
+```bash
+printf '%s' "$KEY" | strait login --with-token
+```
+
+A script cannot use the browser: set `STRAIT_API_KEY` there. What the key of a sign-in may do is on [API Keys](/cli/api-keys#the-key-of-a-sign-in).
+
+### Contexts
+
+A context keeps a server, a project and an output format under a name:
+
+```bash
+strait context create staging --server https://staging.your-company.com
+strait context use staging
 strait login
-
-# Create a job interactively
-strait create job
-
-# Trigger the job with a payload
-strait trigger <job-id> --payload '{"id": "123"}'
-
-# Watch the run in real time
-strait runs watch <run-id>
-
-# Open the terminal dashboard
-strait tui
 ```
 
-## Command Reference
+Use another context for one command with `--context`. `strait context list` shows them all.
 
-The CLI organizes commands into categories. Run `strait <command> --help` for details on any command.
+## Tell Strait which code is live
 
-### Jobs
+After your host has deployed your code, run a sync:
 
-Create, inspect, and manage job definitions.
+```bash
+strait sync --url https://app.example.com/api/strait --env production
+```
 
-| Command | Description |
+Strait calls your endpoint, asks what it runs, and registers the code version, the workflows, the jobs and their schedules. Both flags are required.
+
+- **First sync of an endpoint.** Send its signing secret too: set `STRAIT_SIGNING_SECRET` to the value your app has, and add `--with-signing-secret`. Do the same after you change the secret.
+- **Slow host.** `--wait-ready 2m` waits up to two minutes until the URL answers.
+- **Roll back.** Sync the older build. The code version you sync becomes the current one.
+- **Same code again.** Nothing changes, and the command exits with 0.
+
+[Sync an endpoint](/guides/sync-endpoint) has the permissions, the answer and the errors.
+
+## Start and follow a run
+
+```bash
+# Start a run of a workflow or a job, by slug or id
+strait trigger send-invoice --input '{"order_id":42}'
+
+# Give the payload as fields, or from a file
+strait trigger send-invoice -f order_id=42 -f dry_run=true
+strait trigger send-invoice --input-file order.json
+
+# Wait at most five minutes for the end
+strait trigger send-invoice --input '{"order_id":42}' --wait --timeout 5m
+
+# Follow a run that exists
+strait runs watch <run-id>
+strait runs logs <run-id> --follow
+```
+
+A slug can name both a workflow and a job, or exist in two environments. The command then lists them and starts nothing: use the id, or add `--env`.
+
+Add `--idempotency-key` when you may send the same trigger twice. The second call returns the first run.
+
+With `--wait`, or with `strait runs watch <run-id> --until-done`, the exit code says how the run ended: `0` completed, `9` ended in another way, `10` still going when `--timeout` was over. A run that is still going is not canceled.
+
+To wake a run that waits for an event, send the event with its key:
+
+```bash
+strait events send --key order-42 -f approved=true
+```
+
+## Inspect and fix a failed run
+
+```bash
+# Find it
+strait runs list --status failed --status dead_letter
+strait dead-letters list
+
+# Read what happened
+strait runs get <run-id>
+strait runs steps <run-id>
+strait runs logs <run-id> --level error --all
+
+# After you fixed the cause, run it again
+strait runs replay <run-id>
+```
+
+A replay is a new run with the same input. The first run stays as it was. For a run with steps, choose where to start:
+
+| Flags | What runs |
 |---|---|
-| `strait create job` | Create a new job interactively or from a file |
-| `strait trigger <job>` | Trigger a job with an optional payload |
-| `strait jobs list` | List all jobs in the current project |
-| `strait jobs get <job>` | Get a job definition |
-| `strait jobs describe <job>` | Show detailed job information including recent runs |
-| `strait jobs edit <job>` | Edit a job definition in your editor |
-| `strait jobs delete <job>` | Delete a job |
+| `--from start` | Everything again. This is the default. |
+| `--from unfinished` | Only what did not complete. Completed steps keep their results. |
+| `--from step --step <ref>` | From one step on. |
 
-### Runs
+`strait dead-letters replay` does the same for a dead letter, once. A second replay fails and gives the id of the first. `strait dead-letters purge <run-id>` deletes a dead letter for good.
 
-Monitor, replay, and debug job runs.
+Read [Handle Failed Runs](/guides/handle-failed-runs) before you replay work that has effects outside Strait.
 
-| Command | Description |
+## Change the configuration of a project
+
+A [bundle](/concepts/bundles) is one file with the configuration of a project, such as its environments, schedules and webhook subscriptions.
+
+```yaml
+version: "2"
+resources:
+  environments:
+    - slug: qa
+      name: QA
+```
+
+```bash
+strait diff      # show what would change, write nothing
+strait apply     # show it, ask, then apply it
+```
+
+Without a file name, both read `strait.bundle.yaml`, `strait.bundle.yml` or `strait.bundle.json` in the current folder. An apply writes everything or nothing, and deletes nothing. When the project changed after the check, the server refuses the apply.
+
+`--env` only adds the name of an environment to the output. A bundle is always for the whole project.
+
+## Call any API operation
+
+Many things have no command of their own, such as jobs, pipelines and secrets. Reach them with `strait api`:
+
+```bash
+strait api list --filter jobs
+strait api describe get-job
+strait api call get-job -p job_id=<job-id>
+strait api call list-runs -p status=failed --paginate
+```
+
+`-p` sets a parameter and `-f` sets a field of the body. `--input` reads the body from a file, or from stdin with `-`. The CLI checks the body before it sends it.
+
+## Output
+
+On a terminal you get a table. When you pipe the output or run in a script, you get JSON. Choose with `--format` (`-o`):
+
+| Format | What you get |
 |---|---|
-| `strait runs list` | List runs, optionally filtered by job or status |
-| `strait runs get <run-id>` | Get details for a specific run |
-| `strait runs watch <run-id>` | Stream run output in real time |
-| `strait runs cancel <run-id>` | Cancel a running or queued run |
-| `strait runs replay <run-id>` | Replay a completed or failed run |
-| `strait runs diff <id-a> <id-b>` | Compare two runs side by side |
-| `strait wait run <run-id>` | Block until a run completes |
+| `table` | Columns, on a terminal only. In a pipe it is JSON. |
+| `json` | Indented JSON. |
+| `compact` | JSON on one line. |
+| `jsonl` | One JSON document per line. A page of a list is one document. |
+| `yaml` | YAML. |
+| `csv` | CSV. A page of a list is one row, so it does not suit `runs list`. |
+| `jsonpath` | The value that `--output-jsonpath` names. |
+| `go-template` | The text that `--output-template` makes. |
 
-### Workflows
+```bash
+strait runs list --status failed --format json | jq -r '.data[].id'
+strait runs list --limit 1 --format jsonpath --output-jsonpath '$.data[0].id'
+strait runs list --quiet
+```
 
-Create and manage multi-step workflows.
+- There is no global `--json` flag: use `--format json`. Only `strait commands` has `--json`.
+- A list answers with `data`, `has_more` and `next_cursor`. Pass the cursor with `--cursor`, or get every page with `--all`.
+- `--quiet` prints only the ids of a list, one per line. Some commands, such as `trigger`, do not use it.
+- Keys and secrets are replaced with `[redacted]`.
 
-| Command | Description |
+An error in a script is one JSON object on stdout. `code` does not change between versions, so test that and not the message:
+
+```json
+{
+  "error": {
+    "code": "not_found",
+    "message": "run not found",
+    "hint": "check the id: ...",
+    "request_id": "..."
+  }
+}
+```
+
+If you set `--format` to something other than `json`, the error is text on stderr.
+
+## Exit codes
+
+| Code | Meaning |
 |---|---|
-| `strait create workflow` | Create a new workflow |
-| `strait workflows list` | List all workflows |
-| `strait workflows describe <wf>` | Show workflow structure and step dependencies |
-| `strait workflows visualize <wf>` | Render workflow graph in the terminal |
-| `strait workflows trigger <wf>` | Trigger a workflow run |
+| `0` | The command succeeded. |
+| `1` | An unexpected error. |
+| `2` | The CLI crashed. Report it. |
+| `3` | A wrong flag, argument or configuration, or a CLI too old for the server. |
+| `4` | No key, a wrong key, or a key without the permission. |
+| `5` | Not found. |
+| `6` | Conflict: the state of the resource refuses the operation. |
+| `7` | The request is invalid. |
+| `8` | The server failed, or the CLI cannot reach it. |
+| `9` | A run you waited for ended `failed`, `dead_letter`, `timed_out`, `canceled` or `expired`. |
+| `10` | `--timeout` was over before the run ended. |
 
-### Releases
+`strait test` and `strait dev exec` exit with the code of the command they run.
 
-Record and promote customer-owned workflow releases. Strait stores release metadata and traffic state; your own infrastructure builds and runs the code.
+The CLI tries again by itself after `429` and `503`, so do not repeat at once after exit code 8.
 
-| Command | Description |
+## Environment variables
+
+| Variable | Meaning |
 |---|---|
-| `strait deploy create` | Create release metadata |
-| `strait deploy finalize` | Finalize a release after validation |
-| `strait deploy promote` | Promote a release to active |
-| `strait deploy rollback` | Roll back to a previous release |
-| `strait deploy list` | List releases |
-| `strait verify` | Verify a release is healthy |
+| `STRAIT_API_KEY` | The API key. It wins over a stored key. |
+| `STRAIT_SERVER` | The URL of the server. The default is `http://localhost:8080`. |
+| `STRAIT_PROJECT` | The project id. A project key already names its project. |
+| `STRAIT_FORMAT` | The output format. |
+| `STRAIT_CONTEXT` | The context to use. |
+| `STRAIT_SIGNING_SECRET` | The signing secret that `strait sync --with-signing-secret` sends. |
+| `STRAIT_DEV_IMAGE` | The server image of `strait dev`. |
 
-### Logs
+<Warning>
+In CLI 0.3.1 the active context wins over `STRAIT_SERVER`, `STRAIT_PROJECT` and `STRAIT_FORMAT` for each value it has. On a machine with contexts, use the flags `--server`, `--project` and `--format`, which always win.
+</Warning>
 
-Stream and query execution logs.
+These flags work with every command: `--config`, `--context`, `--debug`, `--format`, `--no-color`, `--no-headers`, `--output-jsonpath`, `--output-template`, `--project`, `--quiet`, `--server` and `--timeout`. For a command that waits, `--timeout` is how long to wait. For the others it is the limit of one API request, 30 seconds by default.
 
-| Command | Description |
+`strait config path` prints where the configuration file is: `.strait.yaml` in the current folder when there is one, else `~/.config/strait/config.yaml`. `strait config edit` opens it.
+
+## Use in CI
+
+Make a [key for CI](/cli/api-keys#create-a-key-for-ci), and store it as a secret of your CI. Run this after your host has deployed the code:
+
+```bash
+export STRAIT_SERVER=https://strait.your-company.com
+export STRAIT_API_KEY=strait_...   # from the secrets of your CI
+
+strait sync --url https://app.example.com/api/strait --env production --wait-ready 2m
+strait diff
+strait apply --yes
+```
+
+Leave out the last two lines when you have no bundle. Make the step stop at the first error, for example with `set -e`.
+
+Without a terminal the CLI asks nothing. `strait apply` and `strait dead-letters purge` then need `--yes`, and exit with 3 without it.
+
+## All commands
+
+`strait <command> --help` shows the flags of a command. `strait commands --json` describes every command, flag and exit code as data. `strait guide` prints a guide for coding agents.
+
+| Command | What it does |
 |---|---|
-| `strait logs` | Stream logs for a job or run |
-| `strait events` | List events in the current project |
-| `strait send` | Send a custom event |
+| `strait init [dir]` | Write a TypeScript project. |
+| `strait dev` | Run the local stack and your app. |
+| `strait dev exec -- <command>` | Run a command with the settings of the local stack. |
+| `strait dev logs` | Print the logs of the app and the local server. |
+| `strait dev status` | Show the local stack and the app. |
+| `strait dev stop` | Stop the app and remove the local stack. |
+| `strait dev sync` | Register the app with the local server again. |
+| `strait test` | Run the tests of the project offline. |
+| `strait sync` | Tell Strait which code is live at your URL. |
+| `strait diff [bundle-file]` | Show what an apply would change. |
+| `strait apply [bundle-file]` | Apply a bundle. |
+| `strait trigger <workflow-or-job>` | Start a run. |
+| `strait runs list` | List runs, newest first. |
+| `strait runs get <run-id>` | Print one run. |
+| `strait runs steps <run-id>` | List the steps of a run. |
+| `strait runs logs <run-id>` | Print the log lines and events of a run. |
+| `strait runs watch <run-id>` | Print each status change until the run ends. |
+| `strait runs cancel <run-id>` | Cancel a run that has not ended. |
+| `strait runs replay <run-id>` | Run an ended run again, as a new run. |
+| `strait dead-letters list` | List dead letters. |
+| `strait dead-letters replay <run-id>` | Replay a dead letter as a new run. |
+| `strait dead-letters purge <run-id>` | Delete a dead letter for good. |
+| `strait events send` | Send an event to an event source, to the waits on a key, or both. |
+| `strait approvals list` | List approvals. |
+| `strait approvals decide <approval-id>` | Answer an approval with `--approve` or `--deny`. |
+| `strait api list` | List the operations of the API. |
+| `strait api describe <operation-id>` | Show the parameters and schemas of an operation. |
+| `strait api call <operation-id>` | Call an operation. |
+| `strait login` | Sign in and store a key. |
+| `strait logout` | Remove the stored key. |
+| `strait whoami` | Show who the key is and what it may do. |
+| `strait context create <name>` | Create or update a context. |
+| `strait context use <name>` | Set the active context. |
+| `strait context current` | Show the active context. |
+| `strait context list` | List the contexts. |
+| `strait config path` | Print the path of the configuration file. |
+| `strait config edit` | Open the configuration file in your editor. |
+| `strait alias set <name> <expansion>` | Save a short name for a command. |
+| `strait alias list` | List the aliases. |
+| `strait alias delete <name>` | Delete an alias. |
+| `strait commands` | Describe every command of the CLI. |
+| `strait completion <shell>` | Print a completion script for `bash`, `zsh`, `fish` or `powershell`. |
+| `strait guide` | Print the guide for coding agents. |
+| `strait help [command]` | Show the help of a command. |
+| `strait version` | Print the version of the CLI. |
 
-### GitOps
-
-Declarative configuration management for infrastructure-as-code workflows.
-
-| Command | Description |
-|---|---|
-| `strait validate` | Validate configuration files against the schema |
-| `strait check` | Check for configuration drift |
-| `strait diff` | Show the diff between local and remote state |
-| `strait apply` | Apply local configuration to the platform |
-| `strait export` | Export current remote state to local files |
-| `strait validate` | Validate local configuration |
-| `strait project` | Manage project-level settings |
-
-### Secrets
-
-Manage secrets and API keys.
-
-| Command | Description |
-|---|---|
-| `strait secrets list` | List secrets in the current project |
-| `strait secrets create` | Create a new secret |
-| `strait secrets delete` | Delete a secret |
-| `strait api-keys list` | List API keys |
-| `strait api-keys create` | Create a new API key |
-| `strait api-keys rotate` | Rotate an existing API key |
-| `strait api-keys revoke` | Revoke an API key |
-
-### Team
-
-Manage team members and permissions.
-
-| Command | Description |
-|---|---|
-| `strait team list` | List team members |
-| `strait team add` | Add a team member |
-| `strait team remove` | Remove a team member |
-| `strait team roles` | Manage roles and permissions |
-| `strait audit` | View the audit log |
-
-### Triggers
-
-Inspect and manage trigger queues.
-
-| Command | Description |
-|---|---|
-| `strait triggers list` | List triggers for a job |
-| `strait triggers get` | Get trigger details |
-| `strait triggers send` | Send a trigger |
-| `strait triggers purge` | Purge pending triggers |
-
-### Monitoring
-
-Health checks, diagnostics, and real-time metrics.
-
-| Command | Description |
-|---|---|
-| `strait doctor` | Run diagnostic checks on your environment |
-| `strait status` | Show platform and project status |
-| `strait health` | Check health of services |
-| `strait listen` | Listen for events in real time |
-| `strait top` | Real-time view of running jobs and resource usage |
-| `strait trace <run-id>` | Trace execution across workflow steps |
-| `strait perf` | Performance metrics and statistics |
-| `strait stats` | Aggregate statistics for jobs and runs |
-
-### Local Development
-
-Test and debug jobs locally.
-
-| Command | Description |
-|---|---|
-| `strait dev test` | Run a job locally for testing |
-| `strait dev tunnel` | Create a tunnel for local webhook development |
-| `strait dev status` | Show local development server status |
-| `strait run` | Run a job definition locally |
-
-### CI/CD
-
-Integrate Strait into your CI/CD pipeline.
-
-| Command | Description |
-|---|---|
-| `strait ci setup` | Generate CI configuration for your platform |
-| `strait ci check` | Run CI checks (validate, lint, test) |
-
-### Extensions
-
-Install and manage CLI extensions.
-
-| Command | Description |
-|---|---|
-| `strait extension list` | List installed extensions |
-| `strait extension install` | Install an extension |
-| `strait extension run` | Run an extension command |
-| `strait extension create` | Scaffold a new extension |
-| `strait extension remove` | Remove an extension |
-
-### Auth
-
-Authentication and context management.
-
-| Command | Description |
-|---|---|
-| `strait login` | Authenticate with Strait (opens browser) |
-| `strait logout` | Clear stored credentials |
-| `strait whoami` | Show the authenticated user |
-| `strait context` | Switch between project contexts |
-| `strait auth` | Manage authentication settings |
-
-### Config
-
-CLI configuration, aliases, and shell completion.
-
-| Command | Description |
-|---|---|
-| `strait config` | View and set CLI configuration |
-| `strait alias` | Create command aliases |
-| `strait completion` | Generate shell completion scripts |
-
-### Backup
-
-Create and restore project backups.
-
-| Command | Description |
-|---|---|
-| `strait backup create` | Create a backup of the current project |
-| `strait backup restore` | Restore a project from a backup |
-
-### Fixtures
-
-Manage test data.
-
-| Command | Description |
-|---|---|
-| `strait fixtures create` | Create fixture data for testing |
-| `strait fixtures clean` | Clean up fixture data |
-
-### Raw API
-
-Make direct API calls to the Strait platform.
-
-| Command | Description |
-|---|---|
-| `strait api GET <path>` | Make a GET request |
-| `strait api POST <path>` | Make a POST request with a body |
-| `strait api DELETE <path>` | Make a DELETE request |
-
-### Utilities
-
-Additional tools for debugging and maintenance.
-
-| Command | Description |
-|---|---|
-| `strait open` | Open the dashboard in your browser |
-| `strait cleanup` | Clean up stale resources |
-| `strait drain` | Drain a job before maintenance |
-| `strait diagnose` | Collect diagnostic information |
-| `strait debug` | Debug mode for a job or run |
-| `strait profile` | Profile CLI performance |
-| `strait upgrade` | Upgrade the CLI to the latest version |
-
-## Shell Completion
-
-Generate completion scripts for your shell:
+## Shell completion
 
 <Tabs>
   <Tab title="Bash">
     ```bash
-    strait completion bash > /etc/bash_completion.d/strait
-    # Or for the current session
     source <(strait completion bash)
     ```
   </Tab>
   <Tab title="Zsh">
     ```bash
     strait completion zsh > "${fpath[1]}/_strait"
-    # Or for the current session
-    source <(strait completion zsh)
     ```
   </Tab>
   <Tab title="Fish">
@@ -325,98 +434,9 @@ Generate completion scripts for your shell:
   </Tab>
 </Tabs>
 
-## Configuration
+## Related
 
-The CLI stores configuration in `~/.config/strait/config.yaml`. Use `strait config` to manage settings.
-
-```bash
-# View current configuration
-strait config
-
-# Set the default output format
-strait config set output json
-
-# Set the default project
-strait config set project prj_01ma47ahe7fhfrztc0j3r8me8g
-```
-
-### Contexts
-
-Contexts let you switch between different Strait environments (e.g., staging and production):
-
-```bash
-# List available contexts
-strait context list
-
-# Switch to a different context
-strait context use staging
-
-# Show the active context
-strait context current
-```
-
-## Output Formats
-
-Most commands support multiple output formats via the `--output` flag:
-
-```bash
-# Default table output
-strait jobs list
-
-# JSON output for scripting
-strait jobs list --output json
-
-# YAML output
-strait jobs list --output yaml
-
-# Pipe JSON output to jq
-strait jobs list --output json | jq '.[].name'
-```
-
-## Common Workflows
-
-### Create and trigger a job
-
-```bash
-# Create a job from a file
-strait create job -f job.yaml
-
-# Trigger and wait for completion
-strait trigger <job-id> --payload '{"key": "value"}' --wait
-```
-
-### Watch a run in real time
-
-```bash
-# Trigger and immediately watch
-RUN_ID=$(strait trigger "$STRAIT_JOB_ID" --output json | jq -r '.id')
-strait runs watch $RUN_ID
-```
-
-### Deploy with validation
-
-```bash
-# Validate configuration before deploying
-strait validate
-strait check
-
-# Deploy and verify
-strait deploy
-strait verify
-```
-
-### Debug a failed run
-
-```bash
-# Get run details
-strait runs get <run-id>
-
-# View the logs
-strait logs --run <run-id>
-
-# Compare with a successful run
-strait runs diff <failed-id> <successful-id>
-
-# Replay with debug mode
-strait debug --run <run-id>
-```
+- [API Keys](/cli/api-keys)
+- [Sync an endpoint](/guides/sync-endpoint)
+- [Bundles](/concepts/bundles)
+- [Inspect Runs and Logs](/guides/inspect-runs)

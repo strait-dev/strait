@@ -32,6 +32,8 @@ curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs" \
 
 The `queue_name` lets you route work to the right set of workers.
 
+With the TypeScript SDK you do not need this call: `register(createClient(), app, { worker: true })` creates the jobs of your code, with the `queue` that each one sets. See [Register and code versions](/sdks/typescript#register-and-code-versions).
+
 ## Write the Handler
 
 With the TypeScript SDK, define the job once with `defineJob` and run it on a worker with `createWorker` from `@strait/ts/worker`. The worker opens one gRPC stream to Strait and takes the calls of its queues. It needs no public address. When the job has a signing secret, give the worker the same one in `STRAIT_SIGNING_SECRET`: it then refuses a call that Strait did not sign. Without one it takes the calls as they come and says so once in its log. To write a worker in another language, use the [worker protocol](/reference/worker-protocol).
@@ -40,13 +42,14 @@ With the TypeScript SDK, define the job once with `defineJob` and run it on a wo
 // src/jobs.ts
 import { defineJob } from "@strait/ts";
 import { z } from "zod";
+import { train } from "./model";
 
 export const trainModel = defineJob(
-  { slug: "train-model", input: z.object({ datasetUrl: z.string() }) },
+  { slug: "train-model", queue: "ml", input: z.object({ datasetUrl: z.string() }) },
   async (input, ctx) => {
     ctx.log.info("Training", { datasetUrl: input.datasetUrl });
     const model = await train(input.datasetUrl, {
-      onProgress: (percent: number) => ctx.progress(percent),
+      onProgress: (percent: number) => ctx.progress(percent, "training"),
     });
     return { modelId: model.id, accuracy: model.accuracy };
   }
@@ -71,9 +74,8 @@ import { trainModel } from "./jobs";
 // Reads STRAIT_API_KEY (with the permission workers:connect) and STRAIT_WORKER_ADDR.
 const worker = createWorker({ queues: ["ml"], slots: 10, jobs: [trainModel] });
 
-process.on("SIGTERM", () => void worker.drain());
-await worker.start();
-await worker.closed;
+// Drains on SIGTERM and SIGINT, and sets the exit code.
+await worker.run();
 ```
 
 | Option | Description |
@@ -92,7 +94,7 @@ Keep workers close to the systems they call. If a job reads from a private datab
 
 ## Stop and Restart Workers
 
-When your worker shuts down:
+With the TypeScript SDK, `worker.run()` does these steps when the process gets SIGTERM. In another language, when your worker shuts down:
 
 1. Send a drain request.
 2. Wait for the confirmation. After it, Strait sends this connection no new calls. An older server does not confirm, so wait 5 seconds at most.
