@@ -1,6 +1,6 @@
 ---
 title: "SDK Integration"
-description: "Mount serve() on every host, keep the raw body and headers intact, run workers in Kubernetes, and move from versions before 0.7."
+description: "Mount serve() on every host, keep the raw body and headers intact, run workers in Kubernetes, and move from earlier versions of the SDK."
 icon: "plug"
 og:image: "/images/og.png"
 ---
@@ -25,7 +25,7 @@ export const syncInventory = defineJob(
 );
 ```
 
-Each host reads `STRAIT_SIGNING_SECRET` from the environment unless you pass `secret`.
+Each host reads `STRAIT_SIGNING_SECRET` from the environment unless you pass `signingSecret`.
 
 ## Hosts that take a Web Request
 
@@ -140,7 +140,7 @@ type Env = {
 
 export default toCloudflareHandler((env: Env) => ({
   jobs: [syncInventory],
-  secret: env.STRAIT_SIGNING_SECRET,
+  signingSecret: env.STRAIT_SIGNING_SECRET,
 }));
 ```
 
@@ -203,7 +203,7 @@ import { syncInventory } from "$lib/jobs";
 
 export const POST = toSvelteKitHandler({
   jobs: [syncInventory],
-  secret: env.STRAIT_SIGNING_SECRET,
+  signingSecret: env.STRAIT_SIGNING_SECRET,
 });
 ```
 
@@ -308,16 +308,8 @@ const worker = createWorker({
   onNotice: (notice) => console.warn(notice.message),
 });
 
-process.on("SIGTERM", () => void worker.drain());
-process.on("SIGINT", () => void worker.drain());
-
-await worker.start();
-try {
-  await worker.closed;
-} catch (error) {
-  console.error(error);
-  process.exit(1);
-}
+// Drains on SIGTERM and SIGINT, and sets the exit code.
+await worker.run();
 ```
 
 ```yaml
@@ -351,9 +343,9 @@ spec:
 
 How it behaves:
 
-- **Drain on SIGTERM.** Kubernetes sends SIGTERM before it stops a pod. `drain()` tells the gateway to stop sending
-  calls, waits for running calls up to `drainTimeoutMs` (default 30 seconds), waits for the gateway to confirm, and
-  closes the stream. Then `closed` resolves. Keep `terminationGracePeriodSeconds` above `drainTimeoutMs`.
+- **Drain on SIGTERM.** Kubernetes sends SIGTERM before it stops a pod. `run()` then tells the gateway to stop sending
+  calls, waits for running calls up to `drainTimeout` (default 30 seconds), waits for the gateway to confirm, and
+  closes the stream. Code after `run()` has 5 seconds more. Keep `terminationGracePeriodSeconds` above the two together.
 - **One id per pod.** `workerId` must be unique among live workers of the project. The pod's `HOSTNAME` is. Two
   processes with one id stop with [`worker_id_in_use`](/errors/worker_id_in_use).
 - **Set `STRAIT_CODE_VERSION`** to the build of the image. Without it, the version is a hash of the job definitions,
@@ -361,24 +353,49 @@ How it behaves:
 - **Reconnects are automatic.** When the stream drops, running calls keep running and are reported on the next
   registration. The worker stops only with a `WorkerError`, such as [`auth_failed`](/errors/auth_failed),
   [`upgrade_required`](/errors/upgrade_required), [`worker_config_invalid`](/errors/worker_config_invalid) or
-  [`reconnects_exhausted`](/errors/reconnects_exhausted). Exit non-zero on it, as above, so Kubernetes restarts or
-  reports the pod.
+  [`reconnects_exhausted`](/errors/reconnects_exhausted). `run()` logs it and exits with code 1, so Kubernetes restarts
+  or reports the pod.
 - **When the gateway drains**, the worker finishes its calls and reconnects to another gateway on its own.
 
 ## Migrating from earlier versions
 
-0.7.0 speaks to a **Strait v2 server**. Earlier versions speak v1 and are deprecated: keep them only while your server
-is v1. Move the server and the SDK together. The full guide, with a before and after for each change, is
-[`docs/migrate-0.7.md`](https://github.com/strait-dev/strait-ts/blob/main/docs/migrate-0.7.md) in the SDK repository.
-A coding agent can do the move: point it at that file and the root `AGENTS.md`.
+### From 0.7 to 0.8
+
+0.8 gives every option one name and one form, and the old names are gone. The server does not change, and runs in flight
+go on when you keep each slug, step name and event key. The full guide has every name:
+[`docs/migrate-0.8.md`](https://github.com/strait-dev/strait-ts/blob/main/docs/migrate-0.8.md) in the SDK repository. A
+coding agent can do the move: point it at that file.
 
 ```bash
-bun add @strait/ts@^0.7.0 effect@4.2.1
+bun add @strait/ts@^0.8.0
 ```
 
-The short version:
+Then run `tsc`. The compiler finds almost every place. The changes you meet most:
 
-| Before 0.7 | 0.7 |
+| 0.7 | 0.8 |
+| --- | --- |
+| `defineWorkflow({ name: "checkout" })` | `defineWorkflow({ slug: "checkout" })`, with the same text |
+| `step.waitForEvent(name, { event, schema, timeout })` | `step.waitForEvent(name, event(parts), { timeout })`, with an event of `defineEvent` |
+| `createClientFromEnv()`, `createClient({ baseUrl, timeoutMs })` | `createClient()`, `createClient({ apiUrl, timeout })` |
+| `client.triggerAndWait(...)`, `client.jobs.trigger(...)` for your own jobs | `client.trigger(job, input)`, then `run.output()` or `run.result()` |
+| `serve({ secret })` | `serve({ signingSecret })` |
+| `register(client, { url, jobs, workflows })` | `register(client, app, { url, signingSecret })`, with an app of `defineApp` |
+| `timeoutMs`, `drainTimeoutMs`, `maxDelaySecs` and the like | `timeout`, `drainTimeout`, `maxDelay`, with a duration such as `"30s"` |
+| `ctx.output`, `ctx.continue`, `ctx.spawn("slug", input)` | `ctx.saveOutput`, `ctx.continueAsNew`, `ctx.spawn(job, input)` |
+| `ctx.waitForEvent`, `ctx.spawn` with `awaitCompletion` | A workflow with `step.waitForEvent` and `step.invoke` |
+| `testWorkflow(workflow, { input, now })` | `testWorkflow(workflow, input, { now })` |
+
+One change has no compiler error: a workflow that ends while a step was not awaited now fails with
+[`strait.step_not_awaited`](/errors/strait.step_not_awaited). In 0.7 it completed.
+
+### From versions before 0.7
+
+Versions before 0.7 speak v1 and are deprecated: keep them only while your server is v1. Move the server and the SDK
+together. Read
+[`docs/migrate-0.7.md`](https://github.com/strait-dev/strait-ts/blob/main/docs/migrate-0.7.md) first, then the guide above.
+The short version, with the names of 0.8:
+
+| Before 0.7 | Now |
 | --- | --- |
 | `defineJob({ name, slug, projectId, executionMode, schema, run })` | `defineJob({ slug, input }, handler)` |
 | `zodSchema(...)` and other wrappers around a schema | Pass the schema itself as `input` |
@@ -389,9 +406,9 @@ The short version:
 | `verifyWebhookSignature` and friends from `@strait/ts/node` | `verifyRequest` from `@strait/ts/serve` |
 | Worker `slotsTotal`, `transportFactory`, `clientFactory` | `createWorker({ queues, slots, jobs })` |
 | Worker `taskSigningSecret`, `backoff` | `signingSecret`, `reconnect` |
-| Worker `onPermanentFailure`, `onReconnect`, `onTaskResult`, `onError`, `logger` | The `WorkerError` from `start()`, `onNotice`, and the spans of `@strait/ts/otel` |
-| `job.trigger(client, ...)` | `client.jobs.trigger({ path, body: { payload } })` |
-| `client.subscribeToRun(...)` | `client.subscribe(...)` |
+| Worker `onPermanentFailure`, `onReconnect`, `onTaskResult`, `onError` | The `WorkerError` of `closed`, `onNotice` and `logger` |
+| `job.trigger(client, ...)` | `client.trigger(job, input)` |
+| `client.subscribeToRun(...)` | `run.messages()`, or `client.subscribe(runId)` |
 | Many error classes | One `StraitError` with `code`, `message`, `field`, `requestId`, `status` |
 | `STRAIT_BASE_URL` | `STRAIT_API_URL` (the old name still works) |
 | `@strait/ts/admin` | Removed: its operations are on the client |
@@ -400,27 +417,4 @@ The short version:
 | `strait.json` | Removed: use code and environment variables |
 | `require("@strait/ts")` | ESM only, Node 22 or later |
 
-Other changes to check:
-
-- Strait routes to a job with `?strait_job=<slug>` on the endpoint URL. One endpoint serves every job.
-- The signature is over `timestamp.run_id.body`, in `X-Strait-Signature: v1=<hex>`.
-- Forward every `X-*` and `Strait-*` header unchanged.
-- Ids have prefixes (`job_`, `run_`, `wf_`) and brand types: build them with `JobId(...)`, `RunId(...)` and the other
-  constructors.
-- A worker can run workflows too: pass them in `workflows`.
-- `@strait/react` moves to 0.7.0 with it.
-- The v1 test client and run context fakes are gone. Use `testJob` and `testWorkflow` from `@strait/ts/testing`.
-
-```ts
-// After: a job on 0.7
-import { defineJob } from "@strait/ts";
-import { Schema } from "effect";
-
-export const summarize = defineJob(
-  { slug: "summarize", input: Schema.Struct({ text: Schema.String }) },
-  async (input, ctx) => {
-    await ctx.heartbeat();
-    return { summary: input.text.slice(0, 80) };
-  }
-);
-```
+`@strait/react` moves together with `@strait/ts`: install the same version of both.

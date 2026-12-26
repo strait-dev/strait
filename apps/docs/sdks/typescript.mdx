@@ -15,9 +15,8 @@ og:image: "/images/og.png"
 Strait runs no customer code. It calls your code, keeps the state of each run, and retries what fails.
 
 <Note>
-`@strait/ts` 0.7.0 and later need a **Strait v2 server**. Versions below 0.7.0 speak v1 and are
-deprecated. Moving from an earlier version? Read
-[Migrating from versions before 0.7](/guides/sdk-integration#migrating-from-earlier-versions).
+This page is for `@strait/ts` 0.8 and a **Strait v2 server**. Moving from an earlier version? Read
+[Migrating from earlier versions](/guides/sdk-integration#migrating-from-earlier-versions).
 </Note>
 
 ## Install
@@ -58,24 +57,28 @@ Every public export has TSDoc with an example: hover it in your editor, or read 
 
 | Import | What |
 | --- | --- |
-| `@strait/ts` | `defineJob`, `defineWorkflow`, `defineError`, `serve`, `createClient`, `register`, schemas. Promises only. |
+| `@strait/ts` | `defineJob`, `defineWorkflow`, `defineEvent`, `defineError`, `defineApp`, `serve`, `createClient`, `register`. Promises only. |
 | `@strait/ts/serve/cloudflare`, `/lambda`, `/express`, `/fastify`, `/sveltekit`, `/next-pages` | Host adapters. Next.js App Router, Bun, Deno, Hono, Netlify and Vercel Edge need none. |
 | `@strait/ts/worker` | `createWorker`. Also install `@bufbuild/protobuf @connectrpc/connect @connectrpc/connect-node`. |
-| `@strait/ts/testing` | `testWorkflow`, `testJob`: offline, no server, no key. |
+| `@strait/ts/testing` | `testWorkflow`, `testJob`, `testTool`, `testWorker`: offline, no server, no key. |
 | `@strait/ts/effect` | The same names returning Effects, for Effect code. |
 | `@strait/ts/ai` | Cost tracking for the Vercel AI SDK. |
+| `@strait/ts/browser-route` | `createBrowserRoute`: the route of your server that `@strait/react` calls. |
+| `@strait/ts/eslint` | Lint rules that find a clock, a random value or a forgotten `await` in a workflow. |
 
 `@strait/ts/serve` holds `serve()` and `verifyRequest`. `@strait/ts/node` holds the helpers that read the environment
-(`createClientFromEnv`, `readStraitEnv`, `registerFromEnv`), `writeBundle`, and `createRecordingFetch` and
-`createReplayFetch` for tests. `@strait/ts/otel` holds the OpenTelemetry helpers.
+(`readStraitEnv`, `registerFromEnv`, `resolveCodeVersion`), `runCheckDeploy`, `writeBundle`, and `createRecordingFetch`
+and `createReplayFetch` for tests. `@strait/ts/otel` holds the OpenTelemetry helpers.
 
 ## Words
 
 | Word | Meaning |
 | --- | --- |
-| Job | A function Strait runs once per attempt: `defineJob`. Retries are Strait's. |
+| Job | A function Strait runs once per attempt: `defineJob`. Your code sets the retry policy, and Strait does the retries. |
 | Workflow | A durable function made of steps: `defineWorkflow`. Strait calls it again after each wait; saved steps return their saved value without running. |
 | Step | One saved unit of a workflow: `step.run`, `step.sleep`, `step.waitForEvent`, and others. |
+| Event | A message with a key that a workflow waits for: `defineEvent`. |
+| App | The jobs, workflows and events of one service in one value: `defineApp`. |
 | Endpoint | Your HTTPS route that `serve()` answers. Strait signs each call with the endpoint signing secret. |
 | Worker | A long-lived process that takes runs over a gRPC stream: `createWorker`. No public URL needed. |
 | Declared error | An error type you define with `defineError`. Strait records its type and data and knows whether to retry. |
@@ -85,12 +88,18 @@ Every public export has TSDoc with an example: hover it in your editor, or read 
 ```ts
 // src/jobs.ts
 import { defineError, defineJob } from "@strait/ts";
-import { Schema } from "effect";
+import { z } from "zod";
 
 export const InvalidEmail = defineError("invalid_email", { retry: false });
 
 export const sendWelcomeEmail = defineJob(
-  { slug: "send-welcome-email", input: Schema.Struct({ userId: Schema.String, email: Schema.String }) },
+  {
+    slug: "send-welcome-email",
+    input: z.object({ userId: z.string(), email: z.string() }),
+    errors: [InvalidEmail],
+    retry: { maxAttempts: 5, initialDelay: "2s" },
+    attemptTimeout: "1m",
+  },
   async (input, ctx) => {
     if (!input.email.includes("@")) throw new InvalidEmail();
     await ctx.checkpoint({ step: "validated" });
@@ -101,13 +110,51 @@ export const sendWelcomeEmail = defineJob(
 
 - The input is checked before the handler runs. A bad input never reaches it and fails the run with
   `strait.invalid_input`, which is not retried.
-- Return JSON. `undefined` is saved as no output. Give `output` in the definition to check the result too.
-- A thrown `defineError` class is a declared error: `retry: false` stops retries. Any other throw is retried by the
-  job's retry policy in Strait.
-- Retries, timeouts and queues are settings of the job in Strait, not of the code.
+- Return JSON. Give `output` in the definition to check the result too.
+- A thrown `defineError` class is a declared error: `retry: false` stops retries. List it in `errors`, so that a caller
+  gets it with its type. Any other throw is retried by the retry policy of the job.
 - `ctx` is the run: `ctx.log`, `ctx.progress`, `ctx.heartbeat()`, `ctx.checkpoint()`, `ctx.lastCheckpoint` (on a
-  retry), `ctx.data` (run data), `ctx.memory` (job memory), `ctx.spawn`, `ctx.secrets`, and `ctx.signal`, which aborts
-  at the deadline or when Strait ends the run. Pass `ctx.signal` to `fetch`.
+  retry), `ctx.saveOutput`, `ctx.data` (run data), `ctx.memory` (job memory), `ctx.spawn`, `ctx.secrets`, and
+  `ctx.signal`, which aborts at the deadline or when Strait ends the run. Pass `ctx.signal` to `fetch`.
+- `ctx.idempotencyKey` is the same on every attempt of the run. Give it to a service you call, so that a retry does the
+  work once.
+- `ctx.spawn(job, input)` starts a child run and does not wait for it. To wait for a child run or an event, write a
+  [workflow](#workflows).
+
+### Settings of a job
+
+The settings of a job are options of `defineJob`. [`register`](#register-and-code-versions) sends them to Strait.
+
+| Option | What it does |
+| --- | --- |
+| `retry` | How often a failed attempt is tried again, and the wait before each try. |
+| `attemptTimeout` | How long one attempt may take, `"1s"` to `"1d"`. |
+| `runTimeout` | How long a run may take with all its attempts, `"1s"` to `"30d"`. |
+| `ttl` | A run that did not start within this time ends as `expired`. |
+| `queue` | The queue of the runs. A worker takes only the runs of its own `queues`. |
+| `concurrency` | How many runs go at once: `total`, and `perKey` for the runs of one `concurrencyKey`. |
+| `rateLimit` | How many runs start in a window of time, such as `{ limit: 100, per: "1m" }`. |
+| `debounce` or `batch` | Runs only the last of several triggers, or collects them in one run. A trigger may then give no run yet. |
+| `schedules` | When Strait starts a run by itself, each with a name. |
+
+- A duration is a number of milliseconds, or a text such as `"30s"`, `"5m"`, `"1h"` or `"7d"`.
+- Strait keeps its value for a setting that the code leaves out, so you can still set it in the dashboard. When you
+  delete a setting from the code, it stays at its last value.
+
+## One value for the app
+
+`defineApp` puts the jobs, workflows and events of a service in one value. `register` and the client of another service
+take it.
+
+```ts
+// src/app.ts
+import { defineApp } from "@strait/ts";
+import { sendWelcomeEmail } from "./jobs";
+import { onboardUser, verified } from "./workflows";
+
+export const app = defineApp({ jobs: [sendWelcomeEmail], workflows: [onboardUser], events: [verified] });
+export type App = typeof app;
+```
 
 ## Serve over HTTPS
 
@@ -116,10 +163,10 @@ call, routes it to the job named by `?strait_job=<slug>`, checks the input and r
 
 ```ts
 // Next.js App Router: app/api/strait/route.ts
-import { serve } from "@strait/ts";
-import { sendWelcomeEmail } from "../../../src/jobs";
+import { serve } from "@strait/ts/serve";
+import { app } from "../../../src/app";
 
-export const POST = serve({ jobs: [sendWelcomeEmail] });
+export const POST = serve({ jobs: app.jobs, workflows: app.workflows });
 ```
 
 `serve()` reads `STRAIT_SIGNING_SECRET` and refuses to start without it, except with `NODE_ENV=development`. Never
@@ -133,41 +180,42 @@ A worker opens one gRPC stream to the Strait worker gateway and gets calls pushe
 ```ts
 // src/main.ts
 import { createWorker } from "@strait/ts/worker";
-import { transcodeVideo } from "./jobs";
+import { app } from "./app";
 
 // Reads STRAIT_API_KEY (scope workers:connect) and STRAIT_WORKER_ADDR.
-export const makeWorker = () => createWorker({ queues: ["media"], slots: 4, jobs: [transcodeVideo] });
+const worker = createWorker({ jobs: app.jobs, workflows: app.workflows, queues: ["default"], slots: 4 });
 
-if (import.meta.main) {
-  const worker = makeWorker();
-  process.on("SIGTERM", () => void worker.drain().then(() => process.exit(0)));
-  await worker.start();
-}
+await worker.run();
 ```
 
-`drain()` finishes the calls in hand and takes no new ones. A bad key or a refused protocol version stops the worker
-with a `WorkerError`; everything else reconnects. Set `STRAIT_CODE_VERSION` on workers (see
-[code versions](#register-and-code-versions)).
+`run()` starts the worker and drains it on SIGTERM and SIGINT: it takes no new calls and finishes the calls in hand. The
+exit code is 0 after a drain and 1 after an error. In a process that does other work, use `start()`, `drain()`, `stop()`
+and `closed`. A bad key or a refused protocol version stops the worker with a `WorkerError`; a lost connection is opened
+again. Set `STRAIT_CODE_VERSION` on workers (see [code versions](#register-and-code-versions)).
 
 ## Workflows
 
 ```ts
-import { defineError, defineWorkflow } from "@strait/ts";
-import { Schema } from "effect";
+// src/workflows.ts
+import { defineEvent, defineWorkflow } from "@strait/ts";
+import { z } from "zod";
+import { InvalidEmail, sendWelcomeEmail } from "./jobs";
 
-export const CardDeclined = defineError("card_declined", {
-  data: Schema.Struct({ last4: Schema.String }),
-  retry: false,
-});
+export const verified = defineEvent("user.{userId}.verified", z.object({ at: z.string() }));
 
 export const onboardUser = defineWorkflow(
-  { name: "onboard-user", errors: [CardDeclined] },
-  async (input: { userId: string }, step) => {
-    const { accountId } = await step.run("create-account", () => ({ accountId: `acc_${input.userId}` }));
+  {
+    slug: "onboard-user",
+    input: z.object({ userId: z.string(), email: z.string() }),
+    errors: [InvalidEmail],
+  },
+  async ({ userId, email }, step) => {
+    const { accountId } = await step.run("create-account", () => ({ accountId: `acc_${userId}` }));
+    await step.invoke("welcome", sendWelcomeEmail, { userId, email });
     await step.sleep("wait-a-day", "1d");
-    const verified = await step.waitForEvent("verified", { event: "user.verified", timeout: "3d" });
-    if (verified === null) {
-      await step.run("send-reminder", () => ({ sent: input.userId }));
+    const answer = await step.waitForEvent("verified", verified({ userId }), { timeout: "3d" });
+    if (answer === null) {
+      await step.run("send-reminder", () => ({ sent: userId }));
       return { status: "reminded", accountId };
     }
     return { status: "verified", accountId };
@@ -175,35 +223,54 @@ export const onboardUser = defineWorkflow(
 );
 ```
 
-Serve a workflow with `serve({ workflows: [onboardUser] })` or run it on a worker with
-`createWorker({ workflows: [onboardUser] })`. The rules that matter:
+Pass a workflow to `serve({ workflows })` or `createWorker({ workflows })`. The rules that matter:
 
 1. **Code outside a step runs again on every call.** Put every side effect, and everything that changes between
    calls (the clock, random numbers, network reads), inside `step.run`.
 2. **Same steps, same order.** A run whose saved steps no longer fit the code ends `dead_letter` with
    [`code_changed`](/errors/code_changed). To change a running workflow, use `step.patched()`.
-3. **Parallel work goes through `step.all`, `step.race` or `step.select`.** `Promise.all` over steps throws
+3. **Await every step.** A run whose code returns before a step was awaited ends `dead_letter` with
+   [`strait.step_not_awaited`](/errors/strait.step_not_awaited).
+4. **Parallel work goes through `step.all`, `step.race` or `step.select`.** `Promise.all` over steps throws
    [`strait.invalid_step`](/errors/strait.invalid_step).
-4. **Declared errors cross runs.** A child that throws `CardDeclined` makes `step.invoke` in the parent throw
-   `CardDeclined`.
-5. **Values are JSON.** A `Date` comes back as a string unless you pass `options.schema`.
-6. `waitForEvent` gives `null` on timeout.
-7. Names have 1 to 255 characters. A workflow's `name` is its slug in Strait.
+5. **Declared errors cross runs.** A child that throws `InvalidEmail` makes `step.invoke` in the parent throw
+   `InvalidEmail`, when both list it in `errors`.
+6. **Values are JSON.** A `Date` comes back as a string unless you pass `options.schema`.
+7. `waitForEvent` gives `null` on timeout.
+8. The `slug` names the workflow in Strait. `name` is an optional text for people. A step name has 1 to 255 characters.
 
 | Step | What it does |
 | --- | --- |
-| `step.run(name, fn, options?)` | Runs `fn` once and saves its value. |
+| `step.run(name, fn, options?)` | Runs `fn` once and saves its value. `options.retry` is the retry policy of the step. |
 | `step.sleep(name, duration)` | Waits for milliseconds or `"30s"`, `"5m"`, `"1h"`, `"1d"`, up to 30 days. |
 | `step.sleepUntil(name, time)` | Waits until a `Date` or an RFC 3339 time. |
-| `step.waitForEvent(name, { event, timeout?, filter?, schema? })` | Waits for an event and gives its payload, or `null` after the timeout. |
-| `step.invoke(name, target, input, options?)` | Starts a child run of a workflow, job or pipeline and gives its output. |
+| `step.waitForEvent(name, event, { timeout?, filter? }?)` | Waits for an [event](#events) and gives its payload, or `null` after the timeout. |
+| `step.invoke(name, target, input, options?)` | Starts a child run of a job or a workflow and gives its output. |
 | `step.all(name, branches, options?)` | Runs branches at the same time and gives each value. |
 | `step.race(name, branches)` | Runs branches at the same time; the first that ends decides. |
-| `step.select(name, waits)` | Waits for the first of several sleeps and events. |
+| `step.select(name, waits)` | Waits for the first of several sleeps, events and child runs. |
 | `step.patched(id)` | Whether this run takes the new way of a code change. |
 | `step.defer(name, cleanup)` | Registers a cleanup that runs after the run ended. |
 
-The older list of jobs with dependencies is `definePipeline`.
+A workflow has settings too, as options of `defineWorkflow`: `retry` for the steps that have none of their own,
+`runTimeout`, `callTimeout`, `budget`, `versionGonePolicy` and `schedules`.
+
+A fixed graph of jobs is a [pipeline](/concepts/pipelines). Define one with `definePipeline`.
+
+### Events
+
+`defineEvent(key, schema)` defines an event once, for the code that waits for it and the code that sends it. The parts of
+the key that change are in braces. `verified({ userId: "u_1" })` is the event `user.u_1.verified`.
+
+```ts
+import { createClient } from "@strait/ts";
+import { verified } from "./workflows";
+
+await createClient().sendEvent(verified({ userId: "u_1" }), { at: "2030-01-01T09:00:00Z" });
+```
+
+The schema checks the payload before it is sent, and again where a workflow waits for it. For an event without a
+definition, `step.waitForEvent` takes `{ event: "some.key", schema }`.
 
 ## Testing
 
@@ -211,73 +278,139 @@ The older list of jobs with dependencies is `definePipeline`.
 runs on the same engine as in production. The clock moves only with `advance()`, so a 3-day wait takes no real time.
 
 ```ts
+// test/onboard.test.ts
 import { expect, test } from "bun:test";
 import { testJob, testWorkflow } from "@strait/ts/testing";
-import { onboardUser } from "../src/workflows";
 import { sendWelcomeEmail } from "../src/jobs";
+import { onboardUser, verified } from "../src/workflows";
+
+const input = { userId: "u_1", email: "ada@example.com" };
+
+test("a user who verifies", async () => {
+  const run = testWorkflow(onboardUser, input);
+  await run.drive();
+  await run.resolveInvoke("welcome", sendWelcomeEmail, { output: { sent: true, email: input.email } });
+  await run.advance("1d");
+  const ended = await run.sendEvent(verified({ userId: "u_1" }), { at: "2030-01-01T09:00:00Z" });
+  expect(ended).toMatchObject({ status: "completed", output: { status: "verified" } });
+});
 
 test("a user who never verifies gets a reminder", async () => {
-  const run = testWorkflow(onboardUser, { input: { userId: "u_1" } });
+  const run = testWorkflow(onboardUser, input);
   expect((await run.drive()).status).toBe("waiting");
+  await run.resolveInvoke("welcome", sendWelcomeEmail, { output: { sent: true, email: input.email } });
   await run.advance("1d");
   expect(await run.advance("3d")).toMatchObject({ status: "completed", output: { status: "reminded" } });
   expect(run.journal().map((row) => row.name)).toContain("send-reminder");
 });
 
 test("a job", async () => {
-  expect(await testJob(sendWelcomeEmail, { userId: "u_1", email: "a@b.co" })).toMatchObject({ status: "completed" });
+  expect(await testJob(sendWelcomeEmail, input)).toMatchObject({ status: "completed" });
 });
 ```
 
-The run handle has `drive()`, `advance(by?)`, `sendEvent(event, payload?)`, `resolveInvoke(step, result)`,
-`crash(at?)`, `replaceCode(workflow)`, `journal()` and `outcome()`. A use the engine cannot follow fails with a
-`TestEngineError` whose `code` starts with `strait.test_`.
+The run handle has `drive()`, `advance(by?)`, `sendEvent(event, payload)`, `resolveInvoke(step, child, result)`,
+`crash(at?)`, `dropConnection(at?)`, `replaceCode(workflow)`, `journal()` and `outcome()`. A use the engine cannot follow
+fails with a `TestEngineError` whose `code` starts with `strait.test_`.
 
 ## The client
 
+`createClient()` reads `STRAIT_API_KEY` and `STRAIT_API_URL`. Trigger a job or a workflow with its definition:
+
 ```ts
-import { createClient, JobId } from "@strait/ts";
+import { createClient } from "@strait/ts";
+import { sendWelcomeEmail } from "./jobs";
 
-const client = createClient({ baseUrl: "https://api.strait.dev", apiKey: process.env.STRAIT_API_KEY ?? "" });
-const jobId = JobId("job_01HX8BQNP4");
+const strait = createClient();
 
-// Trigger and wait for the end.
-const ended = await client.triggerAndWait({ path: { job_id: jobId }, body: { payload: { userId: "u_1" } } });
-console.log(ended.status);
+const run = await strait.trigger(
+  sendWelcomeEmail,
+  { userId: "u_1", email: "ada@example.com" },
+  { idempotencyKey: "welcome-u_1" }
+);
+const { sent } = await run.output();
+console.log(run.id, sent);
+```
 
-// Or trigger and follow it. A debounced or batched trigger starts no run yet, so `id` can be missing.
-const triggered = await client.jobs.trigger({ path: { job_id: jobId }, body: { payload: { userId: "u_2" } } });
-if (triggered.id !== undefined) {
-  for await (const message of client.subscribe(triggered.id)) console.log(message.type, message.status);
+The client finds the definition by its slug, so you need no id. It checks the input before it sends it. The run has:
+
+| Member | What it does |
+| --- | --- |
+| `run.id` | The id, to keep. `strait.run(definition, id)` gives the run again. |
+| `run.output()` | Waits for the end and gives the output. It rejects when the run failed. |
+| `run.result()` | Waits for the end and gives `{ ok: true, output }` or `{ ok: false, error }`. |
+| `run.messages()` | Each change as it happens, until the end. |
+| `run.status()` | The status now, without a wait. |
+| `run.cancel(reason?)` | Cancels the run and the runs below it. |
+| `run.replay()` | Starts a new run with the input of this one, which must have ended. |
+
+`output()` and `result()` wait for 5 minutes by default. Pass `{ timeout: "30m" }` to wait longer.
+
+- `strait.triggerMany(definition, inputs)` starts a run for each input.
+- A service that has only the type of your app uses `createClient<App>()`:
+  `strait.app.jobs["send-welcome-email"].trigger(input)`.
+- A job with a debounce window or a batch may buffer a trigger. Check `started` before you use the run.
+
+Every operation of the REST API is a method too: `strait.<domain>.<method>({ path, query, body })`.
+
+```ts
+import { createClient } from "@strait/ts";
+
+const strait = createClient();
+const failed = await strait.runs.list({ query: { status: "failed" } });
+for (const run of failed.data ?? []) {
+  console.log(run.id, run.status);
+}
+
+for await (const job of strait.paginate(strait.jobs.list)) {
+  console.log(job.id, job.slug);
 }
 ```
 
-- Every REST operation is a method: `client.<domain>.<method>({ path, query, body })`.
-- Lists return `{ data, has_more, next_cursor }`. `client.paginate` walks them.
+- Lists return `{ data, has_more, next_cursor }`. `paginate` walks every page.
 - Errors are one class, `StraitError`, with `code`, `message`, `field`, `requestId` and `status`. The message says
   the fix and links to the page of the code.
-- The client retries 429 and 503, and adds an idempotency key to operations that take one, so a retry never runs a
-  job twice.
-- Never put an API key in browser code.
+- The client retries 429. It retries 500, 502, 503, 504, timeouts and network errors only for reads and for calls with an
+  idempotency key. A trigger always has such a key, so a retry never runs a job twice.
+- Never put an API key in browser code. `createClient({ apiKey })` throws in a browser.
 
 ## Register and code versions
 
-- `register(client, { url, jobs, workflows })` syncs jobs and workflows to Strait after a deploy. The same code a
-  second time changes nothing. In a `create-strait` project, run `bun run register`. The CLI's `strait deploy` does
-  the same through a signed describe call that `serve()` answers.
+Run `register` after each deploy. It brings Strait in line with your code:
+
+```ts
+// scripts/register.ts
+import { createClient, register } from "@strait/ts";
+import { app } from "../src/app";
+
+await register(createClient(), app, {
+  url: "https://shop.example.com/api/strait",
+  signingSecret: process.env.STRAIT_SIGNING_SECRET,
+});
+```
+
+- It creates or updates the jobs with their settings, the workflows, and the schedules of your code. The same code a
+  second time changes nothing. `dryRun: true` writes nothing and says what would change.
 - Each job is registered at the endpoint URL with `?strait_job=<slug>`.
+- For an app on a worker, pass `{ worker: true }` in place of `url`.
+- In a `create-strait` project, run `bun run register`. From CI you can also use the CLI: `strait sync` asks the live
+  endpoint what it runs and registers the answer. See [Sync an endpoint](/guides/sync-endpoint).
 - The code version comes from the running code: the `codeVersion` option, else `STRAIT_CODE_VERSION`, else the
   host's git commit (Vercel, Cloudflare Pages, Render, Railway, Netlify, GitHub Actions), else a hash of the
   definitions. Runs are pinned to the version they started on. See
   [code version resolution](/sdks/configuration#code-version).
+- Before a deploy that keeps the code version, `checkDeploy(createClient(), app)` says which open runs the new code would
+  break.
+
+The API key needs [these permissions](/sdks/configuration#register-options).
 
 ## Environment variables
 
 | Variable | Used by |
 | --- | --- |
 | `STRAIT_SIGNING_SECRET` | `serve()`: the endpoint signing secret. Required outside `NODE_ENV=development`. |
-| `STRAIT_API_KEY` | `createClientFromEnv()`, `register` scripts, the worker (scope `workers:connect`) |
-| `STRAIT_API_URL` | the client from the environment and the run API; default `https://api.strait.dev` |
+| `STRAIT_API_KEY` | `createClient()`, the worker (scope `workers:connect`) |
+| `STRAIT_API_URL` | `createClient()` and the run API; default `https://api.strait.dev` |
 | `STRAIT_WORKER_ADDR` | the worker gateway |
 | `STRAIT_CODE_VERSION` | the code version, above the host's commit |
 | `STRAIT_TEST=1` | set by the CLI's `strait test`. The SDK does not read it: `@strait/ts/testing` runs offline either way. |
@@ -289,11 +422,13 @@ Never print or commit `STRAIT_API_KEY` or `STRAIT_SIGNING_SECRET`. Every variabl
 
 | You see | Do |
 | --- | --- |
-| [`strait.missing_secret`](/errors/strait.missing_secret) at start | Set `STRAIT_SIGNING_SECRET`, or `serve({ secret })`. |
+| [`strait.missing_secret`](/errors/strait.missing_secret) at start | Set `STRAIT_SIGNING_SECRET`, or pass `serve({ signingSecret })`. |
 | 401 [`strait.bad_signature`](/errors/strait.bad_signature) | The secret is not the endpoint's, or a body parser changed the body. |
 | 500 [`strait.raw_body_missing`](/errors/strait.raw_body_missing) | Mount Strait's route before the JSON body parser. |
 | [`strait.missing_run_token`](/errors/missing_run_token) | A proxy dropped `X-Run-Token`: forward headers unchanged. |
 | [`strait.invalid_step`](/errors/strait.invalid_step) | Two steps at once on one branch, the outer `step` in a branch, or a bad name or duration. |
+| [`strait.step_not_awaited`](/errors/strait.step_not_awaited) | `await` the step, or give steps that run at the same time to `step.all`. |
+| [`not_found`](/errors/not_found) from `strait.trigger` | Strait has no job or workflow with this slug: run `register` first. |
 | [`code_changed`](/errors/code_changed) | Use `step.patched()` for the change, or deploy it as a new code version. |
 | `Cannot find module '@bufbuild/protobuf'` | Install the worker's peers (see [Install](#install)). |
 
@@ -303,4 +438,4 @@ Each error code has a page under [`/errors`](/errors).
 
 - [Quickstart](/sdks/typescript-quickstart): from zero to a run in five minutes.
 - [Configuration](/sdks/configuration): every option and environment variable.
-- [Integration guide](/guides/sdk-integration): every host, workers in Kubernetes, and migrating from before 0.7.
+- [Integration guide](/guides/sdk-integration): every host, workers in Kubernetes, and migrating from an earlier version.

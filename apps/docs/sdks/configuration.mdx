@@ -1,6 +1,6 @@
 ---
 title: "SDK Configuration"
-description: "Every environment variable and option of @strait/ts 0.7: serve(), createWorker(), createClient(), register() and the code version."
+description: "Every environment variable and option of @strait/ts 0.8: serve(), createWorker(), createClient(), register() and the code version."
 icon: "sliders"
 og:image: "/images/og.png"
 ---
@@ -13,12 +13,12 @@ variable it stands for. `strait.json` is not read.
 | Variable | Read by | Meaning |
 | --- | --- | --- |
 | `STRAIT_SIGNING_SECRET` | `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The endpoint signing secret. `serve()` refuses to start without it, except with `NODE_ENV=development`. On a worker, unset means unsigned calls are accepted. |
-| `STRAIT_API_KEY` | `createWorker()`, `createClientFromEnv()`, `registerFromEnv()`, `readStraitEnv()` | An API key of the project. A worker key needs the `workers:connect` scope. |
-| `STRAIT_API_URL` | `serve()`, `createWorker()`, `createClientFromEnv()`, `readStraitEnv()` | The Strait REST API. Default `https://api.strait.dev`. |
+| `STRAIT_API_KEY` | `createClient()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | An API key of the project. A worker key needs the `workers:connect` scope. |
+| `STRAIT_API_URL` | `createClient()`, `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The Strait REST API. Default `https://api.strait.dev`. |
 | `STRAIT_BASE_URL` | the same | The older name of `STRAIT_API_URL`, read when `STRAIT_API_URL` is not set. Use `STRAIT_API_URL`. |
 | `STRAIT_WORKER_ADDR` | `createWorker()`, `readStraitEnv()` | The worker gateway, `host:port` or a URL. |
 | `STRAIT_CODE_VERSION` | `serve()`, `createWorker()`, `register()`, `resolveCodeVersion()`, `writeBundle()` | The code version of this deploy. See [code version](#code-version). |
-| `STRAIT_TIMEOUT_MS` | `createClientFromEnv()`, `readStraitEnv()` | The timeout of one API request, a whole number of milliseconds. |
+| `STRAIT_TIMEOUT_MS` | `registerFromEnv()`, `readStraitEnv()` | The timeout of one API request, a whole number of milliseconds. `createClient()` does not read it: pass `timeout`. |
 | `NODE_ENV` | `serve()` | With `development`, `serve()` starts without a signing secret. See [development mode](#development-mode). |
 | `HOSTNAME` | `createWorker()` | The host name the worker reports, and the start of its default worker id. |
 | `STRAIT_TEST` | not read by the SDK | The CLI's `strait test` sets it to `1`. `@strait/ts/testing` runs offline either way. |
@@ -47,12 +47,13 @@ and the others) takes the same options.
 | Option | Default | What it is |
 | --- | --- | --- |
 | `jobs` | none | The jobs this endpoint runs. A call is routed by `?strait_job=<slug>` in the URL, then by `X-Job-Id`. |
-| `workflows` | none | The workflows of this endpoint, from `defineWorkflow` (either API flavor). A `WorkflowRegistration` (`{ slug }`) is only described: a call of it is refused as `unknown_workflow`. |
-| `secret` | `STRAIT_SIGNING_SECRET` | The endpoint signing secret, or a list during a rotation. A call signed with any of them is accepted. An empty string or an empty list always throws. |
+| `workflows` | none | The workflows of this endpoint, from `defineWorkflow` (either API flavor). |
+| `signingSecret` | `STRAIT_SIGNING_SECRET` | The endpoint signing secret, or a list during a rotation. A call signed with any of them is accepted. An empty string or an empty list always throws. |
 | `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL`, then `https://api.strait.dev` | The Strait API, for large values and the run API of a job (`ctx.data`, checkpoints, memory). |
 | `codeVersion` | see [code version](#code-version) | The code version of this deploy. |
 | `url` | the host's build URL with the path of the call, else `null` | The URL of this build, answered to the describe call. |
 | `env` | the environment of the process | The variables `serve()` reads (`STRAIT_SIGNING_SECRET`, `NODE_ENV`, `STRAIT_CODE_VERSION`, the host's commit and URL). `toCloudflareHandler` passes the Worker's `env`. |
+| `logger` | the console, from `"info"` | Where `serve()` logs each failed attempt: a level such as `"warn"`, a function that gets each entry, or `false` for silence. |
 
 ```ts
 import { serve } from "@strait/ts/serve";
@@ -63,14 +64,14 @@ export const POST = serve({
   jobs: [sendEmail],
   workflows: [checkout],
   // Both secrets are accepted while one rotates.
-  secret: [process.env.STRAIT_SIGNING_SECRET_NEW ?? "", process.env.STRAIT_SIGNING_SECRET_OLD ?? ""],
+  signingSecret: [process.env.STRAIT_SIGNING_SECRET_NEW ?? "", process.env.STRAIT_SIGNING_SECRET_OLD ?? ""],
   codeVersion: process.env.GIT_SHA,
 });
 ```
 
 `serve()` throws a `ServeConfigError` at start for a missing secret
 ([`strait.missing_secret`](/errors/strait.missing_secret)), two jobs with one slug
-([`strait.duplicate_job`](/errors/strait.duplicate_job)), two workflows with one name
+([`strait.duplicate_job`](/errors/strait.duplicate_job)), two workflows with one slug
 ([`strait.duplicate_workflow`](/errors/strait.duplicate_workflow)), a bad code version
 ([`strait.invalid_code_version`](/errors/strait.invalid_code_version)), a workflow Strait cannot register
 ([`strait.invalid_workflow`](/errors/strait.invalid_workflow)) or an environment it cannot read
@@ -78,7 +79,8 @@ export const POST = serve({
 
 ## createWorker() options
 
-`createWorker(options)` from `@strait/ts/worker`. It returns `{ start, drain, stop, closed }`.
+`createWorker(options)` from `@strait/ts/worker`. It returns `{ run, start, drain, stop, closed }`. `run()` makes the
+worker the whole process: it drains on SIGTERM and SIGINT and sets the exit code.
 
 | Option | Default | What it is |
 | --- | --- | --- |
@@ -96,9 +98,10 @@ export const POST = serve({
 | `name` | the worker id | A name for people. |
 | `hostname` | `HOSTNAME` | The host name the worker reports. |
 | `metadata` | `{}` | String labels sent with the worker's registration. |
-| `heartbeatIntervalMs` | `10000` | How often the worker reports its free slots. |
-| `drainTimeoutMs` | `30000` | How long `drain()` waits for running calls before it stops them. |
-| `reconnect` | `{ initialDelayMs: 250, maxDelayMs: 30000, jitter: 0.25, maxAttempts: undefined }` | The reconnect backoff. With `maxAttempts` set, the worker stops with [`reconnects_exhausted`](/errors/reconnects_exhausted) after that many failed streams in a row. |
+| `heartbeatInterval` | `"10s"` | How often the worker reports its free slots. |
+| `drainTimeout` | `"30s"` | How long a drain waits for running calls before it stops them. |
+| `reconnect` | `{ initialDelay: "250ms", maxDelay: "30s", jitter: 0.25 }`, no limit | The reconnect backoff. With `maxAttempts` set, the worker stops with [`reconnects_exhausted`](/errors/reconnects_exhausted) after that many failed streams in a row. |
+| `logger` | the console, from `"info"` | Where the worker logs: a level such as `"warn"`, a function that gets each entry, or `false` for silence. |
 | `onNotice` | none | Hears what a person should know: an upgrade notice, a message the gateway refused, a refused workflow call. |
 | `transport` | gRPC to `address` | A Connect transport, for a proxy or a test gateway. |
 
@@ -106,7 +109,7 @@ export const POST = serve({
 import { createWorker, type ReconnectConfig } from "@strait/ts/worker";
 import { chargeOrder } from "./jobs";
 
-const reconnect: ReconnectConfig = { initialDelayMs: 500, maxDelayMs: 60_000, jitter: 0.25, maxAttempts: 20 };
+const reconnect: ReconnectConfig = { initialDelay: "500ms", maxDelay: "1m", jitter: 0.25, maxAttempts: 20 };
 
 const worker = createWorker({
   jobs: [chargeOrder],
@@ -116,70 +119,76 @@ const worker = createWorker({
   onNotice: (notice) => console.warn(notice.kind, notice.message),
 });
 
-await worker.start();
+await worker.run();
 ```
 
 A missing key, a missing address, bad `slots`, two jobs with one slug or a long worker id fail `start()` with
-[`worker_config_invalid`](/errors/worker_config_invalid).
+[`worker_config_invalid`](/errors/worker_config_invalid). `run()` logs the error and sets the exit code 1.
 
 ## createClient() options
 
-`createClient(options)` from `@strait/ts`. It does not read the environment: pass `baseUrl` and `apiKey`. To build a
-client from the environment, use `createClientFromEnv()` from `@strait/ts/node`.
+`createClient(options)` from `@strait/ts`. Every option may be left out: the client then reads the environment.
 
 | Option | Default | What it is |
 | --- | --- | --- |
-| `baseUrl` | required | The URL of the Strait API: `https://`, or `http://` for localhost only. |
-| `apiKey` | required | The API key, sent as a bearer token. It is never logged or put in an error. |
-| `timeoutMs` | `30000` | How long one attempt of a call may take, in milliseconds. |
-| `retry.attempts` | `3` | How many times a call is retried after its first request. `0` turns retries off. |
-| `retry.maxDelayMs` | `30000` | The longest wait before a retry. A longer `Retry-After` is not waited for. |
+| `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL`, then `https://api.strait.dev` | The URL of the Strait API: `https://`, or `http://` for localhost only. |
+| `apiKey` | `STRAIT_API_KEY` | The API key, sent as a bearer token. It is required, except in a browser, which refuses it. It is never logged or put in an error. |
+| `timeout` | `"30s"` | How long one attempt of a call may take, as a duration or in milliseconds. |
+| `retry.maxRetries` | `3` | How many times a call is sent again after its first request. `0` turns retries off. |
+| `retry.maxDelay` | `"30s"` | The longest wait before a retry. A longer `Retry-After` is not waited for. |
 | `headers` | none | Headers sent with every request. |
 | `fetch` | the global `fetch` | The `fetch` to send requests with, for tests, mocks and proxies. |
 
-429 is always retried, after `Retry-After` when it is at most `retry.maxDelayMs`. 503, network errors and timeouts
-are retried only for reads and for calls with an `Idempotency-Key`. An operation that takes an `Idempotency-Key` gets
-one when you give none, the same on every retry, so a retry never runs a job twice.
+429 is always retried, after `Retry-After` when it is at most `retry.maxDelay`. 500, 502, 503, 504, network errors and
+timeouts are retried only for reads and for calls with an `Idempotency-Key`. An operation that takes an
+`Idempotency-Key` gets one when you give none, the same on every retry, so a retry never runs a job twice.
 
 ```ts
 import { createClient } from "@strait/ts";
 
-const client = createClient({
-  baseUrl: "https://api.strait.dev",
-  apiKey: process.env.STRAIT_API_KEY ?? "",
-  timeoutMs: 10_000,
-  // Retries after the first request: attempts: 2 sends up to 3 requests.
-  retry: { attempts: 2 },
+// Reads STRAIT_API_KEY and STRAIT_API_URL.
+const strait = createClient();
+
+const patient = createClient({
+  apiUrl: "https://api.strait.dev",
+  apiKey: process.env.STRAIT_API_KEY,
+  timeout: "1m",
+  // Retries after the first request: maxRetries: 2 sends up to 3 requests.
+  retry: { maxRetries: 2 },
 });
 ```
 
-```ts
-import { createClientFromEnv } from "@strait/ts/node";
-
-// STRAIT_API_URL (or STRAIT_BASE_URL, default https://api.strait.dev), STRAIT_API_KEY and STRAIT_TIMEOUT_MS.
-const client = createClientFromEnv();
-```
-
-Bad options fail with [`strait.invalid_config`](/errors/invalid_config). `createClientFromEnv()` with no
-`STRAIT_API_KEY` throws the same code.
+Bad options, and a missing API key, fail with [`strait.invalid_config`](/errors/invalid_config).
 
 ## register() options
 
-`register(client, options)` from `@strait/ts` registers the jobs and workflows of one `serve()` handler. Run it after
-every deploy; it is idempotent.
+`register(client, app, options)` from `@strait/ts` registers the jobs, workflows and schedules of an app of `defineApp`.
+Run it after every deploy. The same code a second time writes nothing.
 
 | Option | Default | What it is |
 | --- | --- | --- |
-| `url` | required | The public URL of the `serve()` handler. Each job is registered at it with `?strait_job=<slug>`. |
-| `jobs` | none | The jobs the handler serves. |
-| `workflows` | none | The workflows the handler serves, as `serve()` takes them. |
+| `url` | required, or `worker` | The public URL of the `serve()` handler. Each job is registered at it with `?strait_job=<slug>`. |
+| `worker` | not set | `true`, in place of `url`, for an app that runs on `createWorker()`. The worker registers its workflows itself when it connects. |
+| `dryRun` | `false` | Reads and compares, and writes nothing. The result says what would change. |
 | `codeVersion` | the one `serve()` reports | The code version, sent with the workflows. |
-| `signingSecret` | Strait makes one | The signing secret of a job that is created and of the workflows. Sent only on create; rotate it later with `client.jobs.updateEndpoint`. |
+| `signingSecret` | none | The secret that `serve()` checks calls with, 32 to 4096 characters. It is needed when a job, or the URL of the workflows, is new in Strait. A job that exists keeps its secret: rotate it with `client.jobs.updateEndpoint`. |
 | `environmentId` | the environment of the API key | The environment of the jobs. |
 | `activate` | not set | Make a code version registered before current again, for a rollback. |
 
-For local work, `registerFromEnv({ url, jobs })` from `@strait/ts/node` does the same with the client of
-`createClientFromEnv()` and `STRAIT_SIGNING_SECRET`.
+The API key needs these permissions:
+
+| For | Permissions |
+| --- | --- |
+| Jobs | `jobs:read`, `jobs:write` |
+| Workflows behind `serve()` | `workflows:read`, `workflows:write` |
+| Workflows on a worker | `workflows:read` |
+| Every app | `schedules:read`, to find schedules that left the code |
+| An app that has schedules, or had them | `schedules:write`, and `jobs:trigger` or `workflows:trigger` for what they start |
+
+The result has a `status` and the `changes` of each job, workflow and schedule.
+
+`registerFromEnv(app, { url })` from `@strait/ts/node` does the same with `STRAIT_API_KEY`, `STRAIT_API_URL` and
+`STRAIT_SIGNING_SECRET`.
 
 ## Code version
 
@@ -195,10 +204,10 @@ A deploy has a code version. `serve()`, every runtime and the worker find it by 
 A code version has 1 to 128 characters: letters, digits and `._:+/@-`, starting with a letter or a digit.
 
 ```ts
-import { resolveCodeVersion } from "@strait/ts";
-import { jobs } from "./jobs";
+import { resolveCodeVersion } from "@strait/ts/node";
+import { app } from "./app";
 
-const codeVersion = await resolveCodeVersion({ jobs });
+const codeVersion = await resolveCodeVersion({ jobs: app.jobs, workflows: app.workflows });
 console.log(`code version ${codeVersion}`);
 ```
 
@@ -206,7 +215,7 @@ Runs are pinned to the version they started on. When Strait calls a deploy for a
 answers [`version_gone`](/errors/version_gone).
 
 **Set `STRAIT_CODE_VERSION` on workers** (for example `STRAIT_CODE_VERSION=$(git rev-parse HEAD)`) unless the host
-gives its commit. A worker only knows a job's slug and schemas, so the hash does not change when only the code inside
+gives its commit. The hash covers the definitions only, so it does not change when only the code inside
 a job does, and two builds can report one version.
 
 ## Development mode
@@ -218,16 +227,16 @@ With `NODE_ENV=development` and no signing secret, `serve()`:
 - runs calls that nobody signed. A local call with no signature and no run token runs on an in-memory run API, so
   `ctx.data`, checkpoints and memory work without a server.
 
-Set `STRAIT_SIGNING_SECRET` before you deploy. An explicit empty `secret` still throws, in development too.
+Set `STRAIT_SIGNING_SECRET` before you deploy. An explicit empty `signingSecret` still throws, in development too.
 
 To register a local `serve()` handler each time the dev server starts:
 
 ```ts
 import { registerFromEnv } from "@strait/ts/node";
-import { jobs } from "./jobs";
+import { app } from "./app";
 
 if (process.env.NODE_ENV === "development") {
-  await registerFromEnv({ url: "http://localhost:3000/api/strait", jobs });
+  await registerFromEnv(app, { url: "http://localhost:3000/api/strait" });
 }
 ```
 

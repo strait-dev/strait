@@ -3,7 +3,7 @@ title: "service_unavailable"
 description: "The server is not available now."
 ---
 
-**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. The client retries 429 always, and 503 for reads and calls with an idempotency key, up to `retry.attempts` (default 3).
+**Raised as:** A `StraitError` whose `code` is the server's answer. The client puts the server's code in `code` and links here. The client retries 429 always, and 500, 502, 503 and 504 for reads and calls with an idempotency key, up to `retry.maxRetries` times (default 3).
 
 ## What it means
 
