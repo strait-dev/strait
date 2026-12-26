@@ -1964,6 +1964,16 @@ type WorkerCall struct {
 	PayloadRef *ValueRef `json:"payload_ref,omitempty"`
 	// Workflow is set for the call of a workflow run, and JobSlug is then empty.
 	Workflow *WorkerWorkflowCall `json:"workflow,omitempty"`
+	// Resume is set on a retry of a job that left something behind.
+	Resume *CallResume `json:"resume,omitempty"`
+}
+
+// CallResume is what the attempts before a call left for it.
+type CallResume struct {
+	// Checkpoint is the state of the last checkpoint as JSON, and CheckpointAt when it was saved.
+	Checkpoint    json.RawMessage `json:"checkpoint,omitempty"`
+	CheckpointAt  time.Time       `json:"checkpoint_at,omitzero"`
+	PreviousError string          `json:"previous_error,omitempty"`
 }
 
 // WorkerWorkflowCall is what a task for a workflow run carries besides the fields of every task. It holds no

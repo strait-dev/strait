@@ -133,7 +133,7 @@
       "on": "package",
       "word": "create_client",
       "arguments": ["options"],
-      "options": ["api_key", "api_url", "headers", "retry", "timeout"]
+      "options": ["allow_http", "api_key", "api_url", "headers", "retry", "timeout"]
     },
     {
       "part": "client",
@@ -528,6 +528,7 @@
       "arguments": ["options"],
       "options": [
         "address",
+        "allow_http",
         "api_key",
         "api_url",
         "code_version",
@@ -598,6 +599,7 @@
       "word": "serve",
       "arguments": ["options"],
       "options": [
+        "allow_http",
         "api_url",
         "code_version",
         "jobs",

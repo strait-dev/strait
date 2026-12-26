@@ -193,6 +193,13 @@ message TaskAssignment {
   google.protobuf.Timestamp deadline = 18;
   // Set for RUN_KIND_WORKFLOW only. The input of the run is in payload_json or payload_ref.
   WorkflowCall workflow_call = 19;
+  // The state of the last checkpoint of the run, as JSON. Set for a job, on an attempt after the first,
+  // when the run saved one of at most 64 KiB. It is the X-Last-Checkpoint of an HTTP call.
+  bytes last_checkpoint_json = 20;
+  // When that checkpoint was saved.
+  google.protobuf.Timestamp checkpoint_at = 21;
+  // The error that ended the attempt before this one, for a job. It is the X-Previous-Error of an HTTP call.
+  string previous_error = 22;
 }
 
 // RunKind is what the worker runs for a call.

@@ -17,6 +17,8 @@ type idempotencyKeyContextKey struct{}
 
 type callDeadlineContextKey struct{}
 
+type callResumeContextKey struct{}
+
 // WithCall carries the idempotency key and the deadline of a call to WorkerDispatch, which puts
 // them on the TaskAssignment. deadline is on the clock of the database; the zero time sends none.
 func WithCall(ctx context.Context, key string, deadline time.Time) context.Context {
@@ -27,6 +29,20 @@ func WithCall(ctx context.Context, key string, deadline time.Time) context.Conte
 func CallDeadlineFromContext(ctx context.Context) time.Time {
 	deadline, _ := ctx.Value(callDeadlineContextKey{}).(time.Time)
 	return deadline
+}
+
+// WithResume carries what earlier attempts left for a call to WorkerDispatch, which puts it on the TaskAssignment.
+func WithResume(ctx context.Context, resume *domain.CallResume) context.Context {
+	if resume == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, callResumeContextKey{}, resume)
+}
+
+// ResumeFromContext returns what WithResume put on ctx, or nil.
+func ResumeFromContext(ctx context.Context) *domain.CallResume {
+	resume, _ := ctx.Value(callResumeContextKey{}).(*domain.CallResume)
+	return resume
 }
 
 // WithIdempotencyKey carries the idempotency key of a call to WorkerDispatch,

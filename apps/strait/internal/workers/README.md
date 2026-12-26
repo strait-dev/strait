@@ -122,7 +122,7 @@ database refuses for a value is written again in halves, so that one row never s
 |---|---|---|
 | `gateway_id` | engine | the gateway the row is addressed to |
 | `engine_id` | engine | the engine that waits; null when the engine held the stream itself |
-| `call` | engine | `domain.WorkerCall`: what the assignment needs and the run and job rows do not say, and the claim of the run the task was given for. It holds no secret and no token. Null only in rows an older server wrote |
+| `call` | engine | `domain.WorkerCall`: what the assignment needs and the run and job rows do not say, and the claim of the run the task was given for. It holds no secret and no token. On an attempt after the first it holds what the one before left (`CallResume`), which is the customer's data, as the result in this row is. Null only in rows an older server wrote |
 | `delivered_at` | gateway | the gateway claimed the row and will send it or decline it. The index of what a gateway has to do names it, so a claim writes every index once and the acknowledgement and the answer write none |
 | `declined_at` | gateway | the row was claimed and not sent |
 | `cancel_requested_at` | engine | the worker has to be told to stop; the gateway clears it |

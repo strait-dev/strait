@@ -243,6 +243,7 @@ drop or rewrite them. The ones that matter most:
 | `X-Job-Id`, `X-Attempt` | The job and the attempt, on `ctx`. |
 | `Strait-Deadline` | When the attempt must end. `ctx.signal` aborts then. |
 | `Strait-Idempotency-Key` | The same on every attempt of a run: `ctx.idempotencyKey`. |
+| `X-Last-Checkpoint`, `X-Checkpoint-At`, `X-Previous-Error` | On an attempt after the first: the last checkpoint that the run saved, when, and the error of the attempt before. |
 | `X-Secret-<name>` | The secrets of the run: `ctx.secrets`. |
 | `traceparent`, `tracestate`, `baggage` | The trace context: `ctx.trace`. |
 

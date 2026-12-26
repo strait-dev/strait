@@ -229,15 +229,15 @@ func (r *ConnectionRegistry) heartbeatSlots(projectID, workerID string, free int
 	counts = counts || free > 0
 	key := workerRegistryKey(projectID, workerID)
 	r.mu.RLock()
-	w, ok := r.workers[key]
-	same := !ok || ((w.countsSlots || !counts) && w.held == w.heldAt(free))
+	w := r.workers[key]
+	same := w == nil || ((w.countsSlots || !counts) && w.held == w.heldAt(free))
 	r.mu.RUnlock()
 	if same {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if w, ok = r.workers[key]; !ok {
+	if w = r.workers[key]; w == nil {
 		return
 	}
 	w.countsSlots = w.countsSlots || counts

@@ -35,6 +35,8 @@ type Options struct {
 	// PayloadRef, when set, is sent in place of the payload. The customer reads the value with the
 	// run token.
 	PayloadRef *domain.ValueRef
+	// Resume is what earlier attempts left, for a worker. An HTTP call has it in its headers already.
+	Resume *domain.CallResume
 }
 
 // Result is what a target answered. It is meaningful next to an error too: the
