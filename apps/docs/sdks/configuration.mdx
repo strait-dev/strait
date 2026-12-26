@@ -17,6 +17,7 @@ variable it stands for. `strait.json` is not read.
 | `STRAIT_API_URL` | `createClient()`, `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The Strait REST API. Default `https://api.strait.dev`. |
 | `STRAIT_BASE_URL` | the same | The older name of `STRAIT_API_URL`, read when `STRAIT_API_URL` is not set. Use `STRAIT_API_URL`. |
 | `STRAIT_WORKER_ADDR` | `createWorker()`, `readStraitEnv()` | The worker gateway, `host:port` or a URL. |
+| `STRAIT_ALLOW_HTTP` | `createClient()`, `serve()`, `createWorker()`, `readStraitEnv()` | `true` or `1` allows plain `http://` for a Strait that is not on localhost, in a private network. |
 | `STRAIT_CODE_VERSION` | `serve()`, `createWorker()`, `register()`, `resolveCodeVersion()`, `writeBundle()` | The code version of this deploy. See [code version](#code-version). |
 | `STRAIT_TIMEOUT_MS` | `registerFromEnv()`, `readStraitEnv()` | The timeout of one API request, a whole number of milliseconds. `createClient()` does not read it: pass `timeout`. |
 | `NODE_ENV` | `serve()` | With `development`, `serve()` starts without a signing secret. See [development mode](#development-mode). |
@@ -88,7 +89,8 @@ worker the whole process: it drains on SIGTERM and SIGINT and sets the exit code
 | `workflows` | none | The workflows the worker runs, of either API flavor. |
 | `tools` | none | Typed tools from `defineTool`, checked at start and sent as the catalog. |
 | `apiKey` | `STRAIT_API_KEY` | The worker key, with the `workers:connect` scope. |
-| `address` | `STRAIT_WORKER_ADDR` | The gateway, such as `grpc.strait.dev:443`, or `localhost:50051` for a local server. A bare host gets `https`; plain `http` is allowed only for local hosts. |
+| `address` | `STRAIT_WORKER_ADDR` | The gateway, such as `grpc.strait.dev:443`, or `localhost:50051` for a local server. A bare host gets `https`; plain `http` is allowed only for local hosts, or with `allowHttp`. |
+| `allowHttp` | `STRAIT_ALLOW_HTTP`, else `false` | Allows plain `http://` for a self-hosted Strait that is not on localhost. See [Workers and apps in a private network](/guides/self-hosting#workers-and-apps-in-a-private-network). |
 | `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL`, then `https://api.strait.dev` | The REST API, for large values and the run API. |
 | `signingSecret` | `STRAIT_SIGNING_SECRET` | The endpoint signing secret, or a list while one rotates. Unset accepts unsigned calls. |
 | `codeVersion` | see [code version](#code-version) | The build of the code, registered with the jobs, workflows and tools. |

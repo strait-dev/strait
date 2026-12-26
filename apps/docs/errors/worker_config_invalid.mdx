@@ -13,7 +13,7 @@ The worker cannot start with its options.
 
 - No API key: set `STRAIT_API_KEY` or `apiKey`.
 - No gateway address: set `STRAIT_WORKER_ADDR` or `address`.
-- An address that is not a host or URL, or plain `http://` for a host that is not local.
+- An address that is not a host or URL, or plain `http://` for a host that is not local, without [`allowHttp`](/sdks/configuration#createworker-options).
 - `slots` not a whole number from 1 to 1024.
 - Two jobs with one slug, or two workflows with one slug.
 - A `workerId` longer than 128 bytes.
