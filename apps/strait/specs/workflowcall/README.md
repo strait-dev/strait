@@ -32,7 +32,8 @@ cancel, crashes, lost replies, lost leases and the cleanup run. The workflow of 
 4. **A pause of a running run is a flag.** The state stays `running` and the claim stays open. The reply to the next save
    carries the flag, the call ends, and that move makes the run `paused`. If the lease runs out first, the sweep does it.
 5. **Count only empty calls.** A lease that runs out adds one to the run's empty calls when its claim saved nothing new, and
-   sets them to 0 when it did. At the limit the run is `dead_letter`.
+   sets them to 0 when it did. At the limit the run is `dead_letter`. The model has one limit, `MaxEmpty`. The code picks
+   it at the end of each call (`decider.emptyLimit`): more calls while the app cannot be reached and no policy is set.
 6. **Hold the cleanup run** until the claim is over. See [workflowcleanup](../workflowcleanup/README.md).
 7. **Three moves a job does not have:** `queued` to `paused`, `waiting` to `paused`, and `paused` to `waiting`. They are in the table of
    code-first kinds (`CheckRunMoveOf`, `internal/domain/run_kind_state.go`).

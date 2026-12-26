@@ -7,7 +7,7 @@ og:image: "/images/og.png"
 
 `strait` is the command line of Strait. It writes a new project, runs Strait on your machine, tells a server which code is live, and works with runs. It never builds, uploads or hosts your code: your host does that.
 
-This page is about CLI 0.3.1, which works with a v2 server.
+This page is about CLI 0.3.2, which works with a v2 server.
 
 ## Installation
 
@@ -32,7 +32,7 @@ This page is about CLI 0.3.1, which works with a v2 server.
 
     ```bash
     # Example: Linux amd64
-    VERSION=0.3.1
+    VERSION=0.3.2
     ASSET="strait_${VERSION}_linux_amd64.tar.gz"
     BASE="https://github.com/strait-dev/cli/releases/download/v${VERSION}"
     curl -fsSLO "${BASE}/${ASSET}"
@@ -265,12 +265,12 @@ On a terminal you get a table. When you pipe the output or run in a script, you 
 
 | Format | What you get |
 |---|---|
-| `table` | Columns, on a terminal only. In a pipe it is JSON. |
+| `table` | Columns. |
 | `json` | Indented JSON. |
 | `compact` | JSON on one line. |
-| `jsonl` | One JSON document per line. A page of a list is one document. |
+| `jsonl` | One JSON document per line. A list prints one line for each item. |
 | `yaml` | YAML. |
-| `csv` | CSV. A page of a list is one row, so it does not suit `runs list`. |
+| `csv` | CSV. A list prints one row for each item. |
 | `jsonpath` | The value that `--output-jsonpath` names. |
 | `go-template` | The text that `--output-template` makes. |
 
@@ -282,7 +282,7 @@ strait runs list --quiet
 
 - There is no global `--json` flag: use `--format json`. Only `strait commands` has `--json`.
 - A list answers with `data`, `has_more` and `next_cursor`. Pass the cursor with `--cursor`, or get every page with `--all`.
-- `--quiet` prints only the ids of a list, one per line. Some commands, such as `trigger`, do not use it.
+- `--quiet` prints only the ids of a list, one per line. After `trigger` or for one run, it prints that id.
 - Keys and secrets are replaced with `[redacted]`.
 
 An error in a script is one JSON object on stdout. `code` does not change between versions, so test that and not the message:
@@ -332,9 +332,7 @@ The CLI tries again by itself after `429` and `503`, so do not repeat at once af
 | `STRAIT_SIGNING_SECRET` | The signing secret that `strait sync --with-signing-secret` sends. |
 | `STRAIT_DEV_IMAGE` | The server image of `strait dev`. |
 
-<Warning>
-In CLI 0.3.1 the active context wins over `STRAIT_SERVER`, `STRAIT_PROJECT` and `STRAIT_FORMAT` for each value it has. On a machine with contexts, use the flags `--server`, `--project` and `--format`, which always win.
-</Warning>
+A flag wins over a variable, and a variable wins over the active context and the config file. When `STRAIT_API_KEY` is set, a `.strait.yaml` in the working folder cannot choose the server: the CLI ignores its server with a warning. Use `STRAIT_SERVER` or `--server`.
 
 These flags work with every command: `--config`, `--context`, `--debug`, `--format`, `--no-color`, `--no-headers`, `--output-jsonpath`, `--output-template`, `--project`, `--quiet`, `--server` and `--timeout`. For a command that waits, `--timeout` is how long to wait. For the others it is the limit of one API request, 30 seconds by default.
 

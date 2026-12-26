@@ -34,6 +34,9 @@ Errors, tested with `errors.Is` and `errors.As`:
 | `ErrBadReference` | The answer refers to a value that is malformed, missing, not the run's own, or of another size or hash. |
 | `SetupError` | The call could not be built, so nothing was sent. It never counts against the target. |
 
+`NotReached` reads the error of an HTTP client for a caller that makes its own calls, as the workflow engine does: nobody
+was there to answer, a dial that timed out included.
+
 `Call` sets `Result.NotSent` for the three errors that say nothing was sent (`ErrTargetBlocked`,
 `ErrNoWorkerAvailable`, `SetupError`), so the executor does not record a call that was never made.
 

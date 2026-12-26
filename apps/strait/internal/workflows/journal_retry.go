@@ -15,6 +15,8 @@ type stepPolicy struct {
 	domain.RetryPolicy
 
 	MaxAttempts int
+	// Default says that the customer wrote no policy.
+	Default bool
 }
 
 // parseRetryPolicy reads a retry policy. Nil or null is the default: three tries, exponential. A field this server
@@ -22,6 +24,7 @@ type stepPolicy struct {
 func parseRetryPolicy(raw json.RawMessage) (stepPolicy, error) {
 	policy := stepPolicy{MaxAttempts: domain.DefaultWorkflowAttempts}
 	if raw == nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		policy.Default = true
 		return policy, nil
 	}
 	var data struct {

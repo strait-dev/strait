@@ -202,7 +202,7 @@ A refusal means no code ran. It has the header `Strait-Refusal: <code>`.
 
 An answer without that header that is not a valid outcome is treated as an endpoint that cannot be reached. An answer over 1 MiB is a failed call.
 
-Strait counts failed calls in a row. A call that failed adds 1, and a call that saved at least one row sets the count back to 0. At `max_attempts` the run becomes a dead letter. Waits, pauses, progress and `version_gone` never count.
+Strait counts failed calls in a row. A call that failed adds 1, and a call that saved at least one row sets the count back to 0. At `max_attempts` the run becomes a dead letter. The default is 3, or 10 when the app cannot be reached and the workflow has no `retry`. Waits, pauses, progress and `version_gone` never count.
 
 ## Error Codes
 

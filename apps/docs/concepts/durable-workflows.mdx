@@ -54,7 +54,20 @@ Rules that follow from this:
 - A step result must be JSON. A result over the inline limit of the call is uploaded first and saved as a reference. See [Workflow Limits](/reference/workflow-limits).
 - A step may run more than once: a call can crash after the work and before the save. Pass the step key to the systems you call as an idempotency key. It is `<idempotency key of the run>_<step key>`.
 - The first save of a step wins. A late save from a call that lost the run is refused with `claim_lost`, and the saved result stays.
-- A failed try with tries left is saved as `running`, and the next try waits for its retry delay. The tries of a step are counted on the step. Calls that fail and save nothing are counted on the run, up to its `max_attempts`, and then the run becomes a dead letter.
+- A failed try with tries left is saved as `running`, and the next try waits for its retry delay. The tries of a step are counted on the step. Calls that fail and save nothing are counted on the run, up to its `max_attempts`, and then the run becomes a dead letter. See [When your app is down](#when-your-app-is-down).
+
+### When your app is down
+
+A call that finds no app runs no code. Strait keeps trying for longer than it does for code that fails, so a deploy or a restart of your app does not end the runs that need it.
+
+| What happens to the call | Calls in a row before the run becomes a dead letter |
+|---|---|
+| Strait cannot connect, the connection breaks before the answer, or a proxy answers `502` or `503` | 10, over about 8 and a half minutes |
+| Your code answers with an error such as `500`, or the call runs out of time | 3 |
+
+The waits start at one second and double. All failed calls in a row add to one count: when your app is back after three or more missed calls, a call that then fails in your code ends the run. A call that saves a step sets the count back to 0.
+
+These are the defaults of a workflow without a `retry` setting. When you write a retry policy, Strait follows it exactly, also while your app is down. To wait longer, set a higher `max_attempts` in the `retry` of the workflow. Without `max_attempts`, a policy has 3 calls. Replay a dead letter when your app is back. For a workflow on a worker, a run waits while no worker is connected, and those waits do not count.
 
 ### See when each step ran
 
