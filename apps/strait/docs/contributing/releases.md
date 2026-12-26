@@ -36,7 +36,13 @@ tag. Do not move it. Cut the next release instead:
 3. Mark that pull request ready, and merge it when `ci-gate` passes.
 
 `draft-pull-request` in `release-please-config.json` drafts the pull request. Its `draft` option
-is another thing, which drafts the GitHub Release and creates no tag; it stays `false`.
+is another thing, which drafts the GitHub Release and creates no tag; it stays `false`. The package
+has no `package-name` and no `component`: with either one, release-please creates no tag after the merge.
+
+When the merged release pull request still has the label `autorelease: pending`, it got no tag. Fix the
+cause, then run the `Release Please` workflow by hand on `master`: it tags the merge commit of that pull
+request. GitHub starts no workflow for a tag whose commit message has `[skip ci]`; start
+`Publish Docker Images` by hand from the tag then.
 
 Running `Publish Docker Images` by hand runs the same CI check, and it builds images only when
 started from a `v*` tag.
