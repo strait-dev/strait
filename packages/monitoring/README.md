@@ -16,8 +16,8 @@ This package owns shared production rules and dashboards. Built-in Go service da
 
 ## Alert groups
 
-- **strait-core** -- dispatch health, queue health, consumer lag, WAL/replication, connection pool, error rates
-- **strait-authz-rbac** -- forbidden rate spikes, permission cache churn, audit write failures
+- **strait-core**: dispatch health, queue health, consumer lag, WAL/replication, connection pool, error rates
+- **strait-authz-rbac**: forbidden rate spikes, permission cache churn, audit write failures
 
 ## Usage
 

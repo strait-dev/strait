@@ -3,7 +3,7 @@ name: P0 Baseline
 # Latency and throughput baseline of the engine (LOAD-001, LOAD-002,
 # LOAD-009, LOAD-010, LOAD-025, DUR-008), run by hand. The capacity job of
 # loadtest.yml runs the quick tier for the ci:load label and the release pull
-# request. Recorded numbers and hardware live in the v2 plan
+# request. Recorded numbers and hardware live in the private plan repo
 # (research/10-baseline.md).
 
 on:

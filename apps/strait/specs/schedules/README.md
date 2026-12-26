@@ -87,9 +87,8 @@ minutes; up to 1 process death, 1 failed call, 1 lost leader session and 1 edit.
   cancels the newer time's run and keeps the older one. The documentation does not say which time
   wins.
 - A failed cancel keeps the new run next to the old ones, on purpose.
-- Not modelled, from reading the code: the `cancel_running` cancel selects the states `scheduled`,
-  `queued`, `running`, `waiting` (`runCancelableStates`, `internal/store/run_moves.go`), so it
-  leaves a paused run in place.
+- Not modelled: the `cancel_running` cancel takes every unfinished run of the job, a paused one too
+  (`runUnfinishedIndexStates`, `internal/store/run_sql.go`).
 
 ## Left out
 

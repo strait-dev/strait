@@ -25,9 +25,9 @@ without `failFast`. Calls die and replay at any point.
 6. A branch that still runs when the all fails may save its result later. That row changes nothing.
 7. The key of a step holds the path of its branch: see [workflowselect](../workflowselect/README.md).
 
-## Where the design was not complete
+## `failFast` saves its winner too
 
-Rule 6 of design.md saves the winner of a select or race only. `failFast` has the same problem and needs the same step (rule 1).
+The winner of a select or a race is saved. `failFast` has the same problem and needs the same step (rule 1).
 
 ## What each action stands for
 
@@ -53,7 +53,7 @@ Rule 6 of design.md saves the winner of a select or race only. `failFast` has th
 
 ## Left out
 
-Branches inside branches (row 12 of the plan's table) need no model of the order: the path makes their keys. Branches with
+Branches inside branches need no model of the order: the path makes their keys. Branches with
 several steps, and a cancel of the run, are not modeled.
 
 ## Run

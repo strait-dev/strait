@@ -66,10 +66,10 @@ release-please reads the commit types and `release-please-config.json`:
 
 | Commit | Bump |
 |---|---|
-| `feat:` | minor, also before 1.0 (`bump-patch-for-minor-pre-major` is false) |
+| `feat:` | minor |
 | `fix:`, `perf:` | patch |
 | `revert:` | patch, listed in the changelog |
-| `feat!:` or a `BREAKING CHANGE:` footer | major after 1.0, minor before 1.0 (`bump-minor-pre-major` is true) |
+| `feat!:` or a `BREAKING CHANGE:` footer | major |
 | `docs:`, `test:`, `refactor:`, `build:`, `ci:`, `chore:`, `style:` | none, hidden from the changelog |
 
 ## Tag protection
@@ -80,7 +80,7 @@ release-please reads the commit types and `release-please-config.json`:
 - Bypass: the `strait-release-please` GitHub App, which pushes the release tag, and repo
   admins.
 
-The ruleset exists because local tag pushes once went out by accident. To push or delete a
+The ruleset keeps a tag from being pushed by accident. To push or delete a
 `v*` tag by hand, act as a repo admin or disable the ruleset for that one change, then turn it
 back on.
 

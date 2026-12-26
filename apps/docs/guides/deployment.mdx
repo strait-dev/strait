@@ -72,7 +72,7 @@ SELECT strait_grant_app_role('strait_app');
 Then point `DATABASE_URL` at `strait_app`, keep the owner for `strait migrate`, and set `MIGRATION_MODE=validate` or `manual` on the server.
 
 - `strait_grant_app_role` is safe to run again. Run it after upgrading.
-- Set no default for `app.current_project_id` or `app.platform_scope` on this role. If you ran an earlier version of these steps, run `ALTER ROLE strait_app RESET app.current_project_id;`. See [tenant isolation](/guides/security#tenant-isolation-in-the-database).
+- Set no default for `app.current_project_id` or `app.platform_scope` on this role. See [tenant isolation](/guides/security#tenant-isolation-in-the-database).
 - Behind a [pooler](#connect-the-api-through-a-pooler), also set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the role.
 
 ## Database Connections
@@ -184,7 +184,7 @@ Deleting a project starts the 30 days after which it is purged and its audit log
 
 The body has `event`, `project_id`, `org_id`, `deleted_at`, `erase_after`, and a `text` field that chat webhooks display. The URL must be `https` outside development, must not resolve to a private address, and redirects are not followed. A call is tried three times and then logged as an error; it is not repeated later, so alert on the log line or the audit entry too if the webhook is your only channel.
 
-To stop an erase you did not expect, revive the project by creating it again with the same name inside the 30 days, or place a legal hold on its audit log.
+To stop an erase you did not expect, revive the project by creating it again with the same slug, in the same organization, inside the 30 days, or place a legal hold on its audit log.
 
 ## Choose a Mode
 
@@ -226,16 +226,6 @@ docker run \
   -e ENCRYPTION_KEY=... \
   -e SECRET_ENCRYPTION_KEY=... \
   strait --mode all
-```
-
-The deploy pipeline runs preflight checks (`go vet`, `golangci-lint`, `go build`, `go test`) before pushing. If any check fails, the deploy is aborted.
-
-```bash
-# From apps/strait/. Runs vet, lint, build, test before deploying.
-make deploy
-
-# Or from repo root
-bun run deploy
 ```
 
 ## Sentry Releases
@@ -298,8 +288,6 @@ separate processes, and scale each for its own load:
 A split deployment needs at least one `api` and one `engine`. Without an engine, triggers are accepted and wait in the queue. Add a `gateway` when a job has `dispatch_mode: "worker"`.
 
 `/metrics` needs the internal secret on both ports. The ops listener has no other route and belongs on your private network.
-
-Earlier versions called the `engine` mode `worker`, and served workers' connections from `api` processes. `--mode worker` is now refused with a message that names `engine`. When you [upgrade](#upgrades) a split deployment, rename the mode, start a `gateway`, and point `GRPC_PORT` traffic at it.
 
 ## Region Strategy
 
@@ -408,7 +396,7 @@ To restart gateways without interrupting your workers, follow [Gateway Deploy](/
 An upgrade needs a stop, unless the release notes say that the two versions can run together. Processes of two versions can disagree on which of them owns a run.
 
 1. Back up PostgreSQL.
-2. Stop every process of the earlier version, in every mode, and wait until all of them have exited.
+2. Stop every process of the old version, in every mode, and wait until all of them have exited.
 3. Start the new version. It applies the migrations, unless `MIGRATION_MODE` is `validate` or `manual`: then run `strait migrate up` first.
 
 Requests fail while no `api` runs. Runs that were accepted before the stop stay in the database, and schedules, timers, and retries go on when an `engine` starts.

@@ -1,7 +1,7 @@
 name: Setup Go toolchain
 description: >-
   Install Go from go.mod and restore the shared module and build caches. Runs on
-  pushes to master and v2 save them (the cache job of ci.yml); every other run
+  pushes to master save them (the cache job of ci.yml); every other run
   only restores. Requires actions/checkout to run first.
 
 inputs:

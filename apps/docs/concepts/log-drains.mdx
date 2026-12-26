@@ -113,8 +113,6 @@ The `level_filter` field names the levels a drain receives: `debug`, `info`, `wa
 - An event with no level counts as `info`. A `warn` filter also receives events logged as `warning`, `error` also `err`, and `info` also `information` and `informational`.
 - The entry Strait writes when the status of a run changes has the level of its outcome, so `["error", "warn"]` still tells you which runs did not succeed. See [Changes of Status](#changes-of-status).
 
-A filter saved before names were checked keeps any name Strait does not know. Update the drain with a valid `level_filter` to clear it.
-
 ```json
 {
   "level_filter": ["error", "warn"]
@@ -149,8 +147,8 @@ The request body of an `http` drain is a JSON array of events. One request can c
 | `message` | The text of the event. |
 | `data` | Extra JSON the event carries. Left out when the event has none. |
 | `created_at` | When the event was written, in ISO 8601 with time zone. |
-| `event_id` | The id of the change that ended the run, the same on every line of the run. A [webhook](/concepts/webhook-subscriptions#event-ids) about that change carries the same value. Left out for a run that ended before an upgrade to the version that added it. |
-| `seq` | The number of that change. Left out with `event_id`. |
+| `event_id` | The id of the change that ended the run, the same on every line of the run. A [webhook](/concepts/webhook-subscriptions#event-ids) about that change carries the same value. |
+| `seq` | The number of that change. |
 | `version` | The shape of that change, `1` today. New fields can appear on a line without a new version. |
 
 The event carries no project, job, or attempt field. Look the run up by `run_id`, or read the attempt from `data` on a `state_changed` entry.
@@ -162,10 +160,6 @@ A `datadog` drain sends a JSON array of log entries to the v2 logs intake. Each 
 A `splunk` drain sends one HTTP Event Collector object per event, with `source` `strait`, `sourcetype` `strait:run_event`, the `time` of the event, and the event itself under `event`. The header `X-Splunk-Request-Channel` carries the id of the drain.
 
 A large batch goes out in several requests, so that each stays under the limits of the vendor. If one of them fails, the whole batch is sent again.
-
-<Note>
-Earlier versions stored `drain_type` and did not use it: every drain sent the JSON array. An upgrade sets the type of such a drain to `http`, so what it sends does not change. To change the shape, update the drain with the new type and its `token`.
-</Note>
 
 ### Changes of Status
 

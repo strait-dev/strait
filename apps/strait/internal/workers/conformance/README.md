@@ -17,7 +17,7 @@ compares it on the way. It also holds each message against the
 - `Worker`: starts a worker for one `Session`. `ReferenceWorker` is the client of this package. For an SDK,
   it starts a process of the SDK with the address, the key and the names of the session.
 - `Client`: the reference worker. It connects again only when `Reconnect` closes, not when its stream ends, and
-  it ignores the server's `drain`, because no session has it yet. `WithBackoff` (and `BackoffWorker`) makes it connect
+  it ignores the server's `drain`, because no session has it. `WithBackoff` (and `BackoffWorker`) makes it connect
   again after an error: it waits what a quota refusal names in `retry_after_ms`, backs off with jitter after an error
   the protocol says to connect again after, and stops after any other. A new stream then starts afresh. `cancel_task` ends the context of the call,
   and the call runs on until its handler has returned.
@@ -85,7 +85,7 @@ installed in its app (for `strait-ts`: `sh test/conformance-app/pack.sh`):
 ```sh
 cd apps/strait
 go test -tags integration -count=1 -timeout 90m ./internal/workers/conformance/ -run 'TestSDK$' -args \
-  -app-dir /path/to/strait-ts/test/conformance-app -sdk @strait/ts -sdk-version 0.8.0 \
+  -app-dir /path/to/strait-ts/test/conformance-app -sdk @strait/ts -sdk-version <version> \
   -result /path/to/conformance-result.json
 ```
 
@@ -125,7 +125,7 @@ The cases, each asserting the state the REST API shows:
   gateway until the next one is connected. `canceled` cancels the run over the REST API, and expects what the SDK
   does: it gives the call up, does not report it when it connects again, and sends no result.
 - Worker mode against a server of 1.0 and 1.1 (SDK-154, WRK-025): the same cases, and the SDK gets and reports the
-  upgrade notice. The workflow protocol has only 1.0 (Q4 of P8).
+  upgrade notice. The workflow protocol has only 1.0.
 - The reconnect session (WRK-142) against `Refuser`, with no server.
 
 The result is a `protocol.ConformanceResult`: `sdk`, `version`, `strait_commit`, `at`, `protocols` (the worker and

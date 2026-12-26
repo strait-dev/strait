@@ -15,10 +15,10 @@ entry commit in one transaction.
 
 | Action | Code |
 |---|---|
-| `OperatorSet` | `UpdateCanaryDeploymentTraffic`, then `CompleteCanaryDeployment` at 100 percent (`api/pipeline_canary.go`) |
+| `OperatorSet` | `UpdateCanaryDeploymentTraffic`, then `CompleteCanaryDeployment` at 100 percent (`internal/rest/pipeline_canary.go`) |
 | `OperatorRollback` | `CompleteCanaryDeployment` with `rolled_back`, which also sets the traffic to zero |
-| `Read` | `ListDueCanaryDeployments` (`store/canary_deployments.go`) |
-| `Apply` | `CanaryEvaluator` (`pipeline/canary_evaluator.go`) calling `MoveCanaryDeployment`, which appends the entry in the same transaction; a hold writes nothing |
+| `Read` | `ListDueCanaryDeployments` (`internal/store/canary_deployments.go`) |
+| `Apply` | `CanaryEvaluator` (`internal/pipelines/canary_evaluator.go`) calling `MoveCanaryDeployment`, which appends the entry in the same transaction; a hold writes nothing |
 | `Record`, `Crash` | nothing in the code: they exist only with `Atomic` off |
 
 ## What the model leaves out

@@ -9,9 +9,6 @@ cd apps/strait
 everystate -workers auto -config specs/runs/Runs.cfg specs/runs/Runs.tla
 ```
 
-Model last confirmed against the code at `89b4f1ee7` (audit of 2026-12-08; the earlier base was
-`1367e999f`).
-
 ## Promises
 
 Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the code:

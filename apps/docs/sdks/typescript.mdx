@@ -15,7 +15,7 @@ og:image: "/images/og.png"
 Strait runs no customer code. It calls your code, keeps the state of each run, and retries what fails.
 
 <Note>
-This page is for `@strait/ts` 0.8 and a **Strait v2 server**. Moving from an earlier version? Read
+This page is for `@strait/ts` 0.8, which needs a Strait server 2.0 or later. Moving from an earlier version of the SDK? Read
 [Migrating from earlier versions](/guides/sdk-integration#migrating-from-earlier-versions).
 </Note>
 
@@ -410,7 +410,7 @@ The API key needs [these permissions](/sdks/configuration#register-options).
 | --- | --- |
 | `STRAIT_SIGNING_SECRET` | `serve()`: the endpoint signing secret. Required outside `NODE_ENV=development`. |
 | `STRAIT_API_KEY` | `createClient()`, the worker (scope `workers:connect`) |
-| `STRAIT_API_URL` | `createClient()` and the run API; default `https://api.strait.dev` |
+| `STRAIT_API_URL` | `createClient()` and the run API: the address of your Strait server. Always [set it](/sdks/configuration#environment-variables). |
 | `STRAIT_WORKER_ADDR` | the worker gateway |
 | `STRAIT_CODE_VERSION` | the code version, above the host's commit |
 | `STRAIT_TEST=1` | set by the CLI's `strait test`. The SDK does not read it: `@strait/ts/testing` runs offline either way. |
@@ -436,6 +436,6 @@ Each error code has a page under [`/errors`](/errors).
 
 ## Next
 
-- [Quickstart](/sdks/typescript-quickstart): from zero to a run in five minutes.
+- [Quickstart](/sdks/typescript-quickstart): from an empty folder to a finished run.
 - [Configuration](/sdks/configuration): every option and environment variable.
 - [Integration guide](/guides/sdk-integration): every host, workers in Kubernetes, and migrating from an earlier version.

@@ -1,6 +1,6 @@
 ---
 title: "TypeScript Quickstart"
-description: "From zero to a Strait run in five minutes with @strait/ts and serve()."
+description: "From an empty folder to a finished Strait run with @strait/ts and serve()."
 icon: "js"
 og:image: "/images/og.png"
 ---
@@ -8,12 +8,15 @@ og:image: "/images/og.png"
 This page takes you from an empty folder to a finished run. You will define one job, serve it over HTTPS, register it
 with Strait, trigger it and follow the run.
 
+To try Strait on your machine with no server, key or public URL, use [`strait dev`](/cli/overview#run-a-project-on-your-machine)
+instead.
+
 You need:
 
 - Node 22 or later, or Bun.
-- A Strait v2 project, with an API key of the project. The key needs `jobs:read`, `jobs:write`, `jobs:trigger`,
+- A Strait server 2.0 or later ([run one](/guides/self-hosting)), and an API key of a project on it. The key needs `jobs:read`, `jobs:write`, `jobs:trigger`,
   `runs:read` and `schedules:read`.
-- A public HTTPS URL for your app (a deploy, or a tunnel to your machine).
+- An HTTPS URL for your app that the server can reach (a deploy, or a tunnel to your machine).
 
 ## 1. Create the project
 
@@ -149,7 +152,7 @@ for (const job of result.jobs) {
 ```
 
 ```bash
-export STRAIT_API_URL=https://api.strait.dev
+export STRAIT_API_URL=https://strait.your-company.com   # your Strait server
 export STRAIT_API_KEY=...            # an API key of the project
 export STRAIT_HANDLER_URL=https://<your-domain>/api/strait
 bun run scripts/register.ts
@@ -189,7 +192,7 @@ From another language, trigger over plain HTTP. The route takes the id of the jo
 `{ payload }`, not the payload itself:
 
 ```bash
-curl -X POST https://api.strait.dev/v2/jobs/$JOB_ID/trigger \
+curl -X POST "$STRAIT_API_URL/v2/jobs/$JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"payload":{"text":"long article text"}}'

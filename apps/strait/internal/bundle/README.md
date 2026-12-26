@@ -53,8 +53,8 @@ compared in, how a subscription and a schedule are matched with a stored one, an
 
 ## Edges
 
-Imports `domain`, whose checks `rest` uses on the same fields, and `crypto` for the secret formats. Imported by `rest`
-(`bundle_routes.go`, `bundle_apply.go`, `deployment_versions.go`).
+Imports `domain`, whose checks `rest` uses on the same fields, `crypto` for the secret formats and `publicid`. Imported
+by `rest` (`bundle_routes.go`, `bundle_apply.go`, `deployment_versions.go`).
 
 ## Data
 
@@ -109,8 +109,8 @@ None of its own. It reads rows its caller passes, and only `ApplySchedule` write
   and the leader wait for each other.
 - `ApplySchedule` writes only the fields that differ, so a change of the payload alone leaves the next time where it is.
 - The schedules of an archived workflow are left out, as the workflow is.
-- The read refuses unknown fields, so a field added to a spec needs a new `Version`. Version 1, in which a job or a
-  pipeline held its cron, is refused with what to write in its place.
+- The read refuses unknown fields, so a field added to a spec needs a new `Version`. A document of version `"1"` is
+  refused with what to write in its place.
 - A new field of a create or update request or of the stored type has to be carried here, or be left out with
   its reason in `TestBUN001_EverySettingTravelsInABundle` of `internal/rest`, which fails otherwise.
 - Aliases, merge keys, more than 1 MiB, more than 128 levels and more than `MaxResources` resources

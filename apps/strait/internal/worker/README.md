@@ -17,20 +17,14 @@ off the call path, also from the pass over late results that one process at a ti
   both before `Run`.
 - `FinalizeWorkerRunResult(ctx, task, result)` applies worker-mode completion to a
   result that arrived outside the dispatch wait (a late `TaskResult`, or one a reconnecting worker reported).
-- `NewPool(concurrency, ...PoolOption)` is the bounded executor pool (`WithQueueSize`), on `pool.Pool` of
-  tick. `Shutdown(ctx)` returns when `ctx` ends and cancels no call.
-  `NewHeartbeatManager` beats for the claims in flight. `NewShardedBulkhead` limits concurrent calls per job
-  over 64 lock shards.
-- Seams the config supplies: `ExecutorStore`, `queue.Queue`, `RunAdmission` (budget and concurrency check
-  before a call; `ErrRunHeld` and `ErrRunRefused` say what happens to the run, any other error requeues it
-  with a growing delay; a workflow run is admitted at each call with a nil job, and a `WorkflowCaller` that is
-  also a `WorkflowAdmissionEnds` fails a refused claim or queues it again), `RunCostRecorder`, `PipelineCallback` (`OnJobRunTerminal`),
-  `RunValues` (payloads and results in object storage), and the worker
-  dispatcher.
+- `NewPool(concurrency, ...PoolOption)` is the bounded executor pool. Its `Shutdown(ctx)` returns when `ctx` ends and
+  cancels no call.
+- `RunAdmission` is the budget and concurrency check before a call. `ErrRunHeld` and `ErrRunRefused` say what happens
+  to the run; any other error requeues it with a growing delay. A workflow run is admitted at each call with a nil
+  job, and a `WorkflowCaller` that is also a `WorkflowAdmissionEnds` fails a refused claim or queues it again.
 - `SetWorkflowCaller(WorkflowCaller)`, before `Run`: a claimed run of kind `workflow` goes to it and never
   through the job path. Without one such a run keeps its claim until its lease ends. The heartbeat holds the
-  claim of a workflow call while it is open, over HTTP and on a worker, as for a job attempt
-  (the beatWorkflow guard of the runs and drain models). An answer to a workflow call on a worker that nobody
+  claim of a workflow call while it is open, over HTTP and on a worker, as for a job attempt. An answer to a workflow call on a worker that nobody
   waited for goes to `WorkflowCaller.FinishWorkerCall`, which ends it only under the claim of its task.
 
 ## Hides
@@ -44,16 +38,16 @@ batched, and the lifecycle event fan-out. The endpoint guard, the environment `E
 - `ExecutorStore`: `store.Queries` and mocks. Real.
 - `RunAdmission`: `usage.Budgets` through `cmd/strait`, and none. Real.
 - `RunCostRecorder`: `usage.RunCostRecorder`, and none. Real.
+- `runMover`, the completion writer: `store.Queries.MoveRuns`. Hypothetical.
 - `RunValues`: `bigvalue.Values`, and none. Real. A successful answer over 256 KB is stored through it before the run
   ends (`storeResult`), a step of a pipeline included. It stays in the run when object storage does not take it within
   10 seconds: a run never fails for where its result is kept. The value of a late answer is the
   run's too, so the undo of a pipeline can read it.
-- The completion writer (`runMover`): `store.Queries.MoveRuns`. Hypothetical.
 
 ## Edges
 
-Imports `domain`, `store`, `dispatch`, `queue`, `telemetry`, `cache`, `crypto`, `httputil`, `deadletter`,
-and `crashpoint`. It knows the worker plane through `dispatch` only. Imported by `cmd/strait`.
+Imports `domain`, `store`, `dispatch`, `dispatch/workertask`, `queue`, `groupcommit`, `telemetry`, `cache`, `crypto`,
+`httputil`, `deadletter` and `crashpoint`. It knows the worker plane through `dispatch` only. Imported by `cmd/strait`.
 
 ## Data
 
@@ -101,6 +95,13 @@ cost with the final move and `usage` settles what is left owed (`RunMove.Charge`
    `Task` whose answer it applies) and submits it to the completion coalescer. The task closes in the statement that
    ends the run, so a crash leaves both or neither. An answer that ends no run, one that is retried or was refused,
    closes its task after it (`completeWorkerTask`).
+
+### Saved progress of a job
+
+A job can save a checkpoint while it runs. An attempt after the first gets the last one and the error of the attempt
+before it, so a step that fails can go on from where it stopped. An HTTP call has them in `X-Last-Checkpoint`,
+`X-Checkpoint-At` and `X-Previous-Error`, a worker in its assignment (`domain.CallResume`). A checkpoint over 64 KiB
+(`maxCheckpointBytes`) is left out of the call.
 
 ### Completion group commit
 
@@ -230,11 +231,8 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 
 ### Failure modes and recovery
 
-- **The process dies after a claim:** the heartbeat stops and the reaper takes the run over after
-  `STALE_THRESHOLD`; a moved attempt's late writes are refused.
-- **The process dies after the call and before the move:** the same path, and the customer endpoint may see the run
-  again, and `dispatch` refuses a call with no idempotency key.
-- **The process dies between the move and the cost write:** `SweepOwed` records the debt.
+- **The process dies after the call and before the move:** the reaper takes the run over after `STALE_THRESHOLD`, and
+  the customer endpoint may see the run again, with the same idempotency key.
 - **The database is slow or away, or the connection of a write is lost:** the `DBCircuit` opens and polls skip.
   Every move that ends or requeues an attempt is written again with backoff for two minutes (`retryRunWrite`, on
   the errors of `store.RetryableWriteError`); after that the reaper takes the run. The first write may have
@@ -245,7 +243,6 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
   `checkRowResult` finds it before the write and the attempt fails with `dispatch.ErrUnstorableResult`, class
   `job_error`. A value that only the database refuses (`store.RefusedValue`) ends the same way. An answer in object
   storage is not checked.
-- **The notifier is down:** the loop falls back to the degraded poll interval.
 - Metrics and traces live in `metrics.go` and `heartbeat_metrics.go`; keep them on any new path.
   Span names and keys come from `internal/telemetry/span_table.go`.
 
@@ -255,20 +252,13 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 |---|---|---|
 | `WORKER_CONCURRENCY` | 300 | Where the limit on HTTP runs going at once starts and returns to when idle. A start below the maximum makes a first burst wait for the limit to grow. |
 | `POLLER_INTERVAL` | 1 s | Ticker poll of the executor, and the longest the release of due runs goes without a look (capped at 1 s there); must be below the heartbeat interval. |
-| `WORKER_QUEUE_SIZE` | 1024 | Pool task queue; 0 is unbounded. |
 | `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 20 ms. `BenchmarkCompleteAtRate` shows the trade: at 1,200 runs a second, 5 ms puts 7 runs in a commit, 10 ms 13 and 20 ms 25, and the median run waits 7, 11 and 19 ms. |
 | `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. A gateway uses it for the calls of its workers. |
 | `MAX_DEQUEUE_BATCH_SIZE` | 100 | Runs one poll claims, for HTTP and for workers each. At most 500. |
 | `ADAPTIVE_CONCURRENCY_MIN`, `ADAPTIVE_CONCURRENCY_MAX` | 5, 300 | Bounds of the limit on HTTP runs going at once, at most 500. The pool has room for the maximum. Against an endpoint of 100 to 200 ms one executor on 4 CPUs shared with Postgres did 562 runs/s with 100 slots, 1,077 to 1,101 with 200, 1,400 to 1,472 with 300 and 1,289 to 1,701 with 500, where the claiming loop was busy 76 to 82% of the time. |
-| `QUEUE_WAKE_POLL_GAP`, `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | The wake gap and its ceiling. |
 | `DB_STATEMENT_TIMEOUT` | 30 s | A claim gives up 5 s after it (35 s without one), so a database that stops answering cannot end all claiming. |
 | `HEARTBEAT_INTERVAL`, `STALE_THRESHOLD` | 5 s, 20 s | Beat interval and the lease; stale must be at least 3 times the beat. |
 | `EXECUTOR_HTTP_TIMEOUT` | 5 m | Attempt timeout of a job without one of its own. It does not cap the timeout a job asks for. |
-| `MAX_SNOOZE_COUNT` | 50 | Snoozes one run may take for a setup error. |
-| `ADAPTIVE_TIMEOUT_ENABLED` | false | Stretch a timeout from the job's p95. |
-| `DEFAULT_JOB_MAX_CONCURRENCY` | 0 | Per-job cap when the job sets none; 0 is none. |
-| `MEMORY_PRESSURE_THRESHOLD_PCT` | 0 | Skip polls under memory pressure; 0 disables. |
-| `WORKER_PARTITIONS`, `WORKER_PARTITION_WEIGHTS` | none | Partitions this worker claims. |
 
 The complete list with defaults is on the
 [environment variables page](../../../docs/configuration/environment-variables.mdx). Throughput and latency
@@ -278,9 +268,7 @@ figures are in [capacity](../../docs/perf/capacity.md); do not copy them here.
 
 Unit tests use a mock `ExecutorStore`, a fake queue and `httptest` endpoints. Integration tests
 (`-tags integration`) run the executor against Postgres. `internal/crash` (`-tags crash`) kills real worker
-processes at the `crashpoint.Worker*` points: `WorkerAfterClaim`, `WorkerBeforeDispatch`,
-`WorkerAfterDispatch`, `WorkerBeforeComplete`, `WorkerAfterComplete`, `WorkerBefore/AfterCompletionBatch` and
-`WorkerBefore/AfterRetrySchedule`, and `TestRunCostKilledAfterResult` covers the cost debt. Models:
+processes at the `crashpoint.Worker*` points, and `TestRunCostKilledAfterResult` covers the cost debt. Models:
 `specs/moves` (the coalescer and the batch statement), `specs/drain`, `specs/claim`, `specs/gatepark`,
 `specs/webhookbreaker`, `specs/runcost`, `specs/runs`. Scenario ID prefix: `RUNS` (and `DUR`).
 
@@ -289,8 +277,3 @@ processes at the `crashpoint.Worker*` points: `WorkerAfterClaim`, `WorkerBeforeD
 A change to the move, the fence or the batch changes `specs/moves` and `specs/runs`; one to the drain order
 changes `specs/drain`. A new guard goes in `checkEndpointGuards` before the bulkhead slot, not after the run
 is `running`. Reuse these patterns; do not fork dispatch for a new mode.
-
-What not to do: do not write a run's state without the claim; do not hold a window longer than 5 ms or add a
-goroutine to the coalescer; do not write webhook deliveries here; do not call `usage` or the cost ledger
-from the completion path beyond `RunCostRecorder`; and do not change the shutdown order (stop claiming, finish the
-pool, write held completions, then close the pools) without `specs/drain`.

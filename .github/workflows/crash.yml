@@ -3,8 +3,8 @@ name: Crash
 # The crash harness (apps/strait/internal/crash) kills real strait processes
 # with SIGKILL under load and checks from the database that no run is lost,
 # stuck, or repeated. ci.yml calls it for the ci:crash label and the release
-# pull request at 200 kills, two shards at once in each job. A phase exit runs
-# it by hand from the Actions tab, where the defaults are 1,000 kills, strict,
+# pull request at 200 kills, two shards at once in each job. The long check runs
+# by hand from the Actions tab, where the defaults are 1,000 kills, strict,
 # with the nightly shards, one shard at a time.
 #
 # The shards live in .github/crash-shards.json, each with the number of the job

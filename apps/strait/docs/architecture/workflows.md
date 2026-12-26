@@ -100,8 +100,9 @@ app's code after 3 calls that did not reach it ends the run.
 ## What is not built
 
 - Invoking a pipeline from a workflow: refused with `unsupported_step_type`.
-- `step.action` and `step.approval`: the protocol reserves the types, and the server answers `unsupported_step_type`.
-- A published SDK. `internal/workflowclient` is the reference client, and has no worker stream transport.
+- Steps of type `action` and `approval`: the protocol reserves the types, and the server answers `unsupported_step_type`.
+- A worker stream transport in `internal/workflowclient`, the reference client in Go. The SDK for users is the
+  TypeScript package `@strait/ts`.
 
 ## Where a change goes
 

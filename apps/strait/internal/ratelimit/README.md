@@ -50,7 +50,7 @@ None.
 
 ## Edges
 
-Imports `redisadapter`. Imported by `rest`, `workers` and `cmd/strait`.
+Imports `redisadapter`. Imported by `access`, `rest`, `workers` and `cmd/strait`.
 
 ## Data
 

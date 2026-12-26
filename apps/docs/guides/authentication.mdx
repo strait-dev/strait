@@ -14,7 +14,7 @@ Each kind of caller has one way into the API:
 | A worker | An API key with `workers:connect` | The gRPC gateway |
 | Whoever runs this Strait | The internal secret: `X-Internal-Secret` | `/v2/instance/...`, with the first API key of a project, and the making and listing of projects |
 
-The check of OIDC tokens on API requests is configured by whoever runs the instance. It is separate from dashboard SSO and SAML, which do not exist yet.
+The check of OIDC tokens on API requests is configured by whoever runs the instance. It is not a sign-in for the dashboard, which has no SSO or SAML.
 
 The project of a request comes from the caller: a project key has one, and a person or an organization key names it in the header `X-Project-Id`. No request names its project in the body. See [Projects](/concepts/projects#which-project-a-request-is-about).
 

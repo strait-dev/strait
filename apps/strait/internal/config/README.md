@@ -49,7 +49,7 @@ None.
 3. Post-load fixes: `ENCRYPTION_KEY_OLD` is split as a comma list, the two encryption key names
    mirror each other, and `EVENT_TRIGGER_RETENTION_DAYS` becomes a duration.
 4. `warnRemovedEnvVars` logs one warning per removed variable still set (billing, plan, edition,
-   dashboard email, the old change data capture settings, and the lifetimes of caches that are gone).
+   dashboard email, change data capture, and the lifetimes of some caches).
    The server keeps starting.
 5. `checkUnknownStraitEnv` warns about each unknown `STRAIT_` variable and fails the start when
    `STRAIT_CONFIG_STRICT` is true. Names only; values can be secrets.

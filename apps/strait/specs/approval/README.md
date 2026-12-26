@@ -7,7 +7,7 @@ The code is `internal/approvals` with its SQL in `internal/store` (`approvals*.g
 step the run is the pipeline run, and it hears of the end when the step ends in the same transaction
 (`pipelines.StepCallback.ApprovalRuns`).
 
-Checked against the code of `v2` (8fdd35dd9) on 2026-12-15: every rule below holds in `DecideApproval`,
+Every rule below holds in `DecideApproval`,
 `EndApprovals`, `CancelApprovalsOfRuns`, `CancelApprovalOfStep` and `EscalateApprovals`. Each move of `state` is
 checked against [common/ApprovalFSM.tla](../common/README.md) (`ApprovalMovesLegal`), whose table a Go test derives
 from those statements.
@@ -40,14 +40,14 @@ from those statements.
 4. **Read the right to decide in the same transaction**, from the tables and not from a cache or the open page. A removed approver
    cannot decide from the commit of the removal on.
 5. **The escalation is an update** that sets `escalated_at` `WHERE state = 'pending' AND escalated_at IS NULL`, with its notice as an outbox event in the
-   same transaction. A mark in the memory of the scheduler is lost on a restart, which is what today's reminders do.
+   same transaction. A mark in the memory of the scheduler is lost on a restart.
 6. The expiry time is computed once, at the opening, by the database clock.
 
-## Where the design was not complete
+## Two rules that are easy to miss
 
-- A decision between the expiry time and a late timer (rule 3) is in no plan file. Without it the length of the delay decides whether an expired
+- A decision between the expiry time and a late timer is refused (rule 3). Without that the length of the delay decides whether an expired
   request can still be approved.
-- `Closes` holds because every approval of the model has an expiry time. One without (APPR-Q5) ends only with the deadline of its
+- `Closes` holds because every approval of the model has an expiry time. One without ends only with the deadline of its
   run, so one of the two must be set.
 
 ## What each action stands for

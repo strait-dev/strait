@@ -84,7 +84,7 @@ store errors behind each typed error.
 
 ## Edges
 
-Imports `internal/crypto`, `internal/domain`, `internal/store`. Imported by `internal/rest` and
+Imports `internal/crypto`, `internal/domain`, `internal/publicid`, `internal/store`. Imported by `internal/rest` and
 `cmd/strait`. `internal/store` does not import it: it declares `ValueSealer`, which
 `StoreSealer` satisfies.
 

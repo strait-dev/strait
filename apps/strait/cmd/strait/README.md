@@ -9,7 +9,7 @@ the modules to each other and to the process.
 
 - `strait serve [--mode api|engine|gateway|all]` (also `strait --mode ...` and `strait server start`): the
   default command. The mode comes from `--mode`, then `MODE`, default `all`. Any other value is refused,
-  and `worker`, the old name of `engine`, says so.
+  and `worker` with a hint to use `engine`.
 - The ops listener of an `engine` or a `gateway`, on `OPS_PORT`: `/livez`, `/readyz` and, behind the
   internal secret, `/metrics`. The `api` and `all` modes answer on the API port instead: `/health`,
   `/health/ready` and `/metrics`.
@@ -24,9 +24,10 @@ the modules to each other and to the process.
   no project. It reads `DATABASE_URL` and the rest of the configuration as `serve` does, logs to stderr, and prints
   one JSON object on stdout: `{"organization_id","project_id","api_key"}`, public ids and a `strait_` key. The CLI
   runs it as `docker exec <container> strait seed-dev`.
-- Other binaries in `cmd/`: [coveragecheck](../coveragecheck/README.md),
+- Other binaries in `cmd/`: [ciplan](../ciplan/README.md), [coveragecheck](../coveragecheck/README.md),
   [depguardcheck](../depguardcheck/README.md), [migrationlint](../migrationlint/README.md),
-  [gen-audit-schema](../gen-audit-schema/README.md) and [dogfood-worker](../dogfood-worker/README.md).
+  [gen-audit-schema](../gen-audit-schema/README.md), [dogfood-worker](../dogfood-worker/README.md),
+  [protocompat](../protocompat/README.md) and [testtimings](../testtimings/README.md).
 
 ## Hides
 

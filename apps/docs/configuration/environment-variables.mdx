@@ -1,10 +1,10 @@
 ---
 title: "Environment Variables"
-description: "Required and commonly used settings for running Strait."
+description: "Every setting of the Strait server, with its default."
 sidebarTitle: "Environment Variables"
 ---
 
-This page lists the settings most deployments need. The full runtime has additional tuning flags, but most teams should start here.
+This page lists every setting of the server. Set the [required](#required) ones first. The defaults of the rest suit most deployments.
 
 The server does not start with a setting it cannot use, and the error names the variable and the values it takes. A number or a duration below zero is refused unless its row gives it a meaning, and so is `0`.
 
@@ -20,15 +20,14 @@ deployments, run `./packages/scripts/selfhost-init.sh` to generate
 | `DATABASE_URL` | PostgreSQL connection string. |
 | `REDIS_URL` | Redis connection string. Required unless `REDIS_SENTINEL_MASTER` and `REDIS_SENTINEL_ADDRS` are configured. |
 | `INTERNAL_SECRET` | Secret of the people who run this installation. It opens the [instance routes](/api-reference/admin-ops). Minimum 16 characters; 32 or more recommended. |
-| `JWT_SIGNING_KEY` | Secret used to sign run tokens for SDK calls and the connection tokens of workers. 32 or more characters recommended. |
-| `ENCRYPTION_KEY` | Key used for encrypted data at rest. Startup fails without it. Generate one with `openssl rand -base64 32`. |
+| `JWT_SIGNING_KEY` | Secret used to sign run tokens for SDK calls and the connection tokens of workers. Minimum 32 characters. |
+| `ENCRYPTION_KEY` | Key used for encrypted data at rest. When only one of this and `SECRET_ENCRYPTION_KEY` is set, it serves as both. Generate one with `openssl rand -base64 32`. |
 | `SECRET_ENCRYPTION_KEY` | Key used to encrypt stored secrets. |
-| `STRAIT_ENV` | Deployment environment for runtime safety checks. Use `development` or `test` only outside production-like deployments. |
 
 Use unique values per environment. Do not reuse local, staging, and production
 secrets.
 
-Example:
+Example for a local server. `STRAIT_ENV=development` allows the database URL without TLS; leave it out in production, where the server refuses that URL:
 
 ```bash
 export DATABASE_URL="postgres://strait:strait@localhost:15432/strait?sslmode=disable"
@@ -37,14 +36,14 @@ export INTERNAL_SECRET="$(openssl rand -base64 32)"
 export JWT_SIGNING_KEY="$(openssl rand -base64 32)"
 export ENCRYPTION_KEY="$(openssl rand -base64 32)"
 export SECRET_ENCRYPTION_KEY="$(openssl rand -base64 32)"
-export STRAIT_ENV="production"
+export STRAIT_ENV="development"
 ```
 
 ## Recommended
 
 | Variable | Default | Description |
 |---|---|---|
-| `MODE` | `all` | What the process runs: `api`, `engine`, `gateway`, or `all`. See [Process modes](/guides/deployment#process-modes). `worker` was renamed to `engine` and is refused. |
+| `MODE` | `all` | What the process runs: `api`, `engine`, `gateway`, or `all`. See [Process modes](/guides/deployment#process-modes). Any other value is refused. |
 | `PORT` | `8080` | HTTP API port, in `api` and `all` mode. |
 | `OPS_PORT` | `8081` | Port of the [ops listener](/operations/health-readiness#engine-and-gateway-processes): `/livez`, `/readyz`, and `/metrics` of an `engine` or `gateway` process. Must differ from `GRPC_PORT` in a gateway. |
 | `OPS_BIND_ADDR` | `0.0.0.0` | Address the ops listener binds. |
@@ -52,7 +51,7 @@ export STRAIT_ENV="production"
 | `LOG_FORMAT` | `json` | Log output format. Use `json` in production and `text` for local development. Any other value is refused. |
 | `REQUEST_TIMEOUT` | `30s` | Max time for incoming HTTP requests. |
 | `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. With [object storage](#object-storage), the trigger of one job takes a payload of up to 10 MB on top of it. |
-| `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. Migrations connect to `DATABASE_DIRECT_URL`, or to `DATABASE_URL` when it is not set, and refuse a connection pooler port (`6432` or `6543`). Every mode refuses a database created by Strait v1. Migrations need PostgreSQL 19 or newer. |
+| `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. Migrations connect to `DATABASE_DIRECT_URL`, or to `DATABASE_URL` when it is not set, and refuse a connection pooler port (`6432` or `6543`). Every mode refuses a database that Strait 0.x created: use a new, empty one. Migrations need PostgreSQL 19 or newer. |
 | `MIGRATION_LOCK_TIMEOUT` | `30s` | How long startup waits for the migration advisory lock. `0` waits without a limit. |
 | `DATABASE_ALLOW_INSECURE_LOCAL` | `false` | Allow `sslmode=disable` outside development, only in a `postgres://` URL whose every host is a loopback address, a unix socket, or a name with no dot such as a Compose service. It covers `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_PURGE_URL`, and `strait migrate`. Leave it off where a single-label name can resolve to another machine. |
 
@@ -114,13 +113,12 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 | `ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint health writes per worker and endpoint. Failures always write immediately. `0` writes every success. |
 | `ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint circuit writes per worker and endpoint. Failures always write immediately. `0` writes every success. |
 | `JOB_DEPS_CACHE_TTL` | `5m` | Job dependency list cache TTL. Dependency create and delete invalidate affected entries. `0` turns the cache off. |
-| `CACHE_STATUS_READMODEL_TTL` | `5m` | Redis status read-model TTL for job runs and pipeline runs. Updates use version compare-and-set so status does not move backward. `0` turns the read model off. |
 | `PERMISSION_CACHE_TTL` | `5m` | How long a node remembers the permissions of a person. |
 | `PROJECT_QUOTA_CACHE_TTL` | `60s` | Project quota cache TTL. `0` keeps the default. |
 
 ## Usage limits
 
-Strait counts usage meters per project (runs, turns, actions, compute cost, token cost) and refuses work past a limit you set here. There are no plans or tiers. A project with no limit, and no `default`, is not limited, and its meters are still recorded. These limits have a built-in value instead: `subscriptions_per_source` (`100`), `workers` (`1000`), `workers_per_key` (`100`), `worker_messages_per_second` (`200`), `serve_callbacks_per_second` (`200`) and `stored_events` (`1000000`).
+Strait counts usage meters per project (runs, turns, actions, compute cost, token cost, reported cost) and refuses work past a limit you set here. There are no plans or tiers. A project with no limit, and no `default`, is not limited, and its meters are still recorded. These limits have a built-in value instead: `subscriptions_per_source` (`100`), `workers` (`1000`), `workers_per_key` (`100`), `worker_messages_per_second` (`200`), `serve_callbacks_per_second` (`200`) and `stored_events` (`1000000`).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -379,7 +377,7 @@ hours behind. See [Analytics Export Lag](/operations/analytics-export-lag).
 | `RUN_RETENTION_LONG` | `90d` | Age at which enqueue outbox history and quarantined rows are deleted. |
 | `PIPELINE_RETENTION` | `30d` | How long the finished pipeline runs of a project are kept while the project has changed no setting. After that its `retention_runs_days` counts for them too. `0` uses `retention_runs_days` from the start. |
 | `EVENT_TRIGGER_RETENTION` | - | How long an event wait that ended is kept. Empty or `0` keeps it `30` days. It is kept longer while the analytics export is more than 6 hours behind. |
-| `EVENT_TRIGGER_RETENTION_DAYS` | - | Legacy day-based event trigger retention setting. `0` is the same as not set. |
+| `EVENT_TRIGGER_RETENTION_DAYS` | - | The same in days, read when `EVENT_TRIGGER_RETENTION` is not set. `0` is the same as not set. |
 | `INDEX_MAINTENANCE_INTERVAL` | `24h` | Interval for scheduler index maintenance. |
 | `REAPER_DELETE_BATCH_SIZE` | `5000` | Max rows removed per retention reaper batch. |
 | `TERMINAL_ARCHIVE_ENABLED` | `true` | Move consumed enqueue outbox rows to history. When `false`, they are not moved and history is not trimmed. |
@@ -413,7 +411,7 @@ Use these when running connected workers.
 | `WORKER_DB_SYNC_INTERVAL` | `15s` | How often the `last_seen_at` of each connected worker is refreshed. Heartbeats are recorded separately: each node writes the stream leases of its workers in one statement every 2 seconds. Must be greater than `HEARTBEAT_INTERVAL` and less than `STALE_THRESHOLD`. |
 | `WORKER_HEARTBEAT_TIMEOUT` | `30s` | Max time a worker stream may send nothing before the gateway closes it, marks the worker offline, and retries its open runs. |
 | `WORKER_DISCONNECT_SWEEP_INTERVAL` | `10s` | How often the server looks for lost workers, and for runs whose server died while it waited for the worker's result, and retries them. |
-| `WORKER_DISCONNECT_ACK_TIMEOUT` | `5s` | Maximum time `DELETE /workers/{id}` waits for worker-plane disconnect acknowledgement before returning `503` with `Retry-After`. |
+| `WORKER_DISCONNECT_ACK_TIMEOUT` | `5s` | Maximum time `POST /v2/workers/{worker_id}/disconnect` waits for the worker to be disconnected before it answers `503` with `Retry-After`. |
 | `GRPC_PUBSUB_STARTUP_TIMEOUT` | `30s` | Maximum time gRPC startup waits for pubsub readiness before refusing to serve worker streams. |
 | `EXTERNAL_API_URL` | - | Base URL workers use to call back to the Strait API. |
 

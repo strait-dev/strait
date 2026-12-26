@@ -1,8 +1,8 @@
 # fanout
 
-Queues one delivery row for each receiver of an event, for the events a background pass or the
-pipeline engine announces itself: approval requests, decisions, expiries and reminders, and cost
-anomalies. It sends nothing; the notification worker sends the rows. Events that go through the outbox are fanned out by the relay in `events`, not here.
+Queues one delivery row for each receiver of an event that a background pass announces itself: the cost
+anomalies of the scheduler. It sends nothing; the notification worker sends the rows. Events that go through the
+outbox are fanned out by the relay in `events`, not here.
 
 ## Interface
 
@@ -28,7 +28,7 @@ Real.
 
 ## Edges
 
-Imports `domain` and `store`. Imported by `scheduler` and `pipelines`.
+Imports `domain` and `store`. Imported by `scheduler`.
 
 ## Data
 

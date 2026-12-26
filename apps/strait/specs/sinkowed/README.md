@@ -34,7 +34,7 @@ everystate -config specs/sinkowed/SinkOwed.cfg specs/sinkowed/SinkOwed.tla
 
 ## Configurations
 
-| File | Model | Result today |
+| File | Model | Result |
 |---|---|---|
 | `SinkOwed.cfg` | the code: two sinks, four events of two objects, one outage that may never end, one relay replaced | holds, 960 distinct states |
 | `SinkOwedPoison.cfg` | the same with an event that one sink can never take, and one failure enough to call a sink down | holds, 7,762 states |

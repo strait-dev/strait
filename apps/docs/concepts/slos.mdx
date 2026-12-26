@@ -15,7 +15,7 @@ icon: 'chart-line'
 A service level objective (SLO) belongs to one job. It names a metric, a target, and a window of 24, 168, or 720 hours. Strait evaluates each objective itself, records the result, and raises a warning when the error budget runs low.
 
 <Note>
-No API endpoint or dashboard screen creates an objective yet. Strait evaluates the objectives stored for a job; until you can create them yourself, set your targets in [your own monitoring](#alerting-in-your-own-monitoring).
+You cannot create an objective through the API or the dashboard. Strait evaluates only the objectives stored in its database for a job. To set targets of your own, use [your own monitoring](#alerting-in-your-own-monitoring).
 </Note>
 
 | Metric | What it measures | Target |

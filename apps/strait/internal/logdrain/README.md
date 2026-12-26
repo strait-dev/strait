@@ -38,7 +38,8 @@ How batches are bounded and split, the backoff, which answers are given up on, a
 
 ## Edges
 
-Imports `crashpoint`, `deadletter`, `domain`, `httputil`, `store` and `telemetry`. Imported by `rest` and `cmd/strait`.
+Imports `crashpoint`, `deadletter`, `domain`, `httputil`, `publicid`, `store` and `telemetry`. Imported by `rest` and
+`cmd/strait`.
 
 ## Data
 
@@ -97,7 +98,7 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
   its own, written by one relay pass at a time.
 - `fed_seq` is written by the relay and the sweep, `last_seq` by the lease holder, so neither loses
   the other's write. A drain with no cursor row is not claimed until the relay feeds its project
-  or a sweep lists it, at most a minute later; the migration backfilled the existing ones.
+  or a sweep lists it, at most a minute later.
 - A new drain receives runs fed after it was created. A disabled drain keeps its cursor, and feed
   rows are written while the project has any drain.
 - A `500` is retried like other server errors for about an hour (20 attempts) before the batch is
@@ -118,8 +119,8 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
 - A batch of several requests that fails midway is sent again from its start. It is cut at the same places, so
   each request has the same `Idempotency-Key`.
 - A run is read only when it belongs to the drain's project.
-- The feed keeps the id, number and version of the run's event, because the outbox row is gone after a day. A row
-  fed by an earlier version has only the version, so its lines leave `event_id` and `seq` out.
+- The feed keeps the id, number and version of the run's event, because the outbox row is gone after a day. The lines
+  of a row without an id and a number leave `event_id` and `seq` out.
 - Errors and logs never carry a drain's credentials or the query of its URL. Redirects are not
   followed, and the endpoint is checked against the SSRF guard before every request.
 - `level_filter` matches in any case, and an event with no level is `info`. It applies to the whole

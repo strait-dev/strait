@@ -1,6 +1,6 @@
 # Contributing to Strait
 
-Thanks for sending a patch. This guide gets a development environment running and explains how PRs land.
+This guide sets up a development environment and explains how a pull request lands.
 
 If you only want to run Strait, not develop on it, follow [SELFHOST.md](SELFHOST.md) instead.
 
@@ -8,7 +8,7 @@ If you only want to run Strait, not develop on it, follow [SELFHOST.md](SELFHOST
 
 - [Go](https://go.dev/dl/) 1.27+
 - [Bun](https://bun.sh/) 1.3+
-- [Docker](https://docs.docker.com/get-docker/) and Docker Compose v2
+- [Docker](https://docs.docker.com/get-docker/) with Compose 2.20 or later
 - [golangci-lint](https://golangci-lint.run/welcome/install/)
 - [lefthook](https://github.com/evilmartians/lefthook) for git hooks
 
@@ -113,7 +113,7 @@ The docs linter checks MDX structure, internal links, anchors, example hosts, do
 
 Keep customer documentation in `apps/docs`, `README.md`, and `SELFHOST.md`. These files should explain what customers can do with Strait and how to do it.
 
-Package READMEs are for contributors and follow [module READMEs](apps/strait/docs/contributing/module-readme.md). Do not add launch plans, cutover plans, incident notes, private checklists, or internal runbooks to the repo. Keep those outside the public repository.
+Package READMEs are for contributors and follow [module READMEs](apps/strait/docs/contributing/module-readme.md). Keep plans, incident notes, private checklists and internal runbooks outside this public repository.
 
 ## Support expectations
 
@@ -149,12 +149,10 @@ If the change is large or touches multiple subsystems, open an issue first so we
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the system, [GLOSSARY.md](GLOSSARY.md) for its words, and [AGENTS.md](AGENTS.md) for the rules.
 
 Key directories:
-- `apps/strait/`: Go API server, worker, scheduler.
+- `apps/strait/`: the Go server.
 - `apps/app/`: TanStack Start dashboard (React).
 - `apps/docs/`: Documentation site.
-- `packages/`: Shared TS workspaces (`config`) plus repo config and ops helpers (`configs`, `monitoring`, `scripts`). The `@setluca/ui` component library is an external npm package.
-
-The marketing website lives in its own repo: <https://github.com/strait-dev/website>
+- `packages/`: shared TypeScript config and scripts.
 
 ## Self-Hosting
 

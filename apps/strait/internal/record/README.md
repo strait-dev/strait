@@ -60,7 +60,7 @@ and anchor rows, how a trim picks its boundary, and the nil project that holds p
 
 ## Edges
 
-Imports `store` and `domain`. Imported by `rest` and `cmd/strait`. `events` forwards new entries to
+Imports `store` and `domain`. Imported by `rest`, `approvals` and `cmd/strait`. `events` forwards new entries to
 the log drain without importing this package: it reads them through `store`.
 
 The SQL lives in `internal/store` (`audit_record*.go`). Code that cannot import this module appends
@@ -79,8 +79,8 @@ Reads `audit_signing_keys` and, through `GetRecordRetention`, `retention_record_
 `retention_record_forever` of `project_settings`. Writes one `record.appended` event to
 `event_outbox` per chain of an append, with the payload `{"first_seq": n, "last_seq": m}`, both
 inclusive. The event relay's own appends of run entries use `AppendAuditEventsUnannounced`, which
-writes no event: the relay forwards what it stored to the log drain itself. `store.RecordAppended.Range` also reads the `{"seq": n}` of an event written before the
-range.
+writes no event: the relay forwards what it stored to the log drain itself. `store.RecordAppended.Range` also reads
+`{"seq": n}`, for one entry.
 
 ## How it works
 

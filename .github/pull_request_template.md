@@ -9,9 +9,9 @@
 ## What changed
 
 <!-- Group changes by area. Example:
-- **api/**: Added GET /v1/jobs/{id}/health endpoint
+- **api/**: Added GET /v2/jobs/{id}/health endpoint
 - **worker/**: Fixed retry delay calculation for custom strategies
-- **store/**: New index on job_runs for heartbeat queries
+- **store/**: New index on runs for heartbeat queries
 -->
 
 ## How to test
@@ -22,7 +22,7 @@
 
 - [ ] `go build ./...` passes
 - [ ] `go test ./...` passes
-- [ ] `golangci-lint run` passes
+- [ ] `golangci-lint run` and `make guards` pass
 - [ ] Tests added or updated for new behavior
 - [ ] Docs updated (if behavior, API, or config changed)
 - [ ] OpenAPI spec updated (if endpoints changed)
@@ -35,7 +35,7 @@
 <!-- List any breaking changes. If none, delete this section.
 
 If there are breaking changes, also mark the commit with `!` (e.g.
-`feat(api)!: drop legacy /v0/jobs endpoint`) AND include a footer of
+`feat(api)!: rename the slug field of a job`) AND include a footer of
 the form:
 
   BREAKING CHANGE: <one-line description for the changelog>

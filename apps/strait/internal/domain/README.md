@@ -9,9 +9,8 @@ size limits and errors. Almost every package under `internal/` imports it; it im
 Job runs use `RunStateName` and `FailureReason`; the
 [run lifecycle](../../docs/architecture/run-lifecycle.md) says who makes each move. Every
 id is a UUIDv7 inside the server; `EncodeID` and `ParseID` write and read its public form at the edges, through
-`internal/publicid` and `internal/rest`. Of the limits only `PlaceValue` has a caller: the store uses
-it for large values. Step and action states, risk tier, the moves of a kind and the undo state have none yet: pipeline
-runs become rows of `runs` next.
+`internal/publicid` and `internal/rest`. The action states, `RiskTier`, `CheckUndoMove`, `CheckRunUndo` and, of the
+limits, all but `CheckValueSize` have no caller in the product.
 
 | Concern | Names |
 |---|---|
@@ -20,26 +19,26 @@ runs become rows of `runs` next.
 | Run states by kind | `CheckRunMoveOf`, `TransitionRunOf`, `NextRunStatesOf`, `RunStatesOf`, `RunIndexState`. `CheckRunMove`, `TransitionRun` and `NextRunStates` are those of a job |
 | The undo of a pipeline run | `UndoState`, `CheckUndoMove`, `CheckRunUndo`, `UndoState.IsOpen` |
 | Failure reasons | `FailureReason`, `CheckRunFailureReason`, `CheckStepFailureReason`, `NeverRetry` |
-| Retries (used by `api`, `worker` and `scheduler`) | `RetryPolicy`, `RetryPolicy.Next`, `FailedAttempt`, `RetryDecision`, `RetryBackoffPolicy`, `MaxRetryDelaySecs`, `Job.RetryRules`. `Next` reads no clock and draws no random number: the caller passes both, and a step can use it as a run does. |
+| Retries (used by `rest`, `worker` and `scheduler`) | `RetryPolicy`, `RetryPolicy.Next`, `FailedAttempt`, `RetryDecision`, `RetryBackoffPolicy`, `MaxRetryDelaySecs`, `Job.RetryRules`. `Next` reads no clock and draws no random number: the caller passes both, and a step can use it as a run does. |
 | Declared errors (used by `dispatch`, `workers`, `worker` and `store`) | `DeclaredError`, `NewDeclaredError`, `ParseDeclaredError`, `ErrInvalidDeclaredError`. The constructors refuse what Postgres would not store. |
 | The clock of a run | `ClockSample`, `JobRun.DatabaseTime`, `JobRun.TimeLeft`, `JobRun.PastDeadline`, `JobRun.AttemptDeadline` |
 | Canceled calls | `ErrRunCanceled`, the cause of a call context ended by a cancel |
-| Run tokens (used by `api`, `workers` and `worker`) | `RunTokenIssuer`, `RunTokenExpiry` |
+| Run tokens (used by `rest`, `workers` and `worker`) | `RunTokenIssuer`, `RunTokenExpiry` |
 | Job canaries | `CanaryBucket` |
-| Webhook event types (used by `api`, `events` and `scheduler`) | `RunEventType`, `SubscribableWebhookEventTypes`, `SubscribedTo` (a named type or `*`) |
+| Webhook event types (used by `rest`, `events` and `scheduler`) | `RunEventType`, `SubscribableWebhookEventTypes`, `SubscribedTo` (a named type or `*`) |
 | Step and action states | `StepState`, `TransitionStep`, `ActionState`, `ActionMode`, `TransitionAction`, `CheckActionRunState` |
 | An event read back (used by `store`) | `StoredEvent`: the `InboundEvent`, its key and sender, and each `EndedWait` |
 | A run of any kind as a caller sees it (used by `store` and `access`) | `Run`, `RunTarget`, `RunCall` (what every kind but a pipeline run has), `RunPipeline` |
-| Permissions of the v2 API | `Permissions`, `ValidPermission`, `ValidatePermissions`, `HasScope`, `BuiltInRolePermissions`, `CLIDefaultPermissions` |
+| Permissions | `Permissions`, `ValidPermission`, `ValidatePermissions`, `HasScope`, `BuiltInRolePermissions`, `CLIDefaultPermissions` |
 | Run kind and risk tier | `RunKind`, `CheckRunDefinition`, `RiskTier` |
 | What PostgreSQL stores (used by `worker`, `workflows` and `store`) | `CheckStorableJSON` (why a `jsonb` column would refuse a value), `StorableText` |
 | Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |
 | Secrets | `SealedValue` (an envelope or a value that never prints), `SecretValue` |
 | Project settings | `ProjectSettings`, `ProjectSettingsPatch`, `ProjectPreferences`, `WorkflowLimits`, `ValidateTimezone`, `ErrInvalidProjectSettings`, `ProjectReviveWindow`, `Connection`, `ConnectionState` |
-| Checks of a saved definition (used by `api` and `bundle`) | `CheckSlug`, `MaxJobSlugLength`, `MaxSlugLength`, `ErrSlugCharacters`, `CheckTimezone`, `ErrTimezone`, `CheckJobCron`, `CheckPayloadSchema` (also for a result schema), `ErrPayloadSchema`. The messages leave out the field: the caller names it. |
-| The graph of a pipeline's steps (used by `api`, `pipelines` and `bundle`) | `CheckStepGraph`, `StepGraphError`, `IsStepCircle`, `OrderByDependency` |
-| What a definition gets when it does not say (used by `api` and `bundle`) | `NewJobDefaults`, `NewPipelineDefaults`, `NewPipelineStepDefaults`. The attempts and the timeout of a job come from the configuration of the server. |
-| Schedules (used by `api`, `store` and `scheduler`) | `Schedule`, `ScheduleChange`, `CheckSchedule`, `CheckSchedulePayload`, `MaxSchedulesPerTarget`, `CheckCron`, `ParseCron`, `StandardCronParser`, `ErrCronExpression`, `ErrCronTimezone`, `CheckScheduleInterval`, `DefaultMinScheduleIntervalSecs`, `ErrScheduleTooFrequent`, `ExecutionWindowOpensAt`, `ErrWindowNeverOpens` |
+| Checks of a saved definition (used by `rest` and `bundle`) | `CheckSlug`, `MaxJobSlugLength`, `MaxSlugLength`, `ErrSlugCharacters`, `CheckTimezone`, `ErrTimezone`, `CheckJobCron`, `CheckPayloadSchema` (also for a result schema), `ErrPayloadSchema`. The messages leave out the field: the caller names it. |
+| The graph of a pipeline's steps (used by `rest`, `pipelines` and `bundle`) | `CheckStepGraph`, `StepGraphError`, `IsStepCircle`, `OrderByDependency` |
+| What a definition gets when it does not say (used by `rest` and `bundle`) | `NewJobDefaults`, `NewPipelineDefaults`, `NewPipelineStepDefaults`. The attempts and the timeout of a job come from the configuration of the server. |
+| Schedules (used by `rest`, `store` and `scheduler`) | `Schedule`, `ScheduleChange`, `CheckSchedule`, `CheckSchedulePayload`, `MaxSchedulesPerTarget`, `CheckCron`, `ParseCron`, `StandardCronParser`, `ErrCronExpression`, `ErrCronTimezone`, `CheckScheduleInterval`, `DefaultMinScheduleIntervalSecs`, `ErrScheduleTooFrequent`, `ExecutionWindowOpensAt`, `ErrWindowNeverOpens` |
 
 Typed errors implement `TaggedError` (a unique tag, an `ErrorKind`, a JSON form that
 `DecodeError` reads back): `InvalidIDError`, `UnknownValueError`, `InvalidTransitionError`,

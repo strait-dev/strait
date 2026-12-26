@@ -26,49 +26,13 @@ When Strait runs as [separate processes](/guides/deployment#process-modes), scra
 
 The [Metric Reference](/operations/metrics) lists every metric with its type and meaning.
 
-Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and pipeline throughput, API ingress, triggers and webhooks, code-first workflows, and audit events.
+Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and pipeline throughput, API ingress, triggers and webhooks, workflows, and audit events.
 
 Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_MAX` based on what the dashboards show under your real load. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
 
-### Renamed and removed series
-
-Release note: several series are now exported under their declared names, so queries written against the old names return no data. Update your own rules and dashboards when you upgrade. The ones shipped in `apps/strait/monitoring/` already use the new names.
-
-Gauges lost the `_ratio` suffix. For example, `strait_queue_depth_ratio` is now `strait_queue_depth`. This applies to:
-
-| Area | Series, under the new name |
-| --- | --- |
-| Queue | `strait_queue_depth`, `strait_queue_depth_per_job`, `strait_dlq_depth`, `strait_queue_backpressure_tokens_available`, `strait_queue_pgque_consumer_lag_ticks`, `strait_queue_index_dead_items` |
-| Workers | `strait_worker_pool_active`, `strait_worker_pool_idle`, `strait_worker_pool_running`, `strait_worker_pool_waiting` |
-| Database and Redis | `strait_db_pool_acquired_conns`, `strait_db_pool_idle_conns`, `strait_db_pool_total_conns`, `strait_db_pool_max_conns`, `strait_db_pool_acquire_waits_total`, `strait_db_pool_acquire_wait_seconds_total`, `strait_db_idle_in_txn_count`, `strait_db_oldest_xmin_age_txids`, `strait_db_stale_replication_slots`, `strait_redis_pool_active` |
-| Delivery and export | `strait_webhook_backlog_depth`, `strait_clickhouse_exporter_pending` |
-| Audit | `strait_audit_siem_breaker_state`, `strait_audit_drainer_queue_depth`, `strait_audit_drainer_queue_capacity` |
-
-The two execution trace histograms are now called dispatch trace, and record seconds instead of milliseconds, so divide any threshold on them by 1000. The labels did not change:
-
-| Old names | New name |
-| --- | --- |
-| `strait_dispatch_trace_dispatch_duration_milliseconds`, `strait_dispatch_trace_dispatch_duration_seconds` | `strait_dispatch_trace_dispatch_duration_seconds` |
-| `strait_dispatch_trace_queue_wait_duration_milliseconds`, `strait_dispatch_trace_queue_wait_duration_seconds` | `strait_dispatch_trace_queue_wait_duration_seconds` |
-
-Other changes to account for:
-
-- `strait_webhook_circuit_breaker_state_ratio` is removed. `strait_webhook_circuit_breaker_endpoints{state}` counts the endpoints on a node whose breaker is `open` or `half_open`. The endpoint host is in the delivery logs, not on a label.
-- `strait_db_pool_acquired`, `strait_db_pool_idle`, `strait_db_pool_total`, and `strait_db_pool_wait_count` are removed. They repeated `strait_db_pool_acquired_conns`, `strait_db_pool_idle_conns`, `strait_db_pool_total_conns`, and `strait_db_pool_acquire_waits_total`, with values up to five minutes old. The series that stay are read from the pool at each scrape.
-- `strait_queue_backpressure_tokens_available` is the lowest balance across all projects.
-- `strait_dispatch_duration_seconds`, `strait_queue_visibility_timeout_expirations_total`, `strait_queue_concurrency_utilization`, and `strait_endpoint_health_score` are removed. None of them was ever recorded. Use `strait_worker_dispatch_duration_seconds` for dispatch latency and `strait_queue_heartbeat_reclaims_total` for runs taken from a worker that went quiet.
-- `strait_worker_dispatch_duration_seconds` now has job runs over HTTP too, with `mode="http"`. Before, it had only runs on a worker (`mode="grpc"`). The shipped alerts on the share of failed dispatches and on dispatch latency now see HTTP runs, so they can fire where they were silent. Add `mode="grpc"` to a query of your own that must stay as it was.
-- `strait_queue_dequeue_scan_rows`, `strait_queue_masked_rows_pending`, `strait_analytics_query_duration_seconds`, `strait_bulk_operations_total`, and `strait_bulk_items_processed_total` are removed. None of them was ever recorded. Request traces, which are named by route, show each analytics and bulk call.
-- `strait_queue_notify_degraded_duration_seconds` and `strait_notification_delivery_failures_total` were declared before and are now recorded.
-- `strait_http_request_duration_seconds` carries `method`, `route` (the bounded chi route pattern, or
-  `unmatched`), and `status`, so latency and error rate can be read per endpoint.
-- `strait_queue_health_sample_failures_total{sample,stage}` counts failed queue health samples; a
-  non-zero rate means the queue gauges may hold their last value.
-- No metric carries a project, job, run, pipeline, step, or webhook host label. Use traces and logs to find the one behind a series.
-
 ### Workflow runs
 
-These series watch [code-first workflows](/concepts/durable-workflows). The `Strait - Workflows` dashboard (`workflows.json`) shows them.
+These series watch [workflows](/concepts/durable-workflows). The `Strait - Workflows` dashboard (`workflows.json`) shows them.
 
 | Series | Meaning |
 | --- | --- |

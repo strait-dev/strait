@@ -50,11 +50,15 @@ Common targets:
 
 Protect backups like production data. They contain job payloads, run metadata, and audit records.
 
-## 4. Restore Into a Running Stack
+## 4. Restore a Backup
 
-A dump holds no statement that deletes what is there, so restore it into an empty database: a new host, or a stack whose `strait_pgdata` volume you removed. Start PostgreSQL alone first, as in [Move From the Alpine Image](/guides/self-host-upgrades#move-from-the-alpine-image), so that no migration runs before the restore. Then restore the dump:
+A dump holds no statement that deletes what is there, so restore it into an empty database: a new host, or a stack whose `strait_pgdata` volume you removed. Start PostgreSQL alone first, so that no migration runs before the restore. Then restore the dump:
 
 ```bash
+docker compose --env-file .env.selfhost \
+  -f docker-compose.base.yml \
+  -f docker-compose.selfhost.yml \
+  --profile core up -d --wait postgres
 gunzip -c backups/strait_20260325_120000.sql.gz | \
   docker exec -i strait-postgres psql -U strait strait
 ```

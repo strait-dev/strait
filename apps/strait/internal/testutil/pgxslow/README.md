@@ -11,7 +11,7 @@ what it did.
 
 ## Invariants and gotchas
 
-The delay ends early when the query's context ends. No test outside this package uses it today.
+The delay ends early when the query's context ends. Nothing outside this package uses it.
 
 ## Testing
 

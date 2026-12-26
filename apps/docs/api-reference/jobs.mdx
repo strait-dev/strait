@@ -40,7 +40,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID/trigger" \
   --data @apps/docs/examples/requests/trigger-run.json | jq
 ```
 
-Expected result: `201` with the `id` and the `status` of the new run. `idempotency_hit` is `true` when an earlier run answers. A trigger that is held back to be [batched or debounced](/concepts/jobs#avoid-duplicate-work) has no run yet, and `buffered` or `debounced` is `true`. Read the whole run with `GET /v2/runs/{run_id}`.
+Expected result: `201` with the `id` and the `status` of the new run. When an earlier run answers, the status is `200` and `idempotency_hit` is `true`. A trigger that is held back to be [batched or debounced](/concepts/jobs#avoid-duplicate-work) has no run yet, and `buffered` or `debounced` is `true`. Read the whole run with `GET /v2/runs/{run_id}`.
 
 ## Run a Job on a Schedule
 
@@ -65,7 +65,10 @@ A job has no cron field. Create a [schedule](/concepts/scheduling) with `POST /v
 | Delete job dependency | `DELETE /v2/jobs/{job_id}/dependencies/{job_dependency_id}` |
 | List job versions | `GET /v2/jobs/{job_id}/versions` |
 | Get job version | `GET /v2/jobs/{job_id}/versions/{job_version_id}` |
-| Read or start a canary | `GET`, `POST /v2/jobs/{job_id}/canary` |
+| Read a canary | `GET /v2/jobs/{job_id}/canary` |
+| Start a canary | `POST /v2/jobs/{job_id}/canary` |
+| Change a canary | `PATCH /v2/jobs/{job_id}/canary` |
+| Roll a canary back | `POST /v2/jobs/{job_id}/canary/rollback` |
 | Export jobs to a file | `GET /v2/jobs/export` |
 | Clone job | `POST /v2/jobs/{job_id}/clone` |
 | Get job health | `GET /v2/jobs/{job_id}/health` |

@@ -40,8 +40,7 @@ func TestNoChangeDataCaptureReferenceRemains(t *testing.T) {
 		// release still needs at startup.
 		if name == "" || allowed[name] || strings.HasSuffix(name, "CHANGELOG.md") ||
 			strings.HasPrefix(name, "apps/strait/migrations/v1/") ||
-			strings.HasPrefix(name, "apps/strait/test/loadtest/sysbench/") ||
-			name == "apps/docs/development/system-benchmark.mdx" {
+			strings.HasPrefix(name, "apps/strait/test/loadtest/sysbench/") {
 			continue
 		}
 		assert.False(t, banned.MatchString(name), "file %s", name)

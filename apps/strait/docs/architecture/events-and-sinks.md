@@ -43,7 +43,7 @@ change, so an event exists exactly when its change committed.
 
 The outbox, the delivery rows and the Record keep UUIDs. The sender gives each id its prefix as the last step before the
 bytes leave ([`internal/publicid`](../../internal/publicid/README.md)), so a customer can use an id from a webhook in a
-request. A row that waits from before an upgrade is sent in the new form too.
+request.
 
 - Strait changes the fields it names, and nothing inside a `result`, the `data` of a log line or another value of the
   customer.

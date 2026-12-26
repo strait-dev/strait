@@ -35,7 +35,7 @@ make selfhost-reset        # runs selfhost-init.sh --reset
 Referenced by:
 - `Makefile` (`selfhost`, `selfhost-core`, `selfhost-split`, `selfhost-observability`, `selfhost-analytics`, `selfhost-reset` targets)
 - `SELFHOST.md` (self-host guide)
-- `docker-compose.selfhost.yml` (inline required-env-var error messages -- `${VAR:?run ./packages/scripts/selfhost-init.sh}` -- shown if `.env.selfhost` hasn't been generated yet)
+- `docker-compose.selfhost.yml` (the error `${VAR:?run ./packages/scripts/selfhost-init.sh}`, shown when `.env.selfhost` does not exist)
 
 ## Validation
 

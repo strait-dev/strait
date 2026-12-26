@@ -162,7 +162,8 @@ Rules:
   (`t.Logf("DUR-079 finding: ...")`), so the log search finds it next to the proofs.
 
 `cmd/coveragecheck` (see [internal/coveragecheck/README.md](../internal/coveragecheck/README.md))
-checks the plan's coverage matrices against the tests: a covered row must cite a test that
+checks the coverage matrices against the tests. They are in a private repository that only maintainers have (`docs/`
+at the root links to it): a covered row must cite a test that
 carries its ID, and a test that names an ID with no row fails. Run it as
 `go run ./cmd/coveragecheck -coverage ../../docs/coverage -src .`.
 
@@ -239,10 +240,10 @@ with `STRAIT_CRASH_LEASE=production`, 20 kills, and its own 230 minute test time
 takeover waits up to a 20 s lease plus a 30 s reaper cycle. Every other crash run uses a 4 s lease
 and a 1 s reaper, so it cannot show a takeover that only fails with the shipped timings.
 
-## Phase exit checklist
+## The long checks by hand
 
-No pull request or release runs these as a phase exit does. Start each one by hand from the Actions
-tab on the commit that closes the phase (see [ci.md](contributing/ci.md#runs-by-hand)).
+No pull request or release runs these. Start each one by hand from the Actions tab after a
+change to the run path, the queue or how a process stops (see [ci.md](contributing/ci.md#runs-by-hand)).
 
 - `Crash`, with its defaults: 1,000 kills, strict, with the production-lease shard.
 - `Chaos`: every scenario of the chaos stack. It runs only by hand.
@@ -274,22 +275,20 @@ Five places hold load tests, each with its own harness:
   commits and WAL bytes per run, server and Postgres CPU, connections, and the error and 429
   rates (LOAD-001, LOAD-009, LOAD-011, LOAD-013, LOAD-014, LOAD-033). Each scenario runs on a
   fresh database and a fresh server, and the binaries alternate order from one scenario and
-  round to the next. The baseline binary is built from `master`, which needs the
-  previous change data capture service to start; the harness serves a fake that reports a
-  healthy consumer and returns no message. Run it from `apps/strait` with Docker running (about 40 minutes per round on
+  round to the next. The baseline is any older build, such as the last release. Run it from `apps/strait` with Docker running (about 40 minutes per round on
   4 vCPU):
 
   ```bash
-  go build -o .strait/bench/strait-v2 ./cmd/strait
-  # build the baseline the same way from a checkout of master
+  go build -o .strait/bench/strait-new ./cmd/strait
+  # build the baseline the same way from a checkout of the older ref
   go build -o .strait/bench/sysbench ./test/loadtest/sysbench
-  .strait/bench/sysbench -bin master=.strait/bench/strait-master -bin v2=.strait/bench/strait-v2 \
+  .strait/bench/sysbench -bin base=.strait/bench/strait-base -bin new=.strait/bench/strait-new \
     -rounds 2 -out .strait/bench/results
   .strait/bench/sysbench -report -out .strait/bench/results   # markdown tables and findings
   ```
 
   `test/loadtest/sysbench/compare.sh` does the build and the run in one step from git refs,
-  for example `compare.sh -r 2 master=master v2-old=950e5aa80 v2-new=v2-local`. Its default
+  for example `compare.sh -r 2 base=v2.0.0 new=HEAD`. Its default
   scenarios are the 300 triggers per second case and the 10 project cases with
   `DB_MAX_CONNS=200`; `-s` picks others.
 
@@ -408,8 +407,8 @@ go run ./test/loadtest/diag/cmd/loaddiag record \
   -dsn postgres://bench:bench@127.0.0.1:55432/bench_app \
   -statements-dsn postgres://bench:bench@127.0.0.1:55432/postgres \
   -pprof-url http://127.0.0.1:8080 -secret "$STRAIT_PROFILING_SECRET" \
-  -duration 40s -runs 12000 -out ./diag -label v2-300
-go run ./test/loadtest/diag/cmd/loaddiag compare ./diag/master-300.diag.json ./diag/v2-300.diag.json
+  -duration 40s -runs 12000 -out ./diag -label new-300
+go run ./test/loadtest/diag/cmd/loaddiag compare ./diag/base-300.diag.json ./diag/new-300.diag.json
 ```
 
 `compare` lines two reports up by statement shape and by statement text, largest increase in

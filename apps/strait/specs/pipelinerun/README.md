@@ -139,29 +139,22 @@ scripts/check-specs.sh pipelinerun
 | `PipelineRunBrokenGateStays.cfg` | an approved cost leaves the step waiting with its start time | breaks `PipelineEnds` |
 | `PipelineRunBrokenRepairReopens.cfg` | the reaper repairs a waiting step by moving it back to pending | breaks `StepMovesLegal` |
 
-## Findings that were fixed
+## Moves that are easy to get wrong
 
-The model once found three moves of the code that the tables did not list or that the code refused.
-Each fix has an integration test (`internal/pipelines/fsm_findings_integration_test.go`,
-`internal/rest/pipeline_reopen_integration_test.go`).
-
-1. A waiting step fails when its approval or event times out: `waiting` to `failed` is now a move of
-   the step table (`PipelineRunWaitTimeout.cfg`).
-2. The retry and replay routes could not work, because they reset a step that had ended. They now call
-   `ReopenSteps`, which reopens the run too. With final runs that stay final, they become new linked runs.
-3. A step that fails while the run is paused now fails the run. Before, the run kept no step to
-   resume (`PipelineRunBrokenFailWhilePaused.cfg`).
-
-4. `SkipStepRunsByRefs` skipped every step after a failure under `skip_dependents` that had not ended,
-   a running one too: `running` to `skipped` is no move of the table, and the job run went on with no
-   step to end. It is reached when an operator completes a step between the failed one and a later
-   one, which then starts. It now skips only pending and waiting steps (`PipelineRunBrokenSkipRunning.cfg`,
+1. A waiting step fails when its approval or event times out: `waiting` to `failed` is a move of the step table
+   (`PipelineRunWaitTimeout.cfg`).
+2. A retry never takes a run that ended back to running. It makes a new linked run
+   (`PipelineRunBrokenRetryReopens.cfg`).
+3. A step that fails while the run is paused fails the run, which else has no step to resume
+   (`PipelineRunBrokenFailWhilePaused.cfg`).
+4. `SkipStepRunsByRefs` skips only pending and waiting steps. An operator who completes a step can start a later one, and
+   `running` to `skipped` is no move of the table (`PipelineRunBrokenSkipRunning.cfg`,
    `TestConform_SkipStepRunsByRefsLeavesStartedSteps` in `internal/store/pipeline_step_runs_integration_test.go`).
-5. The reaper's repair of a step that lost its wait (`ReopenWaitingStepRun`) moved it from `waiting`
-   back to `pending`, no move of the table. It now clears the start time and leaves the step waiting,
-   as `ReleaseApprovedStepRuns` does for an approved cost, and the engine starts it again
-   (`PipelineRunBrokenRepairReopens.cfg`, `TestConform_RepairedWaitAsksAgain` in
-   `internal/pipelines/wait_repair_integration_test.go`).
+5. The reaper's repair of a step that lost its wait (`ReopenWaitingStepRun`) clears the start time and leaves the step
+   waiting, as `ReleaseApprovedStepRuns` does for an approved cost (`PipelineRunBrokenRepairReopens.cfg`,
+   `TestConform_RepairedWaitAsksAgain` in `internal/pipelines/wait_repair_integration_test.go`).
+
+Tests of 1 to 3 are in `internal/pipelines/fsm_findings_integration_test.go`.
 
 Observations that are not violations of the tables:
 

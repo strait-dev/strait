@@ -9,13 +9,17 @@ state.
 
 - `Call(ctx, target, payload, opts) (Result, error)` makes one attempt. `Options.Key` is
   required. `ctx` is the only bound on the attempt. `Options.Deadline` only tells the target about it, and
-  is zero for a call that has none.
+  is zero for a call that has none. `Options.Resume` is what earlier attempts left, for a worker: an HTTP call has it in
+  its headers.
+- `CallWorkflowWorker` sends the call of a workflow run to a worker, with the errors of `WorkerTarget`.
 - `Fallback(ctx, target, payload, opts, primaryErr)` makes the second call of an attempt. Pass
   a context the primary call has not spent.
 - `Target` has one method, `Send`. `HTTPTarget` and `WorkerTarget` implement it.
 - `Result.WorkerTask` is the typed result a worker answered ([`workertask`](workertask/README.md)),
   nil when no worker did. It stays set next to the error of a failed task.
-- `EndpointKey` names an endpoint of a project and, for a job of an environment, of that environment, by a hash of its URL. `GuardCache` holds the state of the guards under that key. `store.ListBusyJobWindows` builds the same key in SQL. The circuit itself is a database row the worker keeps, with the defaults `DefaultCircuitFailureThreshold` and `DefaultCircuitOpenDuration`.
+- `EndpointKey` names an endpoint of a project and, for a job of an environment, of that environment, by a hash of its
+  URL. `GuardCache` holds the state of the guards under that key. `store.ListBusyJobWindows` builds the same key in
+  SQL. The circuit itself is a database row the worker keeps.
 - `NewHTTPClient` builds the only client that may call a customer endpoint.
 
 Errors, tested with `errors.Is` and `errors.As`:
@@ -28,6 +32,8 @@ Errors, tested with `errors.Is` and `errors.As`:
 | `ErrTargetBlocked` | The SSRF guard refused the address. Nothing was sent. |
 | `ErrNoWorkerAvailable` | No connected worker can take the call. Nothing was sent and no attempt is spent. |
 | `ErrNoWorkerForJob` | Also an `ErrNoWorkerAvailable`: the queue has workers, but none of them runs the job. |
+| `ErrCallNotSent` | The call was offered to workers and reached none. It spends no attempt. |
+| `ErrWorkerLost` | Also an `ErrTargetUnreachable`: the worker went away after it was sent the call. |
 | `ErrCallRequeued` | Also an `ErrTargetUnreachable`: the worker was lost, and its gateway already put the run back in the queue. |
 | `ErrBadResult` | The output does not match the result schema. It is not returned. |
 | `ErrUnstorableResult` | The output is JSON that PostgreSQL cannot hold. The caller checks it where the row of the run takes it. |
@@ -37,8 +43,8 @@ Errors, tested with `errors.Is` and `errors.As`:
 `NotReached` reads the error of an HTTP client for a caller that makes its own calls, as the workflow engine does: nobody
 was there to answer, a dial that timed out included.
 
-`Call` sets `Result.NotSent` for the three errors that say nothing was sent (`ErrTargetBlocked`,
-`ErrNoWorkerAvailable`, `SetupError`), so the executor does not record a call that was never made.
+`Call` sets `Result.NotSent` for the four errors that say nothing was sent (`ErrTargetBlocked`,
+`ErrNoWorkerAvailable`, `ErrCallNotSent`, `SetupError`), so the executor does not record a call that was never made.
 
 ## Hides
 
@@ -53,8 +59,8 @@ others, and `workers.LocalFirst`, which prefers the first to the second.
 
 ## Edges
 
-Imports `workers` (the worker plane), `workertask`, `crypto`, `domain` and `httputil`. Imported
-by `worker`. `workers` cannot import this package: both sign with `crypto.SignRequest`, the
+Imports `workers` (the worker plane), `workertask`, `crypto`, `domain`, `httputil`, `publicid`, `store` and `telemetry`.
+Imported by `worker`, `workflows`, `pipelines` and `cmd/strait`. `workers` cannot import this package: both sign with `crypto.SignRequest`, the
 worker plane receives the idempotency key on the context, and it answers with a
 `workertask.Result`.
 

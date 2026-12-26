@@ -6,7 +6,7 @@ icon: "server"
 
 Strait ships as a single Go binary, so self-hosting is mostly a matter of running that binary next to PostgreSQL and Redis. Strait is self-hosted only: there is no hosted service, and nothing here needs an account with anyone.
 
-Self-hosting does not include vendor support or roadmap features such as SSO/SAML.
+Strait has no SSO or SAML sign-in for the dashboard, and comes without vendor support.
 
 For production scaling, region strategy, and splitting Strait into separate processes, read [Deployment](/guides/deployment) after you have a stack running.
 
@@ -226,19 +226,7 @@ Without TLS, everybody who can read the traffic of that network can read the API
 
 ## Upgrading
 
-For the full operator checklist, use [Self-Host Upgrades](/guides/self-host-upgrades).
-
-```bash
-./packages/scripts/selfhost-backup.sh
-git pull
-make selfhost
-```
-
-Migrations run automatically on startup.
-
-<Warning>
-Do not start this version on a data folder made by the Alpine image of PostgreSQL, which the stack used before. The Debian image sorts text differently, so the database needs a dump and restore: see [Move From the Alpine Image](/guides/self-host-upgrades#move-from-the-alpine-image).
-</Warning>
+Follow [Self-Host Upgrades](/guides/self-host-upgrades): back up, stop the old server, then start the new version. Migrations run when it starts.
 
 ## Backups
 
@@ -251,11 +239,7 @@ Use the bundled script, which gzips a dump into `./backups` and prunes files old
 # Backup saved to ./backups/strait_20260325_120000.sql.gz
 ```
 
-Restore a dump into the running database:
-
-```bash
-gunzip -c backups/strait_20260325_120000.sql.gz | docker exec -i strait-postgres psql -U strait strait
-```
+To restore a dump, follow [Restore a Backup](/guides/self-host-backup-restore#4-restore-a-backup): it needs an empty database.
 
 Schedule daily backups with cron:
 

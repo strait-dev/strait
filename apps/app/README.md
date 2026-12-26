@@ -1,8 +1,10 @@
 # Strait App
 
-Job orchestration management UI built with TanStack Start. Create and monitor jobs, track runs in real time, manage pipelines and schedules, and configure webhooks, events, and log drains.
+The Strait dashboard: a TanStack Start app that shows and manages jobs, pipelines, workflows, their runs, workers and
+the settings of an organization. This file says how it runs, where things are, how it signs calls to the server, and the
+rules for its design.
 
-## Source Of Truth
+## Where things are
 
 | Area | Source |
 |---|---|
@@ -11,7 +13,7 @@ Job orchestration management UI built with TanStack Start. Create and monitor jo
 | Paths and shapes of the API | `src/lib/api/schema.d.ts`, generated with `bun run generate:api` |
 | Calls that use the internal secret | `src/lib/instance-api.server.ts` |
 | Auth | `src/lib/auth.server.ts` |
-| Status labels and UI constants | `src/lib/status/` |
+| Status labels and UI constants | `src/lib/status.ts`, `src/lib/status-color.ts` |
 | E2E tests | `e2e/` |
 | Customer docs | `../docs/` |
 
@@ -119,71 +121,21 @@ top of its tokens in `src/styles.css`, and `public/` holds the logo and the icon
 - Tables use `useAppReactTable`. A table that gets its pages from the API sets `manualPagination`, or only the first ten
   rows show.
 
-## Project Structure
+## Project structure
 
-```text
-src/
-  routes/            File-based routing (TanStack Router)
-    (auth)/           Unauthenticated routes (login, signup, SSO, 2FA, magic link, device, passkeys)
-      oauth/           OAuth authorize/callback routes
-    api/               Backend-style route handlers
-      auth/            Better Auth catch-all handler and JWKS endpoint
-    app/               Authenticated app shell
-      dlq/            Dead letters
-      event-triggers/  What an event from a source starts
-      events/         Events that came in
-      jobs/            Job list + detail
-      log-drains/      Where the logs of runs are sent
-      org/             Organization settings
-      projects/        Project settings
-        $projectId/     Per-project settings routes
-      runs/            Run list + detail
-      schedules/       Schedule list + detail
-      settings/        User/account settings
-      waits/           Runs that wait for an event
-      webhooks/        Webhook subscriptions and the project's webhook secret
-      pipelines/       Pipeline list + detail
-    invitation/       Org invitation accept flow
-  components/         UI components organized by domain
-    (auth)/            Auth form components
-    (settings)/        Settings page components
-    common/            Sidebar, error states, skeletons, theme toggle
-    dashboard/         Dashboard charts, detail sheets, status badge
-    events/            Events, waits and event triggers
-    help/              Feedback and help dialogs that link to GitHub and the docs
-    jobs/              Job create/edit dialog
-    log-drains/        Log drain dialog
-    organization/      Org creation, switching
-    project/           Project creation, settings, switcher
-    providers/         PostHog provider
-    runs/              What the run pages share: target, replay, the block of each kind
-    schedules/         Schedule form, pause dialog, and the schedules of a target
-    tables/            Column definitions for data tables
-    pipelines/         Pipeline create/edit dialog
-  hooks/              Server functions + TanStack Query hooks
-    api/               Entity hooks (jobs, runs, events, webhooks, etc.)
-    analytics/         Analytics/PostHog event hooks
-    auth/              Auth hooks (account, org, members, permissions)
-    (top-level files)  Shared hook utilities (query keys, table pagination, hydration)
-  lib/                Shared utilities
-    api/                 Generated API types, the types of a call, and what the API does not have yet
-    api-client.server  Server-only HTTP client for the Go API, as the signed-in person
-    instance-api.server  The few calls that use the internal secret
-    session-token.server  Signs the session token of each call
-    effect-api.server  Effect-based API layer with Sentry reporting
-    auth.server         Better Auth server instance
-    emails               Plain HTML bodies for auth, invitation, and organization emails
-    status               Centralized status constants for all entities
-    sentry               Sentry initialization and error capture
-    kv.server            Upstash Redis KV client
-    format               Number and date formatting helpers
-  middlewares/        Server function middleware
-    auth.ts                    Session validation, attaches user context
-    require-access.ts          IDOR protection (org/project ownership checks)
-    project-role.ts            Asks the API what the signed-in person may do in a project
-  types/              Ambient type declarations
-  utils/              Constants and helpers
-```
+What the folder names in `src/` do not say:
+
+- `routes/` is file-based: `(auth)/` has the pages without a session, `app/` the ones behind it, and `api/` the
+  handlers. `app/events/` lists the events that came in, `app/event-triggers/` what an event starts, `app/waits/` the
+  runs that wait for one, and `app/dlq/` the dead letters.
+- `hooks/api/` has the server functions and the TanStack Query hooks of each kind of thing. A page reads the API
+  through them only.
+- `lib/*.server.ts` runs on the server only. `api-client.server.ts` calls the API as the signed-in person,
+  `instance-api.server.ts` makes the few calls that use the internal secret, and `session-token.server.ts` signs the
+  session token of each call.
+- `lib/api/` has the generated API types, and by hand what the API does not have.
+- `middlewares/` guards server functions: `auth.ts` checks the session, `require-access.ts` that the organization and
+  the project belong to the person, and `project-role.ts` asks the API what the person may do in a project.
 
 ## Commands
 
@@ -233,18 +185,18 @@ secrets out of git.
 | `SENTRY_PROJECT` | Sentry project slug, used when uploading sourcemaps |
 | `SENTRY_AUTH_TOKEN` | Auth token for the Sentry sourcemap upload step (`bun run deploy`) |
 | `VITE_POSTHOG_KEY` / `VITE_POSTHOG_HOST` | PostHog analytics |
-| `OAUTH_APPS_ENABLED` | `true` lets other apps ask a person for access to their account (sign-in with Strait). Off by default: the Go API takes none of their tokens yet |
+| `OAUTH_APPS_ENABLED` | `true` lets other apps ask a person for access to their account (sign-in with Strait). Off by default: the Go API takes none of their tokens |
 
 ## Architecture
 
-### Dual Database
+### Two sets of tables
 
-The app connects to two separate PostgreSQL databases:
+The dashboard and the server each own their tables. They may be in one PostgreSQL database or in two:
 
-- **Auth DB** (`AUTH_DATABASE_URL`): managed by Better Auth, stores users, sessions, organizations, members, projects
-- **Go Service DB**: managed by the Go backend (`apps/strait/`), stores jobs, runs, events, pipelines
+- **Dashboard tables** (`AUTH_DATABASE_URL`): managed by Better Auth, stores users, sessions, organizations, members, projects
+- **Server tables**: managed by the Go server (`apps/strait/`), stores jobs, runs, events, pipelines
 
-The app never writes to the Go service DB directly. All mutations go through server functions that call the Go API via `STRAIT_API_URL`.
+The app never writes to the server tables. All mutations go through server functions that call the Go API via `STRAIT_API_URL`.
 
 ### Browser And Telemetry Hardening
 
@@ -315,7 +267,7 @@ named: it stops when another project was opened in between.
   as long as the process runs.
 - Ended sessions, before the session row is deleted, when session tokens are configured.
 
-Organizations that existed before this, or that drifted, are sent in one run:
+Organizations that the server does not have, or that drifted, are sent in one run:
 
 ```bash
 bun scripts/sync-organization-members.ts
@@ -350,7 +302,7 @@ path built by hand, a hand-written shape, and a type named at a call.
 ### Ids
 
 The API names a thing by its kind and a suffix, such as `run_01k...`, and the dashboard stores and
-sends that form. `src/lib/public-id.ts` turns a bare UUID, which rows and bookmarks from before have,
+sends that form. `src/lib/public-id.ts` turns a bare UUID, which old rows and bookmarks have,
 into it: `user.activeProjectId` when a session is read, the ids of the `project` table, the address
 of a detail page, and `target` in the address of a list. A data migration rewrites the stored
 project ids once. The ids of people and organizations have no prefix.

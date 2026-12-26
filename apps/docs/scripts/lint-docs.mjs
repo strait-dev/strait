@@ -891,17 +891,12 @@ const OLD_WORDS = [
 const OLD_WORD_FILES = new Set([
   "api-reference/generated-fields.mdx",
   // The table comes from the help texts of the metrics in apps/strait. Take it
-  // out of this list when they have the words of v2.
+  // out of this list when they have the current words.
   "operations/metrics.mdx",
-  // Notes about releases that are out.
-  "development/performance-reliability-0-1-6.mdx",
-  "development/system-benchmark.mdx",
 ]);
 
 // Lines that name an old word on purpose.
 const OLD_WORD_LINES = [
-  ["concepts/clickhouse-analytics.mdx", "`execution_mode` of `run_analytics`"],
-  ["concepts/clickhouse-analytics.mdx", "RENAME COLUMN dispatch_mode TO"],
   // The server writes this text in the error of a run.
   ["configuration/environment-variables.mdx", "`dlq overflow`"],
   // The API version of a Kubernetes Deployment.

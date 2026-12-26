@@ -11,7 +11,7 @@ invalidation again.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `authn_keys` | `key_hash` | `api_keys.cache_version` | API key create, revoke, rotate, rotated-key transaction | Strong write-through for create/new key; version barrier for revoke/old key | update/invalidate `authn_keys` | `cache.api_key` | Fail closed; DB confirm before allow when freshness is uncertain | `TestStrongAPIKeyCache*` |
 | `permission` | `project_id + user_id` | fills: the highest `cache_version` of the member row and its roles; a revocation: the time of the change | role create/update/delete; member assign/remove; resource/tag policy create/delete; system role seed | Strong invalidation barrier per affected user or project barrier | invalidate `permission_cleared` / `permission_project_cleared` after the server that made the change, or the relay for a role, cleared Redis; `permission` / `permission_project` when the server could not, and `permission` from the relay | `cache.project_role`, `cache.member_permission` | Fail open to DB | `TestStrongPermissionCache*` |
-| `quota` | `project_id` | `project_quotas.cache_version` | quota upserts and project quota setting updates | Strong write-through or barrier invalidation | update/invalidate `quota` | `cache.project_quota` | Fail open to DB | `TestStrongQuotaCache*` |
+| `quota` | `project_id` | `project_settings.cache_version` | project settings updates and quota upserts | Strong write-through or barrier invalidation | update/invalidate `quota` | `cache.project_quota` | Fail open to DB | `TestStrongQuotaCache*` |
 | `worker_job` | `job_id` | `jobs.cache_version` | job create/update/delete and dispatch-config mutations | Strong write-through for create/update; barrier for delete | update/invalidate `worker_job` | `cache.job` | Fail open to DB | `TestStrongWorkerJobCache*` |
 | `api_job_dependencies` | `job_id + limit + cursor` | parent `jobs.cache_version` | dependency create/delete | Strong refresh or barrier after dependency-list version bump | update/invalidate `api_job_dependencies` | `cache.job_dependency` | Fail open to DB | `TestStrongJobDependencyCache*` |
 
@@ -66,9 +66,9 @@ not possible.
 
 ## Validation
 
-Perf validation uses `apps/strait/scripts/cache-perf-validation.sql` before and
-after enabling the cache overhaul under the same workload. The target call
-counts are API key lookup, `GetJob`, job health stats, job dependencies,
+To see what a change to a cache does to the database, run
+`apps/strait/scripts/cache-perf-validation.sql` on the build before and the build after it, under the same
+workload. It counts the calls of the hot reads: API key lookup, `GetJob`, job health stats, job dependencies,
 pipeline step listing, and pipeline run version reads.
 
 Operational dashboards and alerts must include cache hit ratio, Redis L2

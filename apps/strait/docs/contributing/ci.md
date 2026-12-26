@@ -16,7 +16,7 @@ a cache restore. So a run puts more work into each job instead of starting more 
 | Run | Jobs | Limit |
 |---|---|---|
 | A pull request, and every push to it, labeled or not | 7 | 7 |
-| A push to `master` or `v2` | 9 | 30 |
+| A push to `master` | 9 | 30 |
 | `ci:test` | 7 | 30 |
 | `ci:integration` | 9 | 30 |
 | `ci:e2e` | 9 | 30 |
@@ -44,7 +44,7 @@ branch; `React Doctor` on a pull request, or a push to `master`, that touches `a
 They run on every push to a pull request, which skips the ones whose files it does not touch, and aim
 at under five minutes with warm caches.
 
-A push to `master` or `v2` runs no test: its pull request passed. It runs `golangci-lint` and `build and
+A push to `master` runs no test: its pull request passed. It runs `golangci-lint` and `build and
 vet`, which also write the linter cache that pull requests restore, and the jobs that write the build
 caches.
 
@@ -128,12 +128,12 @@ From the Actions tab:
 - `CI` runs the fast checks on any branch, with an optional suite. Its gate is named
   `ci-gate-manual`, so it never stands in for the required check.
 - `Crash` runs the crash suite at 1,000 kills (shards with their own count keep it), strict, with
-  the production-lease shard: the bar a phase exit has to meet.
+  the production-lease shard.
 - `Load Tests`, `P0 Baseline` (full tier), `Chaos`, `E2E`, `Security`, `Secret Scan`, and
   `.trivyignore expiration` run on their own.
 
-`Chaos` stays manual: no label, pull request or release starts it. A phase exit runs it and `Crash`
-([checklist](../testing.md#phase-exit-checklist)).
+`Chaos` stays manual: no label, pull request or release starts it. When to run it and `Crash` is in
+[testing.md](../testing.md#the-long-checks-by-hand).
 
 GitHub offers a manual run only for a workflow that exists on the default branch.
 
@@ -195,7 +195,7 @@ The number of jobs of each suite is fixed; what changes with the code is how lon
 
 The [`setup-go`](../../../../.github/actions/setup-go/action.yml) action restores the module cache
 and one build cache per kind of build (`default`, `race`, `integration`, `crash`, `fuzz`). Only pushes to
-`master` and `v2` save them, so a pull request restores its base's build output and cannot
+`master` save them, so a pull request restores its base's build output and cannot
 replace it. A build cache key names `go.mod`, `go.sum` and the UTC day: the first push of a day
 writes it and later ones build nothing, because the repository holds 10 GB of caches. The linter
 keeps its own cache, keyed the same way, saved by any run that finds no cache of that day and
@@ -223,7 +223,7 @@ fails when any of these differs. To upgrade one, change its release there first.
 These live on GitHub, not in the repository, so nothing here shows that they are in place. CI needs
 an administrator to set them:
 
-- In the branch protection of `master` and `v2`, require one status check, `ci-gate`, from GitHub
+- In the branch protection of `master`, require one status check, `ci-gate`, from GitHub
   Actions. Require it only once the branch holds `ci.yml`: before that nothing reports the check and
   every pull request waits for it.
 - Create the labels `ci:test`, `ci:integration`, `ci:e2e`, `ci:crash`, `ci:load`, `ci:specs`, and `ci:full`.
@@ -244,4 +244,4 @@ cd apps/strait && go test ./cmd/ciplan ./cmd/testtimings
 ```
 
 Workflows and actions refer to files of this repository as `$/path`, which zizmor asks for.
-actionlint does not read that form yet, so the script checks a copy that says `./`.
+actionlint does not read that form, so the script checks a copy that says `./`.

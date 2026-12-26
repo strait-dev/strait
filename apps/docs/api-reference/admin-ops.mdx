@@ -76,7 +76,7 @@ Removing a member ends their roles in every project of the organization.
 
 ## Pause Deliveries
 
-An operator can stop the webhook deliveries, the notifications and the log drains of every project, for example during an incident. What is due waits, uses none of its attempts, and is sent when the pause is lifted. A log drain is not turned off for the time it was paused. A request that is already on its way still arrives. 
+An operator can stop the webhook deliveries, the notifications and the log drains of every project, for example during an incident. What is due waits, uses none of its attempts, and is sent when the pause is lifted. A log drain is not turned off for the time it was paused. A request that is already on its way still arrives.
 
 ```bash
 curl -sS -X POST "$STRAIT_BASE_URL/v2/instance/deliveries/pause" \

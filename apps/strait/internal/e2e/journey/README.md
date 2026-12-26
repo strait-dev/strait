@@ -37,8 +37,7 @@ side by side.
   minute's fire and E2E-034 for the breaker's minute.
 - The management secret opens no debug bundle, so E2E-015 reads it with an API key of the project.
 - E2E-018 waits up to the count cache's 30 s for `GET /v2/usage/meters` to show the used runs: run admission does
-  not move that cache. The dashboard has no view of the limit yet (`apps/app/e2e/tests/usage/project-limits.spec.ts`
-  is a fixme).
+  not move that cache.
 
 ## Testing
 

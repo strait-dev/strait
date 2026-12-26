@@ -80,14 +80,14 @@ closes the open waits of the run in the statement of the move and writes its `wo
 timer (`LockWorkflowChildrenToCancel`) reads the children of the closed waits only, so a wait left open keeps its child
 running. The save that decides a race closes the waits of the lost branches and writes the same timer.
 
-## Where the design was wrong or not complete
+## Why these rules
 
-- **Rule 9 is new.** In design.md the client saves the winner and the losers stay open until then. After
+- **Rule 9.** If the client saves the winner, the losers stay open until then. After
   `select({approved: event X, timeout})` ends with the timeout, an event X that arrives before the winner is saved is
   taken by the losing wait. A later `waitForEvent(X)` then never gets it.
-- **"Started" was the first claim.** An event that arrives after the trigger, while the run stands in the queue, was then
-  ignored (founder decision 6 and WFL-084), and the run could wait for ever. Section 8 of design.md now counts from
-  `runs.created_at`, and so does the model (`FromCreate`). `WorkflowWaitBrokenFromClaim.cfg` shows the old rule fail.
+- **A run takes events from `runs.created_at` on** (`FromCreate`, WFL-084), and not from its first claim. Else an event
+  that arrives while the run stands in the queue is ignored, and the run could wait for ever
+  (`WorkflowWaitBrokenFromClaim.cfg`).
 - **Events are deleted after 7 to 30 days**, and a run may sleep for 30 days before it opens its wait. An event that
   an open run may still take must not be deleted, or the promise needs an end date in the docs.
 - **One statement for a save** holds for plain steps only. Opening an event wait needs three.
@@ -174,7 +174,7 @@ scripts/check-specs.sh workflowwait
 
 ## Child runs at the run quota
 
-Decision of the founder (2026-12-15). `StartKid` starts the child only when the project has room under its run
+`StartKid` starts the child only when the project has room under its run
 quota: the timer batch takes the admission locks of its projects first (`store.LockProjectsAdmission`), and
 `store.Queries.StartWorkflowChild` asks `runs.Admission.AdmitChild` before it inserts. At the quota it arms the
 `workflow_invoke` timer again (`workflowChildRetryAt`: 1 s doubling to 60 s, never past the invoke's timeout) and

@@ -154,5 +154,5 @@ A single pipeline can include several approval steps at different stages:
 - [Durable Pipelines](/concepts/durable-pipelines): how a pipeline can wait on an approval for hours or days without losing progress.
 - [Undo](/concepts/compensating-transactions): undo earlier steps after a rejected approval failed the pipeline.
 - [Pipeline Simulator](/concepts/pipeline-simulator): preview where an approval gate falls in the step order before triggering a real run.
-- [Pipeline Debugger](/concepts/pipeline-debugger): inspect a pipeline run to see when a step entered `waiting_for_approval` and how long it waited.
+- [Pipeline Debugger](/concepts/pipeline-debugger): inspect a pipeline run to see when an approval step began to wait and how long it waited.
 - [Pipeline Test Suites](/concepts/pipeline-test-suites): check approval gate behavior in CI before deploying pipeline changes.

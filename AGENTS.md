@@ -8,22 +8,21 @@ When instructions conflict, this order wins: (1) the direct user request, (2) th
 
 ## 1. What Strait is
 
-Strait is a job orchestration and workflow platform shipped as one Go binary (`apps/strait`,
-module `strait`, Go version in `go.mod`) in a Bun and Turbo monorepo. It runs three kinds of work: jobs,
-pipelines (a fixed graph of steps), and workflows (durable functions in the customer's own code). PostgreSQL is
+Strait is an open source durable execution engine shipped as one Go binary (`apps/strait`,
+module `strait`, Go version in `go.mod`) in a Bun and Turbo monorepo. It runs three kinds of work:
+workflows (durable functions in the customer's own code), jobs, and pipelines (a fixed graph of steps). PostgreSQL is
 the source of truth for run state, ownership, retries, saved steps and workers; a vendored and modified PgQue
 snapshot is the ready-event log, claimed without row locks; Redis carries pub/sub, SSE and
 caches. Strait never runs customer code: it POSTs to a customer HTTP endpoint or streams runs to
 a customer worker over gRPC. The binary runs in `api`, `engine`, `gateway`, or `all` mode. The dashboard is
 `apps/app`; the user docs (Mintlify) are `apps/docs`.
 
-## 2. Strait v2 plan
+## 2. Planned work
 
-Strait v2 work (any phase in `docs/v2/issues/14-phase-and-package-order.md`) starts from
-`docs/v2/map.md`, follows `docs/v2/playbook.md`, and proves each change against its rows in
-`docs/coverage/`. Where the v2 plan and this file disagree on a v2 change, the v2 ADRs win; this
-file describes the code as it is today and changes as each phase lands. `docs/` is a link to the
-plan repo: read it, never commit under it.
+Maintainers have a private plan repo, linked at `docs/`. Without that link, skip this section. With it,
+work named in the plan starts from `docs/v2/map.md` and follows `docs/v2/playbook.md`, and a change
+is proved against its rows in `docs/coverage/`. The plan says what comes next; this repository's docs say what
+the code does today. Read `docs/`, never commit under it.
 
 ## 3. Where to read
 
@@ -119,8 +118,8 @@ label is added, so add it when the branch is ready to merge: `ci:test` (unit und
 `ci:integration`, `ci:e2e`, `ci:crash` (200 kills), `ci:load`, `ci:specs` (TLA+ models), `ci:full` (all of them, with
 integration under the race detector, and fuzzing). A run starts at most 30 jobs, 7 for a push to a pull request: put
 new work in an existing job. Branch
-protection has to require only `ci-gate`, a GitHub setting the repository cannot show. A phase exit
-runs the `Crash` workflow by hand, which defaults to 1,000 kills, and `Chaos`. Details:
+protection has to require only `ci-gate`, a GitHub setting the repository cannot show. The long
+checks run by hand: the `Crash` workflow, which defaults to 1,000 kills, and `Chaos`. Details:
 `apps/strait/docs/contributing/ci.md`.
 
 Lefthook is mandatory (`lefthook install`). The hooks scan for secrets, format, and check commit

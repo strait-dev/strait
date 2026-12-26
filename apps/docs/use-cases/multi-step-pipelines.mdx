@@ -4,9 +4,9 @@ description: "Run ordered steps with dependencies, retries, waits, and recovery.
 icon: "diagram-project"
 ---
 
-Use pipelines when the work is more than one job.
+Use a pipeline when you have several jobs and want Strait to run them as a fixed graph.
 
-Examples include onboarding, order fulfillment, data pipelines, manual review flows, and processes that wait for approvals or external events.
+To write the steps as code in your own app, use a [workflow](/concepts/durable-workflows) instead.
 
 ## When a Pipeline Fits
 
@@ -18,7 +18,7 @@ Use a pipeline when you need:
 - Approval gates or event waits.
 - A run view that shows where the process is stuck.
 
-Use [job chaining](/concepts/job-chaining) for short linear sequences. Use pipelines when the process needs to be inspected and operated.
+Use [job chaining](/concepts/job-chaining) for short linear sequences.
 
 ## Basic Shape
 
@@ -39,4 +39,4 @@ Each step gets its own run history. Failed steps follow their retry policy.
 - [Pipelines](/concepts/pipelines)
 - [Event Triggers](/concepts/event-triggers)
 - [Pipeline Approvals](/guides/pipeline-approvals)
-- [Compare Strait and Workflow Engines](/compare/workflow-engines)
+- [Workflows](/concepts/durable-workflows)

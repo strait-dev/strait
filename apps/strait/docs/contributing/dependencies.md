@@ -31,8 +31,7 @@ file in its subpackages. To allow another module, name it in the script with the
 
 ## Staying current
 
-Go, every module in `go.mod` and every service image are upgraded by hand at the start of each
-phase of work.
+Go, every module in `go.mod` and every service image are upgraded by hand.
 
 ```bash
 cd apps/strait && make freshness

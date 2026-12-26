@@ -90,6 +90,8 @@ A [hidden dead letter](/concepts/runs#hidden-dead-letters) is in none of these l
 |---|---|
 | List runs | `GET /v2/runs` |
 | List dead-letter runs | `GET /v2/dead-letters` |
+| Delete a dead letter for good | `POST /v2/dead-letters/{run_id}/purge` |
+| Show a hidden dead letter again | `POST /v2/dead-letters/{run_id}/unhide` |
 | Bulk cancel, by `run_ids` or by a `filter` | `POST /v2/runs/bulk-cancel` |
 | Bulk replay | `POST /v2/runs/bulk-replay` |
 | Get run | `GET /v2/runs/{run_id}` |
@@ -106,6 +108,7 @@ A [hidden dead letter](/concepts/runs#hidden-dead-letters) is in none of these l
 | Download the payload | `GET /v2/runs/{run_id}/payload` |
 | Download the result | `GET /v2/runs/{run_id}/result` |
 | Set debug mode | `PATCH /v2/runs/{run_id}` |
+| Get the [debug bundle](/concepts/debug-bundles) | `GET /v2/runs/{run_id}/debug-bundle` |
 | List run lineage | `GET /v2/runs/{run_id}/lineage` |
 | Reset idempotency key | `DELETE /v2/runs/{run_id}/idempotency-key` |
 | Reschedule a job run | `POST /v2/runs/{run_id}/reschedule` |
@@ -120,7 +123,8 @@ A [hidden dead letter](/concepts/runs#hidden-dead-letters) is in none of these l
 | Read why steps ran or waited | `GET /v2/runs/{run_id}/step-decisions` |
 | Compare two pipeline runs | `GET /v2/runs/{run_id}/compare?with_run_id=` |
 | Undo a pipeline run | `GET /v2/runs/{run_id}/undo-plan`, `POST /v2/runs/{run_id}/undo` |
-| Skip or complete a step by hand | `POST /v2/runs/{run_id}/steps/{step_ref}/skip`, `.../force-complete` |
+| Skip a step by hand | `POST /v2/runs/{run_id}/steps/{step_ref}/skip` |
+| Complete a step by hand | `POST /v2/runs/{run_id}/steps/{step_ref}/force-complete` |
 | Export runs to a file | `GET /v2/runs/export` |
 
 A reschedule accepts what a trigger accepts. `scheduled_at` must not be in the past, or more than 30 days ahead. A new `payload` must match the `payload_schema` of the job version the run is on; without one, the run keeps its payload. Anything else answers `400`, and the run stays as it was.

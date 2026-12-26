@@ -25,7 +25,7 @@ adapters.
 
 ## Edges
 
-Imports no other internal package. Imported by `rest` and `cmd/strait`.
+Imports `telemetry`. Imported by `rest` and `cmd/strait`.
 
 ## Data
 

@@ -24,7 +24,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, ready_for_review, converted_to_draft, edited]
   push:
-    branches: [master, v2]
+    branches: [master]
   workflow_dispatch:
     inputs:
       suite:
@@ -212,7 +212,7 @@ jobs:
       mode: changed
       packages: ${{ fromJSON(needs.plan.outputs.plan).changed }}
 
-  # Pushes to master and v2 write the caches every other run restores.
+  # Pushes to master write the caches every other run restores.
 
   cache:
     needs: plan

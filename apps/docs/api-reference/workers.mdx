@@ -1,12 +1,10 @@
 ---
 title: "Workers API"
-description: "Common API and connection surfaces for private worker execution."
+description: "Create a job for private workers, and list, inspect and disconnect the workers of a project."
 icon: "server"
 ---
 
-Private workers connect to Strait over the worker plane and claim jobs from a queue.
-
-Most worker operations are handled by the CLI or SDK worker runtime. Use this page to understand the API resources around worker-mode jobs.
+A private worker is a process of yours that connects to Strait over gRPC and gets the runs of its queues. It connects with the SDK or the worker protocol. The REST API creates its jobs and shows which workers are connected.
 
 ## Prerequisites
 
@@ -35,7 +33,7 @@ import { createWorker } from "@strait/ts/worker";
 import { trainModel } from "./jobs";
 
 const worker = createWorker({ queues: ["ml"], slots: 10, jobs: [trainModel] });
-await worker.start();
+await worker.run();
 ```
 
 [Run Private Workers](/guides/private-workers) has the whole setup, and the [worker protocol](/reference/worker-protocol) the messages for a worker in another language.
@@ -51,21 +49,11 @@ await worker.start();
 
 `workers:read` is needed to read workers and their tasks, and `workers:write` to disconnect one. A worker itself connects with `workers:connect`. A worker keeps the name it gave itself, so `worker_id` has no prefix.
 
-## Common Surfaces
-
-| Surface | Purpose |
-|---|---|
-| `POST /v2/jobs` | Create a worker-mode job. |
-| `POST /v2/jobs/{job_id}/trigger` | Enqueue work for workers. |
-| gRPC worker stream | Long-lived worker connection. |
-| `worker.queue_name` | Routes jobs to a worker pool. |
-| `worker.concurrency` | Caps parallel work in one worker process. |
-
 ## Failure Cases
 
 | Problem | What to do |
 |---|---|
-| Job stays queued | Confirm worker queue matches job queue. |
+| Job stays queued | Confirm that a connected worker serves the `queue_name` of the job and lists its slug. |
 | Worker disconnects | Check gRPC URL, API key, and proxy idle timeouts. |
 | Worker receives no jobs | Confirm that the API key belongs to the project of the job, and check the queue name. |
 | Run retries after disconnect | Make the handler idempotent. |

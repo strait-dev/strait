@@ -12,9 +12,9 @@ else.
 | Action | Code |
 |---|---|
 | `Finish`, `Begin`, `Check`, `Commit` | the statement that ends the child (`RunMoveEffects`), through `end_awaited_child`: lock the parent's row, close the child's own wait, queue the parent when no wait is open |
-| `Forget` | the resume that never happens, which the code had while only the SDK handlers told the parent: a child that the executor, the worker plane or the reaper ended told nobody, and a process that died after the child's final commit did not tell either. No code has it now, because the statement that ends a child resumes its parent |
+| `Forget` | not in the code: a resume that never happens, because the process that ended the child told nobody or died first. It cannot happen, because the statement that ends a child resumes its parent |
 | `Send` | the event of a `wait-for-event` call being delivered (`store.ReceiveEvents`, then `store.MoveRuns`, in one batch of `TimerDriver`) |
-| `SendQueue` | the second transaction of a send in two steps, which no code does any more |
+| `SendQueue` | not in the code: the second transaction of a send in two steps |
 | `Lose` | a received wait that queued nobody: what the repair is a backstop for |
 | `Claim`, `WaitAgain` | the queued run is claimed and waits again, on another event or snoozed |
 | `SweepList` | `store.ListReceivedEventTriggersWithStaleSteps` |
@@ -46,8 +46,7 @@ The broken configurations remove one guard each:
 - `ChildResumeBrokenSplitSend.cfg` marks the wait and queues the run in two transactions. The
   repair queues it in between, and the send queues the next wait away.
 - `ChildResumeBrokenAnyStart.cfg` repairs a received wait on a run a later start left waiting.
-- `ChildResumeBrokenNoTell.cfg` lets a finished child never tell its parent, as when only the SDK
-  handlers did. The parent of an awaited child that ended another way stays waiting until its wait
+- `ChildResumeBrokenNoTell.cfg` lets a finished child never tell its parent. The parent of an awaited child that ended another way stays waiting until its wait
   times out. `ChildResume.cfg`, the code, has no such step: the child's end and the resume are one
   statement, so every path that ends a run resumes its parent.
 

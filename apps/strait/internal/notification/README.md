@@ -32,7 +32,7 @@ How rows are leased, the backoff schedule, payload shaping per channel, and the 
 
 ## Edges
 
-Imports `crashpoint`, `crypto`, `deadletter`, `domain`, `httputil`, `store` and `telemetry`. Imported
+Imports `crashpoint`, `crypto`, `deadletter`, `domain`, `httputil`, `publicid`, `store` and `telemetry`. Imported
 by `cmd/strait`, and by `internal/rest` for the checks of a channel.
 
 ## Data

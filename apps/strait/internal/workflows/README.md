@@ -32,8 +32,9 @@ Registration and trigger:
   returns the checked `Description`, or `CodeEndpointUnreachable` or `CodeDescribeSignatureInvalid` (502), or
   `CodeDescribeInvalid` (422) for an answer of another protocol, a bad code version, more workflows or jobs than a
   registration takes, or a schedule that is not valid or lacks the mark `domain.CodeSchedulePrefix`. The settings of a
-  job (`JobSettings`) are only read: the caller checks them as the job routes do. The answer is not signed: the caller trusts it as it trusts the address. A `RegisterReply`
-  entry reports `Changed` when a known code version was made current again or moved, which a sync calls updated.
+  job (`JobSettings`) are only read: the caller checks them as the job routes do. The answer is not signed: the
+  caller trusts it as it trusts the address. A `RegisterReply` entry reports `Changed` when a known code version
+  was made current again or moved, which a sync calls updated.
 - `Get(ctx, scope, workflowID, slug)` returns one workflow with its settings and current version, by id or slug as
   a trigger names it, or `CodeNotFound`. It carries no secret.
 - `Trigger(ctx, scope, req)` creates a queued run of the current version, by workflow id or slug. A repeated
@@ -41,16 +42,17 @@ Registration and trigger:
   schema of the version. `TriggerRequest.Admit` holds the project's limits first in the transaction that creates
   the run; the API sets it so a workflow run counts against the run quotas as a job run does.
 
-Both return an `*Error` with a code, an HTTP status and the field at fault: `CodeBadRequest`, `CodeForbidden`,
-`CodeNotFound`, `CodeConflict` (a disabled or archived workflow), `CodeURLNotAllowed`, `CodeTooLarge` and the
-protocol codes.
+Each returns an `*Error` with a code, an HTTP status and the field at fault. `CodeConflict` is a disabled or archived
+workflow.
 
 Controls:
 
 - `NewRunKind(RunKindConfig) (*RunKind, error)`: how `runs.Controls` cancels, pauses, resumes and replays workflow
   runs. A cancel first locks every run it may move (`TreeCanceler`), in whatever project, and releases the jobs that
-  wait for the canceled ones once it has committed (`DependentReleaser`). A replay starts from the beginning with the input, tags and priority of the run, under the run quotas, and names who asked for it (`Replays.ReplayFor` for a dead letter). A
-  cleanup run is not replayed (`runs.ErrNotSupportedByKind`): it would repeat the cleanups of its parent.
+  wait for the canceled ones once it has committed (`DependentReleaser`). A replay starts from the beginning with the
+  input, tags and priority of the run, under the run quotas, and names who asked for it (`Replays.ReplayFor` for a
+  dead letter). A cleanup run is not replayed (`runs.ErrNotSupportedByKind`): it would repeat the cleanups of its
+  parent.
 
 The call:
 
@@ -66,17 +68,13 @@ The call:
 - `ReadJournalPage(ctx, JournalReader, scope, runID, after)`: one page of the journal of a run for a reader that is not
   a call, in the wire form of `ReadSteps`. `internal/rest` serves it to an API key; the scope is the fence.
 - `NewStepRoutes(StepStore, tokenKey) *StepRoutes`: the HTTP handlers `Save` and `Read` of `POST` and
-  `GET /sdk/v1/runs/{runID}/steps`, which `api` mounts (`Server.SetWorkflowStepRoutes`). They check the protocol
+  `GET /v2/sdk/runs/{run_id}/steps`, which `rest` mounts (`Server.SetWorkflowStepRoutes`). They check the protocol
   header, read the caller from the bearer run token and refuse a token of another run.
 - `SignCallToken`, `ParseCallToken` and `CallToken.Caller()`: the run token of a call. It is a run token as every
   SDK route reads it, with the project, environment and step limit of the run, a flag for the call of a
   cleanup run, and the span of the call.
-- `NewCallRequest`, `ReadAnswer`, `ParseOutcome`, `ParseRefusal`: the signed call and its answer.
 - `LimitsCache`, over a `RunLimitsReader`: the steps of a run and the branches of a group that a project allows.
   Every call carries them, the token of the call holds the step limit, and `Saver.SetLimits` gives them to the saves.
-- `CheckLimits` and `Durations`: the depth and input limits, and the budget and timeout of a call.
-- `ProtocolError` and the `Code*` constants: the error document of the protocol and its HTTP status.
-
 ## Hides
 
 The order of the locks, how a registration finds what it already stored, the encryption of signing secrets, the
@@ -96,20 +94,19 @@ an outcome maps to a move of the run, and the count of calls that failed without
 
 ## Edges
 
-Imports `dispatch` (the guarded HTTP client), `store`, `domain`, `crypto`, `groupcommit`, `runs` and the worker protocol
-types. Imported by `cmd/strait` (wiring) and `internal/rest`, and through interfaces of their own by `worker`
+Imports `dispatch` (the guarded HTTP client), `dispatch/workertask`, `store`, `domain`, `crypto`, `groupcommit`, `runs`,
+`crashpoint`, `telemetry` and the worker protocol types. Imported by `cmd/strait` (wiring) and `internal/rest`, and through interfaces of their own by `worker`
 (`WorkflowCaller`) and `workers` (`StepSaver`). `internal/workers` registers the workflows a worker serves through
 the store directly, with the same definition checks from `internal/domain`.
 
 ## Data
 
-- `workflows`, `workflow_endpoints`, `workflow_versions` (the registration migration) through `store`, plus
+- `workflows`, `workflow_endpoints` and `workflow_versions` through `store`, plus
   `runs`, `trigger_keys`, `event_outbox` and `timers` for a run.
-- `workflow_run_steps` (the journal migration): one row per step of a run, keyed by `(run_id, step_key)`,
+- `workflow_run_steps`: one row per step of a run, keyed by `(run_id, step_key)`,
   partitioned by run id. Results are `json`, not `jsonb`, so a call gets the bytes the first save sent.
-- `run_attempts.saved_steps`, `pause_requested` and `waits_resolved` (the journal migration): what the next save
-  of a call learns, and whether a claim made progress.
-- Moves runs through the run state table of `store`.
+- `run_attempts.saved_steps`, `pause_requested` and `waits_resolved`: what the next save of a call learns, and
+  whether a claim made progress.
 
 ## How it works
 
@@ -127,6 +124,21 @@ the store directly, with the same definition checks from `internal/domain`.
    try of a `running` step changes a row. Each save gets the rows as they are.
 5. The answer of the call is an outcome or a refusal. `EndWorkflowCall` locks the run, and the decider picks the
    move from the outcome and the state under the lock (rules 3 to 5 of `specs/workflowcall`).
+
+### Calls that fail
+
+Only an empty call, one that failed and saved no step, counts toward the limit and raises the attempt. A call that
+saved goes on with the same attempt, and the count starts again (`EmptyCalls`).
+
+- A version with no retry policy gets `domain.DefaultWorkflowAttempts` (3) empty calls in a row, with exponential
+  delays. While the app cannot be reached it gets `domain.DefaultWorkflowUnreachedAttempts` (10): the last one is about
+  8.5 minutes after the first, so a restart or a deploy of the app that takes less ends no run. A policy of the
+  customer is always kept as it is.
+- "Cannot be reached" is `CallEnd.NotReached`: no connection, a name that does not resolve, a broken connection, or a
+  502 or 503 of a proxy with no app behind it (`proxyFoundNoApp`). A 500, a 504 and a call that timed out after it
+  connected are not.
+- A run past the limit ends `dead_letter`, and so does one whose code ends it with an error. A typed error of the
+  customer with `retry` false ends it `failed` with `non_retryable` instead (`endFailed`).
 
 ## Invariants and gotchas
 
@@ -164,8 +176,6 @@ the store directly, with the same definition checks from `internal/domain`.
 - A run keeps its version: a new code version changes only the runs triggered after it.
 - A refused registration or trigger writes nothing: no run, no outbox row, no key.
 - A project the scope does not reach answers not found, never forbidden.
-- Payloads above the inline value limit are refused with `CodeTooLarge`; large values are not wired to workflow
-  runs.
 - An expired run keeps its idempotency key past the window, as a job run does.
 - A save is taken only from the claim that made the call, with the token of that run, inside its project and
   environment. The statement is the fence: the token only names who asks.
@@ -191,7 +201,6 @@ the store directly, with the same definition checks from `internal/domain`.
   is refused (`run_sql.go`, `run_attempt_close`). Ending the run closes the attempt in the same statement.
 - A refusal of one save is an answer of that save, never an error of the statement, so one bad save does not fail
   the group (`specs/groupcommit`, rule 1). If the group's statement fails, each caller saves alone.
-- Only a call that saved nothing counts toward `max_attempts`. A call that saved goes on with the same attempt.
 - A worker-mode call that no connected worker takes is the version-gone rule of the protocol when no live worker
   of the run's code version has been seen for a minute (`versionGoneAfter`) and a live worker serves another
   version of the workflow for as long: the run moves to that version (the current one first), or is paused with
@@ -205,30 +214,26 @@ the store directly, with the same definition checks from `internal/domain`.
   not own, of another project, or with another size or hash saves nothing and is refused `value_missing`; a
   reference over 10 MiB is refused `too_large`. A replay gets the reference in its journal and the client reads the
   value through the value routes.
-- An input over the inline limit goes to object storage (WFL-006). A trigger with one is read, checked
+- An input over the inline limit goes to object storage. A trigger with one is read, checked
   (`PrepareLargeTrigger`: the workflow, its state, the input schema, then the idempotency key) and its input uploaded
   as a value of the run it is about to create, before the request begins its transaction
-  (`api.serveLargeWorkflowTrigger`). A repeat whose key already answers with a run returns that run and uploads
+  (`serveLargeWorkflowTrigger` in `internal/rest`). A repeat whose key already answers with a run returns that run and uploads
   nothing, as a job trigger does; a repeat that loses the key to a concurrent trigger after its upload leaves the
   value without an owner, and the sweep deletes it. The transaction of the trigger makes the run the owner
   (`store.attachWorkflowPayload`). The call carries `input_ref`, which the client reads from the value routes. The
   input of an invoke may be an `input_ref` the parent uploaded: the opening makes the parent the owner, all or none,
   before the wait is written (`value_missing` otherwise), and the start of the child makes the child an owner too, so
-  the value stays however late the child starts
-  (`specs/bigvalue`, invariant InvokeInputHasItsObject). A cleanup run owns the input of its parent as well (migration
-  000117). Over 10 MiB, or over 256 KiB on a server without object storage, the trigger answers `too_large`.
+  the value stays however late the child starts (`specs/bigvalue`, invariant InvokeInputHasItsObject). A cleanup run
+  owns the input of its parent as well. Over 10 MiB, or over 256 KiB on a server without object storage, the trigger answers `too_large`.
 - A run without an idempotency key is called with its public id as its key, the same in every call; its cleanup run
   takes the same key.
 
 ## Testing
 
-Unit tests use a store with no database for the refusals, and cover the checks, the outcomes, the decider, the
-retry policy, the call token and the signed call against `protocol/workflow/v1/testdata/vectors/signatures.json`.
-Integration tests (tag integration) start a database per test and prove the WFL rows of the coverage:
-registration, pinning, keys, disabled workflows, other projects and the start window, and in
-`internal/store/workflow_journal_integration_test.go` the save statement, the tenant fence, the claim raise on
-waiting and the close of the attempt, and in `internal/queue/pgque_workflow_integration_test.go` the ready event
-and the claim. Each records its runs with `internal/testutil/tracelog/wftrace` and checks them with
+Unit tests use a store with no database, and check the signed call against
+`protocol/workflow/v1/testdata/vectors/signatures.json`. Integration tests (tag integration) start a database per test;
+those of the save statement are in `internal/store` and those of the ready event and the claim in `internal/queue`. The
+scenario ID prefix is `WFL`. Each records its runs with `internal/testutil/tracelog/wftrace` and checks them with
 `everystate conform` (against `specs/workflowcall`, and a deploy under a run against `specs/workflowversion`),
 which runs when everystate is installed.
 

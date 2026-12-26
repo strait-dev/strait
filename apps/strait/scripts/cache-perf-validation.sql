@@ -1,6 +1,6 @@
 -- Cache-overhaul perf validation.
 --
--- Run this before and after enabling the cache overhaul against the same load
+-- Run this before and after changing the cache against the same load
 -- profile. For a clean window:
 --
 --   SELECT pg_stat_statements_reset();

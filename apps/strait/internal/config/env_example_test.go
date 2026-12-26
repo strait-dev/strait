@@ -11,9 +11,7 @@ import (
 )
 
 // docOnlyEnvNames are documented in the env table but are not Config fields.
-var docOnlyEnvNames = map[string]string{
-	"CACHE_STATUS_READMODEL_TTL": "read by nothing since the cache of run states is gone; its row goes with the next change of the page",
-}
+var docOnlyEnvNames = map[string]string{}
 
 // exampleOnlyEnvNames are in .env.example for the dashboard and tooling in the
 // same repository, not for the Go server.

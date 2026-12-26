@@ -43,7 +43,7 @@ scenario and round to the next. Figures are medians of the rounds.
 | `topology.go` | Which processes a server is made of, and what an older binary calls their modes. |
 | `machine.go` | The machine the server, Postgres and Redis run on: this one, or another over ssh. |
 | `health.go`, `health-thresholds.json` | The queue health sampler, how a rise is judged, and the limits. |
-| `sequin.go` | A stub of the change data capture service that the pre-v2 baseline needs at start. It reports healthy and returns nothing, so its cost is in neither binary. |
+| `sequin.go` | A stub of a service that a 1.x build needs at start. It reports healthy and returns nothing, so its cost is in neither binary. |
 | `report.go`, `capacity_report.go`, `stats.go` | Results to markdown and JSON. |
 | `ledger/` | Recorded runs and what to trust in each: [ledger/README.md](ledger/README.md). |
 
@@ -56,17 +56,17 @@ each other.
 given rounds and renders the report:
 
 ```bash
-test/loadtest/sysbench/compare.sh -s a-http-fast-300-pool200 -r 2 master=master v2-old=950e5aa80 v2-new=v2-local
+test/loadtest/sysbench/compare.sh -s a-http-fast-300-pool200 -r 2 base=v2.0.0 new=HEAD
 ```
 
-The label `master` is the baseline the report compares against; with none, the first label in
+A build labeled `master` is the baseline the report compares against; with none, the first label in
 alphabetical order is. Output goes under `.strait/bench` (gitignored). To drive the command by
 hand:
 
 ```bash
 go build -o .strait/bench/sysbench ./test/loadtest/sysbench
 .strait/bench/sysbench -list                     # scenarios and capacity areas
-.strait/bench/sysbench -bin master=.strait/bench/strait-master -bin v2=.strait/bench/strait-v2 \
+.strait/bench/sysbench -bin base=.strait/bench/strait-base -bin new=.strait/bench/strait-new \
   -scenarios a-http-fast-300,c-chain -rounds 2 -out .strait/bench/results
 .strait/bench/sysbench -report -out .strait/bench/results > report.md
 ```
@@ -118,7 +118,7 @@ smallest latency it can tell apart. Results of such a run have `generator_apart`
 stretches the 12 second step. This is 30 minutes at 300 triggers a second:
 
 ```bash
-.strait/bench/sysbench -capacity -bin v2-final=.strait/bench/strait-v2 -areas 01-http-runs -configs default \
+.strait/bench/sysbench -capacity -bin v2-final=.strait/bench/strait-new -areas 01-http-runs -configs default \
   -loads 300 -scale-duration 150 -topology api=1,engine=3,gateway=1 -out .strait/bench/soak
 ```
 
@@ -141,8 +141,8 @@ SYSBENCH_FSYNC=on .strait/bench/sysbench -bin base=.strait/bench/strait-base -bi
   -scenarios g-paths-100,g-paths -rounds 5 -database-delay 3ms -out .strait/bench/paths
 ```
 
-**Run the capacity matrix.** `capacity.sh` builds four refs (`master`, `v2-before`, `v2-evening`,
-`v2-final`), runs every area as a step load on each, and writes `docs/perf/capacity.md` and
+**Run the capacity matrix.** `capacity.sh` builds four refs under four fixed labels (`master`, `v2-before`, `v2-evening`,
+`v2-final`; the last is the build under test), runs every area as a step load on each, and writes `docs/perf/capacity.md` and
 `capacity.json`:
 
 ```bash
@@ -211,8 +211,8 @@ where the area has a tuned row). The offered load rises one step at a time, each
 - **Rounds and noise:** a figure is the median of the rounds with the lowest to the highest in
   brackets. A column is noisy when its rounds' maximum load differs by more than 2x, or the p99 of
   the latency the area is about by more than 2x and 10 ms.
-- **Stage latencies:** on v2 a start is split at the stamps the database keeps, into trigger to
-  queued, queued to claimed and claimed to endpoint; master has no such stamps, so those rows are
+- **Stage latencies:** a start is split at the stamps the database keeps, into trigger to
+  queued, queued to claimed and claimed to endpoint. A 1.x build has no such stamps, so those rows are
   empty for it.
 
 The numbers themselves live in [docs/perf/capacity.md](../../../docs/perf/capacity.md) and

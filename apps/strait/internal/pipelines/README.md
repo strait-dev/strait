@@ -1,7 +1,7 @@
 # pipelines
 
 This module runs pipelines: it starts a pipeline run, advances it when a step ends, fires the time-based
-waits of runs and pipeline runs, and releases job runs that wait for another job. The `api` module calls it
+waits of runs and pipeline runs, and releases job runs that wait for another job. The `rest` module calls it
 to trigger and steer pipeline runs; `cmd/strait` wires it to the worker, the scheduler and the API. A step
 transition is one transaction, and the durable state of every wait is a row in `timers`, so a process that
 dies between two statements loses nothing a timer or a sweep cannot finish.
@@ -17,7 +17,7 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   `ReconcilePipelineRun` repairs a run that stopped moving.
   `ReceiveEvents` resumes the waits of many steps for one event send.
 - The step graph (`dag.go`) is the one reader of `depends_on` order: `ValidateDAG` checks a definition
-  with `domain.CheckStepGraph`, which `api` and `bundle` use too, `PlanOrder` lists the refs as the engine starts them one
+  with `domain.CheckStepGraph`, which `rest` and `bundle` use too, `PlanOrder` lists the refs as the engine starts them one
   at a time (smallest ready ref first), `DependencyOrder` orders positions and ignores unknown dependencies,
   and `Roots` and `Adjacency` describe the shape. The undo does not use `PlanOrder`: it runs the
   definition's own order backwards when every dependency is listed first, and a breadth-first order otherwise.
@@ -120,8 +120,8 @@ definition cache, the order locks are taken in, the retry backoff, and the timer
 
 ## Edges
 
-Imports `cache`, `crashpoint`, `domain`, `fanout`, `queue`, `runs`, `store` and `telemetry`. Imported by `api`
-and `cmd/strait`; the scheduler's reaper and repair loops call it through narrow interfaces.
+Imports `approvals`, `cache`, `crashpoint`, `dispatch`, `domain`, `publicid`, `queue`, `runs`, `store` and `telemetry`.
+Imported by `rest` and `cmd/strait`; the scheduler's reaper and repair loops call it through narrow interfaces.
 
 ## Data
 
@@ -232,7 +232,7 @@ statements. A value that was uploaded for a transition that did not commit has n
 A transition that rolls back outside the driver records a `step_advance` timer for its step (`retry.go`). A
 timer that fails waits 1 s, doubling to 5 min (`retryBase`, `retryCap`). When the tenth retry fails
 (`maxRetries`) the row moves to `pipeline_dead_letters`, counts in `strait_pipeline_dead_letters_total`, and
-stays until `POST /v1/pipeline-dead-letters/{id}/replay` makes it a due timer again. A project over its
+stays until `POST /v2/pipeline-dead-letters/{pipeline_dead_letter_id}/replay` makes it a due timer again. A project over its
 enqueue rate limit waits without using a retry. A timer's effect and the transition it causes share a
 transaction, so a sleep or run timeout whose pipeline cannot advance is retried with it and ends as a dead
 letter with its effect not applied; the replay applies both.
@@ -304,25 +304,14 @@ are applied to that copy.
 
 ### Failure modes and recovery
 
-- A process killed mid-transition leaves the step `running`; the `step_advance` timer or the repair sweep
-  finishes it.
 - A transition that cannot succeed (a deleted job, a corrupt definition) retries ten times and becomes a
   pipeline dead letter that an operator replays.
 - A timer leader that dies or loses its session lease is replaced by another process; `specs/leader-failover`
   and `specs/lock-sessions` model the lease and the pool.
-- A stalled pipeline run (no step moving) is logged, reconciled or failed by the scheduler after `WF_STALL_THRESHOLD`, as `WF_STALL_ACTION` says.
+- A stalled pipeline run (no step moving) is logged, reconciled (the default) or failed by the scheduler after
+  `WF_STALL_THRESHOLD` (15 min), as `WF_STALL_ACTION` says.
 
-### Tuning
-
-| Variable | Default | Effect |
-|---|---|---|
-| `WF_STALL_THRESHOLD` | 15 m | Age after which a pipeline run that stopped moving is acted on. |
-| `WF_STALL_ACTION` | `reconcile` | What the scheduler does to a stalled run: `log_only`, `reconcile` or `fail_pipeline`. |
-
-The group size (64), the waits woken in a batch (500), the timer batch (500), the retry bounds and `StepAdvanceGrace`
-are constants. The most steps one pipeline may have is the `pipeline_steps` usage limit. Handoff latency and
-cost per step are in [pipeline handoff](../../docs/perf/pipeline-handoff.md) and the capacity matrix; they are
-not copied here.
+The most steps one pipeline may have is the `pipeline_steps` usage limit.
 
 ## Testing
 
@@ -336,10 +325,5 @@ kills processes at `crashpoint.PipelineAfterEventsReceived` and around step tran
 ## Changing it
 
 A change to what a transition writes, or when, changes `specs/steptransition` with it. A change to the
-`StepCallback` methods changes the `api` interface and `cmd/strait`. A new timer kind needs its effect in the
+`StepCallback` methods changes the interface in `rest` and `cmd/strait`. A new timer kind needs its effect in the
 driver, its place in the model, and its row in the docs.
-
-What not to do: do not advance a run without its row lock; do not write a step or run row from a loop that
-holds no scope for its project; do not open a second connection inside a transition; do not enqueue a step's
-runs without a lease topped up before the transaction begins; and do not fail a whole group for one member's
-error.

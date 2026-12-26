@@ -1,7 +1,7 @@
 ## How to read this run
 
-- Four columns, one session, one box. A is master `ac094a3c8`, B is v2 before the P3 work
-  `950e5aa80`, C is v2 at the previous matrix `f35d1942b`, and D is v2 now, `731614ee2`. All four
+- Four columns, one session, one box. A is `master` at `ac094a3c8`, B is `v2-before`
+  at `950e5aa80`, C is `v2-evening` at `f35d1942b`, and D is `v2-final` at `731614ee2`. The names are labels of builds. All four
   were built from their commits and measured back to back on the same 4 vCPU, 8 GB sandbox, with
   Postgres and Redis in Docker on the same host, the load generator and the customer endpoint on
   the same four cores. Read every figure as relative to the other columns.
@@ -34,9 +34,9 @@
 - Every cell is valid: the customer endpoint never fails, and no cell had an endpoint circuit
   open.
 
-## Did v2 get better
+## D against the earlier builds
 
-Yes. D against the earlier columns, from the summary table:
+D is better. D against the earlier columns, from the summary table:
 
 - D against A (master): better in 15 of 16 areas, worse in none, log drains not measured. At
   least nine are a gap of 2x or more: the chain of 50 (8 against 4), fan-out (4 against 2), the
@@ -45,7 +45,7 @@ Yes. D against the earlier columns, from the summary table:
   SSE streams (10,000 against 0). A zero is a master that missed the objective at its first
   rung. Worker runs are better too. HTTP runs and tenants are a tie at 500 a second, and
   D wins the tie on start p99 (40 ms against 55 ms for HTTP runs, noisy).
-- D against B (the v2 before the P3 work): better in 13, worse in 2. The two are a webhook start
+- D against B: better in 13, worse in 2. The two are a webhook start
   p99 of 66 ms against 58 ms at the same maximum, and 1,000 SSE streams at a stream p99 of 54 ms
   against 20 ms, both one round or inside the noise.
 - D against C (the previous matrix): better in 14, worse in 1. The worse one is API reads, 800 a
@@ -63,7 +63,7 @@ the limit, not the code.
 
 ## How much can it handle
 
-This is what D, the current build, held on one 4 vCPU, 8 GB box with Postgres, Redis, the load
+This is what D held on one 4 vCPU, 8 GB box with Postgres, Redis, the load
 generator and the customer endpoint all on the same four cores, with default settings. Medians of
 three rounds with the range, unless it says one round. "Held" means the p99 stayed under a second,
 no errors, at most 1% shed, and everything that was accepted finished. A bigger box, Postgres on
@@ -114,7 +114,7 @@ also on master, API reads also on C), sampling the busiest step that held. The r
 the box; the figures that matter are quoted here.
 
 1. The fixed cost under light load: attributed and mostly removed; the long tail is open. At 50
-   runs a second v2 took 31 statements and 34 commits per HTTP run where master took 31 and 12.
+   runs a second D took 31 statements and 34 commits per HTTP run where master took 31 and 12.
    The attribution pass (`z-idle` at no load and `a-http-fast-50`, with `SYSBENCH_PG_LOG_DIR` and
    `ledger/txsources.py`, which groups the Postgres log into transactions by source) found:
 
@@ -156,7 +156,7 @@ the box; the figures that matter are quoted here.
    the commits (57% of a core against 60% at 50 runs a second): the commits that went were
    cheap ones, and the CPU is in the statements, 28 a run against master's 31 but heavier ones
    (`INSERT INTO runs`, `run_timeline_counts`, see item 2). At 500 runs a second the box is past
-   its maximum for both v2 builds (the start p99 is the backlog, 0.2 to 16 s); completed runs a
+   its maximum for the builds before and after (the start p99 is the backlog, 0.2 to 16 s); completed runs a
    second did not fall (470 against 454). The chain's handoff p99 is unchanged (990 against 995
    ms), and the start p99 at 100 runs a second is within noise (25.1 against 21.7).
 
@@ -186,8 +186,8 @@ the box; the figures that matter are quoted here.
    project: 186 readings behind another insert of the same row, 55 and 12 behind the insert into
    `runs`, 26 and 14 behind other sessions. The statement costs 2.28 ms per run at 0.27 calls per
    run, the largest in that area. The diamond breaks at 100 runs a second with 2.6% shed and a
-   handoff p99 of 805 ms. Master has the same row: its HTTP runs show 31 readings on it. Perf 3
-   added rate-limit leases and the row is still one per project, so a pipeline that creates a
+   handoff p99 of 805 ms. Master has the same row: its HTTP runs show 31 readings on it. A process
+   takes leases of the limit, and the row is still one per project, so a pipeline that creates a
    step run per node still updates it per node.
 4. The wait for a claim. At saturation the start latency is the queue wait: at 800 HTTP runs a
    second the p99 start is 231 ms and 227 of it is queued to claimed (trigger to queued 7 ms,
@@ -307,7 +307,7 @@ delay and with 3 ms to PostgreSQL. A figure is the median of the rounds. Nothing
 
 ### Grouping single triggers does not pay
 
-`single` is the code today. `group` collects the triggers of a project for 2 ms, at most 64, and commits
+`single` is the code. `group` collects the triggers of a project for 2 ms, at most 64, and commits
 them in one transaction before it answers any. `no request tx` has no grouping: the trigger is one
 statement that commits by itself.
 
@@ -363,7 +363,7 @@ pool is safe from this (`enable_seqscan=off`), the API and trigger pools are not
 
 ## Split processes, ticks, pools and a long run
 
-Measured on commit `7a73570ca` for ticket P4-20, on default sandboxes of 4 vCPU and 8 GB. Nothing was
+Measured on commit `7a73570ca`, on default sandboxes of 4 vCPU and 8 GB. Nothing was
 measured at 16 vCPU. Unless a line says otherwise the server, Postgres and Redis had one sandbox and the
 load generator and the customer endpoint another on the same host, 0.5 to 0.8 ms away over a private link
 (`-server-host`). Postgres ran with fsync off. Rounds are paired: the shapes or settings took turns, and a
@@ -419,7 +419,7 @@ Worker runs over 100 streams, four rounds of 18 seconds:
 | 800 | e2 | 22, 250 | 280 (85 to 840) | 12.5 / 5.3 | 1.34 / 2.41 | 77% |
 | 800 | e3 | 23, 286 | 324 (176 to 430) | 13.2 / 5.8 | 1.37 / 2.70 | 84% |
 
-What follows from it (ADR 0011 of the v2 plan holds the decisions):
+What follows from it:
 
 - One `engine` beside an `api` and a `gateway` costs what `all` costs for HTTP runs. In worker mode it
   costs about 1.6 statements and 1.5 commits more a run, because the task reaches the gateway through a
@@ -511,7 +511,7 @@ in `all`. Two causes, neither of them the split itself:
   and met the limit first. Watched ten times a second, runs queued while Postgres sat idle, until the next
   step of the limit came.
 
-The default start is now the maximum, 100. One engine, one gateway, rounds in turn:
+The default start is the maximum of the limit, for this reason. One engine, one gateway, rounds in turn:
 
 | Load | | Start at 25 | Claims of 100 runs, not 50 | Start at 100 | Start and maximum at 200 |
 |---|---|---|---|---|---|
@@ -523,14 +523,14 @@ The default start is now the maximum, 100. One engine, one gateway, rounds in tu
 
 Claims of 100 runs had three worker rounds. Their HTTP and 3 ms figures were paired with rounds of their
 own at 50, which gave 176 ms (108 to 248) and 1,720 ms (1,645 to 2,001). That is no clear gain without the
-delay and none with it, so `MAX_DEQUEUE_BATCH_SIZE` stays 50.
+delay and none with it.
 
 In `all` a start at 100 took the HTTP start p99 at 1,200 a second from 62 to 45 ms. CPU, memory, statements
 and commits a run were level or lower. With a distant database 100 slots are still few: a run holds one for
 about 0.1 s there, so one engine stops near 900 runs a second while its CPU and its connections are free.
-Raise `ADAPTIVE_CONCURRENCY_MAX` there. At the time the default maximum stayed at 100, because it is
-also the most calls one process makes at once to the services of customers. It is 300 now, with claims of up to 100
-runs, and the start is still the maximum. The runs of connected workers no longer count: they have slots of their own.
+Raise `ADAPTIVE_CONCURRENCY_MAX` there. It is also the most calls one process makes at once to the services of
+customers. The default is 300, with claims of up to 100 runs, from the table below. The runs of connected workers do not
+count: they have slots of their own.
 
 Endpoint of 100 to 200 ms, a backlog of 12,000 HTTP runs (6,000 at 100 slots), one executor on a box of 4 CPUs with
 Postgres (fsync on, 24 connections) and the endpoint on it, two rounds in opposite order:
@@ -682,6 +682,6 @@ finished. 0.04% of its triggers were refused.
 `test/loadtest/sysbench/capacity.sh -r 3 -1 <areas>` builds the four refs, runs the matrix and
 rewrites `capacity.md` and `capacity.json` next to this file. This file is written by hand and is
 appended to the generated report; it is not regenerated. With no refs it measures `ac094a3c8`,
-`950e5aa80`, `f35d1942b` and the head of v2-local. `-a 01-http-runs -c default` reruns one area and
+`950e5aa80`, `f35d1942b` and the ref `v2-local`; pass four refs to measure others. `-a 01-http-runs -c default` reruns one area and
 leaves the other cells in place. Plan on about 65 minutes a round for every area on every column
 on 4 vCPU and 8 GB, and nothing else on the box while it runs.

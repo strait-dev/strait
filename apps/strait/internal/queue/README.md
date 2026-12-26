@@ -4,8 +4,6 @@ The ready path of a run: inserting a run with its ready event, and claiming runs
 also owns enqueue backpressure (the per-project token bucket and the leases cut from it), the
 parking of runs that cannot start, and the wake listener that tells an executor to look. PostgreSQL
 holds the run; PgQue's ready-event log only says "this run, at this generation, is ready", and a claim moves the run to `running` in the same statement that reads it.
-The API, the worker, the scheduler, the pipeline engine and `cmd/strait` call it.
-
 ## Interface
 
 `NewPgQueQueue(db, runWriter, PgQueConfig)` returns the one `Queue`.
@@ -34,8 +32,7 @@ The API, the worker, the scheduler, the pipeline engine and `cmd/strait` call it
   gets its event on the worker route of its workflow and queue, which `DequeueNForWorkerQueues` claims.
   `runDefinition` (`pgque_claim.go`) reads the limits of a run from its job or its workflow, so the
   `max_concurrency` and `max_concurrency_per_key` of a workflow park and release its runs on the path of a
-  job's (`queue_release_parked` and `release_parked_on_slot_free` read both, migration
-  `000113_worker_workflow_routes`). A workflow has no pause or disabled flag here. `WorkflowQueued` is the
+  job's (`queue_release_parked` and `release_parked_on_slot_free` read both). A workflow has no pause or disabled flag here. `WorkflowQueued` is the
   announcer the store gets for the runs a resume or a release of held runs queues: it sends under
   `DeferRouteSetup`, and the store rolls back, calls its `PrepareRoutes` and runs the transaction again.
 - **Claim:** `Dequeue`, `DequeueN`, `DequeueNByProject`, `DequeueNForWorkerQueues`. A returned run is
@@ -69,7 +66,7 @@ statement, and how a route is set up.
 
 ## Edges
 
-Imports `store`, `domain`, `dbscan`, `usage`, `wake` and `crashpoint`. Imported by `rest`, `worker`,
+Imports `store`, `domain`, `dbscan`, `crypto`, `usage`, `wake` and `crashpoint`. Imported by `rest`, `worker`,
 `scheduler`, `pipelines`, `telemetry`, `testutil` and `cmd/strait`.
 
 ## Data
@@ -95,9 +92,7 @@ vendored SQL installed by migration `000001_extensions_pgque`; Strait's own func
 2. **Tick.** A tick turns the events committed since the last tick into one batch. `RunTicker` runs on
    one engine at a time, the holder of the `queue_ticker` lock (`cmd/strait/ticker.go`), and ticks
    every `QUEUE_PGQUE_TICK_INTERVAL` (50 ms) while its runs make ticks and backs off to
-   `QUEUE_PGQUE_TICK_IDLE_INTERVAL` (1 s) when they do not. The ticker sends no notification
-   (the vendored PgQue baseline, `000001`): nothing listens on `pgque_<queue>`, and a notification wakes every
-   listening backend of the database. A claim also forces a tick so that what committed is
+   `QUEUE_PGQUE_TICK_IDLE_INTERVAL` (1 s) when they do not. A claim also forces a tick so that what committed is
    visible: at most one per `ForcedTickGap` (10 ms) for a route, and a claim that comes sooner waits out
    the rest of the gap instead of skipping the tick. It forces none when ticks are still unread, when
    another claim's tick began after it did, or when it already holds runs. So no claim waits for the
@@ -183,9 +178,7 @@ never admits more than the bucket kept:
   the lease only when the lease holds all of it. What a process holds ahead of its transactions is bounded by
   an eighth of the bucket and 128 tokens (`maxPreparedLease`): idle lease tokens are out of the bucket and no
   other process can spend them. It is best effort, and the enqueue that needs a token asks the bucket itself
-  and is throttled there. Measured on the diamond pipeline at 50 to 75 a second, this took the batch
-  takes inside a transaction (up to 84 tokens, which locked the row until the commit) from 75 of 363 bucket
-  statements to none.
+  and is throttled there.
 - The runs a transition creates together (`EnqueueThrottledBatchInTx`, `EnqueueAcceptedBatchInTx`) are
   admitted by `consumeForRuns`: from the tokens the transaction's own refill left, then from the process
   lease when it holds all of the batch, and only then from the bucket row. A batch is never split between
@@ -201,15 +194,14 @@ never admits more than the bucket kept:
 
 ### Parked runs
 
-`run_parked` (migration `000025_parked_runs`) holds runs a job has no room for. `queue_release_parked`
+`run_parked` holds runs a job has no room for. `queue_release_parked`
 is called by a trigger on `run_slots` (a slot was freed) and one on `jobs` (resumed, enabled, or a limit
 raised or removed), so it runs in the transaction that made the room, and by `ReleaseParkedRuns` as the
-safety net. A run its endpoint's gate refused is parked with `run_parked.gate` set (migration
-`000028_gated_runs`, `pgque_gate.go`); `ParkBehindGate` moves it to `queued` and parks it in one
+safety net. A run its endpoint's gate refused is parked with `run_parked.gate` set (`pgque_gate.go`); `ParkBehindGate` moves it to `queued` and parks it in one
 transaction, freed slots do not release it, and `ReleaseGatedRuns` releases one probe or clears the gate.
 A release reads the first 1,000 parked runs of the job and the next ones of the freed keys. When those 1,000 do
 not fill the room, the same statement steps through every key that waits, one index read for each, and takes the
-next runs of those with room (migration `000126_release_parked_per_key`). It does so under the job's park lock, so
+next runs of those with room. It does so under the job's park lock, so
 its cost grows with the number of waiting keys and not with the backlog.
 Models: `specs/returnbatch`, `specs/parked-keys`, `specs/gatepark`, and the rules in `docs/architecture/run-lifecycle.md`.
 
@@ -258,7 +250,7 @@ Models: `specs/returnbatch`, `specs/parked-keys`, `specs/gatepark`, and the rule
   engine dies, and for up to 21 s when its network goes silent. Returned events wait that long for their
   redelivery. `HealthSampler` reports the time since the last tick as `strait_queue_pgque_tick_lag_seconds`:
   an idle queue is ticked once a minute, and `StraitQueueTickLagHigh` fires past two minutes.
-- **A forced tick is one statement.** `queue_force_tick` (migration 000061) runs PgQue's forced tick
+- **A forced tick is one statement.** `queue_force_tick` runs PgQue's forced tick
   and the ticker together with its caller's rights, so the application role needs no new grant.
 - **The lag read after a full batch is throttled.** It feeds only a gauge, so it runs at most once a
   second (`pgQueLagProbeInterval`). The read after an empty batch decides whether to receive again and
@@ -327,11 +319,9 @@ Models: `specs/returnbatch`, `specs/parked-keys`, `specs/gatepark`, and the rule
 | `QUEUE_WAKE_POLL_GAP_MAX` | 40 ms | How wide the gap may grow while polls claim many runs. |
 | `QUEUE_PGQUE_MAINTENANCE_INTERVAL` | 30 s | PgQue maintenance, run from Strait's ticker. |
 | `QUEUE_PGQUE_ROTATION_PERIOD` | 5 m | Event-table rotation; shorter reclaims acknowledged rows sooner. |
-| `BACKPRESSURE_ENABLED` | true | The per-project enqueue bucket. |
 | `BACKPRESSURE_DEFAULT_MAX_TOKENS` | 1000 | Burst capacity of a project with no row of its own. |
 | `BACKPRESSURE_DEFAULT_REFILL_PER_SEC` | 500 | Refill rate of such a project. |
 | `BACKPRESSURE_LOCAL_LEASE_SIZE` | 32 | Tokens leased to a process; `1` is strict per-trigger accounting. |
-| `MAX_DEQUEUE_BATCH_SIZE` | 100 | Runs one worker polls at once. |
 
 `ForcedTickGap`, `NackDelay` and `ReceiveWindow` are `PgQueConfig` fields with defaults of 10 ms, 1 s and
 100, not environment variables. Measured effects of these settings are in
@@ -346,10 +336,8 @@ processes around claims (`TestStepHandoffLatency`, with a poll of 20 s, holds th
 Models: `specs/claim` (claim, acknowledgement, retry release), `specs/returnbatch` (parking, release and
 returning the rest of a batch, with a lost return and a crash), `specs/queueroute`, `specs/route-setup`,
 `specs/parkorder`, `specs/gatepark`, `specs/sharedconsumer`, `specs/tickerleader`, `specs/projectturns`,
-`specs/rowclaim`, `specs/wake`. `TestP0NoisyNeighbor` in `test/loadtest` measures what a project's backlog costs the others.
-Benchmarks:
-`BenchmarkDecodePgQueReadyEvent`, `BenchmarkLimitBoundCycle` and `BenchmarkTriggerOneProject`.
-Scenario ID prefix: `RUNS`.
+`specs/rowclaim`, `specs/wake`. `TestP0NoisyNeighbor` in `test/loadtest` measures what a project's backlog costs the
+others. Scenario ID prefix: `RUNS`.
 
 ## Changing it
 
@@ -358,8 +346,3 @@ ahead changes `specs/projectturns`; one to parking or releasing changes
 `specs/returnbatch`; one to route setup changes `specs/queueroute` and `specs/route-setup`. A change to
 the payload keeps the old form readable while events written by the previous release can still be
 delivered. A new setting goes through `internal/config`, `.env.example` and the env page in `apps/docs`.
-
-What not to do: do not use `FOR UPDATE SKIP LOCKED` (`internal/skiplocklint` fails the test run); do not
-write a run's queued state without its ready event in the same transaction; do not take a bucket row
-inside a transaction that stays open, take the lease before it begins; do not open a second connection
-from inside a transaction; and do not claim with a bare `pgque.receive`.

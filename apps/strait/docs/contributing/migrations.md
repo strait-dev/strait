@@ -24,10 +24,8 @@ are keyed and isolated.
 | `000010_rls` | row level security policies |
 | `000011_events_outbox` | the event outbox, its capture triggers, and its relay fence |
 
-New migrations are numbered after the baseline. `migrations/v1/` holds the history of Strait
-v1. It is frozen: it is not embedded in the binary, nothing applies it to a deployment, and its
-files are never edited. There is no in-place upgrade from a v1 database; the runner refuses one,
-so point the binary at a new, empty database.
+New migrations are numbered after the baseline. `migrations/v1/` is a frozen record of Strait 1.x: it is not embedded
+in the binary, nothing applies it, and its files are never edited.
 
 ## Rules
 
@@ -60,8 +58,8 @@ Before it applies or validates anything, the runner (and `strait migrate`) refus
   advisory lock, which a transaction pooler does not keep. They connect to `DATABASE_DIRECT_URL`
   when it is set, and to `DATABASE_URL` otherwise.
 - A server older than PostgreSQL 19, the only release Strait supports.
-- A database that holds the Strait v1 version table. The startup check refuses it in `manual`
-  mode too.
+- A database that Strait 1.x created, which has the table `strait_schema_migrations`. There is no upgrade in place:
+  use a new, empty database. The startup check refuses it in `manual` mode too.
 
 A file runs as one transaction. When it fails, Postgres rolls back the whole file, the runner
 resets the recorded version to the last good migration, and a corrected file applies on the next
@@ -107,8 +105,8 @@ must equal the schema before the rollback.
 The linter reports migrations numbered above `migrationlint.BaselineCutoff`, the last baseline
 file. The baseline creates every table from zero, so rules about live tables do not apply to it.
 `big-table-foreign-key` is about the schema that results, so it is reported for a baseline file
-too. A foreign key kept on a big table until a later phase carries `-- safety-ok: <reason>`.
-`TestMigrationRoundtrip_EveryMigration` rolls each migration back and forward on a real Postgres
+too. A foreign key kept on a big table carries `-- safety-ok: <reason>`.
+`TestMigrationRoundtrip_EveryMigration_DB070` rolls each migration back and forward on a real Postgres
 and requires the schema to match, so a `down` file that leaves a column default, index or
 constraint behind fails it. `TestSchemaConformance` in `internal/store` pins the key and
 reference types of every table.

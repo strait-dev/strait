@@ -30,7 +30,7 @@ the `TokenKeeper` of a worker it holds no state, and it does no input or output.
 ## Invariants and gotchas
 
 - The worker plane uses the message sizes, the output limit, `MaxCredits`, the release list, the failure reasons
-  and the error codes. It checks credits, and does not check saved results or tools yet.
+  and the error codes. It checks credits, and does not check saved results or tools.
 - The gateway asks the state table and holds no copy. The [written spec](../../../protocol/worker/v1/README.md) shows
   the same table, and a test of `internal/workers` fails when the two differ. A message that is in the `.proto` file and
   not in the table fails too.

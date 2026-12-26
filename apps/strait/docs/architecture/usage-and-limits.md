@@ -30,11 +30,13 @@ modules.
 
 ## How callers use it
 
-**A run is triggered.** The queue counts each run it creates (`queue.UsageRunAdmission`, which calls
-`usage.Admit` for the `runs` meter) in the transaction that inserts the run. When a limit refuses,
-the caller returns the `*OverLimitError` and nothing was written. When the insert fails, the
-transaction rolls back and the meter with it. An idempotency-key match, a retry and a step create
-no run, so they count nothing. A pipeline run counts nothing either: the job runs of its steps do.
+**A run is created.** Every creation path ends in the queue, whose `RunAdmission` hook
+(`queue.UsageRunAdmission`) calls `usage.Admit` for the `runs` meter after the insert of the run, in the same
+transaction. The one path that stores a run without the queue, a run that waits on its dependencies, calls the same hook
+in the trigger handler. When a limit refuses, the caller returns the `*OverLimitError` and nothing was written. When the
+insert fails, the transaction rolls back and the meter with it. An idempotency-key match, a retry and a step create
+no run, so they count nothing. A pipeline run counts nothing either: the job runs of its steps do. See the usage
+module README for how each caller treats a refusal.
 
 Every node runs `usage.Service.RunLeases`, so most triggers are counted on a slice of the limit
 that the node leased from Postgres, with one statement and no lock. The last stretch of a limit
@@ -42,18 +44,18 @@ is decided one call at a time, and a node that stops gives its slices back; a no
 them taken back when they expire. `usage_daily` follows the leases within a second; the meter
 reads below are exact.
 
-**A counted resource is created.** The create path opens a transaction and calls
-`usage.AdmitResource` with a `count` function that counts rows in that transaction, then inserts.
-An advisory lock on the project and resource serializes two creates at limit minus one.
+**A counted resource is created.** The create handlers of environments, log drains, notification channels, jobs and
+cron schedules call `usage.AdmitCreate` with the transaction of the request. It counts the rows in that transaction,
+under an advisory lock on the project and resource, so two creates at limit minus one go one after the other. The two
+SDK calls that open an event wait (wait-for-event and an awaited spawn) call it for `event_triggers` in the
+transaction that writes the wait. It counts the waits job runs still hold open; waits a pipeline step opens are neither
+counted nor refused.
 A project may also hold a `max_jobs` setting, which `store.CreateJobWithinLimit` enforces the same
 way and with the same answer; a project without one creates jobs with no lock and no count.
 
 **A request is rate limited.** `usage.RESTRateLimit(project, keyLimit)` resolves the project
 value first, the instance default second, and clamps a per-key limit to the project value. No
 value means no throttling.
-
-**Cost is recorded.** `usage.Record` adds cost after the fact in the caller's transaction, with
-no refusal.
 
 **A run is dispatched.** The executor's `RunAdmission` seam calls `usage.Budgets.Admit` with
 the claimed run before the call. A run with no budget passes without a write. Otherwise one
@@ -111,18 +113,6 @@ and `usage.Status`). Authenticated project responses add `X-Strait-Usage-Meter`,
 `X-Strait-Usage-Limit`, `X-Strait-Usage-Remaining`, and `X-Strait-Usage-Reset` for the tightest
 run limit. A project with no run limit gets none.
 
-**A run is created.** Every creation path ends in the queue, whose `RunAdmission` hook
-(`queue.UsageRunAdmission`) calls `usage.Admit` on the `runs` meter after the run insert and in
-the same transaction. The one path that stores a run without the queue, a run waiting on its
-dependencies, calls the same hook in the trigger handler. Retries are not counted. See the
-usage module README for how each caller treats a refusal.
-
-**A counted resource is created.** The environment, log drain, notification channel, job, and
-cron schedule create handlers call `usage.AdmitCreate` with the request's own transaction. The
-two SDK calls that open an event wait (wait-for-event and an awaited spawn) call it for
-`event_triggers` in the transaction that writes the wait, which counts the waits job runs still
-hold open; waits a pipeline step opens are neither counted nor refused.
-
 **A worker connects.** Right after authentication the gateway calls
 `usage.ConnectionLimiter.ReserveConnection`, the only count of worker streams. One Redis script checks
 the project and the API key and takes a lease in both ([specs/streamquota](../../specs/streamquota/README.md)).
@@ -134,7 +124,7 @@ known limits, or those of a project with no setting. The columns are for the ope
 them, so a project cannot raise its own limits.
 
 **A serve() handler calls back.** `usage.CallbackLimiter` gives each project a token bucket in Redis, apart
-from its REST requests and its worker messages. No route uses it yet.
+from its REST requests and its worker messages. No route calls it.
 
 ## Events
 

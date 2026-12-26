@@ -1,8 +1,6 @@
 # Self-Hosting Strait
 
-This guide is for running Strait yourself. Use it for local evaluation, residency control, air-gapped operation, or direct ownership of PostgreSQL, Redis, and the Strait process. To try Strait with the SDK first, start with the [quickstart](apps/docs/quickstart.mdx).
-
-Strait runs as a single Go binary alongside PostgreSQL and Redis. The fastest way to stand up the full stack on one host:
+Run the full Strait stack, the server, the dashboard, PostgreSQL and Redis, on one host with Docker Compose. To try Strait on your laptop first, use the [quickstart](README.md#quickstart).
 
 ## Prerequisites
 
@@ -11,7 +9,7 @@ Strait runs as a single Go binary alongside PostgreSQL and Redis. The fastest wa
 - A POSIX-compatible shell and `openssl`
 - Free ports `3000` and `8080` on the host, or adjust the Compose files before starting
 
-Strait is self-hosted only. You do not need an account with anyone to run the stack.
+You do not need an account with anyone to run the stack.
 
 ## Quick Start
 
@@ -110,11 +108,7 @@ endpoint, webhook, notification, or log drain, even if you turn `ALLOW_PRIVATE_E
 compose file or list them in `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`. See
 [Security](apps/docs/guides/security.mdx#cloud-metadata-and-link-local-addresses).
 
-A database created by Strait `0.1.x` cannot be upgraded in place: the server refuses it. Back it up,
-run `make selfhost-reset`, which deletes the data and the secrets, and start again.
-
-A data folder made by the Alpine image of PostgreSQL, which the stack used until this version, needs a dump and restore, because the Debian image sorts text differently. See
-[Move From the Alpine Image](apps/docs/guides/self-host-upgrades.mdx#move-from-the-alpine-image).
+The server refuses a database made by Strait `0.1.x`. Start with an empty one.
 
 The first run creates `.env.selfhost` with random secrets, database passwords and the session key. Only your user can read it. Keep that file private and back it up with the database if you intend to keep the deployment. Do not commit it.
 

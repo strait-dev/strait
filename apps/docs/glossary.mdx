@@ -12,8 +12,6 @@ Short definitions for the terms used throughout these docs. Each links to the pa
 
 **Dispatch mode.** How Strait reaches your code: `http` mode sends a POST to an endpoint you expose, `worker` mode streams runs to a long-lived worker over gRPC. See [Dispatch Modes](/concepts/execution-modes).
 
-**Durable wait.** A pause in a pipeline that survives restarts, used for timers, approvals, or waiting on an external event without holding a process open. See [Durable Pipelines](/concepts/durable-pipelines).
-
 **Event trigger.** A rule that starts a job, a pipeline or a workflow when a matching event arrives. See [Event Triggers](/concepts/event-triggers).
 
 **Event.** Something that happened, sent to Strait with a key and a payload. It can start targets and end waits. See [Events and Event Sources](/concepts/event-sources).
@@ -24,11 +22,11 @@ Short definitions for the terms used throughout these docs. Each links to the pa
 
 **Internal secret.** The secret of whoever runs the installation. It opens the [Instance API](/api-reference/admin-ops) and the details of the health and `/metrics` endpoints, and nothing inside a project. See [Environment Variables](/configuration/environment-variables).
 
-**Job.** A definition of work: where it runs, its retry policy, timeout, and limits. Triggering a job creates a run. See [Jobs](/concepts/jobs).
+**Job.** One unit of background work: where it runs, its retry policy, timeout, and limits. Triggering a job creates a run. See [Jobs](/concepts/jobs).
 
-**Pipeline.** A set of steps with dependencies, conditions, and failure handling that run as a coordinated unit. See [Pipelines](/concepts/pipelines).
+**Pipeline.** A fixed graph of steps, with dependencies, conditions and failure handling, that you declare through the API. See [Pipelines](/concepts/pipelines).
 
-**Project.** The tenancy and ownership boundary that groups jobs, pipelines, runs, and API keys. See [Projects](/concepts/projects).
+**Project.** The tenancy and ownership boundary that groups workflows, jobs, pipelines, runs, and API keys. See [Projects](/concepts/projects).
 
 **Queue.** The pending work waiting to execute. Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/NikolayS/pgque) in PostgreSQL as its ready-event log, so no separate message broker is needed. See [Runs](/concepts/runs).
 
@@ -42,13 +40,15 @@ Short definitions for the terms used throughout these docs. Each links to the pa
 
 **Schedule.** A cron expression with a time zone and a payload that starts a job, a pipeline or a workflow again and again. One target can have several. See [Schedules](/concepts/scheduling).
 
-**Step.** One unit of work within a pipeline. Steps declare dependencies on other steps, and Strait runs them in the resulting order. See [Pipelines](/concepts/pipelines).
+**Step.** One named piece of work in a workflow, or one node of a pipeline. Strait saves the result of each. See [Saved Steps](/concepts/durable-workflows#saved-steps) and [Pipelines](/concepts/pipelines).
 
 **Undo.** The jobs that take back the finished steps of a pipeline run that failed or was canceled. See [Undo](/concepts/compensating-transactions).
 
-**Wait.** A place where a run stops until an event arrives, a person decides, or a time passes. See [Waits](/concepts/waits).
+**Wait.** A place where a run stops until an event arrives, a person decides, or a time passes. It survives restarts and holds no process open. See [Workflow Waits](/concepts/workflow-waits) and [Waits](/concepts/waits).
 
 **Worker plane.** The gRPC channel that connects long-lived worker processes to a `gateway` (or `all`) process, so that runs reach them and results come back. See [Dispatch Modes](/concepts/execution-modes).
+
+**Workflow.** A durable function in your own code. Strait saves each step as it ends, so a run goes on from there after a crash, a wait or a deploy. See [Workflows](/concepts/durable-workflows).
 
 ## Related
 

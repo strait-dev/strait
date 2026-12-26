@@ -26,7 +26,7 @@ product view.
   source. The count is the source's, the lock the project's (`specs/subscription-cap`). The API answers its
   refusal with `409`, not `429`.
 - `AdmitStoredEvents(ctx, tx, project)` and `StoredEvents(ctx, tx, project)`: the `stored_events` limit of the
-  routes that store an event, read from `project_event_counts` (migration 000111) and taken without a lock, so
+  routes that store an event, read from `project_event_counts` and taken without a lock, so
   sends under way together may pass the limit by a few events. A refusal is `*OverLimitError` (REST `429`).
 - `Record(ctx, tx, project, meter, amount)`: add usage that already happened, such as cost, with no check.
 - `Check`, `Status`, `Tightest`, `Report`: reads. `Check` is a cheap pre-check and never decides admission.
@@ -88,7 +88,7 @@ project's settings, else `USAGE_LIMITS`, else the built-in value, always answere
   is refused with it, so nobody waits longer than two calls. The line has no goroutine: a waiting caller carries
   the next call.
 - `CallbackLimiter.Admit(ctx, project)` counts one `serve()` callback on the project's own token bucket. It is
-  tested with a fake caller; no route calls it yet.
+  tested with a fake caller; no route calls it.
 
 **Limits config** (`limits.go`, types in `domain/usage_limits.go`): `domain.ParseUsageLimits(json)` from
 `USAGE_LIMITS`. It takes a project by its public id (`prj_...`) and refuses any other key; `ParseLimits` does not
@@ -121,7 +121,7 @@ shape of the tables, the count cache and its barrier, and how config is parsed.
 
 ## Edges
 
-Imports `store`, `domain`, `publicid`, `deadletter`, `pgx`, `go-redis` and OpenTelemetry. `internal/queue` calls it
+Imports `store`, `domain`, `publicid`, `deadletter`, `redisadapter`, `pgx`, `go-redis` and OpenTelemetry. `internal/queue` calls it
 through `UsageRunAdmission` and `UsageRunCounter`; `internal/rest` through its `UsageReader`,
 `ResourceLimit`, `ProjectCreateLimit`, `RetentionLimit` and `DispatchPriorityLimit` seams and the cost
 and budget routes; `internal/workers` calls the `ConnectionLimiter`; `internal/worker` calls the cost
@@ -131,10 +131,7 @@ recorder through its `RunCostRecorder` seam; `internal/insights` reads cost rows
 
 ## Data
 
-Migrations `000008_usage`, `000023_cost_budget_counters`, `000024_usage_leases`, `000055_run_cost_owed`,
-`000056_usage_lease_shards`, `000058_usage_daily_shards`, `000059_cost_budget_counter_shards` and
-`000067_gateway_limits` (columns of `project_settings`). The queries
-live in `store/cost_*.go` and take a scope.
+The queries live in `store/cost_*.go` and take a scope. The gateway limits are columns of `project_settings`.
 
 | Table | Holds |
 |---|---|
@@ -260,35 +257,20 @@ every 15 s in `engine` and `all` modes. Model: `specs/budgets`.
 - **A message limit under 50 a second counts as 50,** so that a heartbeat behind a flood of log lines arrives
   within the worker's lease.
 
-### Failure modes and recovery
+- **Lease and cache drift** is repaired by `Reconcile` and the next day boundary.
 
-- A process killed after a run's final move and before its cost write leaves `run_cost_owed`; `SweepOwed`
-  writes it.
-- A node that dies holding a lease leaves counts in its shard rows; the reaper takes the lease back and
-  `usage_daily` catches up within 30 s.
-- A budget counter that drifts or is deleted is seeded again from the ledger at the next claim.
-- Lease and cache drift is repaired by `Reconcile` and the next day boundary.
-
-### Tuning
-
-| Variable | Default | Effect |
-|---|---|---|
-| `USAGE_LIMITS` | empty | The limits JSON. |
-| `USAGE_ENFORCEMENT` | `enforce` | `enforce`, `warn` or `disabled`. |
-
-Lease intervals (`LeaseOptions`, defaults 1 s tick, 30 s TTL, 5 s idle) are not environment variables.
 Capacity effects of leases and shards are in [capacity](../../docs/perf/capacity.md) and the ledger
-([sysbench ledger](../../test/loadtest/sysbench/ledger/README.md)); do not copy them here.
+([sysbench ledger](../../test/loadtest/sysbench/ledger/README.md)).
 
 ## Testing
 
 Unit tests use `MemoryStore`, `MemoryCache`, miniredis and a fake clock (`Options.Now`), and in-memory
 `CostStore` and `BudgetData` fakes. Integration tests (`-tags integration`) run `PGStore` against Postgres:
 rollback, concurrent admission at limit minus one, counted-resource races, concurrent budget claims, hold
-release and the events. `TestRunCostKilledAfterResult` in `internal/crash` kills the worker right after a result, with and without a
-budget, so both the inline settle and the debt row are covered. Models: `specs/usagelease`, `specs/budgets`, `specs/runcost`,
-`specs/streamquota`, `specs/connlease`. Scenario ID prefix: `USE`
-(also `CFG`, `REST` and `RUNS` rows where the test names them).
+release and the events. `TestRunCostKilledAfterResult` in `internal/crash` kills the worker right after a result, with
+and without a budget, so both the inline settle and the debt row are covered. Models: `specs/usagelease`,
+`specs/budgets`, `specs/runcost`, `specs/streamquota`, `specs/connlease`. Scenario ID prefix: `USE` (also `CFG`, `REST`
+and `RUNS` rows where the test names them).
 
 ## Changing it
 
@@ -298,7 +280,3 @@ migration, a unit, the limits keys (they derive from the meter list), and this R
 mapping, OpenAPI and the glossary. A change to how a slice is leased, flushed or taken back changes
 `specs/usagelease` first; to how a budget is decided or a hold released, `specs/budgets` first; to how a
 finished run's cost is written, `specs/runcost` first (`make specs`).
-
-What not to do: do not read `usage_daily` or a budget counter as one row; do not sum the ledger to decide a
-claim; do not take the `cost_admit:` lock from a cost write; do not let a retry call `Admit` for a new run;
-do not write a meter outside the caller's transaction; and do not put a project id on a metric label.

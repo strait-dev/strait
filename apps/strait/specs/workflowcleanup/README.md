@@ -53,10 +53,9 @@ parent that may wait between calls and end `completed`, `failed`, `canceled`, `t
 9. **Only a cleanup run tells.** The run has to be one (`triggered_by` is `cleanup`), not only the error type:
    a customer's function may throw `strait.cleanup_failed` in any run.
 
-## Where the design was not complete
+## Limits
 
-- Rule 7: design.md calls the cleanup run "a normal run" and does not say how it gets its functions, or that it pins the
-  version of its parent. If that version is gone and the new code does not fit, the cleanups cannot run: the cleanup run ends
+- The cleanup run pins the version of its parent (rule 7). If that version is gone and the new code does not fit, the cleanups cannot run: the cleanup run ends
   `dead_letter` with `code_changed`.
 - The call of a customer who ignores a lost claim can still overlap with its cleanup. Nothing in Strait can stop that.
 

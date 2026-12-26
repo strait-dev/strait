@@ -1,11 +1,11 @@
 # Architecture
 
-The map of the Go server in `apps/strait`: which parts there are, how a request and a run move
-through them, and where each topic is written down in full. Words come from the
+The map of the Go server in `apps/strait`. Read it before your first change: it shows the parts, how a request
+and a run move through them, and which document covers each topic. Words come from the
 [glossary](GLOSSARY.md).
 
 Strait is one binary. PostgreSQL 19 is the source of truth for run state, ownership, retries,
-pipelines and workers. A vendored and modified PgQue snapshot inside it is the ready-event log.
+pipelines, saved workflow steps and workers. A vendored and modified PgQue snapshot inside it is the ready-event log.
 Redis carries pub/sub, server-sent events, rate limits and the cache bus. Strait never runs
 customer code: it calls a customer HTTP endpoint, or streams the run to a customer worker over
 gRPC.

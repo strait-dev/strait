@@ -36,8 +36,7 @@ Reads `apps/strait/migrations/*.sql`. No tables.
 ## How it works
 
 1. `Run` lists the `.up.sql` files above the cutoff and splits each into statements.
-2. Each rule matches a statement pattern. Migrations written on the v2 baseline also follow the extra
-   rules in `rules_v2.go`: hot tables (updated on every run) keep their storage settings, and big tables
+2. Each rule matches a statement pattern. Migrations also follow the rules in `rules_v2.go`: hot tables (updated on every run) keep their storage settings, and big tables
    carry no foreign keys because retention deletes children first. A rule reads the tables and the
    constraints of the whole file: a table the file creates is empty, and a constraint the file adds
    cannot be validated in it. Comments are removed and `public.` and quotes are dropped first.
@@ -61,7 +60,7 @@ Reads `apps/strait/migrations/*.sql`. No tables.
 
 Unit tests cover each rule with passing and failing statements. Integration tests apply the final
 schema to a real database and check retired names (`final_schema_retired_names_integration_test.go`).
-`migration_rows_integration_test.go` applies the migrations of the release that is not out yet up, down and up on a
+`migration_rows_integration_test.go` applies the migrations of the next release up, down and up on a
 database with rows: no row is lost and no table that grows with the runs or events is written anew.
 
 ## Changing it

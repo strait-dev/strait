@@ -43,7 +43,6 @@ see alerts and a config, not rows.
   Hypothetical: one real adapter.
 - **Settings store** (`SettingsStore`): `PgStore` reads and writes `anomaly_settings`. Fakes in
   tests. Hypothetical: one real adapter.
-
 - **Job windows** (`JobWindowReader`): `*store.Queries` reads `run_stats`. Fakes in tests.
   Hypothetical: one real adapter.
 

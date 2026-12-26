@@ -1,17 +1,27 @@
 ---
 title: "FAQ"
-description: "Common questions about running Strait, dispatch modes, and dependencies."
+description: "Common questions about what Strait is, which kind of work to use, and how to run it."
 icon: "circle-question"
 ---
 
-This page covers running and operating Strait.
-
 <AccordionGroup>
-  <Accordion title="Does Strait run my job code?">
-    No. Your code runs on your own infrastructure. Strait orchestrates the work and reaches your code in one of two ways: it POSTs to an HTTP endpoint you expose, or it streams runs to a long-lived worker process that connects over gRPC. See [Dispatch Modes](/concepts/execution-modes).
+  <Accordion title="What is Strait?">
+    An open source durable execution engine. It saves each step of your workflows as it runs, so a run continues where it stopped after a crash, a restart or a deploy. It also runs background jobs and pipelines. The license is Apache 2.0. See the [Introduction](/introduction).
+  </Accordion>
+  <Accordion title="Do I need a workflow, a job or a pipeline?">
+    Use a workflow for work with several steps in your own code. Use a job for one unit of background work. Use a pipeline for a fixed graph of jobs that you declare through the API. See [Choose a Kind of Work](/introduction#choose-a-kind-of-work).
+  </Accordion>
+  <Accordion title="Can a step run twice?">
+    Yes, when your app crashes after the work and before the save. A step that was saved does not run again. Pass the step key to the systems you call as an idempotency key. See [Saved Steps](/concepts/durable-workflows#saved-steps).
+  </Accordion>
+  <Accordion title="Can a run wait for a person?">
+    Yes. A workflow waits for an [event](/concepts/workflow-waits) that your app sends when the person answers. A pipeline has [approval steps](/guides/pipeline-approvals), which people answer in the dashboard or through the API.
+  </Accordion>
+  <Accordion title="Does Strait run my code?">
+    No. Your code runs on your own infrastructure. Strait reaches your code in one of two ways: it POSTs to an HTTP endpoint you expose, or it streams runs to a long-lived worker process that connects over gRPC. See [Dispatch Modes](/concepts/execution-modes).
   </Accordion>
   <Accordion title="What infrastructure does Strait require?">
-    Strait requires PostgreSQL and Redis. PostgreSQL is the source of truth and hosts Strait's PgQue-backed ready-event log and event outbox, and Redis powers rate limiting, live updates, and the worker transport plane. Startup fails if either is missing or unreachable. See [Self-Hosting](/guides/self-hosting).
+    Strait requires PostgreSQL and Redis. PostgreSQL is the source of truth and Redis carries live updates, rate limits and signals to workers. Startup fails if either is missing or unreachable. See [Self-Hosting](/guides/self-hosting).
   </Accordion>
   <Accordion title="Do I need a message broker like RabbitMQ, Kafka, or SQS?">
     No. Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/NikolayS/pgque) in PostgreSQL as its ready-event log, so no separate broker is needed. See [Architecture](/architecture).
@@ -23,7 +33,7 @@ This page covers running and operating Strait.
     Retries re-run the same run, so your endpoint should be safe to call more than once. Idempotency keys apply to trigger requests: they stop a retried trigger from creating duplicate runs. The two solve different problems, and production jobs usually want both. See [Idempotency](/guides/idempotency) and [Retry Strategies](/concepts/retry-strategies).
   </Accordion>
   <Accordion title="Is there a hosted version of Strait?">
-    No. Strait is self-hosted only. You run the binary, PostgreSQL, and Redis on your own infrastructure, and your job code runs on your own infrastructure too. See [Self-Hosting](/guides/self-hosting).
+    No. Strait is self-hosted only. You run the binary, PostgreSQL, and Redis on your own infrastructure, and your code runs on your own infrastructure too. See [Self-Hosting](/guides/self-hosting).
   </Accordion>
   <Accordion title="Can I run only the API or only workers?">
     Yes. The binary runs in `api`, `engine`, `gateway`, or `all` mode. Start with `all` for small deployments, then split into separate `api` and `engine` processes as traffic grows, and add a `gateway` when workers connect to Strait. See [Deployment](/guides/deployment).
@@ -35,13 +45,13 @@ This page covers running and operating Strait.
     Secrets are encrypted at rest using the keys you configure (`ENCRYPTION_KEY`, `SECRET_ENCRYPTION_KEY`). Use unique values per environment and store them in a secret manager. See [Environment Variables](/configuration/environment-variables).
   </Accordion>
   <Accordion title="How do I upgrade?">
-    Pull the new image and restart. Migrations run automatically on startup. See [Self-Hosting](/guides/self-hosting) for the self-host flow and [Deployment](/guides/deployment) for production.
+    Back up the database, stop every process of the old version, then start the new one. Migrations run on startup. See [Self-Host Upgrades](/guides/self-host-upgrades) for the Docker stack and [Deployment](/guides/deployment#upgrades) for your own.
   </Accordion>
   <Accordion title="Is there an SDK?">
-    Yes, for TypeScript. From any other language you use the REST API and the worker protocol. See [Other Languages](/sdks/other-languages).
+    Yes, for TypeScript: [`@strait/ts`](/sdks/typescript). From any other language you use the REST API and the worker protocol. See [Other Languages](/sdks/other-languages).
   </Accordion>
   <Accordion title="What happens to a run if a worker dies mid-execution?">
-    The run is reaped once the worker stops heartbeating and returned to the queue, then retried according to its retry policy. See [Troubleshooting](/guides/troubleshooting) and [Retry Strategies](/concepts/retry-strategies).
+    Strait takes the run back when the worker stops sending heartbeats, and tries it again as its retry policy says. A workflow keeps the steps it saved. See [Troubleshooting](/guides/troubleshooting) and [Retry Strategies](/concepts/retry-strategies).
   </Accordion>
 </AccordionGroup>
 

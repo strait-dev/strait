@@ -1,7 +1,6 @@
 # Planning and implementing a change
 
-The protocol for any non-trivial change, and always in plan mode. Strait v2 work follows the v2
-playbook instead (see "Strait v2 plan" in `AGENTS.md`).
+The protocol for any non-trivial change, and always in plan mode.
 
 ## 1. Before the plan
 

@@ -17,9 +17,9 @@ here first.
 
 ## One set of names for every SDK
 
-Strait will have SDKs in TypeScript, Go, Python, Ruby and Rust. They share the words, the order of the arguments, the
+The names have to work in TypeScript, Go, Python, Ruby and Rust. TypeScript is the only SDK that is published. All SDKs share the words, the order of the arguments, the
 behavior and the error codes, and differ only in case: `wait_for_event` is `waitForEvent` in TypeScript and `WaitForEvent`
-in Go. The alternative was to let each SDK pick the names its community likes. We gave that up, so that one page of docs,
+in Go. The alternative was to let each SDK pick the names its community likes. It is not taken, so that one page of docs,
 one support answer and one coding agent work for all of them.
 
 A name must therefore be legal and safe in all five languages, which is why some look longer than one language needs:
@@ -28,10 +28,10 @@ object in Ruby. The conformance suite proves that the SDKs behave the same.
 
 ## A job has no waits
 
-Strait can hold the run of a job until an event arrives or a child run ends, and the first TypeScript SDK had calls for
-it in the context of a job. They did not wait: the call returned, the run was held, and later the job started again from
-the top, while `wait_for_event` of a workflow gives the event and goes on. One name had two behaviors, and a timeout
-ended the run of the job where a step gives nothing.
+The server can hold the run of a job until an event arrives or a child run ends, but an SDK has no call for it in the
+context of a job. Such a call would not wait: it returns, the run is held, and later the job starts again from the top,
+while `wait_for_event` of a workflow gives the event and goes on. One name would have two behaviors, and a timeout would
+end the run of the job where a step gives nothing.
 
 Waiting is what a workflow is for, so that is the one way in every SDK. Do not add a wait to the context of a job because
 the server has a route for it.

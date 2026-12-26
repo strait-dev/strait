@@ -1,6 +1,8 @@
 # Strait Go Service
 
-The core backend for Strait. This service handles the REST API, job dispatch, pipeline orchestration, the gRPC worker plane, and monitoring. If you are contributing to the Go backend, this is where you work.
+The server of Strait, an open source durable execution engine: one Go binary with the REST API, the engine that
+runs jobs, pipelines and workflows, and the gRPC gateway for workers. This file says how to build, test and
+change it.
 
 How the parts fit together, the modes, and the path of a request and a run are in
 [ARCHITECTURE.md](../../ARCHITECTURE.md). Each package under `internal/` has its own
@@ -30,9 +32,7 @@ make test-integration-fast
 golangci-lint run --timeout=10m ./...
 ```
 
-See `internal/config/config.go` for every supported env var and its default value.
-
-## Source Of Truth
+## Where things are
 
 | Area | Source |
 |---|---|
@@ -41,34 +41,20 @@ See `internal/config/config.go` for every supported env var and its default valu
 | Configuration | `internal/config/config.go` |
 | Domain states and event names | `internal/domain/types.go` |
 | Database schema changes | `migrations/` |
-| Customer-facing docs | `../docs/` |
-
----
-
-## Configuration
-
-All configuration is via environment variables. `internal/config/config.go` is the single source of truth. Every supported variable, its default, and its inline documentation live there. For a customer-facing reference, see `../docs/configuration/environment-variables.mdx`; for local examples, see the root `.env.example`.
-
----
+| Configuration reference for users | `../docs/configuration/environment-variables.mdx`, and the root `.env.example` |
+| User docs | `../docs/` |
 
 ## Database and migrations
 
-Migrations live in `migrations/` as numbered `.up.sql` / `.down.sql` pairs, embedded in the binary via `//go:embed`. Migrations run automatically on startup. Files `000001` to `000010` are the baseline, one per schema area; `migrations/v1/` holds the frozen v1 history, which is not embedded. See [docs/contributing/migrations.md](docs/contributing/migrations.md).
-
-**Rules:**
-
-1. Create the next numbered pair: `000NNN_your_change.{up,down}.sql`
-2. Write idempotent SQL. Use `IF NOT EXISTS` and `IF EXISTS`.
-3. Always write the down migration and verify it cleanly reverts the up.
-4. Never modify an existing migration. Always add a new one.
-
----
+Migrations are numbered `.up.sql` and `.down.sql` pairs in `migrations/`, embedded in the binary and applied at
+start. Files `000001` to `000011` are the baseline, one per schema area. Never edit an applied migration: add the
+next pair, by the rules in [migrations.md](docs/contributing/migrations.md).
 
 ## Testing
 
 ```bash
 go test ./...                       # unit tests
-go test -race ./...                 # race detector. Run before every PR.
+go test -race ./...                 # race detector, before every pull request
 go test -tags=integration ./...     # integration tests (real Postgres via testcontainers)
 ```
 
@@ -123,8 +109,6 @@ LOADTEST_TIER=full STRAIT_TEST_FRESH_CONTAINER=1 \
 `LOADTEST_SERVER_<NAME>` passes `<NAME>` to the server (for example
 `LOADTEST_SERVER_WORKER_CONCURRENCY=50`).
 
----
-
 ## Monitoring
 
 - **Metrics:** Prometheus, scraped at `/metrics`
@@ -132,35 +116,8 @@ LOADTEST_TIER=full STRAIT_TEST_FRESH_CONTAINER=1 \
 - **Logs:** Structured JSON via `slog` (colorized in dev via `tint`). Level controlled by `LOG_LEVEL`.
 - **Errors:** Sentry for unexpected errors needing human attention. Not for validation or expected 4xx.
 
----
-
 ## Contributing
 
-### Code conventions
-
-- Raw SQL with `pgx/v5`. No ORM, no query builders.
-- Structured concurrency with `leonardomso/tick` (goroutine lifecycle, bounded pools, retries and circuit breakers).
-- Wrap errors with `%w` and enough context to trace the call site.
-- No global state. Wire dependencies through constructors and functional options (`With*`).
-- No emojis in code, comments, logs, or commit messages.
-
-### Commit style
-
-Conventional commits are required: `type(scope): summary`
-
-```text
-feat(api): add webhook retry endpoint
-fix(worker): drain in-flight runs on SIGTERM
-test(build): cover orchestrator dispatch paths
-refactor(store): extract run query helpers
-```
-
-Never use `--no-verify`. If a lefthook check fails, fix the underlying issue.
-
-## Docs Impact
-
-When changing routes, environment variables, run states, webhook events, pricing gates, or user-visible behavior, update the docs in the same commit and run:
-
-```bash
-cd ../docs && bun run lint
-```
+The rules for code, tests, commits and docs are in [AGENTS.md](../../AGENTS.md). A change to a route, an environment
+variable, a run state, a webhook event or a limit updates `apps/docs` in the same commit; check it with
+`cd ../docs && bun run lint`.

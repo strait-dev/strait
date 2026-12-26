@@ -5,7 +5,7 @@ icon: "square-terminal"
 og:image: "/images/og.png"
 ---
 
-Every route of the API starts with `/v2`. Only `/health` and `/health/ready` have no version. The routes of version 1 are gone and answer `404`.
+Every route of the API starts with `/v2`. Only `/health` and `/health/ready` have no version.
 
 Use these variables in the examples:
 
@@ -211,6 +211,8 @@ Some errors have more fields:
 |`code_version_conflict`|409|Only `POST /v2/workflows/register`: the code version is known with another definition. See [Workflows API](/api-reference/workflows#register-workflows).|
 |`too_large`|413|Only the trigger of a workflow: the payload is too large. See [Workflows API](/api-reference/workflows#trigger-a-workflow).|
 |`run_cost_cap_exceeded`|400|Only a run that reports its cost: the run is over its cost cap. See [Cost Budgets](/concepts/cost-budgets).|
+
+A sync of an endpoint has [codes of its own](/guides/sync-endpoint#errors), and so do the [calls of a workflow](/reference/workflow-protocol#error-codes).
 
 ## Examples
 

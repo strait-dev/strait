@@ -1,8 +1,8 @@
 # cmd/coveragecheck
 
 Command line for [`internal/coveragecheck`](../../internal/coveragecheck/README.md): it checks the coverage
-matrices of the Strait v2 plan against the tests in this repository and exits 1 when a matrix and the
-tests disagree.
+matrices, which list each scenario ID and the tests that prove it, against the tests in this repository, and exits 1
+when the two disagree. The matrices are in a private repository that only maintainers have.
 
 ## Interface
 
@@ -11,7 +11,6 @@ tests disagree.
 
 ## Invariants and gotchas
 
-- It needs the plan checkout next to this repository (`docs/` is a link to the plan in a worktree), so it
-  is not part of `go test ./...`.
+- It needs the private checkout (`docs/` at the root is a link to it), so it is not part of `go test ./...`.
 - A test that names a scenario ID with no matrix row fails the check, and so does a covered row that
   cites no test that carries its ID. See [testing.md](../../docs/testing.md#scenario-ids-in-test-names).

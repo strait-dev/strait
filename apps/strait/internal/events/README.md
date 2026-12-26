@@ -70,8 +70,8 @@ partitions and their retention, and the shape of the rows the sinks write.
 
 ## Edges
 
-Imports `store`, `domain`, `deadletter`, `pubsub` (the message type), `clickhouse` (the analytics row)
-`crashpoint` and `telemetry`.
+Imports `store`, `domain`, `deadletter`, `pubsub` (the message type), `clickhouse` (the analytics row), `crashpoint`,
+`publicid` and `telemetry`.
 Imported by `rest`, `runs`, `cmd/strait` and the crash harness.
 
 ## Data
@@ -94,7 +94,7 @@ A live update names what changed in `table`: `runs` for a run of any kind, `wait
 | Topic | Written by | Sinks |
 |---|---|---|
 | `run.created`, `.state_changed`, `.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, run log drains, audit, job stats, SLO wake, analytics |
-| `pipeline_run.*` | triggers on `runs` for kind `pipeline` | realtime, webhooks, analytics; on a `.created` that somebody asked for, audit |
+| `pipeline_run.*` | the statement that changes the `runs` row of kind `pipeline` | realtime, webhooks, analytics; on a `.created` that somebody asked for, audit |
 | `pipeline_step_run.*` | triggers | analytics; on a `.state_changed` to completed, failed or skipped, notifications for a step whose `stage_notifications` asks (`stage_sinks.go`) |
 | `approval.created`, `.state_changed`, `.escalated` | the statement of `internal/store` that writes the approval | realtime, on the feed of the waits; webhooks (`approval.requested`, `.escalated`, and the state it ended in); analytics for the approval of a pipeline step |
 | `event_trigger.*` | triggers on `run_waits` | realtime; on `.created` the wait's notify URL (webhooks); analytics |
@@ -152,7 +152,7 @@ A created event whose run somebody asked for leaves the entry of the trigger (`j
 `system:events`. Its id is the event's and it commits with the event's mark, so a trigger that commits leaves one entry
 and a trigger that does not leaves none. A live update is sent without `asked`: only a reader of the Record sees an
 address. An `asked` the relay cannot read leaves the plain `run.created` entry. A trigger that a job debounces or
-batches creates no run, so its `trigger.buffered` event carries `asked` and leaves the entry `job.triggered` with
+batches creates no run, so its `job.trigger_buffered` event carries `asked` and leaves the entry `job.triggered` with
 `change: buffered`. The run made from the buffer later has an entry of its own, of `system:events`.
 
 The models are [outbox](../../specs/outbox/README.md), [sinkowed](../../specs/sinkowed/README.md), [job-stats](../../specs/job-stats/README.md),
@@ -269,7 +269,7 @@ The models are [outbox](../../specs/outbox/README.md), [sinkowed](../../specs/si
   replaced leaves the batch to its successor. Each row lands once, also in the daily tables.
 - **A run finishes a second time** (a dead letter replayed in place). That is another event, so the run gets a second
   row, its whole timeline is exported again, and the daily tables count it twice.
-- **The log drain buffers in memory**, so a process that dies can lose what it queued.
+- **The audit log drain buffers in memory**, so a process that dies can lose what it queued.
 - **Alerts:** `strait_events_outbox_oldest_unpublished_seconds` over 60 and `strait_events_outbox_failed`
   over 0, reported by every node, and `strait_events_outbox_oldest_unexported_seconds` over 900 (the export is
   behind) and over 21600 (retention has stopped). `strait_events_outbox_sink_oldest_owed_seconds{sink}` over 300: a
@@ -291,9 +291,7 @@ defaults set in `relay.go`, and `cmd/strait` leaves them at the default.
 | `Config.ExportInterval` | 2 s | Spacing of analytics inserts, doubled for each failure in a row after the first, to 60 s. |
 | `Config.BarrierPassBudget` | 4 s | Time a pass may spend on cache barriers. |
 
-The measured effect of the pass spacing and of appending the Record last is in the messages of the
-`perf(events)` commits (`bf21716bd`, `92e486720`), and the capacity figures are in
-[capacity](../../docs/perf/capacity.md); neither is copied here.
+The capacity figures are in [capacity](../../docs/perf/capacity.md).
 
 ## Testing
 
@@ -316,9 +314,5 @@ TLA+ models are listed above (`make specs`). Scenario ID prefix: `EVT`.
 - A new cached table needs a trigger, an entry in the cache key map, and a strong cache policy.
 - New event types for subscriptions go in `domain.SubscribableWebhookEventTypes` and
   `apps/docs/concepts/webhook-subscriptions.mdx`.
-- A change to what a sink is owed changes `specs/sinkowed`; one to the pass order changes `specs/outbox`; one to the export changes `specs/timeline-export`.
-
-What not to do: do not send a request or call a customer URL from the relay; do not publish
-from a goroutine outside the writing transaction; do not write `log_drain_feed`, `run_stats` or
-Record entries from anywhere else; do not append to the Record before the last write of a pass; and
-do not add a second delivery writer for a subscription, because each delivery carries its event id.
+- A change to what a sink is owed changes `specs/sinkowed`; one to the pass order changes `specs/outbox`; one to the
+  export changes `specs/timeline-export`.

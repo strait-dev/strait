@@ -1,17 +1,15 @@
 # Strait Design Context
 
-Design and brand reference for the app, docs, and marketing site: voice, visual
-direction, and the shared design-system tokens. This is not a product overview;
-for what Strait does, see [`README.md`](README.md) and
-[`apps/docs/introduction.mdx`](apps/docs/introduction.mdx).
+Voice, visual direction and brand tokens for the dashboard and the docs. Read it before you design a screen, pick
+a color or write interface text. For what Strait does, read [`README.md`](README.md).
 
 ## Product
 
-Strait is a job execution and workflow orchestration platform. It runs background jobs, scheduled tasks, and multi-step pipelines. Ships as a single Go binary backed by PostgreSQL and Redis. One build serves both self-hosted installs and the hosted service at strait.dev.
+Durable workflows for AI agents and humans. That line is the tagline: use it as written.
 
 ## Audience
 
-Full-stack developers who need reliable job scheduling without managing infrastructure. They evaluate tools quickly, care about developer experience, and expect production-grade reliability from day one. They read docs, try the quickstart, and judge the product in the first session.
+Developers who build workflows, background jobs and AI agents, and cannot lose work when a process dies. They evaluate tools quickly, care about developer experience, and expect production-grade reliability from day one. They read docs, try the quickstart, and judge the product in the first session.
 
 ## Brand voice
 
@@ -36,32 +34,27 @@ Clean and focused, with calm surfaces and depth on demand. The UI should feel li
 - Consumer apps with rounded everything, pastel colors, and playful illustrations
 - Template landing pages with purple-cyan gradients and "hero metric" layouts
 
+## Brand
+
+| Color | Value | Use |
+|---|---|---|
+| Strait Orange | `#FE5722` | The logo, the main action, running work, about one highlight per view |
+| Black | `#0A0A0A` | Text, and all text on orange: white on orange is only 3.2:1 |
+| White | `#FFFFFF` | Text on dark, the light background |
+| Orange as text | `#C2380B` on white, `#FF7A4D` on dark | Links and accents. `#FE5722` is a fill |
+
+- **Logo:** white on black by default; black on orange, black on white and orange on black are also right. Never white on orange.
+  Keep a quarter of the mark's height empty on every side. The wordmark is a drawing: never retype it in a font.
+- **Files:** `apps/docs/logo/` has the logo, `.github/` the README banners and the social preview.
+
 ## Design system
 
-- **Primary color**: oklch(0.6696 0.222 37.42), a warm orange/red used for primary actions, accents, and brand identity
-- **Dark mode default**: Both the app and website default to dark mode
-- **Typography**: Geist (sans) + Geist Mono (code). No other fonts.
-- **Radius**: 0.45rem (compact, not rounded)
-- **Base color**: Neutral (pure neutral, not zinc or slate)
-- **Component library**: shadcn/ui (base-nova style, Base UI primitives)
-- **Icon library**: Hugeicons
-- **Chart palette**: Blue-tinted (oklch 251-265 hue range)
+The dashboard uses [`@setluca/ui`](https://ui.setluca.com). Its tokens are set to the brand in
+[`apps/app/src/styles.css`](apps/app/src/styles.css), which is the source for every color, size and type step.
+Take a token or a component from there before you make a new one.
 
-## Typography scale (app)
-
-- h1: text-xl font-normal tracking-tight
-- h2: text-lg font-normal
-- h3: text-sm font-medium
-- h4: text-xs font-medium uppercase tracking-wider
-
-## Typography scale (website)
-
-The marketing site lives in its own repo: <https://github.com/strait-dev/website>. The scale below is mirrored here so the app, docs, and marketing site stay visually consistent.
-
-- h1: text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight
-- h2: text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight
-- h3: text-xl sm:text-2xl font-semibold tracking-tight
-
-## Button sizing
-
-Default size everywhere. No size="sm" or size="lg" on text buttons. Icon-only buttons use size="icon" variants.
+- **Fonts:** Inter for text, Geist Mono for code, ids and numbers that line up.
+- **Icons:** Hugeicons.
+- **Status:** each run state has one color, and always an icon or a word with it. An error is pinker than the brand
+  orange, so the two are never confused. What waits for a person is yellow.
+- **Themes:** light and dark are equal. Check both.

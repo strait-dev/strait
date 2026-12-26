@@ -1,10 +1,10 @@
 ---
 title: "Workflows API"
-description: "Register, list, read, trigger, turn off and archive code-first workflows."
+description: "Register, list, read, trigger, turn off and archive workflows."
 icon: "code-branch"
 ---
 
-Use these routes for [code-first workflows](/concepts/durable-workflows). Your code calls the register route when it is deployed; `register()` of the [TypeScript SDK](/sdks/typescript#register-and-code-versions) and `strait sync` do it for you. You call the trigger route to start a run.
+Use these routes for [workflows](/concepts/durable-workflows). Your code calls the register route when it is deployed; `register()` of the [TypeScript SDK](/sdks/typescript#register-and-code-versions) and `strait sync` do it for you. You call the trigger route to start a run.
 
 The full schemas are in the [OpenAPI document](/api-reference/overview). A server built without the workflows service answers `503` on these routes.
 
@@ -189,6 +189,6 @@ See [Workflow Lifecycle](/concepts/workflow-lifecycle).
 
 ## Next
 
-- [Code-first Workflows](/concepts/durable-workflows)
+- [Workflows](/concepts/durable-workflows)
 - [Workflow Protocol](/reference/workflow-protocol)
 - [Workflow Limits](/reference/workflow-limits)

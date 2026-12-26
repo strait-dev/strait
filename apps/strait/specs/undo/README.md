@@ -35,13 +35,12 @@ The code is `internal/pipelines/undo.go` and `internal/store/pipeline_undo.go`. 
 7. **A retry or replay waits for the undo of the old run.** The new linked run is created at once and held until the undo run is final. Started before that, the
    undo would take back the new work, because both use the same names in the world.
 
-## Where the design was not complete
+## Limits
 
-- specs.md says "each once". A kill in the middle of an undo step runs it again with the same key, as for every step. `EachOnce`
+- A kill in the middle of an undo step runs it again with the same key, as for every step. `EachOnce`
   is about the ones that are saved.
-- Rules 2, 3 and 7 were in no plan file. They are in the code now.
 - The model starts the undo at every end that is not `completed`. The code does so for a cancel, for a failure or a timeout only when the
-  pipeline sets `undo_on_failure`, and on request (PIPE-Q11). A request is refused once the run was retried, so `RetryKeepsItsWork` holds.
+  pipeline sets `undo_on_failure`, and on request. A request is refused once the run was retried, so `RetryKeepsItsWork` holds.
 
 ## What each action stands for
 
