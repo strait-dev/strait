@@ -72,11 +72,13 @@ func TestParentCatchesTheTypedErrorOfItsChild(t *testing.T) { // WFL-168
 	assert.JSONEq(t, `{"sku":7}`, string(decoded.Data))
 	require.NotNil(t, decoded.Retry)
 	assert.False(t, *decoded.Retry, "the child used its own tries")
+	assert.Equal(t, "job_error", decoded.Reason)
 
 	for _, state := range []domain.RunStateName{domain.RunStateDeadLetter, domain.RunStateCanceled, domain.RunStateTimedOut} {
 		plain := ChildStepError(state, nil, "")
 		assert.Equal(t, ErrTypeChildFailed, plain.Type, state)
-		assert.Equal(t, string(state), plain.Reason)
+		assert.Equal(t, "job_error", plain.Reason)
+		assert.Contains(t, plain.Message, string(state), "the message says how the child ended")
 	}
 	strait := ChildStepError(domain.RunStateFailed, &domain.DeclaredError{Type: "strait.too_many_steps"}, "journal full")
 	assert.Equal(t, ErrTypeChildFailed, strait.Type, "a type of Strait is not the child's to give")

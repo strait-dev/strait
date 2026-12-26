@@ -27,7 +27,7 @@ func TestInvoke_WFL088_ACompletedChildGivesItsResult(t *testing.T) {
 }
 
 // WFL-091: a child that failed with a typed error gives the parent that error, by type and not tried again; any
-// other end is strait.child_failed with the state of the child as its reason.
+// other end is strait.child_failed, whose message has the state of the child.
 func TestInvoke_WFL091_AFailedChildReachesItsParentAsATypedError(t *testing.T) {
 	t.Parallel()
 	typed := childResult(&store.WorkflowChildEnd{
@@ -39,14 +39,15 @@ func TestInvoke_WFL091_AFailedChildReachesItsParentAsATypedError(t *testing.T) {
 	assert.Equal(t, "card_declined", e.Type)
 	require.NotNil(t, e.Retry)
 	assert.False(t, *e.Retry, "the child used its own tries")
-	assert.Equal(t, string(domain.RunStateFailed), e.Reason)
+	assert.Equal(t, "job_error", e.Reason)
 
 	for _, state := range []domain.RunStateName{domain.RunStateDeadLetter, domain.RunStateCanceled, domain.RunStateTimedOut} {
 		plain := childResult(&store.WorkflowChildEnd{State: state, Error: "boom"})
 		require.NoError(t, json.Unmarshal(plain.Error, &e))
 		assert.Equal(t, ErrTypeChildFailed, e.Type, state)
 		assert.Contains(t, e.Message, "boom")
-		assert.Equal(t, string(state), e.Reason)
+		assert.Equal(t, "job_error", e.Reason)
+		assert.Contains(t, e.Message, string(state))
 	}
 }
 
