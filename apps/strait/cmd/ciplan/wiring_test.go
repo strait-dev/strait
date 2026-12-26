@@ -235,6 +235,21 @@ func TestTheReleaseFlow(t *testing.T) {
 		assert.Equal(t, false, config["draft"])
 	})
 
+	t.Run("TOOL-088 no component name keeps a merged release pull request from its tag", func(t *testing.T) {
+		t.Parallel()
+		var config map[string]any
+		require.NoError(t, json.Unmarshal([]byte(repoFile(t, "release-please-config.json")), &config))
+		require.Equal(t, false, config["separate-pull-requests"])
+		// The branch of a combined pull request names no component. release-please compares it with
+		// the configured one, and on a mismatch it only warns and creates no tag and no release.
+		packages, ok := config["packages"].(map[string]any)
+		require.True(t, ok)
+		root, ok := packages["."].(map[string]any)
+		require.True(t, ok)
+		assert.NotContains(t, root, "package-name")
+		assert.NotContains(t, root, "component")
+	})
+
 	t.Run("TOOL-141 every push to master drafts and updates the release pull request", func(t *testing.T) {
 		t.Parallel()
 		workflow := repoFile(t, ".github/workflows/release-please.yml")

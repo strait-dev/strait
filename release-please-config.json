@@ -24,7 +24,6 @@
   ],
   "packages": {
     ".": {
-      "package-name": "strait",
       "changelog-path": "CHANGELOG.md"
     }
   }
