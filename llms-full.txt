@@ -1,131 +1,210 @@
-# Strait -- Full Reference
+# Strait
 
-> Open-source job orchestration for background jobs and workflows. Strait runs as a single Go binary backed by PostgreSQL and Redis. Customer job code runs on customer infrastructure.
+> Durable workflows for AI agents and humans. Strait is an open source durable execution engine that you host yourself. It saves each step of your code as it runs, so a run continues where it stopped after a crash, a restart or a deploy.
 
-For the shorter index, see https://strait.dev/llms.txt.
+Strait is one Go binary with PostgreSQL and Redis. It never runs your code: it calls an HTTP endpoint of your app, or streams runs over gRPC to a worker that you connect.
 
-## Product Summary
+It runs three kinds of work:
 
-Strait lets teams define jobs, trigger runs, schedule recurring work, retry failures, coordinate pipeline steps, and inspect execution history.
+- Workflow: a durable function in your own code, with saved steps, sleeps and waits for events. Use it when the work has more than one step.
+- Job: one piece of code with retries, a schedule and limits. Use it when the work has one step.
+- Pipeline: a fixed graph of steps that you declare through the API, with branches and approvals.
 
-Use Strait when you need:
+Facts to rely on:
 
-- retries, timeouts, and `dead_letter` recovery
-- recurring jobs with run history
-- private workers for jobs inside a private network
-- pipelines with approvals, waits, and compensation steps
-- live updates, webhooks, audit events, and logs
-- SDKs for TypeScript, Python, Go, Ruby, and Rust
+- A saved step does not run again. A step that was running during a crash can, so make its effects idempotent.
+- The SDK is for TypeScript, `@strait/ts` on npm. Other languages use the REST API and the open protocols.
+- `strait dev` starts a local server with no key and no account.
+- Strait is self-hosted only. There is no hosted service.
 
-## Start Here
+Any page is also Markdown: add `.md` to its address.
 
-- Introduction: https://docs.strait.dev/introduction
-- Choose Your Path: https://docs.strait.dev/choose-your-path
-- Quickstart: https://docs.strait.dev/quickstart
-- Create a Production Job: https://docs.strait.dev/guides/production-job
+## Get Started
 
-## Core Concepts
+- [Introduction](https://docs.strait.dev/introduction): Strait is an open source durable execution engine. Learn what it does and whether you need a workflow, a job or a pipeline.
+- [Quick Start](https://docs.strait.dev/quickstart): Run your first workflow on your machine with the Strait CLI, or create a job and a run with the API.
+- [Choose Your Path](https://docs.strait.dev/choose-your-path): The pages to read for a workflow, a job or a pipeline, and the ways to run Strait on your machine or servers.
+- [Set Up a Project](https://docs.strait.dev/guides/project-setup): Create a project on your Strait instance, issue an API key, and export the variables used by the docs.
+- [Use the Dashboard](https://docs.strait.dev/guides/dashboard): Create projects, API keys, jobs, webhooks, and run replays from the Strait dashboard.
 
-### Jobs
+## Workflows
 
-Jobs define work Strait can trigger. A job includes where the work runs, how long it may run, how it retries, and how many copies may run at once.
+- [Workflows](https://docs.strait.dev/concepts/durable-workflows): Write a workflow as one function in your own code. Strait calls it, saves each step, and calls it again after a crash, a wait or a deploy.
+- [Workflow Waits](https://docs.strait.dev/concepts/workflow-waits): Sleeps, event waits, child runs and groups of branches in a workflow, and how Strait resolves each.
+- [Workflow Versions](https://docs.strait.dev/concepts/workflow-versions): How a workflow run keeps its code version through deploys, what code_changed means, and the hold policy for a version that is gone.
+- [Workflow Lifecycle](https://docs.strait.dev/concepts/workflow-lifecycle): Pause, resume and cancel a workflow run, give it a deadline and a start window, and run cleanup code when it ends.
 
-Learn more: https://docs.strait.dev/concepts/jobs
+## Jobs
 
-### Runs
+- [Jobs](https://docs.strait.dev/concepts/jobs): Define work Strait can trigger, retry, schedule, and track.
+- [Create a Production Job](https://docs.strait.dev/guides/production-job): Create a job with endpoint contract, retries, idempotency, limits, and recovery.
+- [Bulk Triggers](https://docs.strait.dev/concepts/batch-operations): Trigger many runs of one job in a single API call, track progress, and handle failures individually.
+- [Job Chaining](https://docs.strait.dev/concepts/job-chaining): Run one job after another as a pipeline of two steps.
+- [Versioning](https://docs.strait.dev/concepts/versioning): Safe updates to jobs and pipelines while runs are in flight.
+- [Canary Deployments](https://docs.strait.dev/concepts/canary-deployments): Roll out a new job or pipeline version to a percentage of traffic before promoting to 100%.
 
-Runs are individual executions of a job. A run usually moves from `queued` to `executing` to `completed`. Failed runs retry according to policy and can move to `dead_letter` for inspection and replay.
+## Pipelines
 
-Learn more: https://docs.strait.dev/concepts/runs
-Related: https://docs.strait.dev/guides/handle-failed-runs
+- [Pipelines](https://docs.strait.dev/concepts/pipelines): Coordinate multi-step work with dependencies, approvals, and retries.
+- [Durable Pipelines](https://docs.strait.dev/concepts/durable-pipelines): Run pipelines that wait for hours or days without losing progress.
+- [Pipeline Approvals](https://docs.strait.dev/guides/pipeline-approvals): Pause pipelines for human approval before continuing.
+- [Approvals](https://docs.strait.dev/concepts/approvals): Ask a person to say yes or no before something goes on, choose who decides, and answer from the inbox or the API.
+- [Undo](https://docs.strait.dev/concepts/compensating-transactions): Undo the steps of a pipeline run that failed or was canceled.
+- [Pipeline Simulator](https://docs.strait.dev/concepts/pipeline-simulator): Play a pipeline run in memory, with injected failures, before triggering a real one.
+- [Pipeline Test Suites](https://docs.strait.dev/concepts/pipeline-test-suites): Check pipeline behavior in CI before deploying changes.
+- [Pipeline Debugger](https://docs.strait.dev/concepts/pipeline-debugger): Inspect pipeline runs, step timing, data flow, errors, and run comparisons.
 
-### Pipelines
+## Connect Your Code
 
-Pipelines coordinate several jobs and steps. Steps can run in order or in parallel, wait for approval, pause for an event, or run compensation steps after failure.
+- [Dispatch Modes](https://docs.strait.dev/concepts/execution-modes): Choose how Strait runs your jobs: call your HTTP endpoint or dispatch to a connected worker.
+- [SDK Integration](https://docs.strait.dev/guides/sdk-integration): Mount serve() on every host, keep the raw body and headers intact, run workers in Kubernetes, and move from earlier versions of the SDK.
+- [Sync an endpoint](https://docs.strait.dev/guides/sync-endpoint): Tell Strait which code is live at your serve() endpoint after your host deploys it, with one call from CI.
+- [Run Private Workers](https://docs.strait.dev/guides/private-workers): Use worker mode when Strait cannot call your service directly.
 
-Learn more: https://docs.strait.dev/concepts/pipelines
+## Runs and Reliability
 
-### Execution Modes
+- [Runs](https://docs.strait.dev/concepts/runs): One execution of a job, a pipeline or a workflow, from trigger to result.
+- [Inspect Runs and Logs](https://docs.strait.dev/guides/inspect-runs): Find a run, read its events, inspect outputs, and replay it when needed.
+- [Handle Failed Runs](https://docs.strait.dev/guides/handle-failed-runs): Find failed work, understand what happened, and replay it safely.
+- [Idempotency](https://docs.strait.dev/guides/idempotency): Prevent duplicate job executions with idempotency keys and payload-based deduplication.
+- [Retry Strategies](https://docs.strait.dev/concepts/retry-strategies): How Strait retries failed runs, plus circuit breakers, fallbacks, and dead_letter.
+- [Adaptive Concurrency](https://docs.strait.dev/concepts/adaptive-concurrency): Let Strait adjust execution capacity to the queue and the database.
+- [Large Values](https://docs.strait.dev/concepts/large-values): Send payloads and results of up to 10 MB between runs through object storage.
+- [Cost Budgets](https://docs.strait.dev/concepts/cost-budgets): Cap what an organization, a project, or a job spends per run, per day, or per month, and choose what happens when the cap is reached.
+- [SLOs and Anomaly Detection](https://docs.strait.dev/concepts/slos): Evaluate job reliability objectives and detect cost and job anomalies automatically.
+- [Debug Bundles](https://docs.strait.dev/concepts/debug-bundles): Collect detailed execution data for a run to troubleshoot failures.
 
-HTTP jobs call an endpoint you expose. Worker jobs keep your code inside a private network by using a long-lived worker connection to receive work.
+## Schedules and Events
 
-Learn more: https://docs.strait.dev/concepts/execution-modes
-Related: https://docs.strait.dev/guides/private-workers
+- [Schedules](https://docs.strait.dev/concepts/scheduling): Start jobs, pipelines and workflows on a schedule, after a delay, or inside a run window.
+- [Events and Event Sources](https://docs.strait.dev/concepts/event-sources): Send events into Strait to start runs and to wake the runs that wait.
+- [Event Triggers](https://docs.strait.dev/concepts/event-triggers): Rules that start a job, a pipeline or a workflow when an event arrives.
+- [Waits](https://docs.strait.dev/concepts/waits): Hold a run until an event arrives, then go on.
+- [Wait for an Event](https://docs.strait.dev/guides/wait-for-events): Make a pipeline wait until something happens outside of it, then go on.
+- [Create Webhooks and Event Sources](https://docs.strait.dev/guides/webhooks-and-events): Send news of your runs to your systems, and receive events that start or wake runs.
 
-## Job Features
+## Projects and Access
 
-- Retry Strategies: https://docs.strait.dev/concepts/retry-strategies
-- Scheduling: https://docs.strait.dev/concepts/scheduling
-- Event Triggers: https://docs.strait.dev/concepts/event-triggers
-- Event Sources: https://docs.strait.dev/concepts/event-sources
-- Batch Operations: https://docs.strait.dev/concepts/batch-operations
-- Job Chaining: https://docs.strait.dev/concepts/job-chaining
-- Versioning: https://docs.strait.dev/concepts/versioning
-- Environments: https://docs.strait.dev/concepts/environments
+- [Projects](https://docs.strait.dev/concepts/projects): Organize your jobs, pipelines, and settings into isolated projects.
+- [Environments](https://docs.strait.dev/concepts/environments): Run the same job against different endpoints: staging vs production, or US vs EU.
+- [Bundles](https://docs.strait.dev/concepts/bundles): Keep the configuration of a project in one file, check what it would change, and apply it all or nothing.
+- [Authentication](https://docs.strait.dev/guides/authentication): How applications, people, runs and whoever runs the instance sign in to the API.
+- [Roles and Permissions](https://docs.strait.dev/guides/rbac): Decide what people and API keys may do, with roles, permissions and policies.
+- [Security](https://docs.strait.dev/guides/security): How Strait protects endpoints, requests, and access.
+- [Audit Events](https://docs.strait.dev/guides/audit-events): Query and export audit logs to investigate incidents, meet compliance requirements, or build activity feeds.
+- [Audit Logging](https://docs.strait.dev/concepts/audit-logging): Track every change to your jobs, pipelines, runs, and settings.
 
-## Monitoring and Audit
+## Monitoring
 
-- Real-Time Streaming: https://docs.strait.dev/concepts/real-time
-- Webhooks: https://docs.strait.dev/concepts/webhooks
-- Webhook Subscriptions: https://docs.strait.dev/concepts/webhook-subscriptions
-- Log Drains: https://docs.strait.dev/concepts/log-drains
-- ClickHouse Analytics: https://docs.strait.dev/concepts/clickhouse-analytics
-- Notifications: https://docs.strait.dev/concepts/notifications
-- Audit Logging: https://docs.strait.dev/concepts/audit-logging
-- Audit Events: https://docs.strait.dev/guides/audit-events
+- [Real-Time Streaming](https://docs.strait.dev/concepts/real-time): Subscribe to live updates for runs, pipelines, and project activity via Server-Sent Events.
+- [Webhooks](https://docs.strait.dev/concepts/webhooks): HTTP calls from Strait to your services, how they are signed, and how the secret is rotated.
+- [Webhook Subscriptions](https://docs.strait.dev/concepts/webhook-subscriptions): Get the events you choose about runs of every kind, approvals and more, at an address of yours.
+- [Notifications](https://docs.strait.dev/concepts/notifications): Get alerted on Slack, Discord, email, PagerDuty, or webhooks when runs complete, approvals are needed, or budgets are hit.
+- [Log Drains](https://docs.strait.dev/concepts/log-drains): Forward job execution logs to external platforms in real time.
+- [ClickHouse Analytics](https://docs.strait.dev/concepts/clickhouse-analytics): The optional service behind the analytics pages and the analytics API.
+- [Integrations](https://docs.strait.dev/integrations/index): Connect Strait to your database, Redis, and monitoring tools.
 
-## Advanced
+## Self-Hosting
 
-- Durable Pipelines: https://docs.strait.dev/concepts/durable-pipelines
-- Compensating Transactions: https://docs.strait.dev/concepts/compensating-transactions
-- Adaptive Concurrency: https://docs.strait.dev/concepts/adaptive-concurrency
-- Canary Deployments: https://docs.strait.dev/concepts/canary-deployments
-- Cost Budgets: https://docs.strait.dev/concepts/cost-budgets
-- SLOs and Anomaly Detection: https://docs.strait.dev/concepts/slos
-- Debug Bundles: https://docs.strait.dev/concepts/debug-bundles
-- Pipeline Simulator: https://docs.strait.dev/concepts/pipeline-simulator
-- Pipeline Test Suites: https://docs.strait.dev/concepts/pipeline-test-suites
-- Pipeline Debugger: https://docs.strait.dev/concepts/pipeline-debugger
-- Architecture: https://docs.strait.dev/architecture
+- [Self-Hosting](https://docs.strait.dev/guides/self-hosting): Run Strait on your own infrastructure with Docker Compose.
+- [Deployment](https://docs.strait.dev/guides/deployment): Run Strait in production with Docker or any long-running service platform.
+- [Self-Host Upgrades](https://docs.strait.dev/guides/self-host-upgrades): Upgrade a self-hosted Strait stack with backups, a rebuild, migrations, and checks.
+- [Self-Host Backup and Restore](https://docs.strait.dev/guides/self-host-backup-restore): Back up and restore the PostgreSQL database for a self-hosted Strait stack.
+- [Environment Variables](https://docs.strait.dev/configuration/environment-variables): Every setting of the Strait server, with its default.
 
-## Guides
+## Operate Production
 
-- Handle Failed Runs: https://docs.strait.dev/guides/handle-failed-runs
-- Run Private Workers: https://docs.strait.dev/guides/private-workers
-- Deployment: https://docs.strait.dev/guides/deployment
-- Authentication: https://docs.strait.dev/guides/authentication
-- RBAC: https://docs.strait.dev/guides/rbac
-- Idempotency: https://docs.strait.dev/guides/idempotency
-- Security: https://docs.strait.dev/guides/security
-- SDK Integration: https://docs.strait.dev/guides/sdk-integration
-- Event Triggers: https://docs.strait.dev/guides/event-triggers
-- Pipeline Approvals: https://docs.strait.dev/guides/pipeline-approvals
-- Audit Events: https://docs.strait.dev/guides/audit-events
+- [Observability](https://docs.strait.dev/operations/observability): Metrics, traces, profiling, error reporting, and the Sentry tag taxonomy Strait emits.
+- [Metric Reference](https://docs.strait.dev/operations/metrics): Every Prometheus metric that Strait exports, with its type and meaning.
+- [Health and Readiness](https://docs.strait.dev/operations/health-readiness): Liveness and readiness endpoints for probes, load balancers, and uptime checks.
+- [Incident Response](https://docs.strait.dev/operations/incident-response): Triage and stabilize a Strait production incident without losing work.
+- [What a Crash Can Lose](https://docs.strait.dev/operations/crash-data-loss): What survives when a Strait server is killed or PostgreSQL crashes, and the few records that do not.
+- [Queue Backlog](https://docs.strait.dev/operations/queue-backlog): Diagnose and drain a growing queue backlog without overloading downstream systems.
+- [Database Saturation](https://docs.strait.dev/operations/database-saturation): Diagnose PostgreSQL saturation that affects API latency, queue claims, and run updates.
+- [Full Database Pool](https://docs.strait.dev/operations/database-pool-full): Handle requests that Strait refuses quickly with a 429 because a database connection pool is full.
+- [Database Failover](https://docs.strait.dev/operations/database-failover): Promote a PostgreSQL standby when the primary is lost, and check that Strait reconnected and lost no accepted run.
+- [Leader Gap](https://docs.strait.dev/operations/leader-gap): Find out why a background loop such as schedules, timers or the event relay has no process running it, and bring it back.
+- [Background Task Failures](https://docs.strait.dev/operations/background-task-failures): Find the background task that panicked, lost an error or does not stop, and bring its work back.
+- [Gateway Deploy](https://docs.strait.dev/operations/gateway-deploy): Restart or replace gateways one at a time while your workers stay connected and their calls finish.
+- [Live Updates Outage](https://docs.strait.dev/operations/live-updates-outage): Diagnose Redis and event relay failures that affect live updates, SSE, webhooks, and worker signalling.
+- [Large Value Cleanup](https://docs.strait.dev/operations/large-value-cleanup): Diagnose payloads and results that stay in object storage after their runs are deleted.
+- [Analytics Export Lag](https://docs.strait.dev/operations/analytics-export-lag): Diagnose an analytics export that is behind, and retention that waits for it.
+- [Event Sink Behind](https://docs.strait.dev/operations/event-sink-behind): Diagnose one sink of the event relay that does not take its rows while the others go on.
+- [Webhook Delivery Backlog](https://docs.strait.dev/operations/webhook-delivery-backlog): Diagnose delayed webhook deliveries and replay them without duplicating receiver side effects.
+- [Worker Fleet Scaling](https://docs.strait.dev/operations/worker-fleet-scaling): Scale private workers safely while preserving idempotency and downstream capacity.
+- [Stuck Workflow Runs](https://docs.strait.dev/operations/workflow-stuck-runs): Find and move workflow runs that made no progress for 15 minutes.
+- [Workflow Code Changed](https://docs.strait.dev/operations/workflow-code-changed): Respond when workflow runs end code_changed because a deploy changed their steps.
+- [Workflow Save Refusals](https://docs.strait.dev/operations/workflow-save-refusals): Diagnose step saves of workflows that Strait refuses.
+- [Workflow Journal Growth](https://docs.strait.dev/operations/workflow-journal-growth): Find why the step journal of workflows grows, and keep it in check.
+- [Held Workflow Runs](https://docs.strait.dev/operations/workflow-held-runs): Resume workflow runs that are paused because their code version is gone.
 
-## SDKs
+## Troubleshooting
 
-- SDK Overview: https://docs.strait.dev/sdks/overview
-- Configuration: https://docs.strait.dev/sdks/configuration
-- TypeScript Quickstart: https://docs.strait.dev/sdks/typescript-quickstart
-- Python Quickstart: https://docs.strait.dev/sdks/python-quickstart
-- Go Quickstart: https://docs.strait.dev/sdks/go-quickstart
-- TypeScript: https://docs.strait.dev/sdks/typescript
-- Python: https://docs.strait.dev/sdks/python
-- Go: https://docs.strait.dev/sdks/go
-- Ruby: https://docs.strait.dev/sdks/ruby
-- Rust: https://docs.strait.dev/sdks/rust
-- MCP Server: https://github.com/strait-dev/mcp
+- [Troubleshooting](https://docs.strait.dev/guides/troubleshooting): Diagnose common failures: startup, connectivity, stuck runs, webhook delivery, and worker disconnects.
+- [Run Stuck Queued](https://docs.strait.dev/guides/troubleshooting-runs-queued): Diagnose a run that stays queued and does not start executing.
+- [Run Failed](https://docs.strait.dev/guides/troubleshooting-run-failed): Diagnose a failed run, identify the failing attempt, and replay safely.
+- [Private Worker Disconnected](https://docs.strait.dev/guides/troubleshooting-private-worker): Diagnose worker-mode jobs when workers disconnect or stop claiming runs.
+- [Webhook Not Delivered](https://docs.strait.dev/guides/troubleshooting-webhooks): Diagnose webhook delivery, receiver status codes, signatures, and replay.
+- [Event Did Nothing](https://docs.strait.dev/guides/troubleshooting-event-triggers): Find out why an event started no run, or why a run goes on waiting.
+- [Self-Host Health Check Failing](https://docs.strait.dev/guides/troubleshooting-self-host-health): Diagnose self-hosted health and readiness failures by subsystem.
+
+## Use Cases and Tutorials
+
+- [Run Background Jobs](https://docs.strait.dev/use-cases/background-jobs): Move slow or unreliable work out of the request path.
+- [Schedule Recurring Work](https://docs.strait.dev/use-cases/scheduled-work): Replace fragile cron scripts with scheduled jobs that have retries and run history.
+- [Coordinate Multi-Step Pipelines](https://docs.strait.dev/use-cases/multi-step-pipelines): Run ordered steps with dependencies, retries, waits, and recovery.
+- [Run Jobs in a Private Network](https://docs.strait.dev/use-cases/private-network-jobs): Process work without exposing public job endpoints.
+- [Replay Failed Work](https://docs.strait.dev/use-cases/replay-failed-work): Find failed runs, fix the cause, and replay safely.
+- [Build a Webhook Processor](https://docs.strait.dev/tutorials/webhook-processor): Receive external webhooks, verify signatures, process them with retries, and get notified on failure.
+- [Build a Data Pipeline](https://docs.strait.dev/tutorials/data-pipeline): Build a pipeline with parallel steps, retries, a schedule, and an undo when it fails.
 
 ## Compare
 
-- Strait and Message Queues: https://docs.strait.dev/compare/message-queues
-- Strait and Cron: https://docs.strait.dev/compare/cron
-- Strait and Pipeline Engines: https://docs.strait.dev/compare/pipeline-engines
-- When Not to Use Strait: https://docs.strait.dev/compare/when-not-to-use-strait
+- [Strait and Workflow Engines](https://docs.strait.dev/compare/workflow-engines): What to compare when you choose between Strait and another durable workflow engine.
+- [Strait and Message Queues](https://docs.strait.dev/compare/message-queues): When a queue is enough, and when you want Strait to keep the state of the work.
+- [Strait and Cron](https://docs.strait.dev/compare/cron): When cron is enough, and when scheduled jobs need run history and recovery.
+- [When Not to Use Strait](https://docs.strait.dev/compare/when-not-to-use-strait): Cases where a simpler or different tool is the better choice.
 
-## API and CLI
+## Reference
 
-- API Reference: https://docs.strait.dev/api-reference/overview
-- CLI Overview: https://docs.strait.dev/cli/overview
-- CLI API Keys: https://docs.strait.dev/cli/api-keys
-- Environment Variables: https://docs.strait.dev/configuration/environment-variables
+- [Architecture](https://docs.strait.dev/architecture): How Strait fits next to your application, what it runs, and what it needs.
+- [Worker Protocol](https://docs.strait.dev/reference/worker-protocol): The messages a worker and Strait exchange on a gRPC stream, with their rules, limits and error codes.
+- [Protocol Compatibility](https://docs.strait.dev/reference/protocol-compat): Which worker protocol versions Strait accepts, and which SDK releases speak them.
+- [Workflow Protocol](https://docs.strait.dev/reference/workflow-protocol): The messages between Strait and the code of a workflow: the signed call, the journal, step saves, step types, outcomes and error codes.
+- [Workflow Limits](https://docs.strait.dev/reference/workflow-limits): The size, count and time limits of workflows: values, steps, branches, waits, calls, saves and registration.
+- [Glossary](https://docs.strait.dev/glossary): Core Strait terms in one place, each linked to a deeper explanation.
+- [FAQ](https://docs.strait.dev/faq): Common questions about what Strait is, which kind of work to use, and how to run it.
+
+## TypeScript SDK
+
+- [SDK Overview](https://docs.strait.dev/sdks/overview): The TypeScript SDK, and how to use Strait from any other language.
+- [TypeScript Quickstart](https://docs.strait.dev/sdks/typescript-quickstart): From an empty folder to a finished Strait run with @strait/ts and serve().
+- [Other Languages](https://docs.strait.dev/sdks/other-languages): Use Strait from any language with the REST API and the worker protocol.
+- [SDK Configuration](https://docs.strait.dev/sdks/configuration): Every environment variable and option of @strait/ts 0.8: serve(), createWorker(), createClient(), register() and the code version.
+- [TypeScript SDK](https://docs.strait.dev/sdks/typescript): @strait/ts: define jobs and durable workflows in TypeScript, run them behind HTTPS or on a worker, and call the Strait API.
+- [Error codes](https://docs.strait.dev/errors/index): Every error code @strait/ts raises or links to, with what it means and what to do.
+
+## REST API
+
+- [API Reference Overview](https://docs.strait.dev/api-reference/overview): Authentication, error formats, and common patterns for the Strait API.
+- [Jobs API](https://docs.strait.dev/api-reference/jobs): Common API operations for creating, updating, triggering, and managing jobs.
+- [Runs API](https://docs.strait.dev/api-reference/runs): List, read, follow, cancel, pause and replay the runs of jobs, pipelines and workflows.
+- [Webhooks API](https://docs.strait.dev/api-reference/webhooks): Common API operations for webhook subscriptions, tests, rotation, and delivery replay.
+- [Events API](https://docs.strait.dev/api-reference/event-sources): Send events, manage event sources and event triggers, and follow the runs that wait.
+- [Workflows API](https://docs.strait.dev/api-reference/workflows): Register, list, read, trigger, turn off and archive workflows.
+- [Workers API](https://docs.strait.dev/api-reference/workers): Create a job for private workers, and list, inspect and disconnect the workers of a project.
+- [Projects API](https://docs.strait.dev/api-reference/projects): Create, list, rename and delete projects, and read and change the settings of one.
+- [Usage API](https://docs.strait.dev/api-reference/usage): Read a project's usage meters and limit standing, and handle the limit errors, headers, and 429 and 503 responses.
+- [Instance API](https://docs.strait.dev/api-reference/admin-ops): The routes for whoever runs the installation: make the first API key, suspend a project, pause deliveries, and keep the members of organizations.
+- [Generated API Fields](https://docs.strait.dev/api-reference/generated-fields): Request body field tables generated from the runtime OpenAPI schema.
+
+## CLI
+
+- [CLI Overview](https://docs.strait.dev/cli/overview): Install the Strait CLI, run a project on your machine, tell Strait which code is live, and follow, inspect and replay runs.
+- [API Keys](https://docs.strait.dev/cli/api-keys): Give the Strait CLI an API key, and create, list, rotate and revoke keys through strait api.
+
+## Source
+
+- [Server, dashboard and docs](https://github.com/strait-dev/strait)
+- [TypeScript SDK](https://github.com/strait-dev/strait-ts)
+- [CLI](https://github.com/strait-dev/cli)
