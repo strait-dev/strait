@@ -193,21 +193,21 @@ func TestARunStaysWithinItsJobBudget(t *testing.T) {
 	}{
 		"a pull request that changes CI":   {"pull_request", prPayload("feature"), 7, 7},
 		"a push to a labeled pull request": {"pull_request", pushed, 7, 7},
-		"the release pull request":         {"pull_request", prPayload("release-please--branches--master"), 27, maxJobs},
-		"ci:full":                          {"pull_request", prPayload("feature", "ci:full"), 27, maxJobs},
+		"the release pull request":         {"pull_request", prPayload("release-please--branches--master"), 28, maxJobs},
+		"ci:full":                          {"pull_request", prPayload("feature", "ci:full"), 28, maxJobs},
 		"ci:test":                          {"pull_request", prPayload("feature", "ci:test"), 7, maxJobs},
 		"ci:integration":                   {"pull_request", prPayload("feature", "ci:integration"), 9, maxJobs},
 		"ci:e2e":                           {"pull_request", prPayload("feature", "ci:e2e"), 9, maxJobs},
 		"ci:crash":                         {"pull_request", prPayload("feature", "ci:crash"), 13, maxJobs},
 		"ci:load":                          {"pull_request", prPayload("feature", "ci:load"), 12, maxJobs},
-		"ci:specs":                         {"pull_request", prPayload("feature", "ci:specs"), 8, maxJobs},
+		"ci:specs":                         {"pull_request", prPayload("feature", "ci:specs"), 9, maxJobs},
 		"every label at once": {
 			"pull_request",
 			prPayload("feature", "ci:test", "ci:integration", "ci:e2e", "ci:crash", "ci:load", "ci:specs", "ci:full"),
-			27, maxJobs,
+			28, maxJobs,
 		},
 		"a push":                     {"push", `{}`, 9, maxJobs},
-		"a manual run of everything": {"workflow_dispatch", `{"inputs":{"suite":"full"}}`, 27, maxJobs},
+		"a manual run of everything": {"workflow_dispatch", `{"inputs":{"suite":"full"}}`, 28, maxJobs},
 	}
 	for name, tc := range tests {
 		t.Run("TOOL-091 "+name, func(t *testing.T) {

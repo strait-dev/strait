@@ -22,15 +22,15 @@ a cache restore. So a run puts more work into each job instead of starting more 
 | `ci:e2e` | 9 | 30 |
 | `ci:crash` | 13 | 30 |
 | `ci:load` | 12 | 30 |
-| `ci:specs` | 8 | 30 |
-| `ci:full`, the release pull request, a manual full run | 27 | 30 |
+| `ci:specs` | 9 | 30 |
+| `ci:full`, the release pull request, a manual full run | 28 | 30 |
 
 The counts include `plan`, `ci-gate` and every matrix leg of every called workflow, for a change
 that reaches every fast check. `cmd/ciplan` refuses to print a plan of more than 30 jobs, and a
 test counts the jobs of each kind of run from the workflow files, so a new job or matrix leg means
 changing the numbers there and here. Before adding a job, look for one with room.
 
-A full run has 25 jobs after the plan, five more than run at once. `ci.yml` lists the long suites
+A full run has 26 jobs after the plan, six more than run at once. `ci.yml` lists the long suites
 first, then `specs`, and the fast checks last, so that `specs`, `static checks`, `golangci-lint`,
 `build and vet` and `security` are the ones that wait; keep longer jobs above them.
 
@@ -92,11 +92,11 @@ case: the linter and the build jobs read almost everything again.
 
 ## Models
 
-The `specs` job checks every TLA+ model of [`specs/`](../../specs/README.md) with
-`scripts/check-specs.sh`, and runs the `TestConform_*` tests, which compare recorded runs of the
-real code with a model. The models take about 19 minutes, so the job runs for the label
-`ci:specs` and in a full run only. A change to a model needs `make specs` or that label before it merges.
-It is the only job with the model checker, which it installs at a fixed version and checksum.
+The two `specs` jobs check every TLA+ model of [`specs/`](../../specs/README.md) with
+`scripts/check-specs.sh --shard`, half of them each. The first one also runs the `TestConform_*`
+tests, which compare recorded runs of the real code with a model. That is about 40 minutes of work,
+so they run for the label `ci:specs` and in a full run only. A change to a model needs `make specs`
+or that label before it merges. They install the model checker at a fixed version and checksum.
 
 ## Labels
 
