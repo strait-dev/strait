@@ -203,8 +203,8 @@ Each release has signed images for `amd64` and `arm64`:
 
 | Image | Tags |
 |---|---|
-| `ghcr.io/strait-dev/strait` | `2.0.0`, `2.0`, `2`, `v2`, `latest` |
-| `ghcr.io/strait-dev/strait-app` (the dashboard) | `2.0.0`, `2.0`, `2`, `latest` |
+| `ghcr.io/strait-dev/strait` | `2.0.1`, `2.0`, `2`, `v2`, `latest` |
+| `ghcr.io/strait-dev/strait-app` (the dashboard) | `2.0.1`, `2.0`, `2`, `latest` |
 
 Use the full version in production, so a restart never changes it. Check the signature with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
@@ -212,7 +212,7 @@ Use the full version in production, so a restart never changes it. Check the sig
 cosign verify \
   --certificate-identity-regexp="https://github.com/strait-dev/strait/.github/workflows/publish-images.yml@refs/tags/.*" \
   --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
-  ghcr.io/strait-dev/strait:2.0.0
+  ghcr.io/strait-dev/strait:2.0.1
 ```
 
 To build the image yourself:
@@ -241,7 +241,7 @@ docker run \
   -e JWT_SIGNING_KEY=... \
   -e ENCRYPTION_KEY=... \
   -e SECRET_ENCRYPTION_KEY=... \
-  ghcr.io/strait-dev/strait:2.0.0 --mode all
+  ghcr.io/strait-dev/strait:2.0.1 --mode all
 ```
 
 ## Sentry Releases
