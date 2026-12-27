@@ -224,6 +224,8 @@ export default defineConfig(({ command }) => {
     },
     build: {
       sourcemap: emitSourcemapsForSentry,
+      // An image build once froze while it measured the compressed sizes, which only the build log shows.
+      reportCompressedSize: false,
       rollupOptions: {
         // Externalize PGlite and test-only dependencies to prevent bundling
         // PGlite is a 20MB in-memory PostgreSQL used only for API tests
