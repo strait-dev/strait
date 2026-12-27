@@ -14,9 +14,15 @@ permissions:
 
 jobs:
   specs:
-    name: specs
+    name: specs (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    # The models take 32 minutes on one runner and the recorded runs 8. Each shard checks half of the models, and
+    # the first has the recorded runs too.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -37,6 +43,7 @@ jobs:
       # recording of workflows and pipelines; here they run beside the models
       # whose change may break them.
       - name: Check recorded runs of the code against the models
+        if: ${{ matrix.shard == 1 }}
         working-directory: apps/strait
         run: |
           set -euo pipefail
@@ -44,7 +51,7 @@ jobs:
           mapfile -t packages < <(xargs -n 1 dirname <<<"$files" | sort -u | sed 's|^|./|')
           go test -count=1 -tags=integration -run='^TestConform_' -timeout=20m "${packages[@]}"
 
-      - name: Check every model
+      - name: Check half of the models
         if: ${{ !cancelled() }}
         working-directory: apps/strait
-        run: ./scripts/check-specs.sh
+        run: ./scripts/check-specs.sh --shard ${{ matrix.shard }}/2

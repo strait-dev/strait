@@ -5,11 +5,24 @@
 # A first line "\* Breaks: Promise" in a configuration names the promise it must break, so breaking
 # another one is a failure.
 # Arguments name the directories to check: scripts/check-specs.sh runs claim. Without one, all.
+# --shard 1/2 checks every second directory from the first, so 1/2 and 2/2 together check all.
 # Needs everystate on PATH: npm install -g everystate@0.4.11
 set -euo pipefail
 
 module_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$module_dir/specs"
+
+shard=1
+shards=1
+if [[ ${1:-} == --shard ]]; then
+  if [[ ! ${2:-} =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+    echo "check-specs: --shard takes a number and a count, such as 1/2" >&2
+    exit 1
+  fi
+  shard="${BASH_REMATCH[1]}"
+  shards="${BASH_REMATCH[2]}"
+  shift 2
+fi
 
 everystate="${EVERYSTATE:-everystate}"
 if ! command -v "$everystate" >/dev/null 2>&1; then
@@ -66,10 +79,15 @@ check() {
 if [[ $# == 0 ]]; then
   set -- */
 fi
+position=0
 for dir in "$@"; do
   dir="${dir%/}"
   # common/ holds modules that specs EXTEND through a symlink in their own directory.
   if [[ $dir == common ]]; then
+    continue
+  fi
+  position=$((position + 1))
+  if (((position - shard) % shards != 0)); then
     continue
   fi
   specs=()
