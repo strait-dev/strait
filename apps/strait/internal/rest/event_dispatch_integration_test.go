@@ -12,6 +12,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,6 +46,11 @@ func eventDispatchRequestTx(t *testing.T, srv *Server, body SendEventsRequest) (
 	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.PermissionEventsSend})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req.WithContext(ctx))
+	if rec.Code == http.StatusTooManyRequests {
+		// The request got no connection in time. The router drops what the handler
+		// made of that and tells the caller to retry, so only its answer counts.
+		return dispatchAnswer{}, huma.NewError(rec.Code, rec.Body.String())
+	}
 	if handlerErr != nil {
 		// The status that decides whether the request transaction commits is
 		// the one the response writer sent.
@@ -87,11 +93,16 @@ func TestEventDispatchStored(t *testing.T) {
 	require.NoError(t, db.CleanTables(ctx))
 
 	st := store.NewWithContextRouting(appRoleScopedPool(t, db))
+	txCfg := appRolePoolConfig(t, db)
+	txCfg.MaxConns = 10
+	txConns, err := pgxpool.NewWithConfig(ctx, txCfg)
+	require.NoError(t, err)
+	t.Cleanup(txConns.Close)
 	srv := NewServer(ServerDeps{
 		Config: &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 		Store:  st,
 		Queue:  newTriggerLimitPgQueQueue(t, db),
-		TxPool: appRoleScopedPool(t, db),
+		TxPool: platformDefaultPool{store.NewScopedPool(txConns, txConns, false)},
 	})
 	closeOnCleanup(t, srv)
 
@@ -144,6 +155,34 @@ func TestEventDispatchStored(t *testing.T) {
 
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM events WHERE project_id = $1 AND dedupe_key = 'concurrent'`, projectID))
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, ready.ID))
+	})
+
+	t.Run("TRIG-067 a delivery that gets no connection is told to retry and stores nothing", func(t *testing.T) {
+		held := make([]*pgxpool.Conn, 0, txCfg.MaxConns)
+		release := func() {
+			for _, conn := range held {
+				conn.Release()
+			}
+			held = nil
+		}
+		defer release()
+		for range txCfg.MaxConns {
+			conn, err := txConns.Acquire(ctx)
+			require.NoError(t, err)
+			held = append(held, conn)
+		}
+
+		_, err := eventDispatchRequestTx(t, srv, request("no-connection"))
+
+		var statusErr huma.StatusError
+		require.ErrorAs(t, err, &statusErr)
+		assert.Equal(t, http.StatusTooManyRequests, statusErr.GetStatus())
+		assert.Zero(t, count(t, `SELECT count(*) FROM events WHERE project_id = $1 AND dedupe_key = 'no-connection'`, projectID))
+
+		release()
+		body, err := eventDispatchRequestTx(t, srv, request("no-connection"))
+		require.NoError(t, err)
+		assert.False(t, body.Duplicate, "the refused delivery left nothing behind")
 	})
 
 	t.Run("TRIG-085 TRIG-081 a rejected target is stored with its reason and announced once", func(t *testing.T) {
