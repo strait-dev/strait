@@ -31,7 +31,7 @@ product view.
 - `Record(ctx, tx, project, meter, amount)`: add usage that already happened, such as cost, with no check.
 - `Check`, `Status`, `Tightest`, `Report`: reads. `Check` is a cheap pre-check and never decides admission.
   `Report` is exact: it includes what leases have not flushed.
-- `Limit`, `Concurrency`, `RetentionDays`, `RESTRateLimit`, `MaxDispatchPriority`, `PipelineStepLimit`:
+- `Limit`, `RetentionDays`, `RESTRateLimit`, `MaxDispatchPriority`, `PipelineStepLimit`:
   config lookups that cannot fail. `Reconcile(ctx, projects)` rebuilds cached counts from Postgres.
 - `RunLeases(ctx)`: while it runs, `Admit` counts most calls on a slice of the limit that this node leased.
   `cmd/strait` runs it in every mode. Without it every call is decided in the database.
@@ -93,11 +93,13 @@ project's settings, else `USAGE_LIMITS`, else the built-in value, always answere
 **Limits config** (`limits.go`, types in `domain/usage_limits.go`): `domain.ParseUsageLimits(json)` from
 `USAGE_LIMITS`. It takes a project by its public id (`prj_...`) and refuses any other key; `ParseLimits` does not
 check the key and is for tests.
-Keys are `<meter>_per_day` and `<meter>_per_month`, the counted resources, `concurrency`,
+Keys are `runs_per_day` and `runs_per_month`, the counted resources,
 `run_retention_days`, `record_retention_days`, `rest_requests_per_minute`, `projects`,
 `max_dispatch_priority`, `pipeline_steps`, `subscriptions_per_source`, `stored_events`, `workers_per_key`,
 `worker_messages_per_second` and `serve_callbacks_per_second`. A value is a positive integer or
 `"unlimited"`; anything else, and any unknown key, fails the load with a `*ConfigError` naming the key.
+`concurrency`, and the day and month of every other meter, fail it too, with what to use instead, because no code
+enforces them.
 `subscriptions_per_source` (100), `stored_events` (1,000,000), `workers` (1000), `workers_per_key` (100), `worker_messages_per_second` (200) and
 `serve_callbacks_per_second` (200) have a built-in value, used when neither the project nor `default` sets them. The user-facing table is on the
 [environment variables page](../../../docs/configuration/environment-variables.mdx). `USAGE_ENFORCEMENT` is

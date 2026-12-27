@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -251,4 +252,48 @@ func TestGetJobGroupStats(t *testing.T) {
 	_, err = q.GetJobGroupStats(ctx, scopedProject(group.ProjectID), newID())
 	require.ErrorIs(t, err, store.
 		ErrJobGroupNotFound)
+}
+
+// A pause of a group must not take over a job that somebody paused on its own, and the resume must not start it.
+func TestResumeJobsByGroup_KeepsAJobThatWasPausedOnItsOwn(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		groupFirst bool
+	}{
+		{"paused before the group", false},
+		{"paused again after the group", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			q := mustStore(t)
+			mustClean(t, ctx)
+			projectID := testutil.ID("project-own-pause")
+			scope := scopedProject(projectID)
+			group := &domain.JobGroup{ProjectID: projectID, Name: "Own pause", Slug: "own-pause"}
+			require.NoError(t, q.CreateJobGroup(ctx, scope, group))
+			own, other := baseJob(newID(), projectID), baseJob(newID(), projectID)
+			for _, job := range []*domain.Job{own, other} {
+				job.GroupID = group.ID
+				require.NoError(t, q.CreateJob(ctx, job))
+			}
+
+			pauseOwn := func() { require.NoError(t, q.PauseJob(ctx, scope, own.ID, "the endpoint is broken")) }
+			if !tc.groupFirst {
+				pauseOwn()
+			}
+			require.NoError(t, q.PauseJobsByGroup(ctx, scope, group.ID))
+			if tc.groupFirst {
+				pauseOwn()
+			}
+			require.NoError(t, q.ResumeJobsByGroup(ctx, scope, group.ID))
+
+			kept, err := q.GetJob(ctx, own.ID)
+			require.NoError(t, err)
+			assert.True(t, kept.Paused)
+			assert.Equal(t, "the endpoint is broken", kept.PauseReason)
+			resumed, err := q.GetJob(ctx, other.ID)
+			require.NoError(t, err)
+			assert.False(t, resumed.Paused)
+		})
+	}
 }

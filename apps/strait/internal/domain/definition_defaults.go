@@ -24,12 +24,12 @@ func NewPipelineDefaults() Pipeline {
 	}
 }
 
-// NewPipelineStepDefaults returns the settings of a step that names none.
+// NewPipelineStepDefaults returns the settings of a step that names none. It has no retry backoff: a step without one
+// retries as its job does (RetryPolicy.ForStep).
 func NewPipelineStepDefaults() PipelineStep {
 	return PipelineStep{
 		StepType:      PipelineStepTypeJob,
 		OnFailure:     FailPipeline,
-		RetryBackoff:  RetryBackoffExponential,
 		ResourceClass: "small",
 	}
 }

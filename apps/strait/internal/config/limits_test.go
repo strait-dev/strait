@@ -16,14 +16,14 @@ func TestValidateUsageConfig(t *testing.T) {
 		t.Parallel()
 		cfg := &Config{
 			UsageEnforcement: "enforce",
-			UsageLimits:      `{"default":{"concurrency":10,"run_retention_days":30,"runs_per_month":50000},"projects":{"prj_01ma47ahe7fhfrztc0j3r8me8g":{"concurrency":50}}}`,
+			UsageLimits:      `{"default":{"jobs":10,"run_retention_days":30,"runs_per_month":50000},"projects":{"prj_01ma47ahe7fhfrztc0j3r8me8g":{"jobs":50}}}`,
 		}
 		require.NoError(t, validateUsageConfig(cfg))
 		limits, err := cfg.UsageLimitsConfig()
 		require.NoError(t, err)
-		v, _ := limits.Lookup(limitedProject(t), "concurrency")
+		v, _ := limits.Lookup(limitedProject(t), "jobs")
 		assert.EqualValues(t, 50, v, "a project row overrides the default")
-		v, _ = limits.Lookup("p2", "concurrency")
+		v, _ = limits.Lookup("p2", "jobs")
 		assert.EqualValues(t, 10, v)
 	})
 
@@ -35,8 +35,8 @@ func TestValidateUsageConfig(t *testing.T) {
 	t.Run("CFG-033 negative, zero, and non-numeric values fail start naming the key", func(t *testing.T) {
 		t.Parallel()
 		for name, raw := range map[string]string{
-			"negative": `{"default":{"concurrency":-3}}`,
-			"zero":     `{"default":{"concurrency":0}}`,
+			"negative": `{"default":{"jobs":-3}}`,
+			"zero":     `{"default":{"jobs":0}}`,
 			"text":     `{"projects":{"prj_01ma47ahe7fhfrztc0j3r8me8g":{"runs_per_day":"lots"}}}`,
 			"unknown":  `{"default":{"bandwidth":5}}`,
 		} {
@@ -49,9 +49,24 @@ func TestValidateUsageConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("CFG-033 a limit that nothing enforces fails start and says what to use", func(t *testing.T) {
+		t.Parallel()
+		for key, instead := range map[string]string{
+			"concurrency": "max_running_runs", "compute_cost_per_day": "cost budget", "token_cost_per_month": "cost budget",
+			"reported_cost_per_month": "cost budget", "turns_per_day": "remove it", "actions_per_month": "remove it",
+		} {
+			for _, value := range []string{"5", `"unlimited"`} {
+				err := validateUsageConfig(&Config{UsageLimits: `{"default":{"` + key + `":` + value + `}}`})
+				require.ErrorContains(t, err, "default."+key, "the operator has to find the key")
+				require.ErrorContains(t, err, "is not enforced")
+				require.ErrorContains(t, err, instead)
+			}
+		}
+	})
+
 	t.Run("CFG-033 zero is spelled unlimited", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, validateUsageConfig(&Config{UsageLimits: `{"projects":{"prj_01ma47ahe7fhfrztc0j3r8me8g":{"concurrency":"unlimited"}}}`}))
+		require.NoError(t, validateUsageConfig(&Config{UsageLimits: `{"projects":{"prj_01ma47ahe7fhfrztc0j3r8me8g":{"jobs":"unlimited"}}}`}))
 	})
 
 	t.Run("CFG-033 an unknown enforcement mode fails start", func(t *testing.T) {

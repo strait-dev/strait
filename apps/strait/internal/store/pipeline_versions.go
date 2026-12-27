@@ -91,7 +91,6 @@ func fillPipelineStep(step *domain.PipelineStep, now time.Time) {
 	}
 	step.OnFailure = cmp.Or(step.OnFailure, domain.FailPipeline)
 	step.StepType = step.StepType.OrJob()
-	step.RetryBackoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
 	step.ResourceClass = cmp.Or(step.ResourceClass, "small")
 	if step.DependsOn == nil {
 		step.DependsOn = []string{}

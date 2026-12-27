@@ -82,7 +82,6 @@ func fillStep(s *PipelineStepSpec) {
 	defaults := domain.NewPipelineStepDefaults()
 	s.StepType = cmp.Or(s.StepType, string(defaults.StepType))
 	s.OnFailure = cmp.Or(s.OnFailure, string(defaults.OnFailure))
-	s.RetryBackoff = cmp.Or(s.RetryBackoff, string(defaults.RetryBackoff))
 	s.ResourceClass = cmp.Or(s.ResourceClass, defaults.ResourceClass)
 }
 

@@ -100,7 +100,7 @@ Start with the narrowest set that can perform the task.
 | Inspect runs | `runs:read` |
 | Replay runs | `runs:read`, `runs:write` |
 | Connect a worker | `workers:connect` |
-| [Sync your code from CI](/guides/deploy-from-ci) | `deployments:write`, which the dashboard [does not offer](/guides/dashboard#2-create-an-api-key) |
+| [Sync your code from CI](/guides/deploy-from-ci) | `deployments:write`, `secrets:write` |
 | Manage webhooks | `webhooks:read`, `webhooks:write` |
 | Send events | `events:send` |
 | Manage event sources and event triggers | `events:read`, `events:write`, and the `trigger` permission of the targets |

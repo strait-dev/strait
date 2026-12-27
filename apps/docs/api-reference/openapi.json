@@ -3493,6 +3493,7 @@
             "type": "boolean"
           },
           "version_policy": {
+            "description": "Has no effect today: a pipeline run always keeps the version it started with.",
             "type": "string"
           }
         },
@@ -11137,6 +11138,7 @@
             "type": "string"
           },
           "retry_backoff": {
+            "description": "How the delay between retries grows. When the step sets no delay setting, its runs retry as the job does.",
             "type": "string"
           },
           "retry_initial_delay_secs": {
@@ -17334,6 +17336,7 @@
             "type": "boolean"
           },
           "version_policy": {
+            "description": "Has no effect today: a pipeline run always keeps the version it started with.",
             "type": [
               "string",
               "null"
@@ -23512,7 +23515,7 @@
     },
     "/v2/approval-routes": {
       "get": {
-        "description": "Returns the approval routes of the project, oldest first. Requires the approvals:read permission and a key that is not bound to an environment.\n\nPermission: `approvals:read`.",
+        "description": "Returns the approval routes of the project, oldest first. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the approvals:read permission and a key that is not bound to an environment.\n\nPermission: `approvals:read`.",
         "operationId": "list-approval-routes",
         "parameters": [
           {
@@ -23620,7 +23623,7 @@
         }
       },
       "post": {
-        "description": "Creates a route that says who decides the approvals of a tool, a risk tier or a tag, and how long they have. Requires the rbac:manage permission and a key that is not bound to an environment.\n\nPermission: `rbac:manage`.",
+        "description": "Creates a route that says who decides the approvals of a tool, a risk tier or a tag, and how long they have. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the rbac:manage permission and a key that is not bound to an environment.\n\nPermission: `rbac:manage`.",
         "operationId": "create-approval-route",
         "requestBody": {
           "content": {
@@ -23742,7 +23745,7 @@
     },
     "/v2/approval-routes/{approval_route_id}": {
       "delete": {
-        "description": "Stops a route from matching new approvals. Those that already wait on it go on as they are. Requires the rbac:manage permission and a key that is not bound to an environment.\n\nPermission: `rbac:manage`.",
+        "description": "Archives an approval route. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the rbac:manage permission and a key that is not bound to an environment.\n\nPermission: `rbac:manage`.",
         "operationId": "delete-approval-route",
         "parameters": [
           {
@@ -23855,7 +23858,7 @@
         }
       },
       "get": {
-        "description": "Returns one approval route. Requires the approvals:read permission and a key that is not bound to an environment.\n\nPermission: `approvals:read`.",
+        "description": "Returns one approval route. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the approvals:read permission and a key that is not bound to an environment.\n\nPermission: `approvals:read`.",
         "operationId": "get-approval-route",
         "parameters": [
           {
@@ -23965,7 +23968,7 @@
         }
       },
       "patch": {
-        "description": "Replaces an approval route. Approvals that already wait keep their approvers and times, but somebody the route no longer names cannot answer them any more. When that leaves nobody, the admins of the project can. Requires the rbac:manage permission and a key that is not bound to an environment.\n\nPermission: `rbac:manage`.",
+        "description": "Replaces an approval route. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the rbac:manage permission and a key that is not bound to an environment.\n\nPermission: `rbac:manage`.",
         "operationId": "update-approval-route",
         "parameters": [
           {
@@ -30713,7 +30716,7 @@
     },
     "/v2/job-groups/{job_group_id}/resume": {
       "post": {
-        "description": "Resumes all paused jobs belonging to a specific job group.\n\nPermission: `jobs:write`.",
+        "description": "Resumes the jobs that a pause of the group stopped. A job that was paused on its own stays paused.\n\nPermission: `jobs:write`.",
         "operationId": "resume-job-group",
         "parameters": [
           {

@@ -99,14 +99,14 @@ func TestParseLimits(t *testing.T) {
 
 	t.Run("CFG-033 every documented key parses", func(t *testing.T) {
 		t.Parallel()
-		raw := `{"default":{"concurrency":10,"run_retention_days":30,"record_retention_days":90,` +
+		raw := `{"default":{"run_retention_days":30,"record_retention_days":90,` +
 			`"rest_requests_per_minute":600,"jobs":1,"environments":1,"members":1,"log_drains":1,` +
 			`"channels":1,"cron_schedules":1,"workers":1,"projects":1,"event_triggers":1,` +
 			`"max_dispatch_priority":5,"pipeline_steps":20,"subscriptions_per_source":50}}`
 		limits, err := ParseLimits(raw)
 		require.NoError(t, err)
 		for _, key := range []LimitKey{
-			LimitConcurrency, LimitRunRetentionDays, LimitRecordRetentionDays, LimitRESTRequestsPerMinute,
+			LimitRunRetentionDays, LimitRecordRetentionDays, LimitRESTRequestsPerMinute,
 			LimitMaxDispatchPriority, LimitPipelineSteps,
 		} {
 			_, ok := limits.Lookup("p", key)
@@ -119,16 +119,20 @@ func TestParseLimits(t *testing.T) {
 		for _, m := range Meters() {
 			for _, p := range []Period{PeriodDay, PeriodMonth} {
 				_, err := ParseLimits(`{"default":{"` + string(MeterLimitKey(m, p)) + `":5}}`)
-				assert.NoError(t, err, "%s per %s", m, p)
+				if m == MeterRuns {
+					require.NoError(t, err, "%s per %s", m, p)
+					continue
+				}
+				require.ErrorContains(t, err, "is not enforced", "%s per %s", m, p)
 			}
 		}
 	})
 
 	t.Run("USE-123 a huge value is accepted as written", func(t *testing.T) {
 		t.Parallel()
-		limits, err := ParseLimits(`{"default":{"token_cost_per_month":9223372036854775807}}`)
+		limits, err := ParseLimits(`{"default":{"runs_per_month":9223372036854775807}}`)
 		require.NoError(t, err)
-		v, _ := limits.Lookup("p", MeterLimitKey(MeterTokenCost, PeriodMonth))
+		v, _ := limits.Lookup("p", MeterLimitKey(MeterRuns, PeriodMonth))
 		assert.Equal(t, int64(9223372036854775807), v)
 	})
 }
@@ -191,15 +195,5 @@ func TestServiceLimits(t *testing.T) {
 		days, ok := h.svc.RetentionDays("p1", RetentionRuns)
 		assert.True(t, ok)
 		assert.Equal(t, 30, days)
-	})
-
-	t.Run("USE-047 the concurrency cap comes from config and is absent when unset", func(t *testing.T) {
-		t.Parallel()
-		h := newHarness(t, `{"projects":{"p1":{"concurrency":8}}}`, ModeEnforce)
-		cap1, ok := h.svc.Concurrency("p1")
-		assert.True(t, ok)
-		assert.Equal(t, 8, cap1)
-		_, ok = h.svc.Concurrency("p2")
-		assert.False(t, ok)
 	})
 }

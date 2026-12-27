@@ -112,6 +112,7 @@ The severity is a label. Your Alertmanager decides who gets which one. An alert 
 | `AuditDLQRising` | Audit events have gone to the dead-letter table for 15 minutes. | `warning` | [Audit Alerts](/operations/audit-alerts#2-if-events-go-to-the-dead-letter-table) |
 | `AuditDrainerSaturated` | The queue of audit events in a process is more than 90 percent full for 5 minutes. | `warning` | [Audit Alerts](/operations/audit-alerts#3-if-the-audit-queue-is-full) |
 | `AuditSIEMForwardFailing` | Strait stopped sending audit copies to your SIEM for a moment, because it did not take them. | `warning` | [Audit Alerts](/operations/audit-alerts#4-if-the-siem-gets-no-copies) |
+| `AuditSIEMEventsRejected` | Your SIEM refused a batch of audit copies, and Strait dropped them. | `warning` | [Audit Alerts](/operations/audit-alerts#4-if-the-siem-gets-no-copies) |
 
 ## Next
 

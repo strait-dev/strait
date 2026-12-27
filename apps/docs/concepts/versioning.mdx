@@ -48,7 +48,7 @@ A version the job never had answers `404` with `not_found`. A disabled or paused
 
 An older version that calls another endpoint than the job does now needs `secrets:write` as well when the job has [secrets](/concepts/jobs#what-your-endpoint-receives), because the call carries them. Without it the trigger answers `403`.
 
-For jobs, `version_policy` is always `pin`.
+For jobs, `version_policy` is always `pin`. A pipeline also accepts `latest` and `minor`, but the field has no effect today: a pipeline run always keeps the version it started with.
 
 ## Pipeline Versioning
 

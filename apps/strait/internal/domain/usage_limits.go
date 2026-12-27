@@ -45,8 +45,6 @@ const DefaultStoredEvents = 1_000_000
 
 // Value limits.
 const (
-	// UsageLimitConcurrency caps runs executing at once for a project.
-	UsageLimitConcurrency UsageLimitKey = "concurrency"
 	// UsageLimitRunRetentionDays is how many days finished runs are kept.
 	UsageLimitRunRetentionDays UsageLimitKey = "run_retention_days"
 	// UsageLimitRecordRetentionDays is how many days the Record is kept.
@@ -102,7 +100,7 @@ func BuiltinUsageLimit(key UsageLimitKey) (UsageLimit, bool) {
 }
 
 var usageValueKeys = []UsageLimitKey{
-	UsageLimitConcurrency, UsageLimitRunRetentionDays, UsageLimitRecordRetentionDays, UsageLimitRESTRequestsPerMinute,
+	UsageLimitRunRetentionDays, UsageLimitRecordRetentionDays, UsageLimitRESTRequestsPerMinute,
 	UsageLimitMaxDispatchPriority, UsageLimitPipelineSteps,
 	UsageLimitWorkersPerKey, UsageLimitWorkerMessagesPerSecond, UsageLimitServeCallbacksPerSecond,
 }
@@ -118,10 +116,9 @@ func UsageResourceKeys() []UsageLimitKey { return slices.Clone(usageResourceKeys
 
 // knownUsageLimitKeys is every key config accepts.
 var knownUsageLimitKeys = func() map[UsageLimitKey]struct{} {
-	known := make(map[UsageLimitKey]struct{})
-	for _, m := range usageMeters {
-		known[UsageMeterLimitKey(m, UsagePeriodDay)] = struct{}{}
-		known[UsageMeterLimitKey(m, UsagePeriodMonth)] = struct{}{}
+	known := map[UsageLimitKey]struct{}{
+		UsageMeterLimitKey(UsageMeterRuns, UsagePeriodDay):   {},
+		UsageMeterLimitKey(UsageMeterRuns, UsagePeriodMonth): {},
 	}
 	for _, k := range usageResourceKeys {
 		known[k] = struct{}{}
@@ -130,6 +127,26 @@ var knownUsageLimitKeys = func() map[UsageLimitKey]struct{} {
 		known[k] = struct{}{}
 	}
 	return known
+}()
+
+// unenforcedUsageLimitKeys are keys that config accepted once and that limit nothing, with what to use instead. Config
+// refuses them, so an operator who sets one does not believe that it protects a project.
+var unenforcedUsageLimitKeys = func() map[UsageLimitKey]string {
+	keys := map[UsageLimitKey]string{
+		"concurrency": "is not enforced, set max_running_runs of the project or max_concurrency of the job instead",
+	}
+	for _, m := range usageMeters {
+		if m == UsageMeterRuns {
+			continue
+		}
+		instead := "is not enforced, remove it"
+		if m.Unit() == "microusd" {
+			instead = "is not enforced, use a cost budget instead"
+		}
+		keys[UsageMeterLimitKey(m, UsagePeriodDay)] = instead
+		keys[UsageMeterLimitKey(m, UsagePeriodMonth)] = instead
+	}
+	return keys
 }()
 
 // UsageLimit is one configured value. Unlimited is an explicit "no limit" that overrides the
@@ -200,8 +217,8 @@ const usageLimitsProjectsKey = "projects"
 //
 // A project is named by its public id, as the API shows it. A value is a positive integer or the word
 // "unlimited". Empty input sets nothing, which leaves the built-in limits.
-// Any text that is no project id, unknown key, zero, negative, fractional, or non-numeric value returns a
-// *ConfigError whose Field names the key, and nothing is applied (USE-127).
+// Any text that is no project id, unknown key, key of unenforcedUsageLimitKeys, zero, negative, fractional, or
+// non-numeric value returns a *ConfigError whose Field names the key, and nothing is applied (USE-127).
 func ParseUsageLimits(raw string) (*UsageLimits, error) {
 	return parseUsageLimits(raw, storedProjectID)
 }
@@ -288,6 +305,9 @@ func parseUsageLimitSet(scope string, body json.RawMessage) (UsageLimitSet, erro
 	for name, value := range fields {
 		path := scope + "." + name
 		key := UsageLimitKey(name)
+		if instead, ok := unenforcedUsageLimitKeys[key]; ok {
+			return nil, &ConfigError{Field: path, Message: instead}
+		}
 		if _, ok := knownUsageLimitKeys[key]; !ok {
 			return nil, &ConfigError{Field: path, Message: "unknown limit key"}
 		}

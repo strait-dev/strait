@@ -51,6 +51,26 @@ groups:
             five minutes. Check the destination endpoint health and
             strait_audit_siem_failed_total{reason=...} for the failure class.
 
+      # A rejected batch is not sent again, so one is enough. The first one of a process creates its series, and
+      # increase() sees no change in a series that starts above 0.
+      - alert: AuditSIEMEventsRejected
+        expr: |
+          increase(strait_audit_siem_failed_total{reason="siem_4xx"}[15m]) > 0
+          or (strait_audit_siem_failed_total{reason="siem_4xx"} > 0
+            unless strait_audit_siem_failed_total{reason="siem_4xx"} offset 15m)
+        for: 0m
+        labels:
+          severity: warning
+          component: audit
+        annotations:
+          summary: "The audit SIEM rejects events"
+          runbook_url: https://docs.strait.dev/operations/audit-alerts
+          description: |
+            The SIEM answered a batch of audit copies with a 4xx, so Strait
+            dropped the copies and does not send them again. The audit log
+            itself is complete. Check AUDIT_SIEM_AUTH_TOKEN and
+            AUDIT_SIEM_BATCH_SIZE, then export the events of that time.
+
       - alert: AuditChainVerificationFailed
         expr: increase(strait_audit_chain_verify_failed_total[5m]) > 0
         for: 0m

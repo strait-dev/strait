@@ -68,11 +68,11 @@ func TestUSE015_AmountBoundaries(t *testing.T) {
 
 	t.Run("USE-015 a huge amount against a limit is refused without overflow", func(t *testing.T) {
 		t.Parallel()
-		h := newHarness(t, `{"default":{"compute_cost_per_day":100}}`, ModeEnforce)
-		_, err := h.svc.Admit(ctx, nil, "p1", MeterComputeCost, math.MaxInt64)
+		h := newHarness(t, `{"default":{"runs_per_day":100}}`, ModeEnforce)
+		_, err := h.svc.Admit(ctx, nil, "p1", MeterRuns, math.MaxInt64)
 		var over *OverLimitError
 		require.ErrorAs(t, err, &over)
-		assert.EqualValues(t, 0, h.used(t, "p1", MeterComputeCost))
+		assert.EqualValues(t, 0, h.used(t, "p1", MeterRuns))
 	})
 }
 

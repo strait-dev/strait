@@ -233,6 +233,10 @@ func (q *Queries) ListJobsByGroup(ctx context.Context, scope ProjectScope, group
 	return collectList(rows, "list jobs by group", limit, scanJob)
 }
 
+// groupPauseReason marks the jobs that a pause of their group stopped, so a resume of the group starts only those.
+const groupPauseReason = "group pause"
+
+// PauseJobsByGroup pauses the jobs of the group that run. A job that is paused already keeps its reason.
 func (q *Queries) PauseJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PauseJobsByGroup")
 	defer span.End()
@@ -250,18 +254,19 @@ func (q *Queries) PauseJobsByGroup(ctx context.Context, scope ProjectScope, grou
 		UPDATE jobs
 		SET paused = TRUE,
 		    paused_at = NOW(),
-		    pause_reason = 'group pause',
+		    pause_reason = $3,
 		    updated_at = NOW()
 		WHERE group_id = $1
 		  AND project_id = $2
-		  AND (paused IS DISTINCT FROM TRUE OR pause_reason IS DISTINCT FROM 'group pause')`
-	if _, err := q.db.Exec(ctx, query, groupID, scope.ProjectID()); err != nil {
+		  AND paused IS DISTINCT FROM TRUE`
+	if _, err := q.db.Exec(ctx, query, groupID, scope.ProjectID(), groupPauseReason); err != nil {
 		return fmt.Errorf("pause jobs by group: %w", err)
 	}
 
 	return nil
 }
 
+// ResumeJobsByGroup resumes the jobs that a pause of the group stopped. A job paused on its own stays paused.
 func (q *Queries) ResumeJobsByGroup(ctx context.Context, scope ProjectScope, groupID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ResumeJobsByGroup")
 	defer span.End()
@@ -283,8 +288,9 @@ func (q *Queries) ResumeJobsByGroup(ctx context.Context, scope ProjectScope, gro
 		    updated_at = NOW()
 		WHERE group_id = $1
 		  AND project_id = $2
-		  AND (paused IS DISTINCT FROM FALSE OR paused_at IS NOT NULL OR pause_reason IS NOT NULL)`
-	if _, err := q.db.Exec(ctx, query, groupID, scope.ProjectID()); err != nil {
+		  AND paused
+		  AND pause_reason = $3`
+	if _, err := q.db.Exec(ctx, query, groupID, scope.ProjectID(), groupPauseReason); err != nil {
 		return fmt.Errorf("resume jobs by group: %w", err)
 	}
 

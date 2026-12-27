@@ -12,6 +12,7 @@ Use this runbook when one of these alerts fires. They are in `grafana/audit-aler
 | `AuditDLQRising` | warning | For 15 minutes, audit events have gone to the dead-letter table. | [Step 2](#2-if-events-go-to-the-dead-letter-table) |
 | `AuditDrainerSaturated` | warning | The queue of audit events in a process has been more than 90 percent full for 5 minutes. | [Step 3](#3-if-the-audit-queue-is-full) |
 | `AuditSIEMForwardFailing` | warning | Strait stopped sending copies to your SIEM for a moment, because it did not take them. | [Step 4](#4-if-the-siem-gets-no-copies) |
+| `AuditSIEMEventsRejected` | warning | Your SIEM refused a batch of copies in the last 15 minutes. Strait dropped them. | [Step 4](#4-if-the-siem-gets-no-copies) |
 
 For an entry that is lost for good, see [A lost audit entry](/operations/crash-data-loss#a-lost-audit-entry).
 
@@ -120,7 +121,7 @@ sum by (reason) (increase(strait_audit_siem_failed_total[15m]))
 | `circuit_open` | A batch that was dropped while Strait waited. Look for the first reason beside it. |
 | `siem_4xx` | The SIEM refused the batch. Check `AUDIT_SIEM_AUTH_TOKEN` and the size of a batch. |
 
-A `siem_4xx` alone does not fire this alert, since the SIEM answers. Watch `strait_audit_siem_failed_total` too when every copy matters.
+`siem_4xx` fires `AuditSIEMEventsRejected` at the first batch. The other reasons fire `AuditSIEMForwardFailing`, after 5 failed batches in a row. Watch `strait_audit_siem_failed_total` too when every copy matters.
 
 Then fill the gap: [export](/guides/audit-events#exporting) the events of that time for each project, and load them into the SIEM.
 

@@ -795,7 +795,7 @@ export type paths = {
         };
         /**
          * List approval routes
-         * @description Returns the approval routes of the project, oldest first. Requires the approvals:read permission and a key that is not bound to an environment.
+         * @description Returns the approval routes of the project, oldest first. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the approvals:read permission and a key that is not bound to an environment.
          *
          *     Permission: `approvals:read`.
          */
@@ -803,7 +803,7 @@ export type paths = {
         put?: never;
         /**
          * Create approval route
-         * @description Creates a route that says who decides the approvals of a tool, a risk tier or a tag, and how long they have. Requires the rbac:manage permission and a key that is not bound to an environment.
+         * @description Creates a route that says who decides the approvals of a tool, a risk tier or a tag, and how long they have. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the rbac:manage permission and a key that is not bound to an environment.
          *
          *     Permission: `rbac:manage`.
          */
@@ -823,7 +823,7 @@ export type paths = {
         };
         /**
          * Get approval route
-         * @description Returns one approval route. Requires the approvals:read permission and a key that is not bound to an environment.
+         * @description Returns one approval route. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the approvals:read permission and a key that is not bound to an environment.
          *
          *     Permission: `approvals:read`.
          */
@@ -832,7 +832,7 @@ export type paths = {
         post?: never;
         /**
          * Archive approval route
-         * @description Stops a route from matching new approvals. Those that already wait on it go on as they are. Requires the rbac:manage permission and a key that is not bound to an environment.
+         * @description Archives an approval route. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the rbac:manage permission and a key that is not bound to an environment.
          *
          *     Permission: `rbac:manage`.
          */
@@ -841,7 +841,7 @@ export type paths = {
         head?: never;
         /**
          * Replace approval route
-         * @description Replaces an approval route. Approvals that already wait keep their approvers and times, but somebody the route no longer names cannot answer them any more. When that leaves nobody, the admins of the project can. Requires the rbac:manage permission and a key that is not bound to an environment.
+         * @description Replaces an approval route. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the rbac:manage permission and a key that is not bound to an environment.
          *
          *     Permission: `rbac:manage`.
          */
@@ -1881,7 +1881,7 @@ export type paths = {
         put?: never;
         /**
          * Resume all jobs in a group
-         * @description Resumes all paused jobs belonging to a specific job group.
+         * @description Resumes the jobs that a pause of the group stopped. A job that was paused on its own stays paused.
          *
          *     Permission: `jobs:write`.
          */
@@ -7525,6 +7525,7 @@ export type components = {
             /** Format: int64 */
             timeout_secs?: number;
             undo_on_failure?: boolean;
+            /** @description Has no effect today: a pipeline run always keeps the version it started with. */
             version_policy?: string;
         };
         CreateProjectRequest: {
@@ -10246,6 +10247,7 @@ export type components = {
             output_transform?: string;
             payload?: unknown;
             resource_class?: string;
+            /** @description How the delay between retries grows. When the step sets no delay setting, its runs retry as the job does. */
             retry_backoff?: string;
             /** Format: int64 */
             retry_initial_delay_secs?: number;
@@ -12685,6 +12687,7 @@ export type components = {
             /** Format: int64 */
             timeout_secs?: number | null;
             undo_on_failure?: boolean;
+            /** @description Has no effect today: a pipeline run always keeps the version it started with. */
             version_policy?: string | null;
         };
         UpdatePipelineResponseBody: {

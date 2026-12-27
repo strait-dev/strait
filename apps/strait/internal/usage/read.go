@@ -177,13 +177,6 @@ func (s *Service) Reconcile(ctx context.Context, projectIDs []string) error {
 	return errors.Join(errs...)
 }
 
-// Concurrency returns the project's cap on runs executing at once. The second result is
-// false when the project has no cap.
-func (s *Service) Concurrency(projectID string) (int, bool) {
-	v, ok := s.limits.Lookup(projectID, LimitConcurrency)
-	return clampInt(v), ok
-}
-
 // RetentionKind picks which retention window to read.
 type RetentionKind string
 

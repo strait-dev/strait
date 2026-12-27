@@ -292,3 +292,67 @@ func TestInvoke_WFL236_TheRetryOfAChildAtTheQuotaNeverWaitsMoreThanSixtySeconds(
 		})
 	}
 }
+
+// A child workflow ends by the run timeout of its own version too, when that is the earliest of the three times.
+func TestInvoke_WFL160_AChildWorkflowKeepsItsOwnRunTimeout(t *testing.T) {
+	s := newSelectDB(t, "workflows-wfl160-child")
+	for _, tt := range []struct {
+		name                    string
+		parent, invoke, version time.Duration
+		want                    time.Duration
+	}{
+		{"its own timeout is the earliest", time.Hour, 30 * time.Minute, 5 * time.Minute, 5 * time.Minute},
+		{"only its own timeout is set", 0, 0, 5 * time.Minute, 5 * time.Minute},
+		{"the invoke ends first", time.Hour, 5 * time.Minute, 30 * time.Minute, 5 * time.Minute},
+		{"the parent ends first", 5 * time.Minute, 0, 30 * time.Minute, 5 * time.Minute},
+		{"nothing sets one", 0, 0, 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			slug, workflow, version := "child-"+uuid.NewString(), uuid.NewString(), uuid.NewString()
+			_, err := s.pool.Exec(t.Context(), `INSERT INTO workflows (id, project_id, slug) VALUES ($1, $2, $3)`, workflow, s.project, slug)
+			require.NoError(t, err)
+			_, err = s.pool.Exec(t.Context(), `
+				INSERT INTO workflow_versions (id, project_id, workflow_id, code_version, definition_hash, name, max_attempts,
+					dispatch_mode, queue_name, protocol_version, run_timeout_ms)
+				VALUES ($1, $2, $3, 'v1', decode(repeat('ab', 32), 'hex'), $4, 3, 'worker', 'default', '1.0', NULLIF($5::bigint, 0))`,
+				version, s.project, workflow, slug, tt.version.Milliseconds())
+			require.NoError(t, err)
+			_, err = s.pool.Exec(t.Context(), `UPDATE workflows SET current_version_id = $2 WHERE id = $1`, workflow, version)
+			require.NoError(t, err)
+
+			var parentDeadline *time.Time
+			if tt.parent > 0 {
+				parentDeadline = new(time.Now().Add(tt.parent))
+			}
+			run := s.runAt(t, 0, parentDeadline)
+			s.open(t, run, 0, invokeStepOf("child", store.WorkflowInvokeTarget{
+				Kind: store.InvokeWorkflow, Slug: slug, Input: json.RawMessage(`{}`), TimeoutMs: tt.invoke.Milliseconds(),
+			}))
+			var waitID string
+			require.NoError(t, s.pool.QueryRow(t.Context(),
+				`SELECT id::text FROM workflow_run_waits WHERE run_id = $1`, run).Scan(&waitID))
+			var start store.WorkflowChildStart
+			require.NoError(t, s.q.RunInTx(store.PlatformContext(t.Context(), store.PlatformScheduler),
+				func(ctx context.Context, tx *store.Queries) error {
+					var err error
+					start, err = tx.StartWorkflowChildAdmitted(ctx, waitID, workflows.ChildDeadline, nil)
+					return err
+				}))
+			require.True(t, start.Started)
+
+			var deadline *time.Time
+			var timers int
+			require.NoError(t, s.pool.QueryRow(t.Context(), `SELECT deadline_at FROM runs WHERE id = $1`, start.ChildRunID).Scan(&deadline))
+			require.NoError(t, s.pool.QueryRow(t.Context(),
+				`SELECT count(*) FROM timers WHERE kind = 'run_deadline' AND subject_id = $1`, start.ChildRunID).Scan(&timers))
+			if tt.want == 0 {
+				assert.Nil(t, deadline)
+				assert.Zero(t, timers)
+				return
+			}
+			require.NotNil(t, deadline)
+			assert.WithinDuration(t, time.Now().Add(tt.want), *deadline, 30*time.Second)
+			assert.Equal(t, 1, timers, "the timer that ends the child")
+		})
+	}
+}

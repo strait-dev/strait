@@ -146,3 +146,23 @@ func TestPipelineVersionDefinition_PIPE028(t *testing.T) {
 		require.ErrorContains(t, err, "list pipeline steps")
 	})
 }
+
+// A step that sets no delay is stored without one, so its runs retry with the delays of the job.
+func TestPIPE099_AStepWithoutABackoffKeepsTheDelaysOfItsJob(t *testing.T) {
+	ctx := t.Context()
+	mustClean(t, ctx)
+	q := mustStore(t)
+	projectID := newID()
+	pipeline := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: new(projectID)})
+	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
+	require.NoError(t, q.PublishPipeline(ctx, pipeline, []domain.PipelineStep{
+		{JobID: job.ID, StepRef: "plain"},
+		{JobID: job.ID, StepRef: "own", RetryBackoff: domain.RetryBackoffFixed},
+	}))
+
+	steps, err := q.ListStepsByPipelineVersion(ctx, pipeline.ID, pipeline.Version)
+	require.NoError(t, err)
+	rules := domain.RetryPolicy{Backoff: domain.RetryBackoffCustom, DelaysSecs: []int{7, 70}}
+	got := lo.SliceToMap(steps, func(step domain.PipelineStep) (string, domain.RetryPolicy) { return step.StepRef, rules.ForStep(&step) })
+	assert.Equal(t, map[string]domain.RetryPolicy{"plain": rules, "own": {Backoff: domain.RetryBackoffFixed}}, got)
+}

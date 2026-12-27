@@ -53,7 +53,7 @@ Expected result: the key is shown once. Store it in your secret manager.
 
 Creating a key needs `api-keys:manage`. Use separate keys for local development, CI, and production services.
 
-The form offers the permissions that applications use most. It does not offer some others, such as `deployments:write` and `secrets:write`. To make a key with those, such as the key of a CI job that [syncs your code](/guides/deploy-from-ci), use the [instance route](/api-reference/admin-ops#the-first-api-key) or [`POST /v2/api-keys`](/guides/authentication#creating-a-key).
+The form offers the permissions that applications use most. For the key of a CI job that [syncs your code](/guides/deploy-from-ci), choose `deployments:write` and `secrets:write`. The form does not offer some others, such as `environments:write`. To make a key with those, use the [instance route](/api-reference/admin-ops#the-first-api-key) or [`POST /v2/api-keys`](/guides/authentication#creating-a-key).
 
 To replace a key, select **Rotate** in the menu of its row and choose how long the old key still works. The new key has the same permissions and is shown once. **Revoke** ends a key at once.
 

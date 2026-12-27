@@ -231,7 +231,7 @@ curl -X POST http://localhost:8080/v2/job-groups \
 | Pause every job in it | `POST /v2/job-groups/{job_group_id}/pause` |
 | Resume every job in it | `POST /v2/job-groups/{job_group_id}/resume` |
 
-A resume also resumes the jobs of the group that you had paused one by one. Deleting a group keeps its jobs. Job groups belong to the whole project, so an API key bound to one environment cannot use them.
+A resume starts only the jobs that the pause of the group stopped. A job that you paused on its own stays paused. Deleting a group keeps its jobs. Job groups belong to the whole project, so an API key bound to one environment cannot use them.
 
 ## Environments
 
