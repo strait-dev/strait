@@ -66,8 +66,10 @@ func TestDelivery_REST029_NoRequestCarriesABareUUID(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			url, requests := receive(t)
-			delivery.ID, delivery.ProjectID, delivery.WebhookURL, delivery.MaxAttempts = id(), id(), url, 3
-			NewDeliveryWorker(&mockDeliveryStore{subSecret: "a-secret", subURL: url}, slog.Default()).attemptDelivery(context.Background(), &delivery)
+			// The batch case beside this one reads delivery at the same time.
+			single := delivery
+			single.ID, single.ProjectID, single.WebhookURL, single.MaxAttempts = id(), id(), url, 3
+			NewDeliveryWorker(&mockDeliveryStore{subSecret: "a-secret", subURL: url}, slog.Default()).attemptDelivery(context.Background(), &single)
 			check(t, requests)
 		})
 		t.Run(name+" in a batch", func(t *testing.T) {
