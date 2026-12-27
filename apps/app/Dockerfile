@@ -49,7 +49,8 @@ ENV VITE_APP_VERSION=$VERSION \
     VITE_APP_COMMIT=$COMMIT \
     VITE_APP_DATE=$DATE
 
-RUN cd apps/app && bun run build && bun run build:migrate && find .output -name '*.map' -type f -delete
+# The build takes about half a minute. The limit ends one that froze.
+RUN cd apps/app && timeout 600 bun run build && bun run build:migrate && find .output -name '*.map' -type f -delete
 
 FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe AS runtime
 WORKDIR /app

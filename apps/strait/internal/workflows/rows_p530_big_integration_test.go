@@ -187,14 +187,21 @@ func TestBigStepResult_WFL059_AReplayCarriesReferencesNotValues(t *testing.T) {
 	t.Parallel()
 	e := newP530BigEnv(t)
 	run := e.run(t)
-	out := e.call(t, run, 1, func(c *workflowclient.Context, _ jsontext.Value) (any, error) {
+	flow := func(c *workflowclient.Context, _ jsontext.Value) (any, error) {
 		for i := range 100 {
 			if _, err := c.Run("step-"+itoa(i), func(context.Context, workflowclient.StepInfo) (any, error) { return megabyte(), nil }); err != nil {
 				return nil, err
 			}
 		}
 		return "done", nil
-	})
+	}
+	// A slow machine saves 100 MB in more time than the budget of one call, and the run goes on in the next.
+	out := e.call(t, run, 1, flow)
+	for claim := int64(2); out.Outcome == workflowclient.OutcomeContinue && claim <= 20; claim++ {
+		_, err := e.pool.Exec(t.Context(), `UPDATE run_attempts SET claim_generation = $2 WHERE run_id = $1`, run, claim)
+		require.NoError(t, err)
+		out = e.call(t, run, claim, flow)
+	}
 	require.Equal(t, workflowclient.OutcomeCompleted, out.Outcome, "%+v", out)
 
 	page, err := e.saver.ReadSteps(t.Context(), workflows.Caller{RunID: run, ProjectID: e.project}, "", nil)
