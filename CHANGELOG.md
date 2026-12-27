@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.0.1](https://github.com/strait-dev/strait/compare/v2.0.0...v2.0.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **app:** offer the permissions that strait sync needs when you create an API key ([c8d94f6](https://github.com/strait-dev/strait/commit/c8d94f665c5a88070206681cb5ce3dfb98dd9126))
+* **jobs:** resume only the jobs that the pause of their group stopped ([c8d94f6](https://github.com/strait-dev/strait/commit/c8d94f665c5a88070206681cb5ce3dfb98dd9126))
+* **monitoring:** alert when a SIEM rejects audit events ([c8d94f6](https://github.com/strait-dev/strait/commit/c8d94f665c5a88070206681cb5ce3dfb98dd9126))
+* **pipelines:** retry a step with the delays of its job when the step sets none ([c8d94f6](https://github.com/strait-dev/strait/commit/c8d94f665c5a88070206681cb5ce3dfb98dd9126))
+* **release:** let release-please tag a merged release pull request [skip ci] ([#358](https://github.com/strait-dev/strait/issues/358)) ([0cd2dfb](https://github.com/strait-dev/strait/commit/0cd2dfba5456dad838a39089d678ecaeb6706396))
+* **usage:** refuse to start with a usage limit that nothing enforces ([c8d94f6](https://github.com/strait-dev/strait/commit/c8d94f665c5a88070206681cb5ce3dfb98dd9126))
+* **workflows:** end a child workflow by its own run timeout too ([c8d94f6](https://github.com/strait-dev/strait/commit/c8d94f665c5a88070206681cb5ce3dfb98dd9126))
+
 ## [2.0.0](https://github.com/strait-dev/strait/compare/v0.1.6...v2.0.0) (2026-12-26)
 
 
