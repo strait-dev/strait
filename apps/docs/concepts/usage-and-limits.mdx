@@ -73,7 +73,7 @@ These hold even when nothing is set:
 
 ### What does not stop spend or concurrency
 
-`USAGE_LIMITS` also accepts limits on cost, turns and actions, and one named `concurrency`. They refuse nothing today. A cost limit only appears next to the meters when you read usage.
+`USAGE_LIMITS` has no limit on cost, turns, actions or concurrency. Strait [does not start](/configuration/environment-variables#usage-limits) when you set one there.
 
 - To stop spend, use a [cost budget](/concepts/cost-budgets).
 - To cap how many runs execute at once, use [`max_running_runs`](/concepts/projects#limits), or the [concurrency settings of a job](/concepts/jobs).

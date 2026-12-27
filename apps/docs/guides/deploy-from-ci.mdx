@@ -28,9 +28,9 @@ Give the key only what the sync needs:
 
 ## 2. Create the Key
 
-The dashboard cannot make this key today. Its form does not offer `deployments:write` or `secrets:write`, and a key can only give permissions that it has itself, so a key from the dashboard cannot make it either.
+In the dashboard, open **Organization settings**, then the tab **API keys**, and select **Create key**. Choose the permissions from step 1 and when the key expires, then copy the key: it is shown once. You need `api-keys:manage` and every permission that you give the key.
 
-The person who runs the Strait server makes it with the internal secret, the value of `INTERNAL_SECRET` on the server. If that is not you, send them this step. Find the project ID in the dashboard: open the project menu and choose **Project settings**.
+You can also make the key without the dashboard. The person who runs the Strait server makes it with the internal secret, the value of `INTERNAL_SECRET` on the server. If that is not you, send them this step. Find the project ID in the dashboard: open the project menu and choose **Project settings**.
 
 ```bash
 curl -sS -X POST "$STRAIT_BASE_URL/v2/instance/projects/$STRAIT_PROJECT_ID/api-keys" \

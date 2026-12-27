@@ -26,7 +26,7 @@ A paused run keeps its journal and its open waits. A wait that resolves while th
 
 `run_timeout_ms` in the registration gives each run a deadline, fixed when the run is created. Every call of the run carries it, and the timeout of a call never passes it. When the deadline passes, the run ends `timed_out` and its open waits close.
 
-A child run that a step starts with `invoke` gets the earlier of two deadlines: the one of its parent, and the one the timeout of the `invoke` gives. The `run_timeout_ms` of the child workflow does not count for it.
+A child run that a step starts with `invoke` gets the earliest of three deadlines: the one of its parent, the one the timeout of the `invoke` gives, and the one its own `run_timeout_ms` gives.
 
 ## Start Window
 

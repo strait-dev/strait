@@ -451,14 +451,16 @@ func (q *Queries) insertJobChild(ctx context.Context, c workflowChild) error {
 }
 
 // insertWorkflowChild creates the workflow run of an invoke on the version the opening found, queued and due now.
-// The effects are those of every new run: its created event, its deadline timer, and the count of its parent's
-// children.
+// Its deadline is the earliest of its parent's, the invoke's and the run timeout of its own version
+// (specs/deadline, rule 3). The effects are those of every new run: its created event, its deadline timer, and the
+// count of its parent's children.
 func (q *Queries) insertWorkflowChild(ctx context.Context, c workflowChild) error {
 	deadline := c.childDeadline(time.Now())
 	var inserted bool
 	err := q.db.QueryRow(ctx, `
 		WITH version AS (
-			SELECT w.id AS workflow_id, v.id AS version_id, v.max_attempts, v.queue_name, v.dispatch_mode
+			SELECT w.id AS workflow_id, v.id AS version_id, v.max_attempts, v.queue_name, v.dispatch_mode,
+				now() + NULLIF(v.run_timeout_ms, 0) * interval '1 millisecond' AS own_deadline
 			FROM workflows w JOIN workflow_versions v ON v.workflow_id = w.id AND v.id = $5::uuid
 			WHERE w.id = $4::uuid AND w.project_id = $2::uuid AND w.enabled AND w.archived_at IS NULL
 		),
@@ -469,7 +471,8 @@ func (q *Queries) insertWorkflowChild(ctx context.Context, c workflowChild) erro
 			SELECT $1::uuid, $2::uuid, $3::uuid, 'workflow', v.workflow_id, v.version_id, 'queued', 1, v.max_attempts,
 				v.queue_name, v.dispatch_mode, $6::jsonb, $7::uuid,
 				COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $7::uuid AND p.kind = 'workflow'), $7::uuid),
-				$8, '`+domain.TriggerSpawn+`', 'invoke:' || $1::text, now(), CURRENT_TIMESTAMP, $9, $10::jsonb
+				$8, '`+domain.TriggerSpawn+`', 'invoke:' || $1::text, now(), CURRENT_TIMESTAMP,
+				LEAST($9::timestamptz, v.own_deadline), $10::jsonb
 			FROM version v
 			ON CONFLICT (id) DO NOTHING
 			RETURNING `+runInsertMoved+`

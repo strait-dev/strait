@@ -32,7 +32,7 @@ type pipelineStepRequest struct {
 	ApprovalTimeoutSecs   int                       `json:"approval_timeout_secs,omitempty"`
 	ApprovalApprovers     []string                  `json:"approval_approvers,omitempty"`
 	RetryMaxAttempts      int                       `json:"retry_max_attempts,omitempty" minimum:"0" maximum:"100" doc:"Attempts each run of the step may make. 0 or absent keeps the job's max_attempts."`
-	RetryBackoff          domain.RetryBackoffPolicy `json:"retry_backoff,omitempty"`
+	RetryBackoff          domain.RetryBackoffPolicy `json:"retry_backoff,omitempty" doc:"How the delay between retries grows. When the step sets no delay setting, its runs retry as the job does."`
 	RetryInitialDelaySecs int                       `json:"retry_initial_delay_secs,omitempty"`
 	RetryMaxDelaySecs     int                       `json:"retry_max_delay_secs,omitempty"`
 	TimeoutSecsOverride   int                       `json:"timeout_secs_override,omitempty"`
@@ -68,7 +68,7 @@ type createPipelineRequest struct {
 	MaxConcurrentRuns int                   `json:"max_concurrent_runs,omitempty"`
 	MaxParallelSteps  int                   `json:"max_parallel_steps,omitempty"`
 	UndoOnFailure     bool                  `json:"undo_on_failure,omitempty"`
-	VersionPolicy     string                `json:"version_policy,omitempty" validate:"omitempty,oneof=pin latest minor"`
+	VersionPolicy     string                `json:"version_policy,omitempty" validate:"omitempty,oneof=pin latest minor" doc:"Has no effect today: a pipeline run always keeps the version it started with."`
 	Steps             []pipelineStepRequest `json:"steps,omitempty"`
 }
 
@@ -82,7 +82,7 @@ type updatePipelineRequest struct {
 	MaxConcurrentRuns   *int                   `json:"max_concurrent_runs,omitempty"`
 	MaxParallelSteps    *int                   `json:"max_parallel_steps,omitempty"`
 	UndoOnFailure       *bool                  `json:"undo_on_failure,omitempty"`
-	VersionPolicy       *string                `json:"version_policy,omitempty" validate:"omitempty,oneof=pin latest minor"`
+	VersionPolicy       *string                `json:"version_policy,omitempty" validate:"omitempty,oneof=pin latest minor" doc:"Has no effect today: a pipeline run always keeps the version it started with."`
 	BackwardsCompatible *bool                  `json:"backwards_compatible,omitempty"`
 	Steps               *[]pipelineStepRequest `json:"steps,omitempty"`
 	BreakingChange      *bool                  `json:"breaking_change,omitempty"`

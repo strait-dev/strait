@@ -112,7 +112,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v2/job-groups" \
 | List the jobs of a group | `GET /v2/jobs?job_group_id=` | `jobs:read` |
 
 - Deleting a group keeps its jobs. They then belong to no group.
-- A resume also resumes the jobs of the group that were paused one by one.
+- A pause of a group leaves the jobs that are paused already as they are. A resume starts only the jobs that the pause of the group stopped, so a job you paused on its own stays paused.
 - A group belongs to the project. A key of one [environment](/concepts/environments) is refused.
 
 ## Failure Cases

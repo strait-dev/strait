@@ -44,7 +44,7 @@ func (s *Server) registerApprovals(t *Table) {
 	Add(t, Op[ListApprovalRoutesInput, ListApprovalRoutesOutput]{
 		ID: "list-approval-routes", Method: http.MethodGet, Path: "/v2/approval-routes",
 		Summary: "List approval routes", Tag: tagApprovals,
-		Description: "Returns the approval routes of the project, oldest first. Requires the approvals:read permission and a key that is not bound to an environment.",
+		Description: "Returns the approval routes of the project, oldest first. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the approvals:read permission and a key that is not bound to an environment.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionApprovalsRead),
 		Status: http.StatusOK,
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeInternalError, CodeServiceUnavailable},
@@ -54,7 +54,7 @@ func (s *Server) registerApprovals(t *Table) {
 	Add(t, Op[CreateApprovalRouteInput, ApprovalRouteOutput]{
 		ID: "create-approval-route", Method: http.MethodPost, Path: "/v2/approval-routes",
 		Summary: "Create approval route", Tag: tagApprovals,
-		Description: "Creates a route that says who decides the approvals of a tool, a risk tier or a tag, and how long they have. Requires the rbac:manage permission and a key that is not bound to an environment.",
+		Description: "Creates a route that says who decides the approvals of a tool, a risk tier or a tag, and how long they have. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the rbac:manage permission and a key that is not bound to an environment.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionRBACManage), Idempotent: true, Limit: PerMinute(rbacWriteRateLimit),
 		Status: http.StatusCreated,
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeConflict, CodeRateLimited, CodeInternalError, CodeServiceUnavailable},
@@ -64,7 +64,7 @@ func (s *Server) registerApprovals(t *Table) {
 	Add(t, Op[ApprovalRouteInput, ApprovalRouteOutput]{
 		ID: "get-approval-route", Method: http.MethodGet, Path: "/v2/approval-routes/{approval_route_id}",
 		Summary: "Get approval route", Tag: tagApprovals,
-		Description: "Returns one approval route. Requires the approvals:read permission and a key that is not bound to an environment.",
+		Description: "Returns one approval route. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the approvals:read permission and a key that is not bound to an environment.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionApprovalsRead),
 		Status: http.StatusOK,
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeInternalError, CodeServiceUnavailable},
@@ -74,7 +74,7 @@ func (s *Server) registerApprovals(t *Table) {
 	Add(t, Op[UpdateApprovalRouteInput, ApprovalRouteOutput]{
 		ID: "update-approval-route", Method: http.MethodPatch, Path: "/v2/approval-routes/{approval_route_id}",
 		Summary: "Replace approval route", Tag: tagApprovals,
-		Description: "Replaces an approval route. Approvals that already wait keep their approvers and times, but somebody the route no longer names cannot answer them any more. When that leaves nobody, the admins of the project can. Requires the rbac:manage permission and a key that is not bound to an environment.",
+		Description: "Replaces an approval route. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the rbac:manage permission and a key that is not bound to an environment.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionRBACManage), Limit: PerMinute(rbacWriteRateLimit),
 		Status: http.StatusOK,
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeRateLimited, CodeInternalError, CodeServiceUnavailable},
@@ -84,7 +84,7 @@ func (s *Server) registerApprovals(t *Table) {
 	Add(t, Op[ApprovalRouteInput, struct{}]{
 		ID: "delete-approval-route", Method: http.MethodDelete, Path: "/v2/approval-routes/{approval_route_id}",
 		Summary: "Archive approval route", Tag: tagApprovals,
-		Description: "Stops a route from matching new approvals. Those that already wait on it go on as they are. Requires the rbac:manage permission and a key that is not bound to an environment.",
+		Description: "Archives an approval route. Routes have no effect today: no approval reads them, and the approvals of a pipeline step use the approvers of the step. Requires the rbac:manage permission and a key that is not bound to an environment.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionRBACManage), Limit: PerMinute(rbacWriteRateLimit),
 		Status: http.StatusNoContent,
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeForbidden, CodeNotFound, CodeRateLimited, CodeInternalError, CodeServiceUnavailable},

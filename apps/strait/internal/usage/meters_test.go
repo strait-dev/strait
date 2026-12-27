@@ -150,7 +150,7 @@ func TestCountedResources(t *testing.T) {
 	t.Run("a key that is not a counted resource is rejected", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t, "", ModeEnforce)
-		require.Error(t, h.svc.AdmitResource(ctx, nil, "p1", LimitConcurrency, counter(0)))
+		require.Error(t, h.svc.AdmitResource(ctx, nil, "p1", LimitPipelineSteps, counter(0)))
 		require.Error(t, h.svc.AdmitResource(ctx, nil, "", LimitJobs, counter(0)))
 	})
 }

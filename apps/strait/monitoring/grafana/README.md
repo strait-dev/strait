@@ -32,7 +32,7 @@ Two Prometheus rule files back these dashboards:
 - `audit-alerts.yaml` (in this directory) - alert rules scoped to the audit
   subsystem: deadletter growth (`AuditDLQRising`), drainer queue saturation
   (`AuditDrainerSaturated`), SIEM forwarder circuit breaker trips
-  (`AuditSIEMForwardFailing`), and audit hash-chain verification failures
+  (`AuditSIEMForwardFailing`), SIEM rejections (`AuditSIEMEventsRejected`), and audit hash-chain verification failures
   (`AuditChainVerificationFailed`).
 
 An alert with steps to follow carries a `runbook_url` that opens a page of

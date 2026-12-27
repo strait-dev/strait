@@ -86,7 +86,6 @@ func normalizedPipelineStepDefinition(in *domain.PipelineStep) domain.PipelineSt
 	defaults := domain.NewPipelineStepDefaults()
 	step.StepType = cmp.Or(step.StepType, defaults.StepType)
 	step.OnFailure = cmp.Or(step.OnFailure, defaults.OnFailure)
-	step.RetryBackoff = cmp.Or(step.RetryBackoff, defaults.RetryBackoff)
 	step.ResourceClass = cmp.Or(step.ResourceClass, defaults.ResourceClass)
 	step.DependsOn = pipelineDefinitionSortedList(step.DependsOn)
 	step.ApprovalApprovers = pipelineDefinitionSortedList(step.ApprovalApprovers)

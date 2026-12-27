@@ -72,6 +72,19 @@ func TestAlertRules(t *testing.T) {
 		assert.Equal(t, docsSite+"operations/crash-data-loss", alert.runbook)
 	})
 
+	// Copies the SIEM rejects are dropped and the breaker stays closed, so no other alert sees them.
+	t.Run("OBS-107 one batch the SIEM rejects alerts at once", func(t *testing.T) {
+		t.Parallel()
+		const metric = `strait_audit_siem_failed_total{reason="siem_4xx"}`
+		alert, ok := alerts["AuditSIEMEventsRejected"]
+		require.True(t, ok)
+		expr := strings.Join(strings.Fields(alert.expr), " ")
+		assert.Contains(t, expr, "increase("+metric+"[15m]) > 0")
+		assert.Contains(t, expr, "or ("+metric+" > 0 unless "+metric+" offset 15m)")
+		assert.Equal(t, "0m", alert.after)
+		assert.Equal(t, docsSite+"operations/audit-alerts", alert.runbook)
+	})
+
 	// A failed background task is a bug, and its loop can be gone until a restart, so one is enough.
 	t.Run("OBS-109 one failed background task alerts at once and opens its page", func(t *testing.T) {
 		t.Parallel()

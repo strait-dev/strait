@@ -73,7 +73,7 @@ func (s *Server) registerJobGroups(t *Table) {
 	Add(t, Op[ResumeAllJobsByGroupInput, ResumeAllJobsByGroupOutput]{
 		ID: "resume-job-group", Method: http.MethodPost, Path: "/v2/job-groups/{job_group_id}/resume",
 		Summary: "Resume all jobs in a group", Tag: tagJobGroups,
-		Description: "Resumes all paused jobs belonging to a specific job group.",
+		Description: "Resumes the jobs that a pause of the group stopped. A job that was paused on its own stays paused.",
 		Plane:       PlaneCustomer, Permission: Needs(domain.PermissionJobsWrite),
 		Status: http.StatusOK,
 		Errors: []ErrorCode{CodeBadRequest, CodeAuthenticationRequired, CodeNotFound, CodeConflict, CodeInternalError},

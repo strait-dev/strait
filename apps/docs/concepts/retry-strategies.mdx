@@ -121,7 +121,7 @@ A connected worker sends the same fields in [`declared_error`](/reference/worker
 Set `max_attempts` to control how many attempts a run may make. A trigger can set `max_attempts` for one run. A run keeps the attempt budget it was created with, so editing the job does not change runs that already exist.
 
 <Note>
-A pipeline step always uses its own backoff (see below), `exponential` when it sets none. The `backoff` and `delays_secs` of the job do not apply to that step's runs.
+A pipeline step that sets no delay of its own retries as its job does, with the `backoff` and `delays_secs` of the job. A pipeline version saved before Strait 2.0.1 keeps `exponential` for such a step. Save the pipeline again to use the delays of the job.
 </Note>
 
 ### Pipeline step level
@@ -131,7 +131,7 @@ A pipeline step can override retry behavior for that step's runs:
 | Field | Description |
 | :--- | :--- |
 | `retry_max_attempts` | Maximum attempts for this step. `0`, or leaving it out, keeps the job's `max_attempts`; a negative value or a value above `100` (the bound of `max_attempts`) is refused with `400`. |
-| `retry_backoff` | `exponential` (the default) or `fixed`. |
+| `retry_backoff` | `exponential`, `fixed` or `linear`. Left out, the step uses the backoff of the job, unless it sets one of the two delays below: then it is `exponential`. |
 | `retry_initial_delay_secs` | Initial delay (and the constant delay for `fixed`). Left out, it is the job's. |
 | `retry_max_delay_secs` | Cap on the delay for `exponential`. Left out, it is the job's. |
 

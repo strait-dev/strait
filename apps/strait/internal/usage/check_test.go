@@ -48,11 +48,11 @@ func TestCheck(t *testing.T) {
 
 	t.Run("USE-030 a call larger than what is left is refused whole", func(t *testing.T) {
 		t.Parallel()
-		h := newHarness(t, `{"default":{"compute_cost_per_day":1000}}`, ModeEnforce)
-		require.NoError(t, h.svc.Record(ctx, nil, "p1", MeterComputeCost, 900))
-		_, err := h.svc.Admit(ctx, nil, "p1", MeterComputeCost, 101)
+		h := newHarness(t, `{"default":{"runs_per_day":1000}}`, ModeEnforce)
+		require.NoError(t, h.svc.Record(ctx, nil, "p1", MeterRuns, 900))
+		_, err := h.svc.Admit(ctx, nil, "p1", MeterRuns, 101)
 		require.ErrorIs(t, err, ErrOverLimit)
-		_, err = h.svc.Admit(ctx, nil, "p1", MeterComputeCost, 100)
+		_, err = h.svc.Admit(ctx, nil, "p1", MeterRuns, 100)
 		require.NoError(t, err)
 	})
 
@@ -324,6 +324,10 @@ func TestCheckGrid(t *testing.T) {
 
 	for _, meter := range Meters() {
 		for _, c := range cells {
+			// Config refuses a limit on any other meter, so those are only ever recorded.
+			if meter != MeterRuns && c.state != "no config" {
+				continue
+			}
 			for _, p := range periods {
 				name := fmt.Sprintf("USE-120 %s %s %s", meter, c.state, p.name)
 				t.Run(name, func(t *testing.T) {

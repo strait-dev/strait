@@ -118,7 +118,7 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 
 ## Usage limits
 
-Strait counts [usage per project](/concepts/usage-and-limits) and refuses work past a limit you set here, except for the keys marked as not enforced. There are no plans or tiers. A project with no limit, and no `default`, is not limited, and its meters are still recorded. These limits have a built-in value instead: `subscriptions_per_source` (`100`), `workers` (`1000`), `workers_per_key` (`100`), `worker_messages_per_second` (`200`), `serve_callbacks_per_second` (`200`) and `stored_events` (`1000000`).
+Strait counts [usage per project](/concepts/usage-and-limits) and refuses work past a limit you set here. There are no plans or tiers. A project with no limit, and no `default`, is not limited, and its meters are still recorded. These limits have a built-in value instead: `subscriptions_per_source` (`100`), `workers` (`1000`), `workers_per_key` (`100`), `worker_messages_per_second` (`200`), `serve_callbacks_per_second` (`200`) and `stored_events` (`1000000`).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -127,11 +127,15 @@ Strait counts [usage per project](/concepts/usage-and-limits) and refuses work p
 
 A limit value is a positive integer or the word `"unlimited"`. Zero, negative, fractional, and unknown keys are rejected. Meter limits use the UTC calendar day and month. Counted resources have no period.
 
+Strait does not start when you set one of the limits below, because nothing would enforce it. The error names what to use instead. Before 2.0.1 Strait accepted them and did nothing with them:
+
+- A limit on `compute_cost`, `token_cost` or `reported_cost`: use a [cost budget](/concepts/cost-budgets).
+- `concurrency`: use [`max_running_runs`](/concepts/projects#limits) or the `max_concurrency` of a job.
+- A limit on `turns` or `actions`: remove it. Strait does not count these yet.
+
 | Key | Limits |
 |---|---|
 | `runs_per_day`, `runs_per_month` | Runs started, with the child runs that a workflow's `invoke` starts. Retries and idempotent repeats do not count. An `invoke` at the limit fails its step with `strait.quota_exceeded`. |
-| `turns_per_day`, `turns_per_month`, `actions_per_day`, `actions_per_month` | Not enforced: Strait does not count these yet, and they stay `0`. |
-| `compute_cost_per_day`, `compute_cost_per_month`, `token_cost_per_day`, `token_cost_per_month`, `reported_cost_per_day`, `reported_cost_per_month` | Cost in microusd. Not enforced: the limit only shows next to the meter when you read usage. A [cost budget](/concepts/cost-budgets) stops spend. |
 | `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules` | Rows a project may hold at once. A create at the limit returns `429` with code `limit_exceeded`. `cron_schedules` counts every [schedule](/concepts/scheduling), also a paused one and each of several schedules of one job. |
 | `subscriptions_per_source` | [Event triggers](/concepts/event-triggers) one event source may have, so that one event starts at most that many targets. `100` when not set; `"unlimited"` removes it. Creating one at the limit returns `409` with code `limit_exceeded`. |
 | `workers` | Worker streams a project may have open at once, over all gateways. `1000` when not set. A stream counts from the moment it authenticates. Past the limit it is refused with `ERROR_CODE_QUOTA_EXCEEDED`; open streams stay. |
@@ -143,7 +147,6 @@ A limit value is a positive integer or the word `"unlimited"`. Zero, negative, f
 | `projects` | Live projects an organization may hold. Set it under `default`; the count is per organization. |
 | `max_dispatch_priority` | The highest dispatch priority a project may use. A higher priority returns `429`. |
 | `pipeline_steps` | The most steps one pipeline may have. |
-| `concurrency` | Not enforced. To cap the runs that execute at once, use [`max_running_runs`](/concepts/projects#limits). |
 | `run_retention_days`, `record_retention_days` | Days finished runs and the Record are kept. |
 | `rest_requests_per_minute` | REST requests per minute for the project, shared by all of its keys. It replaces the quota and default limits for that project, and a key limit can lower it but never raise it. |
 
