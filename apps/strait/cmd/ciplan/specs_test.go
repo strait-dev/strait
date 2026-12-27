@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,7 +24,8 @@ func TestTheModelsRunOnRequest(t *testing.T) {
 	t.Run("TOOL-201 the job runs every model and every check of code against one", func(t *testing.T) {
 		t.Parallel()
 		job := jobBlocks(t, repoFile(t, ".github/workflows/specs.yml"))[specsJob]
-		assert.Contains(t, job, "run: ./scripts/check-specs.sh\n")
+		assert.Contains(t, job, fmt.Sprintf("run: ./scripts/check-specs.sh --shard ${{ matrix.shard }}/%d\n", specsShards))
+		assert.Contains(t, job, "        if: ${{ matrix.shard == 1 }}\n", "one shard runs the checks of code")
 		assert.Contains(t, job, "go test -count=1 -tags=integration -run='^TestConform_'")
 	})
 }

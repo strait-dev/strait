@@ -14,14 +14,15 @@ const maxJobs = 30
 // integrationSuite names the integration suite as a job, a suite and a build tag.
 const integrationSuite = "integration"
 
-// specsJob checks every TLA+ model of specs/. It takes about 19 minutes, so it
-// runs only when a label or a full run asks for it.
+// specsJob checks every TLA+ model of specs/. It takes about 40 minutes of work in
+// two shards, so it runs only when a label or a full run asks for it.
 const specsJob = "specs"
 
 // The matrices the called workflows write out. A test counts the jobs of those
 // files against these.
 const (
 	e2eShards    = 2
+	specsShards  = 2
 	vegetaShards = 4
 	cacheFlavors = 5
 )
@@ -47,8 +48,10 @@ func (p Plan) runners() ([]string, error) {
 //nolint:cyclop,gocyclo // a flat switch with one case per job of ci.yml
 func (p Plan) legs(job string) ([]string, error) {
 	switch job {
-	case "static", "unit", specsJob:
+	case "static", "unit":
 		return []string{job}, nil
+	case specsJob:
+		return numberedLegs(specsJob, specsShards), nil
 	case "go-lint":
 		return []string{"golangci-lint", "build and vet"}, nil
 	case "go-security":
