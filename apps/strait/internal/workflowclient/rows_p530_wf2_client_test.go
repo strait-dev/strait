@@ -277,9 +277,8 @@ func TestAll_WFL129_ConcurrencyOneRunsItemsOneAfterAnotherInOrder(t *testing.T) 
 			return c.Run("work", func(context.Context, StepInfo) (any, error) {
 				mu.Lock()
 				started = append(started, i)
+				most.Store(max(most.Load(), running.Add(1)))
 				mu.Unlock()
-				now := running.Add(1)
-				most.Store(max(most.Load(), now))
 				time.Sleep(5 * time.Millisecond)
 				running.Add(-1)
 				return i, nil
