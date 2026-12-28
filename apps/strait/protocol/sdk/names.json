@@ -553,6 +553,7 @@
         "slots",
         "tools",
         "worker_id",
+        "worker_signing_secret",
         "workflows"
       ]
     },
