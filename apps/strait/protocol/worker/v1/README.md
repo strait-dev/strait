@@ -74,14 +74,19 @@ before `drain_confirmed`.
 A worker that holds a signing secret sets `reads_signed_calls`. When the scope of its API key has a secret in Strait,
 the server sends each workflow call as a `signed_call`. The worker then, in this order:
 
-1. Computes `v1=` and the hex HMAC-SHA256 of `timestamp + "." + run_id + "." + body`, with the `run_id` beside the signed
-   call and the bytes of `body` as they came, for each secret it holds. It compares each result with `signature` and
+1. Computes `v1=` and the lower case hex HMAC-SHA256 of `timestamp + "." + run_id + "." + body`, with the `run_id` beside the signed
+   call and the bytes of `body` as they came, for each secret it holds. The key is the UTF-8 bytes of the whole secret as Strait showed it, with
+   its `whsec_`. It compares each result with `signature` and
    `previous_signature` in constant time. One match is enough, else the answer is `invalid_signature`.
 2. Refuses a `timestamp` more than 300 seconds from its own clock: `stale_signature`.
 3. Decodes `body` as a `TaskAssignment`. Its `run_kind` is `RUN_KIND_WORKFLOW` and its `run_id` the one that was signed,
    else the answer is `invalid_call`. The check of the kind keeps a signed job from being read as a call.
 4. Refuses a pair of `run_id` and `claim_generation` that it has run in the last 10 minutes: `duplicate_call`.
 5. Runs the call of the body, and nothing that stands beside it.
+
+To refuse a call is to answer it with a `task_result` that names it by the ids beside the body: `status` is `failed`,
+`failure_reason` is `FAILURE_REASON_JOB_ERROR`, `error_message` starts with the reason above, and there is no
+`workflow_outcome`. Strait takes it as a call that failed and tries again. No code of the customer runs.
 
 A call that comes without `signed_call` is not signed. The server does not say why, and a worker that requires a
 signature must not take a word of the stream for it: who can change a call can change that word too. Saved steps and

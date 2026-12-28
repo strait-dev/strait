@@ -22,6 +22,10 @@ import (
 // be tried again. It is never sent without a signature instead.
 var errSecretsNotRead = errors.New("the signing secret of the worker could not be read")
 
+// errOtherStream means that the worker connected again, with another key or another answer to whether it reads signed
+// calls, after its call was built. The call goes back to its engine.
+var errOtherStream = errors.New("the worker connected again after the call was built for it")
+
 // callSecrets opens the secrets of the workers of a scope; store.Queries is the implementation.
 type callSecrets interface {
 	OpenWorkerSigningSecrets(ctx context.Context, scope store.TenantScope) (store.WorkerSigningSecrets, error)

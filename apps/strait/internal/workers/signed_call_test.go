@@ -96,10 +96,15 @@ type heldSecrets struct {
 	current, previous string
 	err               error
 	asked             []store.TenantScope
+	// opened is called while the secrets are read.
+	opened func()
 }
 
 func (h *heldSecrets) OpenWorkerSigningSecrets(_ context.Context, scope store.TenantScope) (store.WorkerSigningSecrets, error) {
 	h.asked = append(h.asked, scope)
+	if h.opened != nil {
+		h.opened()
+	}
 	return store.WorkerSigningSecrets{
 		Current: straitcrypto.NewSecretString(h.current), Previous: straitcrypto.NewSecretString(h.previous),
 	}, h.err
@@ -224,6 +229,21 @@ func TestDelivery_SignsWorkflowCalls(t *testing.T) {
 		assert.Nil(t, job.GetSignedCall())
 		assert.NotEmpty(t, job.GetRunTokenJwt())
 		assert.Len(t, held.asked, 1)
+	})
+
+	t.Run("a worker that connects again while its secret is read does not get the call that was built before", func(t *testing.T) {
+		t.Parallel()
+		s := &scriptedDeliveries{claims: [][]store.GatewayTask{{workflowGatewayTask(t, "a")}}}
+		d, stream, _ := newScriptedDelivery(t, s, 4, 4)
+		stream.ReadsSignedCalls, stream.EnvironmentID = true, "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a02"
+		s.heldSecrets = &heldSecrets{current: "now", opened: func() {
+			d.registry.mu.Lock()
+			defer d.registry.mu.Unlock()
+			stream.EnvironmentID = ""
+		}}
+		d.pass(t.Context(), false)
+		assert.Equal(t, []string{"a"}, s.declined)
+		assert.Empty(t, stream.sent)
 	})
 
 	t.Run("a call whose secret was not read goes back to its engine", func(t *testing.T) {

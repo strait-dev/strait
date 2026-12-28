@@ -58,6 +58,8 @@ export function WorkerSigningSecret({ canChange }: { canChange: boolean }) {
         <FieldLabel htmlFor={selectId}>Environment of the API key</FieldLabel>
         <NativeSelect
           className="w-full sm:w-72"
+          // The answer to a change must find the secret that it is about.
+          disabled={rotate.isPending || remove.isPending}
           id={selectId}
           onChange={(event) => setEnvironment(event.target.value)}
           value={environment}

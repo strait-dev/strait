@@ -603,7 +603,7 @@ func TestGatewayDelivery(t *testing.T) {
 		assert.True(t, r.tasks(task.RunID)[0].Declined)
 
 		start = time.Now()
-		err := g.server.registry.deliver(&store.GatewayTask{ID: "t", WorkerID: "gone", ProjectID: r.projectID}, &workerv1.ServerMessage{})
+		err := g.server.registry.deliver(&store.GatewayTask{ID: "t", WorkerID: "gone", ProjectID: r.projectID}, callSigning{}, &workerv1.ServerMessage{})
 		require.ErrorIs(t, err, ErrTargetUnreachable)
 		assert.Less(t, time.Since(start), 100*time.Millisecond)
 	})

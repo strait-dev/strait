@@ -49,7 +49,7 @@ func TestOBS043_AMessageAboutARunIsInItsTrace(t *testing.T) {
 	registerDispatchTestWorker(t, registry, sendCh)
 	require.NoError(t, registry.deliver(&store.GatewayTask{ID: "a1", RunID: runID, ProjectID: "proj-a", WorkerID: "w1", Call: domain.WorkerCall{
 		Trace: map[string]string{"traceparent": "00-" + trace + "-00f067aa0ba902b7-01"},
-	}}, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: &workerv1.TaskAssignment{}}}))
+	}}, callSigning{}, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: &workerv1.TaskAssignment{}}}))
 	svc := &workerService{registry: registry, stepSaver: &fakeStreamStepSaver{}}
 
 	for name, send := range map[string]func(){

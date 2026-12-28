@@ -191,7 +191,9 @@ function SecretBody({
         <div className="flex gap-2">
           <Button
             disabled={!isHydrated || rotate.isPending}
-            onClick={() => (hasSecret ? setOpen(true) : submit(0))}
+            onClick={() =>
+              hasSecret ? setOpen(true) : submit(DEFAULT_GRACE_SECS)
+            }
             variant="outline"
           >
             {hasSecret ? "Rotate secret" : "Create secret"}

@@ -42,7 +42,7 @@ func (s taskStream) send(t *testing.T) string {
 }
 
 func deliverTask(r *ConnectionRegistry, id string) error {
-	return r.deliver(&store.GatewayTask{ID: id, RunID: "run-" + id, WorkerID: "w1", ProjectID: taskProject}, &workerv1.ServerMessage{
+	return r.deliver(&store.GatewayTask{ID: id, RunID: "run-" + id, WorkerID: "w1", ProjectID: taskProject}, callSigning{}, &workerv1.ServerMessage{
 		Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: &workerv1.TaskAssignment{AssignmentId: id}},
 	})
 }

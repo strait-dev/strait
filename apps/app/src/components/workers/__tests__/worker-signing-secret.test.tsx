@@ -83,7 +83,7 @@ describe("the signing secret of the workers", () => {
     expect((shown as HTMLInputElement).value).toBe("whsec_new");
     expect(api.rotate).toHaveBeenCalledWith({
       environment: "",
-      grace_period_secs: 0,
+      grace_period_secs: 86_400,
     });
 
     await choose("env_1");
