@@ -65,6 +65,8 @@ Use `--reveal` here. Without it the CLI prints `[redacted]` in place of the key,
 | `strait sync` | `deployments:write` |
 | `strait sync` that changes schedules | also `schedules:write`, and `jobs:trigger` or `workflows:trigger` |
 | `strait sync --with-signing-secret` | also `secrets:write` |
+| `strait workers signing-secret show` | `secrets:read` |
+| `strait workers signing-secret rotate` and `delete` | `secrets:write` |
 | `strait diff` | `deployments:read`, and the read permission of [each kind of resource](/concepts/bundles#permissions) in the bundle |
 | `strait apply` | also `deployments:write`, and the write permission of each kind |
 

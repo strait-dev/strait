@@ -61,8 +61,8 @@ A reset deletes `.env.selfhost` only after the database is gone. If Docker Compo
 `docker-compose.base.yml` defines the required runtime and `docker-compose.selfhost.yml` builds the server and dashboard from the checkout you start it in, so both always match it. To run the [published images](/guides/deployment#docker) and build nothing, check out the tag of the release and set these in `.env.selfhost`:
 
 ```bash
-STRAIT_IMAGE=ghcr.io/strait-dev/strait:2.0.1
-STRAIT_APP_IMAGE=ghcr.io/strait-dev/strait-app:2.0.1
+STRAIT_IMAGE=ghcr.io/strait-dev/strait:2.1.0
+STRAIT_APP_IMAGE=ghcr.io/strait-dev/strait-app:2.1.0
 STRAIT_PULL_POLICY=missing
 ```
 
@@ -222,10 +222,10 @@ project_id=$(curl -sS -X POST http://localhost:8080/v2/projects \
 curl -sS -X POST "http://localhost:8080/v2/instance/projects/$project_id/api-keys" \
   -H "X-Internal-Secret: $INTERNAL_SECRET" \
   -H "Content-Type: application/json" \
-  -d '{"name": "first-key", "scopes": ["jobs:read", "jobs:write", "jobs:trigger", "runs:read"]}' | jq
+  -d '{"name": "first-key", "scopes": ["jobs:read", "jobs:write", "jobs:trigger", "runs:read"], "expires_in_days": 90}' | jq
 ```
 
-The answer shows the `key` once. Store it, then use it as `STRAIT_API_KEY` above. [The first API key](/api-reference/admin-ops#the-first-api-key) has the details.
+The key ends after `expires_in_days`. The answer shows the `key` once. Store it, then use it as `STRAIT_API_KEY` above. [The first API key](/api-reference/admin-ops#the-first-api-key) has the details.
 
 ## Workers and apps in a private network
 

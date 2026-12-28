@@ -7,7 +7,7 @@ og:image: "/images/og.png"
 
 `strait` is the command line of Strait. It writes a new project, runs Strait on your machine, tells a server which code is live, and works with runs. It never builds, uploads or hosts your code: your host does that.
 
-This page is about CLI 0.3.4, which needs a Strait server 2.0 or later.
+This page is about CLI 0.4.0, which needs a Strait server 2.0 or later. The `strait workers signing-secret` commands need 2.1.0 or later.
 
 ## Installation
 
@@ -32,7 +32,7 @@ This page is about CLI 0.3.4, which needs a Strait server 2.0 or later.
 
     ```bash
     # Example: Linux amd64
-    VERSION=0.3.4
+    VERSION=0.4.0
     ASSET="strait_${VERSION}_linux_amd64.tar.gz"
     BASE="https://github.com/strait-dev/cli/releases/download/v${VERSION}"
     curl -fsSLO "${BASE}/${ASSET}"
@@ -394,6 +394,9 @@ Without a terminal the CLI asks nothing. `strait apply` and `strait dead-letters
 | `strait events send` | Send an event to an event source, to the waits on a key, or both. |
 | `strait approvals list` | List approvals. |
 | `strait approvals decide <approval-id>` | Answer an approval with `--approve` or `--deny`. |
+| `strait workers signing-secret show` | Show when the [signing secret of your workers](/guides/private-workers#sign-workflow-calls) was made and rotated, never the secret. |
+| `strait workers signing-secret rotate` | Make the secret, or a new one, and print it once. |
+| `strait workers signing-secret delete` | Delete the secret. Strait stops signing workflow calls at once. |
 | `strait api list` | List the operations of the API. |
 | `strait api describe <operation-id>` | Show the parameters and schemas of an operation. |
 | `strait api call <operation-id>` | Call an operation. |
@@ -441,6 +444,9 @@ Every flag that is not in the list of [flags for all commands](#environment-vari
 | `strait events send` | `--source`, `--key`, `--payload`, `--field` (`-f`), `--dedupe-key` |
 | `strait approvals list` | `--status`, `--waiting`, `--limit`, `--cursor`, `--all` |
 | `strait approvals decide` | `--approve`, `--deny`, `--comment`, `--reason-code` |
+| `strait workers signing-secret show` | `--env` |
+| `strait workers signing-secret rotate` | `--env`, `--grace` |
+| `strait workers signing-secret delete` | `--env`, `--yes` |
 | `strait api list` | `--filter`, `--remote` |
 | `strait api call` | `--param` (`-p`), `--field` (`-f`), `--input`, `--paginate`, `--idempotency-key`, `--reveal` |
 | `strait login` | `--with-token` |
