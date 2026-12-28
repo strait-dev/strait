@@ -17,7 +17,6 @@ import (
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
-	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
@@ -178,8 +177,10 @@ func TestSTR526HTTPExecutorSignsDispatch_SDK062(t *testing.T) {
 	pool := worker.NewPool(1)
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
 	exec := worker.NewExecutor(worker.ExecutorConfig{
-		Pool:                  pool,
-		Queue:                 queue.NewPgQueQueue(testEnv.DB.Pool, queue.NewPostgresRunWriter(testEnv.DB.Pool), queue.PgQueConfig{}),
+		Pool: pool,
+		// The consumer the trigger registered. One that registers now starts at the newest tick, and would
+		// never see the run's ready event when a tick came between the trigger and the executor.
+		Queue:                 testQueue,
 		Wake:                  make(chan struct{}, 1),
 		Store:                 store.New(testEnv.DB.Pool),
 		TxPool:                testEnv.DB.Pool,

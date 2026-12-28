@@ -186,7 +186,14 @@ func laneRun(t *testing.T, pool *Pool, limit *AdaptiveConcurrency, open int) (pl
 			if ec.Run.ExecutionMode == domain.ExecutionModeWorker {
 				lane = 1
 			}
-			most[lane].Store(max(most[lane].Load(), going[lane].Add(1)))
+			// Calls start together, and a plain store could put a smaller count over a larger one.
+			now := going[lane].Add(1)
+			for {
+				seen := most[lane].Load()
+				if now <= seen || most[lane].CompareAndSwap(seen, now) {
+					break
+				}
+			}
 			defer going[lane].Add(-1)
 			if lane == 0 {
 				time.Sleep(time.Hour)
