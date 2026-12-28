@@ -66,10 +66,10 @@
           "claim_generation": 3,
           "run_kind": "RUN_KIND_WORKFLOW",
           "signed_call": {
-            "body": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFQCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAE=",
+            "body": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFcCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAFCCgiAgAIQ6AcYyAE=",
             "timestamp": "1800000000",
-            "signature": "v1=4c844cf589b2d7988c46d1a0b2ec6e7e9f317cd6db2ee9f114646913dad27448",
-            "previous_signature": "v1=f66226dbc8fa69e820c0ac93c103bcb5e12e0fab3c2346df541785cea32bcccc"
+            "signature": "v1=3cf0056a81946f63758fd99bf6e35a671488cc869bb4671453339dc6df05a126",
+            "previous_signature": "v1=60540727d799b8c2c2d41e57833a27284bc008f377b7f45082a4bc42bcdb6ef8"
           }
         }
       }

@@ -86,6 +86,7 @@ func TestSignedCall_TheVectorsOfTheSpec(t *testing.T) {
 			require.NoError(t, proto.Unmarshal(body, want))
 			testutil.AssertEqual(t, call, want, protocmp.Transform())
 			assert.Equal(t, "send-invoice", call.GetWorkflowCall().GetWorkflow())
+			assert.Equal(t, int32(32768), call.GetWorkflowCall().GetLimits().GetInlineBytes(), "a call an SDK can run")
 			assert.JSONEq(t, `{"customer":"héllo ✓"}`, string(call.GetPayloadJson()))
 		})
 	}
