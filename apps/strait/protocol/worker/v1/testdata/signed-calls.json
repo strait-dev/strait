@@ -1,0 +1,184 @@
+{
+  "description": "Workflow calls on a worker stream, and what a worker that requires signatures does with each. assignment is the base64 of an encoded TaskAssignment, secrets are what the worker holds, and now is its clock in Unix seconds. With the answer run the worker runs the TaskAssignment that body, in base64, decodes to. Any other answer is the reason it refuses the call.",
+  "cases": [
+    {
+      "name": "the secret of now",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9NjA1NDA3MjdkNzk5YjhjMmMyZDQxZTU3ODMzYTI3Mjg0YmMwMDhmMzc3YjdmNDUwODJhNGJjNDJiY2RiNmVmOA==",
+      "answer": "run",
+      "body": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFcCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAFCCgiAgAIQ6AcYyAE="
+    },
+    {
+      "name": "a worker that has only the secret before it",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroB/wIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9M2NmMDA1NmE4MTk0NmY2Mzc1OGZkOTliZjZlMzVhNjcxNDg4Y2M4NjliYjQ2NzE0NTMzMzlkYzZkZjA1YTEyNiJDdjE9NjA1NDA3MjdkNzk5YjhjMmMyZDQxZTU3ODMzYTI3Mjg0YmMwMDhmMzc3YjdmNDUwODJhNGJjNDJiY2RiNmVmOA==",
+      "answer": "run",
+      "body": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFcCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAFCCgiAgAIQ6AcYyAE="
+    },
+    {
+      "name": "a worker that has both secrets",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "whsec_b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9M2NmMDA1NmE4MTk0NmY2Mzc1OGZkOTliZjZlMzVhNjcxNDg4Y2M4NjliYjQ2NzE0NTMzMzlkYzZkZjA1YTEyNg==",
+      "answer": "run",
+      "body": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFcCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAFCCgiAgAIQ6AcYyAE="
+    },
+    {
+      "name": "signed 300 seconds ago",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000300,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9NjA1NDA3MjdkNzk5YjhjMmMyZDQxZTU3ODMzYTI3Mjg0YmMwMDhmMzc3YjdmNDUwODJhNGJjNDJiY2RiNmVmOA==",
+      "answer": "run",
+      "body": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFcCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAFCCgiAgAIQ6AcYyAE="
+    },
+    {
+      "name": "signed 300 seconds ahead",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1799999700,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9NjA1NDA3MjdkNzk5YjhjMmMyZDQxZTU3ODMzYTI3Mjg0YmMwMDhmMzc3YjdmNDUwODJhNGJjNDJiY2RiNmVmOA==",
+      "answer": "run",
+      "body": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFcCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAFCCgiAgAIQ6AcYyAE="
+    },
+    {
+      "name": "a body with a field the worker does not know",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBzQIK+QEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIAZoGEGEgZmllbGQgb2YgbGF0ZXISCjE4MDAwMDAwMDAaQ3YxPTgyY2E1YzY3OTgxZDQwYmRhMWI2NzkxNTU0YTJhMjYyMjRjZWQ2Y2RlMjgwZDNhMDg5MDIyM2U3MmE3ODI1NGI=",
+      "answer": "run",
+      "body": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFcCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAFCCgiAgAIQ6AcYyAGaBhBhIGZpZWxkIG9mIGxhdGVy"
+    },
+    {
+      "name": "fields beside the signed call that say something else",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEiFnsiY3VzdG9tZXIiOiJtYWxsb3J5In2aAQgKBnJlZnVuZFIkMDE5MGY0ZDQtN2MyYS03YjdlLTlhNGUtNmYxZDJjM2I0YTU5WAFoA3gCugG6AgrmAQoecnVuXzAxaDQ1NXZiNHBleDV2c2tuazA4NHNuMDJxGgdiaWxsaW5nIhl7ImN1c3RvbWVyIjoiaMOpbGxvIOKckyJ9KIQHMgV0b2tlblIkMDE5MGY0ZDQtN2MyYS03YjdlLTlhNGUtNmYxZDJjM2I0YTU5WAFiB3J1bi1rZXloA3Cg9zZ4ApoBXAoMc2VuZC1pbnZvaWNlEgc5ZjJjMWFiGOCnEiIxEg5jcmVhdGUtaW52b2ljZSIDcnVuKgljb21wbGV0ZWQwAToNeyJpZCI6ImluXzEifSgBQgoIgIACEOgHGMgBEgoxODAwMDAwMDAwGkN2MT02MDU0MDcyN2Q3OTliOGMyYzJkNDFlNTc4MzNhMjcyODRiYzAwOGYzNzdiN2Y0NTA4MmE0YmM0MmJjZGI2ZWY4",
+      "answer": "run",
+      "body": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFcCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAFCCgiAgAIQ6AcYyAE="
+    },
+    {
+      "name": "one changed byte in the journal",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8yIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9NjA1NDA3MjdkNzk5YjhjMmMyZDQxZTU3ODMzYTI3Mjg0YmMwMDhmMzc3YjdmNDUwODJhNGJjNDJiY2RiNmVmOA==",
+      "answer": "invalid_signature"
+    },
+    {
+      "name": "another run id around the body",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnJSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9NjA1NDA3MjdkNzk5YjhjMmMyZDQxZTU3ODMzYTI3Mjg0YmMwMDhmMzc3YjdmNDUwODJhNGJjNDJiY2RiNmVmOA==",
+      "answer": "invalid_signature"
+    },
+    {
+      "name": "another timestamp",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMRpDdjE9NjA1NDA3MjdkNzk5YjhjMmMyZDQxZTU3ODMzYTI3Mjg0YmMwMDhmMzc3YjdmNDUwODJhNGJjNDJiY2RiNmVmOA==",
+      "answer": "invalid_signature"
+    },
+    {
+      "name": "another secret",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9M2NmMDA1NmE4MTk0NmY2Mzc1OGZkOTliZjZlMzVhNjcxNDg4Y2M4NjliYjQ2NzE0NTMzMzlkYzZkZjA1YTEyNg==",
+      "answer": "invalid_signature"
+    },
+    {
+      "name": "a signature that is not one",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroB/AEK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBoFdjE9eno=",
+      "answer": "invalid_signature"
+    },
+    {
+      "name": "no signature in the signed call",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroB9QEK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMA==",
+      "answer": "invalid_signature"
+    },
+    {
+      "name": "signed 301 seconds ago",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000301,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9NjA1NDA3MjdkNzk5YjhjMmMyZDQxZTU3ODMzYTI3Mjg0YmMwMDhmMzc3YjdmNDUwODJhNGJjNDJiY2RiNmVmOA==",
+      "answer": "stale_signature"
+    },
+    {
+      "name": "signed 301 seconds ahead",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1799999699,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9NjA1NDA3MjdkNzk5YjhjMmMyZDQxZTU3ODMzYTI3Mjg0YmMwMDhmMzc3YjdmNDUwODJhNGJjNDJiY2RiNmVmOA==",
+      "answer": "stale_signature"
+    },
+    {
+      "name": "a call that is not signed",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFcCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAFCCgiAgAIQ6AcYyAE=",
+      "answer": "unsigned"
+    },
+    {
+      "name": "a signed body of another run",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAychoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAKaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9MDE5NGM1NjI3ZTFlZTNiZGI3ZTIyZTg2NzExM2RmZGUzNmY5NTJkMzY4ODAwNTA3YzJhODU5MzI1ZTJjYTdjOQ==",
+      "answer": "invalid_call"
+    },
+    {
+      "name": "a signed body that is a job",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBugIK5gEKHnJ1bl8wMWg0NTV2YjRwZXg1dnNrbmswODRzbjAycRoHYmlsbGluZyIZeyJjdXN0b21lciI6ImjDqWxsbyDinJMifSiEBzIFdG9rZW5SJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBYgdydW4ta2V5aANwoPc2eAGaAVwKDHNlbmQtaW52b2ljZRIHOWYyYzFhYhjgpxIiMRIOY3JlYXRlLWludm9pY2UiA3J1bioJY29tcGxldGVkMAE6DXsiaWQiOiJpbl8xIn0oAUIKCICAAhDoBxjIARIKMTgwMDAwMDAwMBpDdjE9Y2EzMjZmZDhiYjg4ZGFhOTM4MjgyNTMwODA1MmEzMjM3NWVlOGE5NWIyODE3NDdkOWZmMTljM2YyNzAxNGY4Yg==",
+      "answer": "invalid_call"
+    },
+    {
+      "name": "a signed body that is no message",
+      "secrets": [
+        "whsec_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      ],
+      "now": 1800000000,
+      "assignment": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnFSJDAxOTBmNGQ0LTdjMmEtN2I3ZS05YTRlLTZmMWQyYzNiNGE1OVgBaAN4AroBZQoSeyJub3QiOiJwcm90b2J1ZiJ9EgoxODAwMDAwMDAwGkN2MT02NjNlZjQwNWMwMjM4MDdlYzQ3ZjMwYjVjYWQ1NzE5YmM5YjQ4YWYwNGZjZDNjMDY2MTVlZTc0NDI2YjJhNTlh",
+      "answer": "invalid_call"
+    }
+  ]
+}

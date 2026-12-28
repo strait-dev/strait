@@ -5358,6 +5358,56 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/v2/settings/worker-signing-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the dates of the worker signing secret
+         * @description Says when the secret that signs workflow calls to your workers was made and rotated, never the secret. Without one the answer is 404.
+         *
+         *     Permission: `secrets:read`.
+         */
+        get: operations["get-worker-signing-secret"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete the worker signing secret
+         * @description Ends the secret, and the one before it, at once. Workflow calls to your workers are not signed from then on.
+         *
+         *     Permission: `secrets:write`.
+         */
+        delete: operations["delete-worker-signing-secret"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/settings/worker-signing-secret/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make or rotate the worker signing secret
+         * @description Makes a new secret for the workflow calls to your workers, and shows it this one time. The first call makes the secret. After a later one, calls are signed with the old secret too until the grace period ends.
+         *
+         *     Permission: `secrets:write`.
+         */
+        post: operations["rotate-worker-signing-secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/stats": {
         parameters: {
             query?: never;
@@ -10802,6 +10852,19 @@ export type components = {
             new_secret: string;
             subscription_id: string;
         };
+        RotateWorkerSigningSecretRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/RotateWorkerSigningSecretRequest.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description How long the old secret still signs. A day when it is left out, seven days at most, and 0 ends it at once.
+             */
+            grace_period_secs?: number;
+        };
         RotatedAPIKey: {
             /**
              * Format: uri
@@ -10847,6 +10910,28 @@ export type components = {
              */
             rotated_at: string | null;
             /** @description Shown this one time. */
+            secret: string;
+        };
+        RotatedWorkerSigningSecret: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/RotatedWorkerSigningSecret.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Until then calls are signed with the secret before it too. Null when only one signs.
+             */
+            previous_expires_at: string | null;
+            /**
+             * Format: date-time
+             * @description Null for a secret that was never rotated.
+             */
+            rotated_at: string | null;
+            /** @description Shown this one time. Give it to your workers as STRAIT_WORKER_SIGNING_SECRET. */
             secret: string;
         };
         Run: {
@@ -13096,6 +13181,26 @@ export type components = {
             registered_at: string;
             status: string;
             version: string;
+        };
+        WorkerSigningSecretDates: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/WorkerSigningSecretDates.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Until then calls are signed with the secret before it too. Null when only one signs.
+             */
+            previous_expires_at: string | null;
+            /**
+             * Format: date-time
+             * @description Null for a secret that was never rotated.
+             */
+            rotated_at: string | null;
         };
         WorkerTask: {
             /** Format: date-time */
@@ -37338,6 +37443,266 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RotatedWebhookSecret"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "get-worker-signing-secret": {
+        parameters: {
+            query?: {
+                /** @description The environment of the API key your workers connect with, by id, slug or name. Leave it out for workers whose key has no environment. A key bound to an environment always means its own. */
+                environment?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerSigningSecretDates"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "delete-worker-signing-secret": {
+        parameters: {
+            query?: {
+                /** @description The environment of the API key your workers connect with, by id, slug or name. Leave it out for workers whose key has no environment. A key bound to an environment always means its own. */
+                environment?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "rotate-worker-signing-secret": {
+        parameters: {
+            query?: {
+                /** @description The environment of the API key your workers connect with, by id, slug or name. Leave it out for workers whose key has no environment. A key bound to an environment always means its own. */
+                environment?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateWorkerSigningSecretRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotatedWorkerSigningSecret"];
                 };
             };
             /** @description Bad Request */

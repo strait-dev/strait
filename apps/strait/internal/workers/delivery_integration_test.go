@@ -130,10 +130,12 @@ type fakeWorker struct {
 type workerOptions struct {
 	slots int32
 	// used is how many of slots the worker says are taken.
-	used     int32
-	jobs     []string
-	noJobs   bool
-	inFlight []*workerv1.InFlightTask
+	used   int32
+	jobs   []string
+	noJobs bool
+	// readsSignedCalls is what an SDK says that checks the signature of workflow calls.
+	readsSignedCalls bool
+	inFlight         []*workerv1.InFlightTask
 	// work is how long the worker takes for a task. A negative one never answers.
 	work time.Duration
 	// workflows are the slugs of the workflows the worker registers in codeVersion.
@@ -169,7 +171,7 @@ func (g *liveGateway) connect(workerID string, o workerOptions) *fakeWorker {
 		Registration: &workerv1.WorkerRegistration{
 			ProtocolVersion: testProtocolVersion, WorkerId: workerID, Name: workerID, Hostname: "host", SdkVersion: "1.0.0", SdkLanguage: "go",
 			Queues: []string{g.r.job.Queue}, JobSlugs: o.jobs, SlotsTotal: o.slots, SlotsAvailable: o.slots - o.used, InFlightTasks: o.inFlight,
-			Workflows: workflows, CodeVersion: o.codeVersion, NoJobs: o.noJobs,
+			Workflows: workflows, CodeVersion: o.codeVersion, NoJobs: o.noJobs, ReadsSignedCalls: o.readsSignedCalls,
 		},
 	}}))
 	connected := make(chan struct{})
@@ -601,7 +603,7 @@ func TestGatewayDelivery(t *testing.T) {
 		assert.True(t, r.tasks(task.RunID)[0].Declined)
 
 		start = time.Now()
-		err := g.server.registry.deliver(&store.GatewayTask{ID: "t", WorkerID: "gone", ProjectID: r.projectID}, &workerv1.ServerMessage{})
+		err := g.server.registry.deliver(&store.GatewayTask{ID: "t", WorkerID: "gone", ProjectID: r.projectID}, callSigning{}, &workerv1.ServerMessage{})
 		require.ErrorIs(t, err, ErrTargetUnreachable)
 		assert.Less(t, time.Since(start), 100*time.Millisecond)
 	})

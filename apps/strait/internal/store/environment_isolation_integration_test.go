@@ -60,16 +60,17 @@ var environmentDriven = map[string]environmentCase{
 var environmentUnread = map[string]string{
 	// Their own statements filter on the environment, and their own isolation
 	// tests drive them.
-	"connections":        "event reads filter on the environment",
-	"run_waits":          "event reads filter on the environment",
-	"events":             "a bound key also reads the events for every environment: TestREST586_EventsShowWhatCameInAndWhatItDid",
-	"job_versions":       "read through the environment of the job",
-	"secrets":            "secret reads filter on the environment",
-	"api_keys":           "a bound key is refused a key of another environment",
-	"trigger_keys":       "found only under a job or pipeline the caller was checked against",
-	"record_entries":     "an environment-bound key is refused the Record",
-	"workflows":          "registration reads and writes the workflows of the key's environment only",
-	"workflow_endpoints": "registration and its secret reads filter on the environment",
+	"connections":            "event reads filter on the environment",
+	"run_waits":              "event reads filter on the environment",
+	"events":                 "a bound key also reads the events for every environment: TestREST586_EventsShowWhatCameInAndWhatItDid",
+	"job_versions":           "read through the environment of the job",
+	"secrets":                "secret reads filter on the environment",
+	"api_keys":               "a bound key is refused a key of another environment",
+	"trigger_keys":           "found only under a job or pipeline the caller was checked against",
+	"record_entries":         "an environment-bound key is refused the Record",
+	"workflows":              "registration reads and writes the workflows of the key's environment only",
+	"worker_signing_secrets": "TestWorkerSigningSecret_AScopeHasItsOwn",
+	"workflow_endpoints":     "registration and its secret reads filter on the environment",
 
 	// Reached only under a workflow run, whose environment the call token or
 	// the request was checked against.

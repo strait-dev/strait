@@ -284,6 +284,13 @@ timestamp and body. A verifier accepts a timestamp within 300 seconds of its clo
 `apps/strait/testdata/signing-vectors.json` holds the vectors that the server tests and the
 SDK verifiers share.
 
+A workflow call on a worker stream is signed when the worker says that it checks signatures
+(`reads_signed_calls`) and the scope of its API key has a secret (`worker_signing_secrets`). The gateway signs the
+encoded call as one field, so a worker reads nothing that is not signed. This protects a worker from something between it
+and the gateway that can change the stream. It does not protect from a gateway that was taken over, and saved steps,
+cancels, journal pages and large values are not signed. The rules and the vectors are in
+`apps/strait/protocol/worker/v1`.
+
 ## Run tokens
 
 A run token is an HS256 JWT signed with `JWT_SIGNING_KEY`, minted and parsed by

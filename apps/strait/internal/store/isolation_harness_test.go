@@ -102,6 +102,7 @@ var isolationScoped = map[string]isolationCase{
 	"webhook_url_reviews":   isolationWebhookURLReview,
 
 	"project_webhook_secrets": isolationProjectWebhookSecret,
+	"worker_signing_secrets":  isolationWorkerSigningSecret,
 }
 
 var isolationUnscoped = map[string]string{

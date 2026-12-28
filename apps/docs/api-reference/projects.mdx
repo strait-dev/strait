@@ -63,6 +63,9 @@ Expected result: the new settings. A field you leave out stays. `null` sets a fi
 | Get or change the review of webhook addresses | `GET` or `PATCH /v2/settings/url-review` |
 | See when the webhook secret was rotated | `GET /v2/settings/webhook-secret` |
 | Rotate the webhook secret | `POST /v2/settings/webhook-secret/rotate` |
+| See when the worker signing secret was rotated | `GET /v2/settings/worker-signing-secret` |
+| Make or rotate the worker signing secret | `POST /v2/settings/worker-signing-secret/rotate` |
+| Delete the worker signing secret | `DELETE /v2/settings/worker-signing-secret` |
 | Stream project activity | `GET /v2/activity/stream` |
 
 Creating a project needs a person who is an owner or an admin of the organization, or the internal secret of the installation. An API key cannot create one.

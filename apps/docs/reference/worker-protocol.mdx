@@ -61,6 +61,20 @@ A worker can also run [workflows](/concepts/durable-workflows). It lists them in
 
 [Workflow Protocol](/reference/workflow-protocol) has the rules of the journal, the saves and the outcomes.
 
+### Signed Calls
+
+A worker that holds the [signing secret](/guides/private-workers#sign-workflow-calls) of its environment sets `reads_signed_calls` in the registration. Strait then sends each workflow call as a `signed_call`: `body` is an encoded `TaskAssignment` with the whole call, and only the ids stand beside it.
+
+1. Compute `v1=<hex of HMAC-SHA256(secret, timestamp + "." + run_id + "." + body)>` over the bytes of `body` as they came. The key is the whole secret as Strait showed it, with its `whsec_`. Compare it in constant time with `signature`, and with `previous_signature`, which is set after a rotation. One match is enough.
+2. Refuse a `timestamp` more than 300 seconds from your clock.
+3. Decode `body`. Refuse it when its `run_kind` is not `RUN_KIND_WORKFLOW` or its `run_id` is another one.
+4. Refuse a `run_id` and `claim_generation` that you have run in the last 10 minutes. Keep each pair for at least 601 seconds. A worker that restarts forgets them, so steps with an effect outside of Strait still need an [idempotency key](/guides/idempotency#calls-to-your-code).
+5. Run the call of `body`, and nothing that stands beside it.
+
+To refuse a call, answer it with a `task_result` whose `status` is `failed`, with an `error_message` that starts with `unsigned`, `invalid_signature`, `stale_signature`, `invalid_call` or `duplicate_call`, and without a `workflow_outcome`. Strait tries the call again.
+
+Strait sends calls without `signed_call` when the environment has no secret. An older server ignores `reads_signed_calls` and signs no workflow call. The [test vectors](https://github.com/strait-dev/strait/tree/master/apps/strait/protocol/worker/v1/testdata/signed-calls.json) hold calls to accept and calls to refuse.
+
 ## The Connection Token
 
 `connected` holds a connection token. It proves that the stream's API key was checked a short time ago, and it lives at most 5 minutes and never longer than the key.

@@ -160,6 +160,7 @@ The other settings of a project have a place of their own, with the same rules:
 | `/v2/settings/pipelines` | What [pipelines](/concepts/pipelines#project-policy) may do in this project. Changing it needs `rbac:manage` and a person. |
 | `/v2/settings/url-review` | Whether a new webhook address [waits for a person](/concepts/webhook-subscriptions#reviewing-new-urls). |
 | `/v2/settings/webhook-secret` | When the [webhook secret](/concepts/webhooks) of the project was made and rotated, never the secret. `POST /v2/settings/webhook-secret/rotate` makes a new one. |
+| `/v2/settings/worker-signing-secret` | When the [secret that signs workflow calls to your workers](/guides/private-workers#sign-workflow-calls) was made and rotated, never the secret. `POST /v2/settings/worker-signing-secret/rotate` makes a new one, and `DELETE` ends it. |
 
 ---
 

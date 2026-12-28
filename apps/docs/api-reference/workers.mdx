@@ -46,6 +46,11 @@ await worker.run();
 | Get worker | `GET /v2/workers/{worker_id}` |
 | Disconnect a worker | `POST /v2/workers/{worker_id}/disconnect` |
 | List worker tasks | `GET /v2/workers/{worker_id}/tasks` |
+| See when the signing secret was made | `GET /v2/settings/worker-signing-secret` |
+| Make or rotate the signing secret | `POST /v2/settings/worker-signing-secret/rotate` |
+| Delete the signing secret | `DELETE /v2/settings/worker-signing-secret` |
+
+The [signing secret](/guides/private-workers#sign-workflow-calls) signs the workflow calls of one environment. Name it with `?environment=`, by id, slug or name, or leave it out for workers whose API key has no environment. Reading its dates needs `secrets:read`, and the other two need `secrets:write`.
 
 `workers:read` is needed to read workers and their tasks, and `workers:write` to disconnect one. A worker itself connects with `workers:connect`. A worker keeps the name it gave itself, so `worker_id` has no prefix.
 

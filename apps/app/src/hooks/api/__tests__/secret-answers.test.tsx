@@ -7,6 +7,7 @@ import {
   useCreateWebhook,
   useRotateProjectWebhookSecret,
 } from "@/hooks/api/use-webhooks";
+import { useRotateWorkerSigningSecret } from "@/hooks/api/use-workers";
 
 const SECRET = "shown-once";
 
@@ -40,6 +41,10 @@ describe("an answer with a secret that is shown once", () => {
   it.each<[string, Creates]>([
     ["a webhook", useCreateWebhook],
     ["the webhook secret of the project", useRotateProjectWebhookSecret],
+    [
+      "the signing secret of the workers",
+      () => useRotateWorkerSigningSecret(""),
+    ],
     ["an API key", useCreateApiKey],
   ])("leaves the cache with the page: %s", async (_name, useCreate) => {
     const client = new QueryClient();

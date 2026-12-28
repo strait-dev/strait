@@ -175,7 +175,7 @@ These pages show only when your role can read them.
 
 | Page | What you do there | Permission |
 |---|---|---|
-| **Workers** | See which [workers](/guides/private-workers) are connected and the runs each was sent. **Disconnect** closes the connection of one. A process that still runs can connect again | `workers:read`, `workers:write` |
+| **Workers** | See which [workers](/guides/private-workers) are connected and the runs each was sent. **Disconnect** closes the connection of one. A process that still runs can connect again. Make, rotate or delete the secret that [signs workflow calls](/guides/private-workers#sign-workflow-calls) | `workers:read`, `workers:write`. For the secret `secrets:read`, `secrets:write` |
 | **Environments** | Create an [environment](/concepts/environments), archive it, and add, replace or delete its secrets. A value is never shown again | `environments:read`, `environments:write`, `secrets:read`, `secrets:write` |
 | **Notifications** | Create a [channel](/concepts/notifications) for Slack, Discord, email, PagerDuty or a webhook, turn it off, and see what was sent and what failed | `notifications:read`, `notifications:write` |
 | **Log drains** (under **Monitor**) | Send the logs of finished runs to [another system](/concepts/log-drains), turn a drain off, or delete it | `log-drains:write` |

@@ -309,6 +309,9 @@ GET /v2/settings/url-review get-url-review-settings customer 200 webhooks:read
 PATCH /v2/settings/url-review update-url-review-settings customer 200 projects:manage
 GET /v2/settings/webhook-secret get-webhook-secret customer 200 webhooks:read
 POST /v2/settings/webhook-secret/rotate rotate-webhook-secret customer 200 webhooks:write
+DELETE /v2/settings/worker-signing-secret delete-worker-signing-secret customer 204 secrets:write
+GET /v2/settings/worker-signing-secret get-worker-signing-secret customer 200 secrets:read
+POST /v2/settings/worker-signing-secret/rotate rotate-worker-signing-secret customer 200 secrets:write
 GET /v2/stats get-stats customer 200 stats:read
 POST /v2/stream-tokens create-stream-token customer 201 runs:read
 GET /v2/support-grants list-support-grants customer 200 *

@@ -44,6 +44,7 @@ var sourceGuards = []guard{
 		"TestProtocolMessages",
 		"TestSharedShapes_PROTO044_TheProtocolsHaveTheFieldsOfRest",
 		"TestSharedShapes_PROTO044_TheProtocolsHaveTheValuesOfRest",
+		"TestSignedCall_TheVectorsOfTheSpec",
 		"TestSpecExamples_PROTO044_EachParsesAndEveryMessageHasOne",
 		"TestSpecExamples_PROTO044_StepsFitTheWorkflowProtocol",
 		"TestStateTable_PROTO045_TheSpecShowsTheTableOfTheGateway",

@@ -65,7 +65,7 @@ curl -sS -X PATCH "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID" \
 
 With the TypeScript SDK, the same call is `client.jobs.update({ path: { job_id }, body: { endpoint_signing_secret } })`. Do it for each job of the worker.
 
-[Workflows on a worker](#run-workflows) need no signing secret.
+[Workflows on a worker](#run-workflows) need no signing secret, and have [one of their own](#sign-workflow-calls).
 
 ## Write the Handler
 
@@ -160,7 +160,7 @@ Each task carries `timeout_secs`, the time Strait waits for that attempt: the ru
 
 ## Run Workflows
 
-A worker can also run [workflows](/concepts/durable-workflows): one function that Strait calls, saves step by step, and calls again after a wait, a crash or a deploy. The worker does not need an HTTP endpoint or a signing secret. The stream carries the calls, and TLS with the API key authenticates it.
+A worker can also run [workflows](/concepts/durable-workflows): one function that Strait calls, saves step by step, and calls again after a wait, a crash or a deploy. The worker does not need an HTTP endpoint or a signing secret. The stream carries the calls, and TLS with the API key authenticates it. You can [sign the calls](#sign-workflow-calls) as well.
 
 <Note>
 The TypeScript SDK runs workflows on a worker: pass them to `createWorker({ workflows })`, as the [TypeScript SDK](/sdks/typescript#workflows) shows. The messages below are the [Workflow Protocol](/reference/workflow-protocol) on the worker stream, as `apps/strait/proto/worker/v1/worker.proto` defines them, for a worker in another language. The Go code on this page shows the shape of a workflow function. It is not a package you can import.
@@ -251,6 +251,28 @@ The call ends with a `TaskResult` that has a `workflow_outcome`:
 | `stopped` | The call lost the run or its saves failed until the timeout. |
 
 [Workflow Protocol](/reference/workflow-protocol) has the step types, the save answers and the error codes.
+
+### Sign Workflow Calls
+
+TLS and the API key protect the stream. With a signing secret, a worker also checks that each workflow call comes from Strait unchanged, for example when a proxy of your network opens TLS connections.
+
+One secret belongs to the API key your workers connect with: to its environment, or to the workers whose key has no environment. Make it with a key that has `secrets:write`:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/settings/worker-signing-secret/rotate?environment=production" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{}' | jq -r '.secret'
+```
+
+Leave `environment` out when the key of your workers has no environment. Strait shows the secret this one time. Set it as `STRAIT_WORKER_SIGNING_SECRET` on workers that [check signed calls](/reference/worker-protocol#signed-calls). It is not the secret of your jobs, which stays in `STRAIT_SIGNING_SECRET`.
+
+| To | Do |
+| :--- | :--- |
+| Rotate the secret | Call the same route again. Both secrets sign for a day, or for `grace_period_secs`, seven days at most. Give the new one to your workers in that time. |
+| Stop signing | `DELETE /v2/settings/worker-signing-secret`. Workers that require a signature refuse workflow calls from then on. |
+
+A change works from the next call on, and no worker has to connect again. A worker that does not say it reads signed calls gets them unsigned, as before. The signature covers the call with its input and its journal. It does not cover the answers to saved steps, cancels, further pages of a long journal and [large values](/concepts/large-values).
 
 ### Limits on a Worker
 

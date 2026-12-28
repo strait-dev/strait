@@ -7,6 +7,8 @@ The [module README](../../../internal/workers/README.md) says how the gateway ke
 ## Files
 
 - `examples/`: whole streams, message by message. Every message of `worker.proto` is in at least one.
+- `testdata/signed-calls.json`: [signed workflow calls](#signed-workflow-calls), and what a worker that requires a
+  signature does with each. Every SDK runs them.
 - [`../../shapes.json`](../../shapes.json): the shapes that this protocol shares with REST and with the
   [workflow protocol](../../workflow/v1/README.md).
 
@@ -66,6 +68,31 @@ an older server. Nobody reads a message that arrives after the stream is `closed
 
 A worker ignores a message it does not know. An assignment that was on its way when the worker sent `drain` arrives
 before `drain_confirmed`.
+
+## Signed workflow calls
+
+A worker that holds a signing secret sets `reads_signed_calls`. When the scope of its API key has a secret in Strait,
+the server sends each workflow call as a `signed_call`. The worker then, in this order:
+
+1. Computes `v1=` and the lower case hex HMAC-SHA256 of `timestamp + "." + run_id + "." + body`, with the `run_id` beside the signed
+   call and the bytes of `body` as they came, for each secret it holds. The key is the UTF-8 bytes of the whole secret as Strait showed it, with
+   its `whsec_`. It compares each result with `signature` and
+   `previous_signature` in constant time. One match is enough, else the answer is `invalid_signature`.
+2. Refuses a `timestamp` more than 300 seconds from its own clock: `stale_signature`.
+3. Decodes `body` as a `TaskAssignment`. Its `run_kind` is `RUN_KIND_WORKFLOW` and its `run_id` the one that was signed,
+   else the answer is `invalid_call`. The check of the kind keeps a signed job from being read as a call.
+4. Refuses a pair of `run_id` and `claim_generation` that it has run in the last 10 minutes: `duplicate_call`. It keeps a pair for
+   at least 601 seconds, because a call signed 300 seconds ahead is valid for that long. The memory is one of the process: after a
+   restart, or in another worker with the same secret, the same call is taken again until its timestamp is too old.
+5. Runs the call of the body, and nothing that stands beside it.
+
+To refuse a call is to answer it with a `task_result` that names it by the ids beside the body: `status` is `failed`,
+`failure_reason` is `FAILURE_REASON_JOB_ERROR`, `error_message` starts with the reason above, and there is no
+`workflow_outcome`. Strait takes it as a call that failed and tries again. No code of the customer runs.
+
+A call that comes without `signed_call` is not signed, and a worker that holds a secret refuses it: `unsigned`. The server
+does not say why it did not sign, and the worker must not take a word of the stream for it: who can change a call can change that word too. Saved steps and
+their replies, cancels, pages of the journal and large values are not signed.
 
 ## How to read the examples
 

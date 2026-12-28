@@ -81,6 +81,7 @@ func TestSchemaForeignKeys(t *testing.T) {
 			"connections": cascade, "deployment_versions": cascade, "environments": refused, "jobs": refused,
 			"log_drains": cascade, "notification_channels": cascade, "secrets": cascade, "support_grants": cascade,
 			"webhook_subscriptions": cascade, "pipelines": refused, "workflow_endpoints": refused, "workflows": refused,
+			"worker_signing_secrets": cascade,
 		})
 	})
 

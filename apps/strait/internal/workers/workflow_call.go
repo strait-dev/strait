@@ -96,8 +96,8 @@ func newWorkflowTask(call *workertask.WorkflowCall) (workflowTask, error) {
 	run.Kind = domain.RunKindWorkflow
 	run.ExecutionMode = domain.ExecutionModeWorker
 	// The job a workflow call is sent as: the queue of the run's version and the timeout of the call. It has
-	// no slug, no version and no signing secret: a workflow call carries no HMAC, the stream is authenticated
-	// by TLS and the API key (protocol section 2).
+	// no slug, no version and no signing secret: the secret of a workflow call is that of the worker it goes to
+	// (signed_call.go).
 	job := &domain.Job{
 		ID:            run.JobID,
 		ProjectID:     run.ProjectID,

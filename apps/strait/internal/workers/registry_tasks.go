@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
@@ -25,12 +26,15 @@ var (
 // It never waits: one worker must not hold up the tasks of the others. The slot, the place in the
 // queue and the record of the task are one step, so a reconnect either finds the task queued or the
 // task goes to the new stream.
-func (r *ConnectionRegistry) deliver(task *store.GatewayTask, msg *workerv1.ServerMessage) error {
+func (r *ConnectionRegistry) deliver(task *store.GatewayTask, signing callSigning, msg *workerv1.ServerMessage) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	w, ok := r.workers[workerRegistryKey(task.ProjectID, task.WorkerID)]
 	if !ok || w.endingLocked() {
 		return ErrTargetUnreachable
+	}
+	if task.Call.Workflow != nil && signingOf(w) != signing {
+		return errOtherStream
 	}
 	if readyFree(w) == 0 {
 		return errNoFreeSlot
@@ -43,7 +47,7 @@ func (r *ConnectionRegistry) deliver(task *store.GatewayTask, msg *workerv1.Serv
 	r.changeLocked(w, func() { w.SlotsAvailable-- })
 	w.tasks[task.ID] = task.RunID
 	w.runs.add(task.RunID, task.ID)
-	w.runs.keepTrace(task.RunID, traceparentOf(msg))
+	w.runs.keepTrace(task.RunID, task.Call.Trace[traceHeaders[domain.RunMetadataTraceParent]])
 	return nil
 }
 

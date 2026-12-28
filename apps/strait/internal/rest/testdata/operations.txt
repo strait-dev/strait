@@ -353,6 +353,22 @@ DELETE /v2/secrets/{secret_id}
 	requireUUIDPath
 	secrets:write
 
+DELETE /v2/settings/worker-signing-secret
+	customer
+	apiKeyOrSecretAuth
+	requireJSONAccept
+	requireJSONContentType
+	projectRateLimit
+	usageHeaders
+	storeLargePayloads
+	rlsTxMiddleware
+	requestTimeout
+	refuseUnwritableProject
+	requireUUIDPath
+	requireProjectContext
+	secrets:write
+	limit 20 a minute
+
 DELETE /v2/support-grants/{support_grant_id}
 	customer
 	apiKeyOrSecretAuth
@@ -2482,6 +2498,21 @@ GET /v2/settings/webhook-secret
 	requireProjectContext
 	webhooks:read
 
+GET /v2/settings/worker-signing-secret
+	customer
+	apiKeyOrSecretAuth
+	requireJSONAccept
+	requireJSONContentType
+	projectRateLimit
+	usageHeaders
+	storeLargePayloads
+	rlsTxMiddleware
+	requestTimeout
+	refuseUnwritableProject
+	requireUUIDPath
+	requireProjectContext
+	secrets:read
+
 GET /v2/stats
 	customer
 	apiKeyOrSecretAuth
@@ -4586,6 +4617,22 @@ POST /v2/settings/webhook-secret/rotate
 	requireUUIDPath
 	requireProjectContext
 	webhooks:write
+
+POST /v2/settings/worker-signing-secret/rotate
+	customer
+	apiKeyOrSecretAuth
+	requireJSONAccept
+	requireJSONContentType
+	projectRateLimit
+	usageHeaders
+	storeLargePayloads
+	rlsTxMiddleware
+	requestTimeout
+	refuseUnwritableProject
+	requireUUIDPath
+	requireProjectContext
+	secrets:write
+	limit 20 a minute
 
 POST /v2/stream-tokens
 	customer

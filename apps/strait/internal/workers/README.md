@@ -28,7 +28,8 @@ A `gateway` has no executor: engines own the runs and send through it.
   only to a worker that listed the workflow in the code version of the run (`Route.Workflow`,
   `Route.CodeVersion`; the rows carry `workers.code_version` and `workers.workflow_slugs`). It takes the
   reservation, task row, wait and cancel of a job's call. The gateway signs a call token in place of a run
-  token and sends no HMAC. A `workflow_outcome` of a result is stored as the outcome document of an HTTP call
+  token. A worker that registered with `reads_signed_calls` gets the call as a `signed_call` when the scope of its API
+  key has a secret (`signed_call.go`). A `workflow_outcome` of a result is stored as the outcome document of an HTTP call
   (`taskAnswer.judgeWorkflow`), which the workflow engine reads with `workflows.ParseOutcome`.
 - `LiveWorkers`: the workers of every gateway, read from the database. It is the `Selector` of a
   `Sender` and tells the executor which queues to claim from. See
@@ -348,6 +349,11 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   queue runs waits two seconds out of the queue, and spends no attempt.
 - A task row never holds a signing secret or a run token. `call` says whether the job signs its calls, and
   a gateway that finds no secret for such a job refuses the task rather than send it unsigned.
+- The secret of a workflow call is read at each send, so a new, rotated or deleted one works at once. A gateway reads
+  it one time for the calls of a batch. A secret that was not read sends nothing and spends no attempt, and one that
+  does not decrypt fails the attempt: neither is ever sent unsigned.
+- The scope of that secret is the one of the worker's API key and not the one of the run, because a worker whose key
+  has no environment serves runs of each and holds one secret.
 - A stream's disconnect cleanup waits for the message handler that is running, so a result sent
   just before a close is not requeued over.
 - Results are handled beside the receive loop of their stream, up to 1,024 of a node (`maxResultsBeside`) that

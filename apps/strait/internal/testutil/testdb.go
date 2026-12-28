@@ -727,6 +727,7 @@ var cleanedTables = []string{
 	"webhook_url_approvals",
 	"webhook_url_reviews",
 	"project_webhook_secrets",
+	"worker_signing_secrets",
 	"delivery_pause",
 	"notification_deliveries",
 	"notification_channels",
