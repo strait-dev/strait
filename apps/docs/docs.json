@@ -342,6 +342,7 @@
                   "errors/strait.job_failed",
                   "errors/strait.malformed_signature",
                   "errors/strait.method_not_allowed",
+                  "errors/strait.missing_api_url",
                   "errors/strait.missing_run_id",
                   "errors/strait.missing_secret",
                   "errors/strait.missing_signature",

@@ -473,7 +473,7 @@ The [React guide of the SDK](https://github.com/strait-dev/strait-ts/blob/main/d
 | --- | --- |
 | `STRAIT_SIGNING_SECRET` | `serve()`: the endpoint signing secret. Required outside `NODE_ENV=development`. |
 | `STRAIT_API_KEY` | `createClient()`, the worker (scope `workers:connect`) |
-| `STRAIT_API_URL` | `createClient()` and the run API: the address of your Strait server. Always [set it](/sdks/configuration#environment-variables). |
+| `STRAIT_API_URL` | `createClient()`, the worker, workflows in `serve()` and the run API: the address of your Strait server. Always [set it](/sdks/configuration#environment-variables): there is no default. |
 | `STRAIT_WORKER_ADDR` | the worker gateway |
 | `STRAIT_CODE_VERSION` | the code version, above the host's commit |
 | `STRAIT_TEST=1` | set by the CLI's `strait test`. The SDK does not read it: `@strait/ts/testing` runs offline either way. |
@@ -486,6 +486,7 @@ Never print or commit `STRAIT_API_KEY` or `STRAIT_SIGNING_SECRET`. Every variabl
 | You see | Do |
 | --- | --- |
 | [`strait.missing_secret`](/errors/strait.missing_secret) at start | Set `STRAIT_SIGNING_SECRET`, or pass `serve({ signingSecret })`. |
+| [`strait.missing_api_url`](/errors/strait.missing_api_url) | Set `STRAIT_API_URL` to your Strait server, or pass `serve({ apiUrl })`. |
 | 401 [`strait.bad_signature`](/errors/strait.bad_signature) | The secret is not the endpoint's, or a body parser changed the body. |
 | 500 [`strait.raw_body_missing`](/errors/strait.raw_body_missing) | Mount Strait's route before the JSON body parser. |
 | [`strait.missing_run_token`](/errors/missing_run_token) | A proxy dropped `X-Run-Token`: forward headers unchanged. |

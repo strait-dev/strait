@@ -1,0 +1,32 @@
+---
+title: "strait.missing_api_url"
+description: "serve() has no address of your Strait server."
+---
+
+**Raised as:** A `ServeConfigError` that `serve()` throws when it starts with `workflows`. With jobs only, the declared error of a run that needs the Strait API.
+
+## What it means
+
+`serve()` has no address of your Strait server. There is no default since `@strait/ts` 0.8.3.
+
+## When it happens
+
+- `STRAIT_API_URL` is not set and `serve({ apiUrl })` was not given, and the endpoint has workflows. Their steps are saved with the API.
+- The same with jobs only: `serve()` starts, and a run fails when it uses `ctx.data`, a checkpoint, memory or a large value. Strait does not retry it.
+
+## What to do
+
+- Set `STRAIT_API_URL` to your Strait server, such as `http://localhost:8080` for a local one, or pass `serve({ apiUrl })`.
+- On Cloudflare Workers, set `STRAIT_API_URL` in the settings of the Worker, or pass it from the `env` binding.
+
+## Example
+
+```ts
+import { serve } from "@strait/ts/serve";
+import { checkout } from "./workflows";
+
+export const POST = serve({
+  workflows: [checkout],
+  apiUrl: "https://strait.your-company.com",
+});
+```

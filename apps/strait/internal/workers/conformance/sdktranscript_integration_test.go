@@ -79,12 +79,15 @@ func runTranscript(t *testing.T, rep *report, app sdkApp, server Server, p *sdkP
 	}
 	worker := app.start(t, "worker "+c.script, env)
 	rep.stated(script.Version.String())
-	runID, err := p.triggerJob(ctx, mustJobID(t, p, c.job), c.input)
-	require.NoError(t, err)
-
 	stepOf := func(from Side, kind string) int {
 		return slices.IndexFunc(steps, func(s Step) bool { return s.From == from && s.Kind == kind })
 	}
+	// The app is ready once it is connected, and its credits may still be on their way. A call may cross them, but the
+	// script has them in one order.
+	require.NoError(t, check.wait(ctx, stepOf(SideServer, "task_assignment"), defaultStepTimeout), "the stream before the run")
+	runID, err := p.triggerJob(ctx, mustJobID(t, p, c.job), c.input)
+	require.NoError(t, err)
+
 	if c.cancel {
 		require.NoError(t, check.wait(ctx, stepOf(SideServer, "cancel_task"), defaultStepTimeout), "the stream before the cancel")
 		var canceled map[string]any

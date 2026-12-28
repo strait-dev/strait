@@ -12,6 +12,7 @@ The worker cannot start with its options.
 ## When it happens
 
 - No API key: set `STRAIT_API_KEY` or `apiKey`.
+- No API URL: set `STRAIT_API_URL` or `apiUrl`. There is no default since `@strait/ts` 0.8.3.
 - No gateway address: set `STRAIT_WORKER_ADDR` or `address`.
 - An address that is not a host or URL, or plain `http://` for a host that is not local, without [`allowHttp`](/sdks/configuration#createworker-options).
 - `slots` not a whole number from 1 to 1024.
@@ -31,6 +32,7 @@ import { chargeOrder } from "./jobs";
 
 const worker = createWorker({
   apiKey: process.env.STRAIT_API_KEY,
+  apiUrl: process.env.STRAIT_API_URL ?? "http://localhost:8080",
   address: process.env.STRAIT_WORKER_ADDR ?? "localhost:50051",
   slots: 4,
   jobs: [chargeOrder],

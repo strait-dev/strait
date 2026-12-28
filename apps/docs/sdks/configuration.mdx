@@ -14,7 +14,7 @@ variable it stands for. `strait.json` is not read.
 | --- | --- | --- |
 | `STRAIT_SIGNING_SECRET` | `serve()`, `createWorker()`, `register()`, `registerFromEnv()`, `readStraitEnv()` | The endpoint signing secret. `serve()` refuses to start without it, except with `NODE_ENV=development`. On a worker, unset means unsigned calls are accepted. |
 | `STRAIT_API_KEY` | `createClient()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | An API key of the project. A worker key needs the `workers:connect` scope. |
-| `STRAIT_API_URL` | `createClient()`, `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The address of your Strait server. Always set it: the default, `https://api.strait.dev`, is not your server. |
+| `STRAIT_API_URL` | `createClient()`, `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The address of your Strait server, such as `http://localhost:8080` for a local one. Always set it: since `@strait/ts` 0.8.3 there is no default. |
 | `STRAIT_BASE_URL` | the same | The older name of `STRAIT_API_URL`, read when `STRAIT_API_URL` is not set. Use `STRAIT_API_URL`. |
 | `STRAIT_WORKER_ADDR` | `createWorker()`, `readStraitEnv()` | The worker gateway, `host:port` or a URL. |
 | `STRAIT_ALLOW_HTTP` | `createClient()`, `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | `true` or `1` allows plain `http://` for a Strait that is not on localhost, in a private network. |
@@ -50,11 +50,11 @@ and the others) takes the same options.
 | `jobs` | none | The jobs this endpoint runs. A call is routed by `?strait_job=<slug>` in the URL, then by `X-Job-Id`. |
 | `workflows` | none | The workflows of this endpoint, from `defineWorkflow` (either API flavor). |
 | `signingSecret` | `STRAIT_SIGNING_SECRET` | The endpoint signing secret, or a list during a rotation. A call signed with any of them is accepted. An empty string or an empty list always throws. |
-| `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL`, then `https://api.strait.dev` | The Strait API, for large values and the run API of a job (`ctx.data`, checkpoints, memory). |
+| `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL` | The Strait API, for large values and the run API of a job (`ctx.data`, checkpoints, memory). Required with `workflows`: without it, `serve()` throws [`strait.missing_api_url`](/errors/strait.missing_api_url). With jobs only, a run that needs the API fails with that error. |
 | `allowHttp` | `STRAIT_ALLOW_HTTP`, else `false` | Allows plain `http://` for a Strait that is not on localhost, in a private network. |
 | `codeVersion` | see [code version](#code-version) | The code version of this deploy. |
 | `url` | the host's build URL with the path of the call, else `null` | The URL of this build, answered to the describe call. |
-| `env` | the environment of the process | The variables `serve()` reads (`STRAIT_SIGNING_SECRET`, `STRAIT_ALLOW_HTTP`, `NODE_ENV`, `STRAIT_CODE_VERSION`, the host's commit and URL). `toCloudflareHandler` passes the Worker's `env`. |
+| `env` | the environment of the process | The variables `serve()` reads (`STRAIT_SIGNING_SECRET`, `STRAIT_API_URL`, `STRAIT_ALLOW_HTTP`, `NODE_ENV`, `STRAIT_CODE_VERSION`, the host's commit and URL). `toCloudflareHandler` passes the Worker's `env`. |
 | `logger` | the console, from `"info"` | Where `serve()` logs each failed attempt: a level such as `"warn"`, a function that gets each entry, or `false` for silence. |
 
 ```ts
@@ -92,7 +92,7 @@ worker the whole process: it drains on SIGTERM and SIGINT and sets the exit code
 | `apiKey` | `STRAIT_API_KEY` | The worker key, with the `workers:connect` scope. |
 | `address` | `STRAIT_WORKER_ADDR` | The gateway, such as `strait.your-company.com:443`, or `localhost:50051` for a local server. A bare host gets `https`; plain `http` is allowed only for local hosts, or with `allowHttp`. |
 | `allowHttp` | `STRAIT_ALLOW_HTTP`, else `false` | Allows plain `http://` for a self-hosted Strait that is not on localhost. See [Workers and apps in a private network](/guides/self-hosting#workers-and-apps-in-a-private-network). |
-| `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL`, then `https://api.strait.dev` | The REST API, for large values and the run API. |
+| `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL` | The REST API, for large values and the run API. Required. |
 | `signingSecret` | `STRAIT_SIGNING_SECRET` | The endpoint signing secret, or a list while one rotates. Unset accepts unsigned calls. |
 | `codeVersion` | see [code version](#code-version) | The build of the code, registered with the jobs, workflows and tools. |
 | `queues` | `["default"]` | The queues the worker takes calls from. |
@@ -125,7 +125,7 @@ const worker = createWorker({
 await worker.run();
 ```
 
-A missing key, a missing address, bad `slots`, two jobs with one slug or a long worker id fail `start()` with
+A missing key, a missing `apiUrl` or `address`, bad `slots`, two jobs with one slug or a long worker id fail `start()` with
 [`worker_config_invalid`](/errors/worker_config_invalid). `run()` logs the error and sets the exit code 1.
 
 ## createClient() options
@@ -134,7 +134,7 @@ A missing key, a missing address, bad `slots`, two jobs with one slug or a long 
 
 | Option | Default | What it is |
 | --- | --- | --- |
-| `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL`, then `https://api.strait.dev` | The URL of the Strait API: `https://`, or `http://` for localhost only unless `allowHttp` is set. |
+| `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL` | The URL of the Strait API. Required: `https://`, or `http://` for localhost only unless `allowHttp` is set. |
 | `allowHttp` | `STRAIT_ALLOW_HTTP`, else `false` | Allows plain `http://` for a server that is not on localhost, in a private network. The API key then travels without encryption. |
 | `apiKey` | `STRAIT_API_KEY` | The API key, sent as a bearer token. It is required, except in a browser, which refuses it. It is never logged or put in an error. |
 | `timeout` | `"30s"` | How long one attempt of a call may take, as a duration or in milliseconds. |
