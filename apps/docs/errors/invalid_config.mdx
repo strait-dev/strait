@@ -12,6 +12,7 @@ The options of the client, of `register()` or of `resolveCodeVersion()` are not 
 ## When it happens
 
 - An `apiUrl` that is not `https://` (plain `http://` is allowed for localhost, or with `STRAIT_ALLOW_HTTP=true` in a private network).
+- No API URL: `createClient()` without `apiUrl` and without `STRAIT_API_URL`. There is no default since `@strait/ts` 0.8.3.
 - No API key: `createClient()` without `apiKey` and without `STRAIT_API_KEY`.
 - `register()` with a `url`, without `signingSecret` and without `STRAIT_SIGNING_SECRET`, when a job, or the URL of the workflows, is new in Strait.
 - A setting of `defineJob` or `defineWorkflow` that is out of range. `field` names it, such as `rateLimit.per`.

@@ -122,6 +122,7 @@ From `serve()`, its adapters and `verifyRequest`.
 | [`strait.job_failed`](/errors/strait.job_failed) | The job threw an error that is not a declared error. |
 | [`strait.malformed_signature`](/errors/strait.malformed_signature) | A signature header is not in the right form. |
 | [`strait.method_not_allowed`](/errors/strait.method_not_allowed) | Strait calls the endpoint with POST only. |
+| [`strait.missing_api_url`](/errors/strait.missing_api_url) | `serve()` has no address of your Strait server. |
 | [`strait.missing_run_id`](/errors/strait.missing_run_id) | The request has no `X-Run-Id` header, so it is not a call from Strait. |
 | [`strait.missing_secret`](/errors/strait.missing_secret) | `serve()` has no endpoint signing secret. |
 | [`strait.missing_signature`](/errors/strait.missing_signature) | The request has no `X-Strait-Signature` or `X-Strait-Timestamp` header. |
