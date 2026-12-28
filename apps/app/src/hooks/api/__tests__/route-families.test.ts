@@ -34,6 +34,7 @@ import {
   webhookQueryOptions,
   webhooksQueryOptions,
 } from "@/hooks/api/use-webhooks";
+import { workerSigningSecretQueryOptions } from "@/hooks/api/use-workers";
 import { workflowsQueryOptions } from "@/hooks/api/use-workflows";
 
 // A server function runs its handler here, past the middleware.
@@ -153,6 +154,16 @@ describe("REST-148 a smoke call per route family", () => {
       projectWebhookSecretQueryOptions(),
       "/v2/settings/webhook-secret",
     ],
+    [
+      "the signing secret of workers without an environment",
+      workerSigningSecretQueryOptions(""),
+      "/v2/settings/worker-signing-secret",
+    ],
+    [
+      "the signing secret of the workers of an environment",
+      workerSigningSecretQueryOptions(ID),
+      `/v2/settings/worker-signing-secret?environment=${ID}`,
+    ],
     ["log drains", logDrainsQueryOptions(), "/v2/log-drains"],
     ["API keys", apiKeysQueryOptions(list), "/v2/api-keys"],
     ["approvals", approvalsQueryOptions({}), "/v2/approvals"],
@@ -199,11 +210,12 @@ describe("the list of runs", () => {
 });
 
 describe("secrets", () => {
-  it("reads a project without a webhook secret as none", async () => {
+  it("reads a secret that was never made as none", async () => {
     status = 404;
     body = { error: { code: "not_found", message: "no secret" } };
 
     expect(await read(projectWebhookSecretQueryOptions())).toBeNull();
+    expect(await read(workerSigningSecretQueryOptions(ID))).toBeNull();
   });
 
   it("never gives the page how a log drain signs in", async () => {

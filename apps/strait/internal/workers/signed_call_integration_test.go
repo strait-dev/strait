@@ -135,3 +135,26 @@ func TestSignedCall_FollowsTheSecretOfTheWorker(t *testing.T) {
 		})
 	}
 }
+
+// The read of the secret names its project itself. Row level security answers a statement without a scope with no row,
+// which would read as "no secret" and send the call unsigned.
+func TestSignedCall_TheSecretIsReadAsTheApplicationRole(t *testing.T) {
+	ctx := context.Background()
+	env := cleanIntegrationEnv(t, ctx)
+	owner := store.New(env.DB.Pool)
+	projectID, _, _, _ := seedWorkerPlaneProject(t, ctx, owner, "a")
+	other, _, _, _ := seedWorkerPlaneProject(t, ctx, owner, "b")
+	owner.SetSecretEncryptionKey(strings.Repeat("k", 32))
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	secret, _, err := owner.RotateWorkerSigningSecret(ctx, scope, 0)
+	require.NoError(t, err)
+
+	app := workerPlaneAppRole(t, ctx, env)
+	app.SetSecretEncryptionKey(strings.Repeat("k", 32))
+	for name, from := range map[string]context.Context{"no scope": ctx, "the scope of another project": store.ProjectScopedContext(ctx, other)} {
+		opened, err := app.OpenWorkerSigningSecrets(from, scope)
+		require.NoError(t, err, name)
+		assert.Equal(t, string(secret.Reveal()), string(opened.Current.Reveal()), name)
+	}
+}

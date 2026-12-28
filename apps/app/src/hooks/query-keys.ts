@@ -150,6 +150,7 @@ export const queryKeys = createQueryKeyStore({
     list: (search?: ListParams) => [{ search }],
     detail: (id: string) => [id],
     tasks: (workerId: string, search?: ListParams) => [workerId, { search }],
+    signingSecret: (environment: string) => [environment],
   },
 
   environments: {

@@ -144,7 +144,9 @@ func (q *Queries) OpenWorkerSigningSecrets(ctx context.Context, scope TenantScop
 		return WorkerSigningSecrets{}, fmt.Errorf("open worker signing secrets: %w", err)
 	}
 	var current, previous string
-	err = q.db.QueryRow(ctx, `
+	// The statement names its project, whatever scope the caller has: without one, row level security shows no row,
+	// and that reads as a scope with no secret.
+	err = q.boundTo(projectID).db.QueryRow(ctx, `
 		SELECT secret, CASE WHEN previous_expires_at > now() THEN previous_secret ELSE '' END
 		FROM worker_signing_secrets WHERE project_id = $1 AND environment_id IS NOT DISTINCT FROM NULLIF($2, '')::uuid`,
 		projectID, environmentID).Scan(&current, &previous)

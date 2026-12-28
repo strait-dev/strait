@@ -14,6 +14,7 @@ import { ResourceGrid } from "@/components/common/resource-grid";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import { createActionsColumn } from "@/components/tables/shared-columns";
 import { DisconnectWorker } from "@/components/workers/disconnect-worker";
+import { WorkerSigningSecret } from "@/components/workers/worker-signing-secret";
 import { WorkerStatus } from "@/components/workers/worker-status";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { PaginatedResponse } from "@/hooks/api/types";
@@ -175,6 +176,9 @@ function WorkersPage() {
         }
         rows={data?.data ?? []}
       />
+      {permissions.canReadSecrets ? (
+        <WorkerSigningSecret canChange={permissions.canWriteSecrets} />
+      ) : null}
       <DisconnectWorker onClose={() => setTarget(null)} worker={target} />
     </Shell>
   );
