@@ -23,10 +23,12 @@ type ConnectedWorker struct {
 	ProjectID     string
 	EnvironmentID string
 	APIKeyID      string // ID of the API key that authenticated this stream
-	Name          string
-	Hostname      string
-	SDKVersion    string
-	SDKLanguage   string
+	// ReadsSignedCalls is true for a worker that checks the signature of its workflow calls.
+	ReadsSignedCalls bool
+	Name             string
+	Hostname         string
+	SDKVersion       string
+	SDKLanguage      string
 	// ProtocolVersion is the worker protocol version the worker stated.
 	ProtocolVersion string
 	Queues          []string
@@ -404,6 +406,7 @@ type reservedStream struct {
 	sendCh   chan<- *workerv1.ServerMessage
 	handoff  *streamHandoff
 	runs     *streamRuns
+	signing  callSigning
 }
 
 // readyWorkers is the workers of one project queue that are active and have a free slot.
@@ -674,7 +677,7 @@ func (r *ConnectionRegistry) reserveRoute(route Route) (reservedStream, error) {
 		return reservedStream{}, ErrNoWorkerForQueue
 	}
 	r.changeLocked(best, func() { best.SlotsAvailable-- })
-	return reservedStream{workerID: best.WorkerID, token: best.regToken, sendCh: best.SendCh, handoff: best.handoff, runs: best.runs}, nil
+	return reservedStream{workerID: best.WorkerID, token: best.regToken, sendCh: best.SendCh, handoff: best.handoff, runs: best.runs, signing: signingOf(best)}, nil
 }
 
 func (r *ConnectionRegistry) addReadyLocked(w *ConnectedWorker) {

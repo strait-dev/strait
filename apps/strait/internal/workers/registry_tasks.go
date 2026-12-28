@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
@@ -43,7 +44,7 @@ func (r *ConnectionRegistry) deliver(task *store.GatewayTask, msg *workerv1.Serv
 	r.changeLocked(w, func() { w.SlotsAvailable-- })
 	w.tasks[task.ID] = task.RunID
 	w.runs.add(task.RunID, task.ID)
-	w.runs.keepTrace(task.RunID, traceparentOf(msg))
+	w.runs.keepTrace(task.RunID, task.Call.Trace[traceHeaders[domain.RunMetadataTraceParent]])
 	return nil
 }
 

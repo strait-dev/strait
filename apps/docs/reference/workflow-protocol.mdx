@@ -53,7 +53,7 @@ Before it runs any of your code, the client:
 
 A captured call cannot do much when sent again. The signature is fresh for 300 seconds. The handler remembers each `(run_id, claim)` pair for 10 minutes and answers `duplicate_call`. Every save is checked against the claim, so a stale call cannot save over a newer one. Outside of development, the address must use HTTPS.
 
-The worker stream is not signed for each message: TLS and the API key authenticate the stream.
+On a worker, TLS and the API key authenticate the stream. Its calls are signed too when the worker holds a [signing secret](/reference/worker-protocol#signed-calls). Other messages of the stream are not.
 
 ## The Describe Call
 

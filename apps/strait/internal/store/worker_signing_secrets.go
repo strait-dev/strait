@@ -21,6 +21,10 @@ const workerSigningSecretPurpose = "strait:v1:worker-signing-secret:"
 // ErrWorkerSigningSecretNotFound means that the scope has no worker signing secret.
 var ErrWorkerSigningSecretNotFound = errors.New("the scope has no worker signing secret")
 
+// ErrWorkerSigningSecretUnreadable means that the scope has a secret and no key of this process decrypts it. Another
+// try does not help, unlike after an error of the database.
+var ErrWorkerSigningSecretUnreadable = errors.New("the worker signing secret cannot be decrypted")
+
 // WorkerSigningSecretDates is what may be shown of a worker signing secret.
 type WorkerSigningSecretDates struct {
 	CreatedAt time.Time
@@ -153,11 +157,11 @@ func (q *Queries) OpenWorkerSigningSecrets(ctx context.Context, scope TenantScop
 	purpose := workerSigningPurpose(projectID, environmentID)
 	var secrets WorkerSigningSecrets
 	if secrets.Current, err = decryptFor(q.secretEncryptionKeyCandidates(), purpose, current); err != nil {
-		return WorkerSigningSecrets{}, fmt.Errorf("open worker signing secrets: %w", err)
+		return WorkerSigningSecrets{}, fmt.Errorf("open worker signing secrets: %w: %w", ErrWorkerSigningSecretUnreadable, err)
 	}
 	if previous != "" {
 		if secrets.Previous, err = decryptFor(q.secretEncryptionKeyCandidates(), purpose, previous); err != nil {
-			return WorkerSigningSecrets{}, fmt.Errorf("open worker signing secrets: %w", err)
+			return WorkerSigningSecrets{}, fmt.Errorf("open worker signing secrets: %w: %w", ErrWorkerSigningSecretUnreadable, err)
 		}
 	}
 	return secrets, nil

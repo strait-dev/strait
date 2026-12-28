@@ -54,6 +54,7 @@ type SecretDecryptor interface {
 }
 
 type workerDispatchQueries interface {
+	callSecrets
 	CreateWorkerTask(ctx context.Context, task *domain.WorkerTask) error
 	WithdrawCall(ctx context.Context, scope store.ProjectScope, runID string, claim int64, via store.CallVia) error
 	WithdrawUnsentTask(ctx context.Context, scope store.ProjectScope, taskID string) (bool, error)
@@ -429,6 +430,9 @@ func (d *WorkerDispatcher) dispatch(
 
 	// Build and send the TaskAssignment.
 	assignment, err := d.buildAssignment(run, job, task)
+	if err == nil && workflow != nil {
+		assignment, err = signCall(ctx, d.queries, assignment, reserved.signing, time.Now())
+	}
 	if errors.Is(err, errAssignmentTooLarge) {
 		d.withdrawCall(ctx, run)
 		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
@@ -439,6 +443,9 @@ func (d *WorkerDispatcher) dispatch(
 		d.closeUnansweredTask(ctx, run, task.ID)
 		d.withdrawCall(ctx, run)
 		d.registry.giveBack(run.ProjectID, reserved, task.ID, false)
+		if errors.Is(err, errSecretsNotRead) && ctx.Err() == nil {
+			err = fmt.Errorf("%w: %w", ErrCallNotSent, err)
+		}
 		return nil, err
 	}
 	msg := &workerv1.ServerMessage{

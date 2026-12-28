@@ -36,6 +36,8 @@ type workerTaskStatusUpdate struct {
 }
 
 type fakeWorkerDispatchQueries struct {
+	heldSecrets
+
 	mu            sync.Mutex
 	createErr     error
 	updateErr     error

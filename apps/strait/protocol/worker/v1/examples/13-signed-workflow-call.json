@@ -1,0 +1,114 @@
+{
+  "title": "A worker that holds a signing secret takes a signed workflow call",
+  "exchange": [
+    {
+      "from": "worker",
+      "note": "The worker says that it checks signatures. A server that is older ignores it.",
+      "message": {
+        "registration": {
+          "worker_id": "worker-1",
+          "name": "Invoices",
+          "queues": ["billing"],
+          "sdk_version": "2.0.0",
+          "sdk_language": "typescript",
+          "hostname": "ip-10-0-0-1",
+          "slots_total": 8,
+          "slots_available": 8,
+          "protocol_version": "1.0",
+          "code_version": "9f2c1ab",
+          "workflows": [
+            {
+              "slug": "send-invoice"
+            }
+          ],
+          "no_jobs": true,
+          "reads_signed_calls": true
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "ack": {
+          "id": "worker-1"
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "connected": {
+          "protocol_version": "1.0",
+          "connection_token": {
+            "token": "example-connection-token",
+            "expires_at": "2027-01-15T08:05:00Z",
+            "refresh_after_ms": 200000
+          },
+          "workflows": [
+            {
+              "slug": "send-invoice",
+              "workflow_id": "wf_01h455vb4pex5vsknk084sn02q",
+              "status": "created",
+              "current": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "note": "The secret was rotated a short time ago, so both sign. The body is an encoded TaskAssignment with the whole call: the worker checks a signature over its bytes first, and then runs what it says and nothing beside it.",
+      "message": {
+        "task_assignment": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a59",
+          "attempt": 1,
+          "claim_generation": 3,
+          "run_kind": "RUN_KIND_WORKFLOW",
+          "signed_call": {
+            "body": "Ch5ydW5fMDFoNDU1dmI0cGV4NXZza25rMDg0c24wMnEaB2JpbGxpbmciGXsiY3VzdG9tZXIiOiJow6lsbG8g4pyTIn0ohAcyBXRva2VuUiQwMTkwZjRkNC03YzJhLTdiN2UtOWE0ZS02ZjFkMmMzYjRhNTlYAWIHcnVuLWtleWgDcKD3NngCmgFQCgxzZW5kLWludm9pY2USBzlmMmMxYWIY4KcSIjESDmNyZWF0ZS1pbnZvaWNlIgNydW4qCWNvbXBsZXRlZDABOg17ImlkIjoiaW5fMSJ9KAE=",
+            "timestamp": "1800000000",
+            "signature": "v1=4c844cf589b2d7988c46d1a0b2ec6e7e9f317cd6db2ee9f114646913dad27448",
+            "previous_signature": "v1=f66226dbc8fa69e820c0ac93c103bcb5e12e0fab3c2346df541785cea32bcccc"
+          }
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "message": {
+        "ack": {
+          "id": "run_01h455vb4pex5vsknk084sn02q",
+          "assignment_id": "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a59"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "message": {
+        "task_result": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "duration_ms": 120,
+          "assignment_id": "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a59",
+          "attempt": 1,
+          "claim_generation": 3,
+          "workflow_outcome": {
+            "outcome": "completed",
+            "met": 1
+          },
+          "output_json": {
+            "sent": true
+          },
+          "status": "success"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "The worker closes its side. Strait has stored every result once the stream ends with OK.",
+      "end": {
+        "status": "OK"
+      }
+    }
+  ]
+}

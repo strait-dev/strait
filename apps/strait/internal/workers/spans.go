@@ -9,10 +9,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/telemetry"
-	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
 // workerMessageSpans names the span of each message of a worker that the gateway handles. A message about a run is in
@@ -60,11 +58,6 @@ func (r *ConnectionRegistry) traceOf(projectID, workerID, runID string) string {
 		return ""
 	}
 	return w.runs.trace(runID)
-}
-
-// traceparentOf returns the traceparent an assignment carries, or "" for another message.
-func traceparentOf(msg *workerv1.ServerMessage) string {
-	return msg.GetTaskAssignment().GetMetadata()[traceHeaders[domain.RunMetadataTraceParent]]
 }
 
 // failMessageSpan marks the span of a message failed. A refusal has a gRPC status and is expected; an internal or unknown

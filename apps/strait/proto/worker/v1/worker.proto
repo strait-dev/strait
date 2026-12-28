@@ -81,6 +81,9 @@ message WorkerRegistration {
   // The worker runs no job, such as one that serves only workflows or tools. Not together with job_slugs. A
   // gateway that is older ignores it and may send the worker any job of its queues.
   bool no_jobs = 15;
+  // The worker holds a signing secret and reads signed_call. A gateway then signs its workflow calls when the
+  // API key of the worker has a secret in Strait. A gateway that is older ignores it and signs none.
+  bool reads_signed_calls = 16;
 }
 
 // Connected is the gateway's answer to a registration it accepted.
@@ -200,6 +203,24 @@ message TaskAssignment {
   google.protobuf.Timestamp checkpoint_at = 21;
   // The error that ended the attempt before this one, for a job. It is the X-Previous-Error of an HTTP call.
   string previous_error = 22;
+  // A workflow call that is signed, for a worker that said reads_signed_calls. Only run_id, assignment_id,
+  // attempt, claim_generation and run_kind are set beside it, for a worker that has to refuse the call: it runs
+  // nothing but what the body says.
+  SignedCall signed_call = 23;
+}
+
+// SignedCall is a workflow call with its signature. The worker checks the signature over the bytes of body as they
+// came, and decodes them only then.
+message SignedCall {
+  // An encoded TaskAssignment, with every field of the call and no signed_call. Its run_kind is
+  // RUN_KIND_WORKFLOW and its run_id is that of the message around it, or the worker refuses the call.
+  bytes body = 1;
+  // Unix seconds when the gateway signed. A worker refuses a call more than 300 seconds off.
+  string timestamp = 2;
+  // "v1=" and the hex HMAC-SHA256 of timestamp + "." + run_id + "." + body, with the secret of now.
+  string signature = 3;
+  // The same with the secret before it, while both sign after a rotation. One match is enough.
+  string previous_signature = 4;
 }
 
 // RunKind is what the worker runs for a call.

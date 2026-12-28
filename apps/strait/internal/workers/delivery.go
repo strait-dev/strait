@@ -38,6 +38,7 @@ const (
 
 // deliveryStore is what the loop reads and writes; store.Queries is the implementation.
 type deliveryStore interface {
+	callSecrets
 	ClaimGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string, limit int) ([]store.GatewayTask, error)
 	DeclineGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string, taskIDs []string) ([]string, error)
 	DeclineUnclaimedGatewayTasks(ctx context.Context, system store.SystemScope, gatewayID string) ([]string, error)
@@ -183,9 +184,22 @@ func (d *delivery) deliver(ctx context.Context) int {
 	crashpoint.Hit(crashpoint.WorkersAfterDeliveryClaim)
 
 	var undelivered []string
+	secrets := readOnce(d.store)
 	for i := range tasks {
 		task := &tasks[i]
 		assignment, err := d.signer.assignment(*task, time.Now())
+		if err == nil && task.Call.Workflow != nil {
+			signCtx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
+			assignment, err = signCall(signCtx, secrets, assignment, d.registry.signing(task.ProjectID, task.WorkerID), time.Now())
+			cancel()
+		}
+		if errors.Is(err, errSecretsNotRead) {
+			slog.WarnContext(ctx, "grpc worker delivery: the signing secret of a worker could not be read",
+				"task_id", task.ID, fieldError, err)
+			recordGatewayDelivery(ctx, err)
+			undelivered = append(undelivered, task.ID)
+			continue
+		}
 		if err != nil {
 			d.refuse(ctx, task, err)
 			continue

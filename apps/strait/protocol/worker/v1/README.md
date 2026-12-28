@@ -7,6 +7,8 @@ The [module README](../../../internal/workers/README.md) says how the gateway ke
 ## Files
 
 - `examples/`: whole streams, message by message. Every message of `worker.proto` is in at least one.
+- `testdata/signed-calls.json`: [signed workflow calls](#signed-workflow-calls), and what a worker that requires a
+  signature does with each. Every SDK runs them.
 - [`../../shapes.json`](../../shapes.json): the shapes that this protocol shares with REST and with the
   [workflow protocol](../../workflow/v1/README.md).
 
@@ -66,6 +68,24 @@ an older server. Nobody reads a message that arrives after the stream is `closed
 
 A worker ignores a message it does not know. An assignment that was on its way when the worker sent `drain` arrives
 before `drain_confirmed`.
+
+## Signed workflow calls
+
+A worker that holds a signing secret sets `reads_signed_calls`. When the scope of its API key has a secret in Strait,
+the server sends each workflow call as a `signed_call`. The worker then, in this order:
+
+1. Computes `v1=` and the hex HMAC-SHA256 of `timestamp + "." + run_id + "." + body`, with the `run_id` beside the signed
+   call and the bytes of `body` as they came, for each secret it holds. It compares each result with `signature` and
+   `previous_signature` in constant time. One match is enough, else the answer is `invalid_signature`.
+2. Refuses a `timestamp` more than 300 seconds from its own clock: `stale_signature`.
+3. Decodes `body` as a `TaskAssignment`. Its `run_kind` is `RUN_KIND_WORKFLOW` and its `run_id` the one that was signed,
+   else the answer is `invalid_call`. The check of the kind keeps a signed job from being read as a call.
+4. Refuses a pair of `run_id` and `claim_generation` that it has run in the last 10 minutes: `duplicate_call`.
+5. Runs the call of the body, and nothing that stands beside it.
+
+A call that comes without `signed_call` is not signed. The server does not say why, and a worker that requires a
+signature must not take a word of the stream for it: who can change a call can change that word too. Saved steps and
+their replies, cancels, pages of the journal and large values are not signed.
 
 ## How to read the examples
 

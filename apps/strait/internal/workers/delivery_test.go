@@ -19,6 +19,8 @@ import (
 
 // scriptedDeliveries is a database whose answers a test gives.
 type scriptedDeliveries struct {
+	*heldSecrets
+
 	claims     [][]store.GatewayTask
 	claimErr   error
 	claimed    []store.ClaimedTask
