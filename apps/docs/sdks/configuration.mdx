@@ -13,6 +13,7 @@ variable it stands for. `strait.json` is not read.
 | Variable | Read by | Meaning |
 | --- | --- | --- |
 | `STRAIT_SIGNING_SECRET` | `serve()`, `createWorker()`, `register()`, `registerFromEnv()`, `readStraitEnv()` | The endpoint signing secret. `serve()` refuses to start without it, except with `NODE_ENV=development`. On a worker, unset means unsigned calls are accepted. |
+| `STRAIT_WORKER_SIGNING_SECRET` | `createWorker()` | The [signing secret of your workers](/guides/private-workers#sign-workflow-calls). With it, a worker runs only signed workflow calls. Needs `@strait/ts` 0.8.4 and a Strait server 2.1.0, or later. |
 | `STRAIT_API_KEY` | `createClient()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | An API key of the project. A worker key needs the `workers:connect` scope. |
 | `STRAIT_API_URL` | `createClient()`, `serve()`, `createWorker()`, `registerFromEnv()`, `readStraitEnv()` | The address of your Strait server, such as `http://localhost:8080` for a local one. Always set it: since `@strait/ts` 0.8.3 there is no default. |
 | `STRAIT_BASE_URL` | the same | The older name of `STRAIT_API_URL`, read when `STRAIT_API_URL` is not set. Use `STRAIT_API_URL`. |
@@ -37,7 +38,7 @@ do not set them: your host does.
 | `GITHUB_SHA` | GitHub Actions | git commit |
 | `VERCEL_URL`, `CF_PAGES_URL`, `DEPLOY_URL`, `RENDER_EXTERNAL_URL` | Vercel, Cloudflare Pages, Netlify, Render | the URL of this build |
 
-Never print or commit `STRAIT_API_KEY` or `STRAIT_SIGNING_SECRET`. The SDK never puts the API key or a run token in an
+Never print or commit `STRAIT_API_KEY`, `STRAIT_SIGNING_SECRET` or `STRAIT_WORKER_SIGNING_SECRET`. The SDK never puts the API key or a run token in an
 error message.
 
 ## serve() options
@@ -94,6 +95,7 @@ worker the whole process: it drains on SIGTERM and SIGINT and sets the exit code
 | `allowHttp` | `STRAIT_ALLOW_HTTP`, else `false` | Allows plain `http://` for a self-hosted Strait that is not on localhost. See [Workers and apps in a private network](/guides/self-hosting#workers-and-apps-in-a-private-network). |
 | `apiUrl` | `STRAIT_API_URL`, then `STRAIT_BASE_URL` | The REST API, for large values and the run API. Required. |
 | `signingSecret` | `STRAIT_SIGNING_SECRET` | The endpoint signing secret, or a list while one rotates. Unset accepts unsigned calls. |
+| `workerSigningSecret` | `STRAIT_WORKER_SIGNING_SECRET` | The signing secret of your workers, or a list while one rotates. With it, the worker refuses every workflow call without a valid signature. Unset, it does not check them. |
 | `codeVersion` | see [code version](#code-version) | The build of the code, registered with the jobs, workflows and tools. |
 | `queues` | `["default"]` | The queues the worker takes calls from. |
 | `slots` | `8` | How many calls run at once, 1 to 1024. |

@@ -254,6 +254,8 @@ The call ends with a `TaskResult` that has a `workflow_outcome`:
 
 ### Sign Workflow Calls
 
+This needs a Strait server 2.1.0 or later, and a worker with `@strait/ts` 0.8.4 or later. Update the server first: a worker that has the secret refuses calls that are not signed, and an older server signs none.
+
 TLS and the API key protect the stream. With a signing secret, a worker also checks that each workflow call comes from Strait unchanged, for example when a proxy of your network opens TLS connections.
 
 One secret belongs to the API key your workers connect with: to its environment, or to the workers whose key has no environment. Make it with a key that has `secrets:write`:
@@ -265,12 +267,12 @@ curl -sS -X POST "$STRAIT_BASE_URL/v2/settings/worker-signing-secret/rotate?envi
   -d '{}' | jq -r '.secret'
 ```
 
-Leave `environment` out when the key of your workers has no environment. Strait shows the secret this one time. Set it as `STRAIT_WORKER_SIGNING_SECRET` on workers that [check signed calls](/reference/worker-protocol#signed-calls). It is not the secret of your jobs, which stays in `STRAIT_SIGNING_SECRET`.
+Leave `environment` out when the key of your workers has no environment. Strait shows the secret this one time. Set it as `STRAIT_WORKER_SIGNING_SECRET` on workers that [check signed calls](/reference/worker-protocol#signed-calls). Then start them again. It is not the secret of your jobs, which stays in `STRAIT_SIGNING_SECRET`. With the CLI, `strait workers signing-secret rotate --env production` does the same as the request above.
 
 | To | Do |
 | :--- | :--- |
 | Rotate the secret | Call the same route again. Both secrets sign for a day, or for `grace_period_secs`, seven days at most. Give the new one to your workers in that time. |
-| Stop signing | `DELETE /v2/settings/worker-signing-secret`. Workers that require a signature refuse workflow calls from then on. |
+| Stop signing | Remove the secret from your workers first. Then call `DELETE /v2/settings/worker-signing-secret`. A worker that still has it refuses its workflow calls. |
 
 A change works from the next call on, and no worker has to connect again. A worker that does not say it reads signed calls gets them unsigned, as before. The signature covers the call with its input and its journal. It does not cover the answers to saved steps, cancels, further pages of a long journal and [large values](/concepts/large-values).
 
