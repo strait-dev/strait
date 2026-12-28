@@ -10931,7 +10931,7 @@ export type components = {
              * @description Null for a secret that was never rotated.
              */
             rotated_at: string | null;
-            /** @description Shown this one time. Give it to your workers as STRAIT_SIGNING_SECRET. */
+            /** @description Shown this one time. Give it to your workers as STRAIT_WORKER_SIGNING_SECRET. */
             secret: string;
         };
         Run: {

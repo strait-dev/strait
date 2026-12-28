@@ -78,7 +78,7 @@ type WorkerSigningSecretDates struct {
 type RotatedWorkerSigningSecret struct {
 	WorkerSigningSecretDates
 
-	Secret string `json:"secret" doc:"Shown this one time. Give it to your workers as STRAIT_SIGNING_SECRET."`
+	Secret string `json:"secret" doc:"Shown this one time. Give it to your workers as STRAIT_WORKER_SIGNING_SECRET."`
 }
 
 type workerSigningSecretInput struct {

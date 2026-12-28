@@ -34,7 +34,8 @@ export function WorkerSigningSecret({ canChange }: { canChange: boolean }) {
       description={
         <>
           Signs the workflow calls to your workers. Choose the environment of
-          the API key that they connect with.{" "}
+          the API key that they connect with, and set the secret on them as{" "}
+          <code className="type-id">STRAIT_WORKER_SIGNING_SECRET</code>.{" "}
           <DocsLink path="/guides/private-workers#sign-workflow-calls">
             Sign workflow calls
           </DocsLink>

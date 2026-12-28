@@ -265,7 +265,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v2/settings/worker-signing-secret/rotate?envi
   -d '{}' | jq -r '.secret'
 ```
 
-Leave `environment` out when the key of your workers has no environment. Strait shows the secret this one time. Give it to a worker that [checks signed calls](/reference/worker-protocol#signed-calls).
+Leave `environment` out when the key of your workers has no environment. Strait shows the secret this one time. Set it as `STRAIT_WORKER_SIGNING_SECRET` on workers that [check signed calls](/reference/worker-protocol#signed-calls). It is not the secret of your jobs, which stays in `STRAIT_SIGNING_SECRET`.
 
 | To | Do |
 | :--- | :--- |

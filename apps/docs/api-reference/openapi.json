@@ -12682,7 +12682,7 @@
             ]
           },
           "secret": {
-            "description": "Shown this one time. Give it to your workers as STRAIT_SIGNING_SECRET.",
+            "description": "Shown this one time. Give it to your workers as STRAIT_WORKER_SIGNING_SECRET.",
             "type": "string"
           }
         },
