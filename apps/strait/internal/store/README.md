@@ -201,6 +201,8 @@ table `strait_schema_migrations` is refused (`ErrMigrationV1Database`): this bin
 - **The end of a job run writes the job's webhook** (`runJobWebhookEffect`), whoever ends it, with the attempts of
   `SetWebhookMaxAttempts`. A `Queries` that can end a run is given them, or uses 3. The row has no secret: the delivery
   worker signs it with `OpenProjectWebhookSecrets`, where a secret that does not decrypt is an error and never none.
+- **A worker signing secret belongs to exactly one scope.** A `ProjectScope` names the secret of the workers whose key
+  has no environment, never that of an environment. `OpenWorkerSigningSecrets` returns none only when there is none.
 - **A run statement carries only the effects a row of it can have.** Each data-modifying CTE costs the
   statement the setup of its table and fires that table's statement triggers even when it writes no row, so
   the run insert (`runInsertStatements`, 32 shapes by key, spawn, running, link and who asked), the claim

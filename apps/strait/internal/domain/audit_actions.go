@@ -201,6 +201,8 @@ const (
 	AuditActionWebhookURLReviewUpdated         = "webhook_url_review.updated"
 	AuditActionWebhookURLApproved              = "webhook_url.approved"
 	AuditActionProjectWebhookSecretRotated     = "project_webhook_secret.rotated"
+	AuditActionWorkerSigningSecretRotated      = "worker_signing_secret.rotated"
+	AuditActionWorkerSigningSecretDeleted      = "worker_signing_secret.deleted"
 	AuditActionDeliveriesPaused                = "deliveries.paused"
 	AuditActionDeliveriesResumed               = "deliveries.resumed"
 
@@ -299,6 +301,8 @@ var allAuditActions = map[string]struct{}{
 	AuditActionScheduleResumed:                 {},
 	AuditActionEventSubscriptionUpdated:        {},
 	AuditActionProjectWebhookSecretRotated:     {},
+	AuditActionWorkerSigningSecretRotated:      {},
+	AuditActionWorkerSigningSecretDeleted:      {},
 	AuditActionProjectRenamed:                  {},
 	AuditActionAPIKeyRevoked:                   {},
 	AuditActionAPIKeyRotated:                   {},

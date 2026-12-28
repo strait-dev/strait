@@ -365,6 +365,11 @@ The secret of a project that signs the deliveries of no subscription: job webhoo
 _Avoid_: Job webhook secret
 _In code today_: table `project_webhook_secrets`, `store.RotateProjectWebhookSecret`.
 
+**Worker signing secret**:
+The secret that signs the workflow calls to the workers of one environment, or to those whose API key has no environment.
+_Avoid_: Worker key, worker token
+_In code today_: table `worker_signing_secrets`, `store.RotateWorkerSigningSecret`.
+
 **URL review**:
 The setting of a project under which a delivery to a new webhook URL waits until a project admin approves the URL.
 _Avoid_: Allowlist, URL verification

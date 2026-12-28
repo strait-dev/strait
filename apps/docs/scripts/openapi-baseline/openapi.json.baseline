@@ -11340,6 +11340,23 @@
     ],
     "type": "object"
    },
+   "RotateWorkerSigningSecretRequest": {
+    "additionalProperties": false,
+    "properties": {
+     "$schema": {
+      "format": "uri",
+      "readOnly": true,
+      "type": "string"
+     },
+     "grace_period_secs": {
+      "format": "int64",
+      "maximum": 604800,
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
    "RotatedAPIKey": {
     "additionalProperties": false,
     "properties": {
@@ -11406,6 +11423,44 @@
     "type": "object"
    },
    "RotatedWebhookSecret": {
+    "additionalProperties": false,
+    "properties": {
+     "$schema": {
+      "format": "uri",
+      "readOnly": true,
+      "type": "string"
+     },
+     "created_at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "previous_expires_at": {
+      "format": "date-time",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "rotated_at": {
+      "format": "date-time",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "secret": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "secret",
+     "created_at",
+     "rotated_at",
+     "previous_expires_at"
+    ],
+    "type": "object"
+   },
+   "RotatedWorkerSigningSecret": {
     "additionalProperties": false,
     "properties": {
      "$schema": {
@@ -16675,6 +16730,40 @@
      "status",
      "last_seen_at",
      "registered_at"
+    ],
+    "type": "object"
+   },
+   "WorkerSigningSecretDates": {
+    "additionalProperties": false,
+    "properties": {
+     "$schema": {
+      "format": "uri",
+      "readOnly": true,
+      "type": "string"
+     },
+     "created_at": {
+      "format": "date-time",
+      "type": "string"
+     },
+     "previous_expires_at": {
+      "format": "date-time",
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "rotated_at": {
+      "format": "date-time",
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "created_at",
+     "rotated_at",
+     "previous_expires_at"
     ],
     "type": "object"
    },
@@ -46720,6 +46809,303 @@
     "x-strait-permission": {
      "all": [
       "webhooks:write"
+     ]
+    }
+   }
+  },
+  "/v2/settings/worker-signing-secret": {
+   "delete": {
+    "operationId": "delete-worker-signing-secret",
+    "parameters": [
+     {
+      "explode": false,
+      "in": "query",
+      "name": "environment",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {},
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "500": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-strait-permission": {
+     "all": [
+      "secrets:write"
+     ]
+    }
+   },
+   "get": {
+    "operationId": "get-worker-signing-secret",
+    "parameters": [
+     {
+      "explode": false,
+      "in": "query",
+      "name": "environment",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkerSigningSecretDates"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "500": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-strait-permission": {
+     "all": [
+      "secrets:read"
+     ]
+    }
+   }
+  },
+  "/v2/settings/worker-signing-secret/rotate": {
+   "post": {
+    "operationId": "rotate-worker-signing-secret",
+    "parameters": [
+     {
+      "explode": false,
+      "in": "query",
+      "name": "environment",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RotateWorkerSigningSecretRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RotatedWorkerSigningSecret"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     },
+     "500": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorResponse"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearerAuth": []
+     }
+    ],
+    "x-strait-permission": {
+     "all": [
+      "secrets:write"
      ]
     }
    }

@@ -68,6 +68,7 @@ func (s *Server) operations() *Table {
 		eventTriggersAPI{s}.register,
 		webhookSubscriptionsAPI{s}.register,
 		projectWebhookSecretAPI{s}.register,
+		workerSigningSecretAPI{s}.register,
 		singleReadsAPI{s}.register,
 		projectNameAPI{s}.register,
 		s.registerPipelines,

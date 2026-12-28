@@ -27,7 +27,8 @@ var schemaEnvironment = map[string]string{
 	"api_keys": "caller's", "approval_routes": "caller's", "deployment_versions": "caller's", "events": "caller's", "jobs": "caller's", "log_drains": "caller's",
 	"notification_channels": "caller's", "secrets": "caller's", "support_grants": "caller's", "webhook_subscriptions": "caller's",
 	"workers": "caller's", "pipelines": "caller's",
-	"workflow_endpoints": "caller's", "workflows": "caller's",
+	"worker_signing_secrets": "caller's",
+	"workflow_endpoints":     "caller's", "workflows": "caller's",
 
 	"batch_buffer": "job's", "batch_operations": "job's", "canary_deployments": "job's", "debounce_pending": "job's",
 	"endpoint_health_scores": "job's", "enqueue_outbox": "job's", "enqueue_outbox_history": "job's", "job_memory": "job's", "job_slos": "job's",

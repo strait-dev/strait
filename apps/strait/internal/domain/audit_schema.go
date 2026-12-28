@@ -617,6 +617,12 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionProjectWebhookSecretRotated: {
 		Description: "Webhook secret of the project made or rotated; records how long the one before it still signs, never a secret.",
 	},
+	AuditActionWorkerSigningSecretRotated: {
+		Description: "Signing secret of the workers of an environment made or rotated; records how long the one before it still signs, never a secret.",
+	},
+	AuditActionWorkerSigningSecretDeleted: {
+		Description: "Signing secret of the workers of an environment deleted; workflow calls to them are not signed any more.",
+	},
 	AuditActionDeliveriesPaused: {
 		Required:    []string{"reason"},
 		Description: "Every delivery to customers paused by an operator; written to the platform chain.",

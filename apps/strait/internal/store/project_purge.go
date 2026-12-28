@@ -304,6 +304,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("workflow_versions"),
 	purgeOwned("workflows"),
 	purgeOwned("workflow_endpoints"),
+	purgeOwned("worker_signing_secrets"),
 
 	purgeRows("pipeline_step_decisions", purgeOfPipelineRun),
 	purgeRows("compensation_runs", purgeOfPipelineRun),

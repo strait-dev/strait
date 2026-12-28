@@ -53,6 +53,8 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionScheduleResumed:                 nil,
 	domain.AuditActionEventSubscriptionUpdated:        {"source_id": "src-1", "changed_fields": []string{"enabled"}},
 	domain.AuditActionProjectWebhookSecretRotated:     {"grace_period_secs": 3600},
+	domain.AuditActionWorkerSigningSecretRotated:      {"grace_period_secs": 86400, "environment_id": "env-1"},
+	domain.AuditActionWorkerSigningSecretDeleted:      {"environment_id": "env-1"},
 	domain.AuditActionProjectRenamed:                  {"name": "Shop"},
 	domain.AuditActionAPIKeyRotated:                   {"new_key_id": "key-new", "grace_expires_at": "2026-04-11T12:00:00Z", "grace_period_minute": 60},
 	domain.AuditActionAPIKeyListRead:                  {"count": 5},

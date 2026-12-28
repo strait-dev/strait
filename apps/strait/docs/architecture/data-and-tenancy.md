@@ -144,6 +144,7 @@ bound key.
 | `workers` | environment | caller's | The environment the connection key of the worker is bound to. |
 | `pipelines` | environment | caller's | A pipeline pinned by the key that created it. |
 | `workflows` | environment | caller's | A code-first workflow, made by the registration of a key bound to the environment, or of none. |
+| `worker_signing_secrets` | environment | caller's | The encrypted secret that signs the workflow calls to workers whose key is of this environment, or of no environment. |
 | `workflow_endpoints` | environment | caller's | The address that runs workflows, registered by the same key. |
 | `batch_buffer` | environment | job's | Triggers waiting for one job. |
 | `batch_operations` | environment | job's | A bulk request on one job. |

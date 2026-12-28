@@ -70,6 +70,7 @@ var TenantSeeds = []TenantSeed{
 	{"webhook_subscriptions", `INSERT INTO webhook_subscriptions (project_id, webhook_url, secret) VALUES ('{p}', 'https://example.com', 's')`},
 	{"webhook_url_reviews", `INSERT INTO webhook_url_reviews (project_id, enabled_by) VALUES ('{p}', 'u')`},
 	{"project_webhook_secrets", `INSERT INTO project_webhook_secrets (project_id, secret) VALUES ('{p}', 's')`},
+	{"worker_signing_secrets", `INSERT INTO worker_signing_secrets (project_id, secret) VALUES ('{p}', 's')`},
 	{"webhook_url_approvals", `INSERT INTO webhook_url_approvals (project_id, url_hash, approved_by) VALUES ('{p}', webhook_url_hash('https://example.com'), 'u')`},
 	{"pipeline_policies", `INSERT INTO pipeline_policies (project_id) VALUES ('{p}')`},
 	{"pipelines", `INSERT INTO pipelines (id, project_id, name, slug) VALUES ('{pipeline}', '{p}', 'w', 'w')`},

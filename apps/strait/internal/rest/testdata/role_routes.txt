@@ -67,6 +67,7 @@ delete-schedule admin operator - - - - -
 delete-secret admin - - - - - -
 delete-tag-policy admin - - - - - -
 delete-webhook-subscription admin - - - - - -
+delete-worker-signing-secret admin - - - - - -
 diff-pipeline-versions admin operator viewer triggerer - - -
 disconnect-worker admin operator - - - - -
 download-run-payload admin operator viewer triggerer - - -
@@ -168,6 +169,7 @@ get-webhook-endpoint-health admin operator viewer - - - -
 get-webhook-secret admin - - - - - -
 get-webhook-subscription admin - - - - - -
 get-worker admin operator viewer triggerer - - -
+get-worker-signing-secret admin operator - - - - -
 get-workflow admin operator viewer triggerer - - -
 get-workflow-version admin operator viewer triggerer - - -
 list-active-pipeline-versions admin operator viewer triggerer - - -
@@ -252,6 +254,7 @@ rollback-pipeline-canary admin operator - - - - -
 rotate-api-key admin - - - - - -
 rotate-webhook-secret admin - - - - - -
 rotate-webhook-subscription-secret admin - - - - - -
+rotate-worker-signing-secret admin - - - - - -
 run-pipeline-test-suite admin operator viewer triggerer - - -
 save-pipeline-draft admin operator - - - - -
 self-grant-role - - - - - - org-owner

@@ -18,6 +18,7 @@ var (
 	_ eventTriggerStore              = (*secSweepStore)(nil)
 	_ webhookSubscriptionChangeStore = (*secSweepStore)(nil)
 	_ projectWebhookSecretStore      = (*secSweepStore)(nil)
+	_ workerSigningSecretStore       = (*secSweepStore)(nil)
 	_ singleReadStore                = (*secSweepStore)(nil)
 	_ projectNameStore               = (*secSweepStore)(nil)
 )
@@ -135,6 +136,18 @@ func (s *secSweepStore) GetProjectWebhookSecretDates(_ context.Context, scope st
 
 func (s *secSweepStore) RotateProjectWebhookSecret(_ context.Context, scope store.ProjectScope, _ time.Duration) (crypto.Secret, store.ProjectWebhookSecretDates, error) {
 	return crypto.NewSecretString("whsec_made_by_the_sweep"), store.ProjectWebhookSecretDates{}, sweepError(s, "RotateProjectWebhookSecret", scope)
+}
+
+func (s *secSweepStore) GetWorkerSigningSecretDates(_ context.Context, scope store.TenantScope) (store.WorkerSigningSecretDates, error) {
+	return sweepAnswer[store.WorkerSigningSecretDates](s, "GetWorkerSigningSecretDates", scope)
+}
+
+func (s *secSweepStore) RotateWorkerSigningSecret(_ context.Context, scope store.TenantScope, _ time.Duration) (crypto.Secret, store.WorkerSigningSecretDates, error) {
+	return crypto.NewSecretString("whsec_made_by_the_sweep"), store.WorkerSigningSecretDates{}, sweepError(s, "RotateWorkerSigningSecret", scope)
+}
+
+func (s *secSweepStore) DeleteWorkerSigningSecret(_ context.Context, scope store.TenantScope) error {
+	return sweepError(s, "DeleteWorkerSigningSecret", scope)
 }
 
 func (s *secSweepStore) SetProjectName(_ context.Context, scope store.ProjectScope, name string) (*domain.Project, error) {
