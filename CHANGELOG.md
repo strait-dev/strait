@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/strait-dev/strait/compare/v2.0.1...v2.1.0) (2026-12-28)
+
+
+### Features
+
+* **workers:** sign workflow calls to private workers, with a secret you make, rotate and delete in the dashboard or the API ([2f6239e](https://github.com/strait-dev/strait/commit/2f6239e89a61737d7b2abfc295d94727a10b24af))
+
 ## [2.0.1](https://github.com/strait-dev/strait/compare/v2.0.0...v2.0.1) (2026-12-27)
 
 
